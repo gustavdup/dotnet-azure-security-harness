@@ -68,8 +68,10 @@ that passed. It never decides anything: `verdict` does.
   messages that look like secrets (after `password`, `key`, `secret`, `token`; quoted values
   with letters and digits; long opaque strings) are replaced with `[redacted]`.
 - Dependabot pull requests get the comment too, in update wording ("this update brings in a
-  package with a known High vulnerability ..."). GitHub gives Dependabot runs a read-only token;
-  the job's own `permissions` raise it to `pull-requests: write`.
+  package with a known High vulnerability ..."). GitHub gives Dependabot runs a read-only token
+  and says the workflow's `permissions` can raise it; the job asks for `pull-requests: write`
+  (VERIFY on the first Dependabot pull request). If the token stays read-only, the comment goes
+  to the job summary, as for a fork.
 - Pull requests from forks get a read-only token, so the same text goes to the job summary
   instead. The job does not fail. The same happens when the token cannot write for any reason.
 - The job needs `actions: read` for the job log links (without it the links point to the run)

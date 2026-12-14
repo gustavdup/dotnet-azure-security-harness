@@ -198,11 +198,13 @@ def normalise(f: dict) -> dict:
     return f
 
 
-def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bool = False) -> str:
+def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bool = False, prev_assertion: str = "") -> str:
     if hint.what and hint.level == "rule":
         return _fmt(hint.what, f, job_link)
     if f.get("test"):
         a = f.get("assertion")
+        if a and a == prev_assertion:
+            return f"{code(f['test'])} failed: same message as above"
         failed = "not run (skip is not pass)" if "not run" in str(f.get("message", "")) else "failed"
         return f"{code(f['test'])} {failed}" + (f": {esc(redact(a), 300)}" if a else "")
     if f.get("package"):
@@ -237,14 +239,15 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
             what = detail or esc(reason or "failed", 120)
         fix = _fmt(h.fix, {}, job_link) if h.fix else f"Open the {job_link} log."
         return [f"| {_check_label(r, ctx)} | {what} | | {fix} |"]
-    last_fix = None
+    last_fix, last_assertion = None, ""
     for i, f in enumerate(normalise(x) for x in findings[:MAX_PER_CHECK]):
         h = hints.find(check, reason, rule=str(f.get("rule") or ""), test=str(f.get("test") or ""), dependabot=ctx.dependabot)
         fix = _fmt(h.fix, f, job_link) if h.fix else (TEST_FALLBACK if check in TEST_CHECKS else f"Open the {job_link} log.")
         shown = "as above" if fix == last_fix else fix
         last_fix = fix
         label = _check_label(r, ctx) if i == 0 else ""
-        out.append(f"| {label} | {_finding_what(check, f, h, job_link, ctx.dependabot)} | {_where(f)} | {shown} |")
+        out.append(f"| {label} | {_finding_what(check, f, h, job_link, ctx.dependabot, last_assertion)} | {_where(f)} | {shown} |")
+        last_assertion = str(f.get("assertion") or "")
     more = total - min(len(findings), MAX_PER_CHECK)
     if more > 0:
         out.append(f"| | +{more} more: see the {job_link} log or the run summary | | |")

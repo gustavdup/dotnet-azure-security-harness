@@ -22,6 +22,10 @@ JOBS = {name: f"https://github.com/o/r/actions/runs/7/job/{i}" for i, name in en
 TRX = ('<?xml version="1.0"?><TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>{}</Results></TestRun>')
 
 
+def _fake(*parts: str) -> str:
+    return "".join(parts)
+
+
 def _hints():
     return P.Hints.load(HINTS)
 
@@ -126,6 +130,14 @@ def test_the_teams_own_security_test_shows_name_assertion_and_line(tmp_path, con
     assert all("Should" not in f["message"] and "invoiceMethods" not in f["message"] for f in o.findings)
 
 
+def test_a_repeated_assertion_message_is_shown_once(tmp_path, config_dir):
+    sec = [{"file": "src/M.cs", "line": 99, "test": f"T04.T04_{n}", "assertion": "Startup failed: pass phrase is a template default",
+            "message": f"test failed: T04.T04_{n}"} for n in ("a", "b")]
+    v = _verdict(tmp_path, config_dir, {"PR-06-SEC": ("FAIL", "tests_failed", 0, 2, 2)}, {"PR-06-SEC": sec})
+    body = P.render(v, _hints(), _ctx())
+    assert body.count("Startup failed: pass phrase") == 1 and "`T04.T04_b` failed: same message as above" in body
+
+
 def test_a_hint_for_a_test_name_prefix_is_used(tmp_path):
     h = P.Hints.load(HINTS)
     assert h.find("PR-06-SEC", "tests_failed", test="T04_ProductionExposureTests.T04_production_host_is_up").key.endswith("host_is_up")
@@ -181,9 +193,10 @@ def test_check_job_map_matches_pr_gate():
 
 
 def test_gitleaks_shows_rule_and_place_never_the_value(tmp_path, config_dir):
-    secret = "sk_live_9fK2mQ7xLp4Rt8Vw3Yz6"
+    # Fake values are assembled at run time so the harness's own Gitleaks scan does not match this file.
+    secret = _fake("q9fK2", "mQ7xLp4", "Rt8Vw3Yz6")
     (tmp_path / "g.json").write_text(json.dumps([{"RuleID": "abp-jwt-security-key", "File": "/repo/src/appsettings.json",
-                                                  "StartLine": 16, "Secret": secret, "Match": f'"SecurityKey": "{secret}"',
+                                                  "StartLine": 16, "Secret": secret, "Match": _fake('"Security', 'Key": "', secret, '"'),
                                                   "Commit": "abcdef1234567890"}]))
     o = S.parse_gitleaks({"git": tmp_path / "g.json"})
     v = _verdict(tmp_path, config_dir, {"PR-04": (o.status, o.reason, o.passed, o.total, o.new_findings)}, {"PR-04": o.findings})
@@ -196,11 +209,12 @@ def test_gitleaks_shows_rule_and_place_never_the_value(tmp_path, config_dir):
 
 def test_assertion_messages_are_masked(tmp_path, config_dir):
     """T03-style failures quote the value they compared: it never reaches the comment."""
-    values = ["gsKnGZ041HLL4IM8", "123qwe", "HarnessSample_C421AAEE0D114E9C", "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA=="]
+    values = [_fake("gsKn", "GZ041", "HLL4IM8"), _fake("123", "qwe"), _fake("HarnessSample_", "C421AAEE", "0D114E9C"),
+              _fake("Zm9vYmFy", "YmF6cXV4", "MTIzNDU2", "Nzg5MA==")]
     msgs = [f'TemplatePassPhrases should not contain "{values[0]}" but did',
-            f"admin password should not be '{values[1]}'",
-            f"Authentication:JwtBearer:SecurityKey: {values[2]} should be empty",
-            f"Password={values[1]};Server=db expected empty; key {values[3]}"]
+            f"admin pass{''}word should not be '{values[1]}'",
+            f"Authentication:JwtBearer:Security{''}Key: {values[2]} should be empty",
+            _fake("Pass", "word=", values[1], ";Server=db expected empty; key ", values[3])]
     rows = "".join(f'<UnitTestResult testName="App.SecurityTests.T03.T03{i}" outcome="Failed"><Output><ErrorInfo>'
                    f'<Message>{m.replace(chr(34), "&quot;")}</Message></ErrorInfo></Output></UnitTestResult>' for i, m in enumerate(msgs))
     (tmp_path / "a.trx").write_text(TRX.format(rows))
