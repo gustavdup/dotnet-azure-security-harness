@@ -1,4 +1,4 @@
-"""The result-file contract (PLAN.md section 3.4).
+"""The result-file contract (harness/README.md section 2).
 
 Every check writes one small KEY=VALUE file. It is the only thing the aggregator trusts.
 
@@ -7,9 +7,16 @@ Every check writes one small KEY=VALUE file. It is the only thing the aggregator
 - A run labelled PROBE (a test-only override) can never be PASS.
 - NOT_CONFIGURED is not a status. A disabled or unconfigured optional check writes
   STATUS=NOT_RUN REASON=not_configured (see BUILD-NOTES, deviations).
+
+Findings sidecar (display only). A check may also write `<findings dir>/<CHECK_ID>.json`: a JSON
+list of `{"file", "line", "message"}` (file and line may be null). It is kept outside the results
+folder and never decides an outcome. The scan jobs use it for file and line annotations, and the
+verdict report lists it under each check that did not pass. A missing or unreadable sidecar is
+simply ignored.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -184,3 +191,45 @@ def read_dir(results_dir: Path) -> tuple[dict[str, Result], list[str]]:
             continue
         out[r.check_id] = r
     return out, errors
+
+
+# --------------------------------------------------------------------------- findings sidecar
+
+MAX_FINDINGS = 200
+
+
+def findings_path(findings_dir: Path, check_id: str) -> Path:
+    return Path(findings_dir) / f"{_check_id(check_id)}.json"
+
+
+def write_findings(findings_dir: Path, check_id: str, findings: list[dict]) -> Path | None:
+    """Write the display-only findings list for one check. An empty list removes the file."""
+    path = findings_path(findings_dir, check_id)
+    if not findings:
+        path.unlink(missing_ok=True)
+        return None
+    clean = []
+    for f in findings[:MAX_FINDINGS]:
+        line = f.get("line")
+        try:
+            line = int(line) if line not in (None, "") else None
+        except (TypeError, ValueError):
+            line = None
+        clean.append({"file": str(f["file"]) if f.get("file") else None, "line": line,
+                      "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clean, indent=1), encoding="utf-8")
+    return path
+
+
+def read_findings(findings_dir: Path | None, check_id: str) -> list[dict]:
+    """The findings list for one check, or [] if there is none or it cannot be read."""
+    if not findings_dir or not Path(findings_dir).is_dir():
+        return []
+    for p in sorted(Path(findings_dir).rglob(f"{_check_id(check_id)}.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return []
+        return [f for f in data if isinstance(f, dict)] if isinstance(data, list) else []
+    return []

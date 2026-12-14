@@ -128,7 +128,7 @@ COMMIT=none
 ```
 
 Note the overall status. Run 2 has 11 INFRA rows but is FAIL, not INFRA, because
-FAIL takes precedence: exit codes follow PLAN.md 3.4 (`0` pass, `1` any FAIL,
+FAIL takes precedence: exit codes follow the harness result-file contract (`0` pass, `1` any FAIL,
 `2` INFRA and no FAIL, `3` configuration error).
 
 ## Run 3: a private repo owned by the same user account (name withheld)

@@ -5,6 +5,7 @@ workflow writes INFRA check_started before the tool runs, so a crash before this
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import re
@@ -74,7 +75,7 @@ def nuget_props(active: list[Suppression]) -> str:
 
 _NU = re.compile(r"(?P<sev>warning|error)\s+(?P<code>NU19\d\d):\s*(?P<msg>[^\[\r\n]*)")
 _PKG = re.compile(r"Package '(?P<pkg>[^']+)' (?P<ver>\S+) has a known (?P<level>\w+) severity vulnerability, (?P<url>\S+)")
-_CA = re.compile(r"(?P<file>[^\s:(]+)\((?P<line>\d+)[,\d]*\):\s*warning\s+(?P<code>CA\d{4}):")
+_CA = re.compile(r"(?P<file>[^\s:(]+)\((?P<line>\d+)[,\d]*\):\s*warning\s+(?P<code>CA\d{4}):\s*(?P<msg>[^\[\r\n]*)")
 _BUILD_FAILED = re.compile(r"Build FAILED|error (?:CS|MSB|NETSDK|NU)\d+", re.I)
 
 
@@ -92,12 +93,16 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str) -> dict[str, Ou
             advisories[(p.group("pkg"), p.group("ver"), p.group("url"))] = code
     high = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c in ("NU1903", "NU1904")})
     med = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c == "NU1902"})
+
+    def pkg_findings(items):
+        return [{"file": None, "line": None, "message": f"vulnerable package {i}"} for i in items]
     out: dict[str, Outcome] = {}
 
     if infra_codes:
         out["PR-01"] = Outcome("INFRA", "nuget_audit_source_" + "_".join(sorted(infra_codes)), detail="NuGet Audit could not read its vulnerability source")
     elif high:
-        out["PR-01"] = Outcome("FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=len(high), detail=_short(high))
+        out["PR-01"] = Outcome("FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=len(high), detail=_short(high),
+                               findings=pkg_findings(high))
     elif exit_code != 0 or (_BUILD_FAILED.search(text) and "0 Error(s)" not in text):
         out["PR-01"] = Outcome("FAIL", "build_failed", 0, 1, detail="dotnet build failed; see the job log")
     else:
@@ -106,16 +111,24 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str) -> dict[str, Ou
     if infra_codes:
         out["PR-01-MED"] = Outcome("INFRA", "nuget_audit_source_unavailable")
     elif med:
-        out["PR-01-MED"] = Outcome("FAIL", "nuget_audit_moderate", 0, 1, new_findings=len(med), detail=_short(med))
+        out["PR-01-MED"] = Outcome("FAIL", "nuget_audit_moderate", 0, 1, new_findings=len(med), detail=_short(med),
+                                   findings=pkg_findings(med))
     else:
         out["PR-01-MED"] = Outcome("PASS", "ok", 1, 1)
 
     ca_re = re.compile(ca_pattern)
-    ca = sorted({f"{m.group('code')} {Path(m.group('file')).name}:{m.group('line')}" for m in _CA.finditer(text) if ca_re.match(m.group("code"))})
+    ca_hits = {}
+    for m in _CA.finditer(text):
+        if ca_re.match(m.group("code")):
+            key = (m.group("file"), int(m.group("line")), m.group("code"))
+            ca_hits.setdefault(key, m.group("msg").strip())
+    ca = sorted({f"{code} {Path(file).name}:{line}" for file, line, code in ca_hits})
+    ca_findings = [{"file": file, "line": line, "message": f"{code}: {msg}"[:300]} for (file, line, code), msg in sorted(ca_hits.items())]
     if out["PR-01"].reason == "build_failed" and not ca:
         out["PR-01-CA"] = Outcome("INFRA", "build_failed_before_analysis")
     elif ca:
-        out["PR-01-CA"] = Outcome("FAIL", "security_analyser_warnings", 0, 1, new_findings=len(ca), detail=_short(ca))
+        out["PR-01-CA"] = Outcome("FAIL", "security_analyser_warnings", 0, 1, new_findings=len(ca), detail=_short(ca),
+                                  findings=ca_findings)
     else:
         out["PR-01-CA"] = Outcome("PASS", "ok", 1, 1)
     return out
@@ -124,15 +137,40 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str) -> dict[str, Ou
 # --------------------------------------------------------------------------- xUnit TRX
 
 _TRX_NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+_FRAME = re.compile(r" in (?P<file>[^\s]+\.cs):line (?P<line>\d+)")
 
 
-def parse_trx(paths: list[Path], expected_projects: list[str] | None = None) -> Outcome:
-    """PR-06. Skipped or not-executed tests count in TOTAL but not in PASSED: skip is not pass."""
+def short_test_name(name: str) -> str:
+    """Method name (and any theory arguments) without the namespace and class."""
+    head, sep, args = name.partition("(")
+    return head.rsplit(".", 1)[-1] + sep + args
+
+
+def _class_and_method(name: str) -> str:
+    head, sep, args = name.partition("(")
+    return ".".join(head.split(".")[-2:]) + sep + args
+
+
+def _frames(result_el) -> list[list]:
+    """(file, line) of each stack frame that has one, innermost first, at most 10. The caller
+    picks the first one inside the repo (library frames come first for an assertion)."""
+    st = result_el.find(".//t:Output/t:ErrorInfo/t:StackTrace", _TRX_NS)
+    if st is None:
+        return []
+    return [[m.group("file"), int(m.group("line"))] for m in _FRAME.finditer(st.text or "")][:10]
+
+
+def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, check_name: str = "tests") -> Outcome:
+    """PR-06 and PR-06-SEC. Skipped or not-executed tests count in TOTAL but not in PASSED: skip is not pass.
+
+    Findings name the test (class and method) and, when the stack trace has one, the file and
+    line. They never carry the assertion message, which may quote a value from the code."""
     if not paths:
         return Outcome("INFRA", "no_trx_files", detail="no test results were produced")
     total = passed = 0
     failed: list[str] = []
     skipped: list[str] = []
+    findings: list[dict] = []
     seen_text: list[str] = []
     for p in paths:
         try:
@@ -148,9 +186,14 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None) -> 
             if outcome == "Passed":
                 passed += 1
             elif outcome in ("Failed", "Error", "Timeout", "Aborted"):
-                failed.append(name)
+                failed.append(short_test_name(name))
+                frames = _frames(r)
+                findings.append({"file": frames[0][0] if frames else None, "line": frames[0][1] if frames else None,
+                                 "frames": frames, "message": f"test failed: {_class_and_method(name)}"})
             else:
-                skipped.append(f"{name} ({outcome or 'unknown'})")
+                skipped.append(f"{short_test_name(name)} ({outcome or 'unknown'})")
+                findings.append({"file": None, "line": None,
+                                 "message": f"test not run ({outcome or 'unknown'}), skip is not pass: {_class_and_method(name)}"})
     if expected_projects:
         text = " ".join(seen_text)
         missing = [e for e in expected_projects if e.lower() not in text]
@@ -159,10 +202,36 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None) -> 
     if total == 0:
         return Outcome("FAIL", "no_tests_ran", 0, 0)
     if failed:
-        return Outcome("FAIL", "tests_failed", passed, total, new_findings=len(failed), detail=_short(failed))
+        return Outcome("FAIL", "tests_failed", passed, total, new_findings=len(failed) + len(skipped),
+                       detail=_short(failed, 20), findings=findings)
     if skipped:
-        return Outcome("FAIL", "tests_skipped", passed, total, new_findings=len(skipped), detail="skip is not pass: " + _short(skipped))
+        return Outcome("FAIL", "tests_skipped", passed, total, new_findings=len(skipped),
+                       detail="skip is not pass: " + _short(skipped, 20), findings=findings)
     return Outcome("PASS", "ok", passed, total)
+
+
+# --------------------------------------------------------------------------- test projects
+
+DEFAULT_SECURITY_TEST_PATTERNS = ("*.SecurityTests", "*.ProductionExposureTests")
+_SLN_PROJECT = re.compile(r'^Project\("\{[^}]+\}"\)\s*=\s*"(?P<name>[^"]+)",\s*"(?P<path>[^"]+\.csproj)"', re.M)
+_TEST_SDK = re.compile(r"Microsoft\.NET\.Test\.Sdk|<IsTestProject>\s*true\s*</IsTestProject>", re.I)
+
+
+def test_projects(sln_text: str, read_text, patterns) -> tuple[list[str], list[str]]:
+    """Split the solution's test projects into (security, unit) by project name.
+
+    A test project references Microsoft.NET.Test.Sdk or sets IsTestProject. It is a security
+    test project when its name (the .csproj file name without the extension) matches one of
+    the shell-style patterns, case-insensitively. Paths are returned with forward slashes."""
+    security, unit = [], []
+    pats = [str(p).lower() for p in patterns]
+    for m in _SLN_PROJECT.finditer(sln_text):
+        path = m.group("path").replace("\\", "/")
+        if not _TEST_SDK.search(read_text(path) or ""):
+            continue
+        name = Path(path).stem
+        (security if any(fnmatch.fnmatchcase(name.lower(), p) for p in pats) else unit).append(path)
+    return sorted(security), sorted(unit)
 
 
 # --------------------------------------------------------------------------- gitleaks
@@ -187,8 +256,11 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
             seen.setdefault(key, {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12]})
     if seen:
         items = [f"{v['rule']} {v['file']}:{v['line']}" for v in seen.values()]
+        found = [{"file": v["file"] or None, "line": v["line"],
+                  "message": f"secret ({v['rule']}): treat as leaked and rotate" + (f"; commit {v['commit']}" if v["commit"] else "")}
+                 for v in seen.values()]
         return Outcome("FAIL", "secrets_found", clean_modes, len(reports), new_findings=len(seen),
-                       detail="treat as leaked and rotate: " + _short(items), findings=list(seen.values()))
+                       detail="treat as leaked and rotate: " + _short(items), findings=found)
     return Outcome("PASS", "ok", len(reports), len(reports))
 
 
@@ -208,7 +280,8 @@ def scan_key_files(files: list[str], read_text, extensions: list[str], pem_marke
         elif low.endswith(".pem") and pem_marker in (read_text(f) or ""):
             hits.append(f)
     if hits:
-        return Outcome("FAIL", "key_material_committed", 0, 1, new_findings=len(hits), detail="rotate and remove: " + _short(hits))
+        return Outcome("FAIL", "key_material_committed", 0, 1, new_findings=len(hits), detail="rotate and remove: " + _short(hits),
+                       findings=[{"file": f, "line": None, "message": "key material committed: rotate and remove"} for f in hits])
     return Outcome("PASS", "ok", 1, 1)
 
 
@@ -256,6 +329,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
         return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
     buckets = {"PR-02": {"new": [], "backlog": []}, "PR-05": {"new": [], "backlog": []}}
+    found: dict[str, list[dict]] = {"PR-02": [], "PR-05": []}
     for r in results:
         rule = str(r.get("check_id", "")).rsplit(".", 1)[-1]
         check = "PR-05" if rule.startswith("harness-abp-") else "PR-02"
@@ -273,12 +347,16 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         fp = fingerprint(rule, str(r.get("path")), (r.get("extra") or {}).get("lines", ""))
         kind = "backlog" if (not diff_aware and fp in baseline) else "new"
         buckets[check][kind].append(item)
+        # Rule id only, plus the message of the harness's own ABP rules. Never the matched lines.
+        msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check == "PR-05" else "")
+        found[check].append({"file": r.get("path"), "line": (r.get("start") or {}).get("line"),
+                             "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]})
     out = {}
     for check, b in buckets.items():
         if b["new"] or b["backlog"]:
             out[check] = Outcome("FAIL", "new_findings" if b["new"] else "backlog_only", 0, 1,
                                  new_findings=len(b["new"]), backlog_findings=len(b["backlog"]),
-                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]))
+                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]), findings=found[check])
         else:
             out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1)
     return out
@@ -287,7 +365,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
 # --------------------------------------------------------------------------- checkov
 
 
-def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None) -> Outcome:
+def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "") -> Outcome:
     """PR-07. The baseline is applied here, not with checkov --baseline: Checkov 3.4.15 writes an
     empty report (no summary) when --baseline is given and nothing fails, which reads as
     "nothing scanned". A failed check whose (file, resource, check_id) is in the dated baseline
@@ -298,6 +376,7 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
         return Outcome("INFRA", "checkov_report_unreadable", detail=str(exc)[:200])
     runs = data if isinstance(data, list) else [data]
     failed, passed_n, parse_errors, backlog_hits = [], 0, 0, 0
+    found: list[dict] = []
     for run in runs:
         if not isinstance(run, dict):
             continue
@@ -309,6 +388,9 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
                 backlog_hits += 1
                 continue
             failed.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}:{(c.get('file_line_range') or [0])[0]}")
+            fpath = c.get("file_path", "").lstrip("/")
+            found.append({"file": f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None, "line": (c.get("file_line_range") or [None])[0],
+                          "message": f"{c.get('check_id')}: {c.get('check_name', '')} ({c.get('resource', '')})"})
     if baseline_keys is not None:
         backlog_count = backlog_hits
     if parse_errors:
@@ -316,7 +398,8 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
     if not runs or (passed_n == 0 and not failed and not backlog_count):
         return Outcome("INFRA", "checkov_nothing_scanned")
     if failed:
-        return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count, detail=_short(failed))
+        return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count, detail=_short(failed),
+                       findings=found)
     if backlog_count:
         return Outcome("FAIL", "backlog_only", 0, 1, backlog_findings=backlog_count, detail=f"{backlog_count} baseline findings remain")
     return Outcome("PASS", "ok", 1, 1)

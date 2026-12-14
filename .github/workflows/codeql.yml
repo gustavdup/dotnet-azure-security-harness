@@ -1,4 +1,4 @@
-# CodeQL for C# (Tier 1, PLAN.md 12.2). Runs only when the repo variable
+# CodeQL for C# (Tier 1, harness/README.md section 4). Runs only when the repo variable
 # HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought). With it off, the job is skipped
 # and Semgrep CE (pr-gate PR-02) carries static analysis.
 #

@@ -37,7 +37,7 @@ def _log(msg: str) -> None:
 
 
 def write_result_file(path: Path | None, **kv) -> None:
-    """Result-file contract from PLAN.md section 3.4. INFRA is written before any work."""
+    """Result-file contract (harness/harnesslib/result.py). INFRA is written before any work."""
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)

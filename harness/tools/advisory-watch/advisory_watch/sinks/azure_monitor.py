@@ -1,6 +1,6 @@
 """Azure Monitor Logs Ingestion API sink. STUB: interface only.
 
-Intended behaviour (PLAN.md section 13.1): write each payload as one row to a
+Intended behaviour (harness/README.md section 6): write each payload as one row to a
 custom Log Analytics table through a data collection rule, using the
 ingest-only identity gh-harness-ingest via GitHub OIDC. Azure Monitor alert
 rules on that table then page through action groups.

@@ -22,9 +22,48 @@ from . import dotnet_currency, estate, guards, notify, policy, report, result, s
 REPO = Path(os.environ.get("HARNESS_REPO_ROOT", ".")).resolve()
 CONFIG = REPO / "harness" / "config"
 RESULTS = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
+# Display-only findings (file, line, message) for annotations and the report. Kept apart from
+# the result files: they never decide an outcome.
+FINDINGS = Path(os.environ.get("HARNESS_FINDINGS_DIR") or RESULTS.parent / "findings")
+
+
+def _repo_path(file, must_exist: bool = False) -> str | None:
+    """A repo-relative path for an annotation, or None for a path outside the repo.
+
+    Deterministic .NET builds write source paths as /_/<repo-relative path>."""
+    if not file:
+        return None
+    text = str(file).replace("\\", "/")
+    if text.startswith("/_/"):
+        rel = text[3:]
+    else:
+        p = Path(text)
+        if not p.is_absolute():
+            rel = p.as_posix().removeprefix("./")
+        else:
+            try:
+                rel = p.resolve().relative_to(REPO).as_posix()
+            except (ValueError, OSError):
+                return None
+    if must_exist and not (REPO / rel).is_file():
+        return None
+    return rel
+
+
+def _locate(f: dict) -> dict:
+    """File and line for one finding. For a test, the first stack frame that is a file in the repo."""
+    if f.get("frames"):
+        for file, line in f["frames"]:
+            rel = _repo_path(file, must_exist=True)
+            if rel:
+                return {**f, "file": rel, "line": line}
+        return {**f, "file": None, "line": None}
+    return {**f, "file": _repo_path(f.get("file"))}
 
 
 def _finish(check_id: str, o: scanners.Outcome) -> int:
+    found = [_locate(f) for f in o.findings]
+    result.write_findings(FINDINGS, check_id, found)
     r = result.finish(RESULTS, check_id, **o.finish_kwargs())
     print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {r.detail[:200]}")
     return 0
@@ -105,9 +144,43 @@ def cmd_parse_dotnet(a):
     return 0
 
 
+def _test_projects() -> tuple[list[str], list[str]]:
+    guard = policy.load_yaml(CONFIG / "guard.yml")
+    sln = (guard.get("dotnet") or {}).get("solution", "HarnessSample.sln")
+    patterns = guard.get("security_test_projects") or list(scanners.DEFAULT_SECURITY_TEST_PATTERNS)
+
+    def read(rel):
+        try:
+            return (REPO / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    text = read(sln)
+    if not text:
+        raise policy.PolicyError(f"solution {sln} not found (guard.yml dotnet.solution)")
+    return scanners.test_projects(text, read, patterns)
+
+
+def cmd_test_projects(a):
+    security, unit = _test_projects()
+    for p in security if a.kind == "security" else unit:
+        print(p)
+    return 0
+
+
 def cmd_parse_trx(a):
     paths = sorted({Path(p) for g in a.glob for p in glob.glob(g, recursive=True)})
-    return _finish(a.check, scanners.parse_trx(paths, a.expect))
+    expect = list(a.expect or [])
+    if a.projects:
+        def run():
+            security, unit = _test_projects()
+            projects = security if a.projects == "security" else unit
+            if not projects:
+                return scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
+                                        detail=("no test project name matches guard.yml security_test_projects"
+                                                if a.projects == "security" else "the solution has no other test projects"))
+            return scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
+        return _with_start(a.check, run)
+    return _finish(a.check, scanners.parse_trx(paths, expect))
 
 
 def cmd_parse_gitleaks(a):
@@ -146,7 +219,7 @@ def cmd_parse_semgrep(a):
 
 def cmd_parse_checkov(a):
     keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys))
+    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir))
 
 
 def cmd_bicep_guard(a):
@@ -205,9 +278,27 @@ def cmd_estate(a):
     return _with_start(a.check, run)
 
 
+def cmd_job_status(a):
+    tiers = policy.tiers_from_env(os.environ)
+    fdir = Path(a.findings) if a.findings else FINDINGS
+    js = A.job_status(Path(a.results), CONFIG, a.workflow, a.event, tiers, a.check, repo_root=REPO, findings_dir=fdir)
+    found = {cid: result.read_findings(fdir, cid) for cid in a.check if cid in {r.check_id for r in js.rows}}
+    for line in report.job_annotations(js, found, a.max_annotations):
+        print(line)
+    for r in js.rows:
+        print(f"{r.check_id}: {r.outcome} ({r.status} {r.reason}; mode {r.mode})")
+    md = report.job_markdown(js, a.job or ", ".join(a.check))
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(md)
+    return js.exit_code
+
+
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
-    v = A.aggregate(Path(a.results), CONFIG, a.workflow, a.event, tiers, repo_root=REPO)
+    v = A.aggregate(Path(a.results), CONFIG, a.workflow, a.event, tiers, repo_root=REPO,
+                    findings_dir=Path(a.findings) if a.findings else FINDINGS)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "verdict.json").write_text(report.verdict_json(v), encoding="utf-8")
@@ -318,12 +409,24 @@ def main(argv=None) -> int:
     s.add_argument("--only", action="append"); s.add_argument("--rename", type=lambda x: dict(p.split("=") for p in x.split(",")))
     s.set_defaults(fn=cmd_parse_dotnet)
     s = sub.add_parser("parse-trx"); s.add_argument("--check", default="PR-06"); s.add_argument("--glob", action="append", required=True)
-    s.add_argument("--expect", action="append"); s.set_defaults(fn=cmd_parse_trx)
+    s.add_argument("--expect", action="append")
+    s.add_argument("--projects", choices=("security", "unit"),
+                   help="also expect every test project of this kind (guard.yml security_test_projects); none found is a FAIL")
+    s.set_defaults(fn=cmd_parse_trx)
+    s = sub.add_parser("test-projects"); s.add_argument("--kind", choices=("security", "unit"), required=True)
+    s.set_defaults(fn=cmd_test_projects)
+    s = sub.add_parser("job-status", help="apply the verdict's rules to one job's checks; exit non-zero if one would block")
+    s.add_argument("--check", action="append", required=True); s.add_argument("--workflow", default="pr-gate")
+    s.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request")); s.add_argument("--job")
+    s.add_argument("--results", default=str(RESULTS)); s.add_argument("--findings")
+    s.add_argument("--max-annotations", type=int, default=50); s.set_defaults(fn=cmd_job_status)
     s = sub.add_parser("parse-gitleaks"); s.add_argument("--report", action="append", required=True, help="mode=path"); s.set_defaults(fn=cmd_parse_gitleaks)
     s = sub.add_parser("keyfiles"); s.set_defaults(fn=cmd_keyfiles)
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
     s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
-    s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_checkov)
+    s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
+    s.add_argument("--dir", default="infra", help="the folder Checkov scanned (-d), for repo-relative finding paths")
+    s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
@@ -331,6 +434,7 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
+    s.add_argument("--findings", help="findings sidecar folder (display only)")
     s.set_defaults(fn=cmd_aggregate)
     s = sub.add_parser("notify"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--verdict"); s.add_argument("--payloads", action="append"); s.add_argument("--archive", required=True); s.add_argument("--state")

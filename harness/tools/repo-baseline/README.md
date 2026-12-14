@@ -101,7 +101,7 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
 - A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
   **FAIL**, with a hint to check `plan` in the config: the state is known and the
   baseline cannot hold.
-- The result file follows PLAN.md section 3.4. `STATUS=INFRA REASON=check_started` is
+- The result file follows the harness result-file contract (harness/harnesslib/result.py). `STATUS=INFRA REASON=check_started` is
   written before the first API call and overwritten only at the end. `PASS` is
   refused unless `PASSED == TOTAL` and `TOTAL > 0`. `NEW_FINDINGS` is the FAIL count.
   `RUN_ID` and `COMMIT` come from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and
@@ -232,7 +232,7 @@ tests call directly with no network. In Bash they would be `jq` filters that are
 harder to test and to read. Python 3.12's standard library also reads TOML, so the
 config keeps its comments without a third-party YAML parser.
 
-PLAN.md section 3.3 assumes harness glue is PowerShell 7 and adds no Python
+The original design assumes harness glue is PowerShell 7 and adds no Python
 toolchain. This tool is the exception the build brief allowed. It needs only the
 Python 3.12 that GitHub-hosted Ubuntu runners already provide # VERIFY, and it plugs
 into the harness only through the result file. Porting to PowerShell later means

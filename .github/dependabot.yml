@@ -46,4 +46,4 @@ updates:
     labels: [dependencies, harness]
 
 # Not covered by Dependabot: the scanner images pinned by digest in pr-gate.yml (Gitleaks,
-# Semgrep, Checkov). Bump them by hand, quarterly (PLAN.md 3.4 routine), and re-run the fire drill.
+# Semgrep, Checkov). Bump them by hand, quarterly (see SETUP-GUIDE.md section 6), and re-run the fire drill.

@@ -100,8 +100,14 @@ post marked `[PAGE]`, and someone has to be watching Teams.
    EVENT=push harness/validate/run-local.sh . /tmp/harness-out
    ```
 
-**Check:** pytest prints `73 passed`. The local run ends with `verdict exit code 0` on a clean
+**Check:** pytest reports no failures. The local run ends with `verdict exit code 0` on a clean
 `main` (PR-07-BASICAUTH and PR-01-CA show WARN on the sample app; that is expected).
+
+Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and yours)", as
+check PR-06-SEC. The four tests were written for the sample app. Port them or write your own
+before you rely on that job: see `harness/SECURITY-TESTS.md`. To add a security test, put it in
+any test project whose name ends in `.SecurityTests`, or add your own name pattern to
+`security_test_projects` in `harness/config/guard.yml`.
 
 Do not merge yet. Finish 1.2 to 1.6 first, then open the pull request (1.9).
 
@@ -238,12 +244,19 @@ repo-baseline (1.3) does this. To check or do it by hand:
 1. Add `verdict` (from GitHub Actions). Only `verdict`. The individual jobs are its inputs.
 2. Tick "Require branches to be up to date before merging".
 
+Each scan job also shows its own result in the pull request's checks list. A job is red when one
+of its checks would block the verdict, or could not finish. It stays green, with a warning, when
+the check's gate is still in warn mode. Findings show as annotations on the files. These job
+results help the author see what failed. Do not make them required: `verdict` applies the same
+rules and also fails on missing results, skipped tests and INFRA.
+
 **Check:** open any pull request. The merge box lists `verdict` as required.
 
 ### 1.9 Open the pull request
 
 1. Push the branch and open a pull request to `main`.
-2. Wait for `pr-gate`. Read the **verdict** summary.
+2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
+   **verdict** summary for the full list.
 3. Fix or suppress anything that blocks. Merge.
 
 **Check:** the push to `main` runs `pr-gate` again, and the `notify` job runs (on `main` only).
@@ -407,7 +420,7 @@ Subscription > Access control (IAM) > Role assignments shows it with **Monitorin
 
 ### 2.7 Turn off basic-auth publishing
 
-**Where:** `infra/*.bicep` in the app repo. **Who:** whoever owns `infra/` (Lia).
+**Where:** `infra/*.bicep` in the app repo. **Who:** the infra owner (whoever owns `infra/`).
 
 1. For every App Service and Function App, and every slot, add the two child resources from
    `azure-monitoring/snippets/disable-basic-auth.bicep` (`scm` and `ftp`, `allow: false`).
@@ -582,27 +595,34 @@ Expected result per plant (each one alone on top of `main`):
 
 | Plant | What | Gate that must block | Result |
 | --- | --- | --- | --- |
-| P01 | JWT security key in appsettings | PR-04 (Gitleaks `abp-jwt-security-key`), PR-06 (T03a) | BLOCK |
-| P02 | Template pass phrase | PR-04 (`abp-default-pass-phrase`), PR-06 (T03b; also T04, the host refuses to start) | BLOCK |
+| P01 | JWT security key in appsettings | PR-04 (Gitleaks `abp-jwt-security-key`), PR-06-SEC (T03a) | BLOCK |
+| P02 | Template pass phrase | PR-04 (`abp-default-pass-phrase`), PR-06-SEC (T03b; also T04, the host refuses to start) | BLOCK |
 | P03 | Committed `.pfx` and its password | PR-04-KEYS (the `.pfx`), PR-04 (the password) | BLOCK |
 | P04 | SQL connection string with a password | PR-04 (`abp-connection-string-password`) | BLOCK |
 | P05 | `System.Data.SqlClient` 4.8.5 | PR-01 (NU1903, GHSA-98g6-xh36-x2p7) | BLOCK |
-| P06 | App service without `[AbpAuthorize]` | PR-05 (Semgrep ABP rule), PR-06 (T01) | BLOCK |
-| P07 | Tenant filter disabled | PR-06 (T02) | BLOCK |
+| P06 | App service without `[AbpAuthorize]` | PR-05 (Semgrep ABP rule), PR-06-SEC (T01) | BLOCK |
+| P07 | Tenant filter disabled | PR-06-SEC (T02) | BLOCK |
 | P08 | SQL by string concatenation | PR-02 (Semgrep `csharp-sqli`); PR-01-CA shows CA2100 as WARN | BLOCK |
 | P09 | Storage TLS 1.0 and public blob access | PR-07 (CKV_AZURE_44, HX_AZURE_1) | BLOCK |
-| P10 | Admin seeded with `123qwe` | PR-04 (`abp-template-admin-password`), PR-06 (T03c) | BLOCK |
+| P10 | Admin seeded with `123qwe` | PR-04 (`abp-template-admin-password`), PR-06-SEC (T03c) | BLOCK |
 | P11 | `global.json` pins SDK 8.0.100 | PR-09 (blocks because the PR changes `global.json`) | BLOCK |
-| P12 | Swagger on in Production | PR-06 (T04) | BLOCK |
+| P12 | Swagger on in Production | PR-06-SEC (T04) | BLOCK |
 
 Proven locally on 14 Dec 2026 with `harness/validate/run-local.sh` against copies of `main` and
-the full `planted` branch: every gate above reported its plant. Not yet proven on GitHub-hosted
-runners (VERIFY).
+the full `planted` branch: every gate above reported its plant.
+
+In the pull request's checks list, these jobs turn red on the full set of plants: "Secrets
+(Gitleaks, key files)", "Semgrep CE and ABP guard", "Build, NuGet Audit, analysers and tests",
+"Security tests (T01-T04 and yours)", "Checkov and Bicep guard (infra/)" and "SDK currency and
+workflow hardening". `verdict` fails. Each failed security test is listed by name under
+PR-06-SEC in the verdict summary, and as an annotation on the security tests job. See
+`harness/SECURITY-TESTS.md` for what each test checks.
 
 What a pass on `main` looks like: `verdict` green; PASS for PR-01, PR-01-MED, PR-02, PR-04,
-PR-04-KEYS, PR-05, PR-06 (18 of 18 tests), PR-07, PR-09, WF-01 and HX-POLICY; WARN for
-PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH (until 28 Dec 2026, or until
-2.7 is done).
+PR-04-KEYS, PR-05, PR-06 (5 of 5 unit tests), PR-06-SEC (13 of 13 security tests), PR-07, PR-09,
+WF-01 and HX-POLICY; WARN for PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH
+(until 28 Dec 2026, or until 2.7 is done). Every job is green; the build job and the Checkov job
+carry warning annotations for the two WARN checks.
 
 **If it differs:** a gate shows PASS on a plant: the gate is broken, stop and investigate before
 relying on it. A gate shows INFRA: re-run once; if it repeats, see part 7.
@@ -788,10 +808,17 @@ A job did not upload its result files, often because it was cancelled or timed o
 failed jobs. If the same check is always missing, the job's `harness-results-*` artefact upload
 failed: check the job log.
 
-### 7.8 PR-06 INFRA "no_trx_files"
+### 7.8 PR-06 or PR-06-SEC INFRA "no_trx_files", or PR-06-SEC FAIL "no_security_tests_found"
 
-The build failed, so no tests ran. Fix the build first (PR-01 tells you why). Note: a vulnerable
-package (PR-01) does not stop the build; only a compile error does.
+INFRA "no_trx_files": the build failed, so no tests ran. Fix the build first (PR-01 tells you
+why). Note: a vulnerable package (PR-01) does not stop the build or the security tests; only a
+compile error or a failed locked restore does. The security tests job builds on its own, with
+NuGet Audit off, so a red build job never hides the security tests.
+
+FAIL "no_security_tests_found": no test project in the solution has a name that matches
+`security_test_projects` in `harness/config/guard.yml` (default `*.SecurityTests` and
+`*.ProductionExposureTests`). Rename your security test project or add its pattern there. This
+is never a pass. See `harness/SECURITY-TESTS.md`.
 
 ### 7.9 PR-01 fails with NU1004 or "lock file out of date"
 

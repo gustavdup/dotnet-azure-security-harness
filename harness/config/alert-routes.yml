@@ -1,4 +1,4 @@
-# One list of what wakes someone up and what waits for the morning (PLAN.md 13.3, refined
+# One list of what wakes someone up and what waits for the morning (harness/README.md section 6, refined
 # 14 Dec 2026). Used by:
 #   - harness/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
 #   - azure-monitoring/ (Azure side): each rule there names its item id below and its action group;
