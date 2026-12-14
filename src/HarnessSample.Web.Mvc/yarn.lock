@@ -1098,21 +1098,20 @@ datatables.net-autofill@2.7.0:
     datatables.net ">=1.11"
     jquery ">=1.7"
 
-"datatables.net-bs4@1.11 - 2", datatables.net-bs4@>=1.10.25, datatables.net-bs4@>=1.11, datatables.net-bs4@>=1.11.0, datatables.net-bs4@^2:
-  version "2.2.1"
-  resolved "https://registry.npmjs.org/datatables.net-bs4/-/datatables.net-bs4-2.2.1.tgz"
-  integrity sha512-YJpbGGTqrOhS6p8BolGv16mdmljaq4ewhc0dbm3yd02UQ86A2cWQ2tDq6lE966tvRD43JE0PPAc5wLgsRozReg==
-  dependencies:
-    datatables.net "2.2.1"
-    jquery ">=1.7"
-
-datatables.net-bs4@2.2.2:
+"datatables.net-bs4@1.11 - 2", datatables.net-bs4@2.2.2, datatables.net-bs4@^2:
   version "2.2.2"
   resolved "https://registry.npmjs.org/datatables.net-bs4/-/datatables.net-bs4-2.2.2.tgz"
   integrity sha512-BrG2e4HVgtLydGWXLjnvniNfd4U537KKbRIyfS2PZ+y0pnjA+jIbYynceJWV4xGPA31XhWnqaJumTIfAPUVhxA==
   dependencies:
     datatables.net "2.2.2"
     jquery ">=1.7"
+
+datatables.net-bs4@>=1.10.25, datatables.net-bs4@>=1.11, datatables.net-bs4@>=1.11.0, datatables.net-bs4@^3.1:
+  version "3.1.8"
+  resolved "https://registry.yarnpkg.com/datatables.net-bs4/-/datatables.net-bs4-3.1.8.tgz#67ec13f7812199d673ed38a9ee5c1f01610fb5c1"
+  integrity sha512-5vnBljMrv3rLS8u1B+4RGBLJbG3+KpwT1MVQX083Scap4i/vJW0RZh929tfenGETxoUj8ptfYH0nsU5a8W69Eg==
+  dependencies:
+    datatables.net "3.1.8"
 
 datatables.net-bs4@^1.11.4, datatables.net-bs4@^1.13.0:
   version "1.13.11"
@@ -1224,14 +1223,13 @@ datatables.net-keytable@2.12.1:
     datatables.net ">=1.11.0"
     jquery ">=1.7"
 
-datatables.net-responsive-bs4@3.0.4:
-  version "3.0.4"
-  resolved "https://registry.npmjs.org/datatables.net-responsive-bs4/-/datatables.net-responsive-bs4-3.0.4.tgz"
-  integrity sha512-r1LdcvKd2c9kBRMdAfMam45GXEl0D421n2bl8GoQwc0YWtELktdMB+V21nemzCaJT03YLhpsD+g8IGJeLeOi2A==
+datatables.net-responsive-bs4@4.1.1:
+  version "4.1.1"
+  resolved "https://registry.yarnpkg.com/datatables.net-responsive-bs4/-/datatables.net-responsive-bs4-4.1.1.tgz#261057b71f4f84b37be3c7b36cb3cd90fa3868dd"
+  integrity sha512-15wPeS56GdZ/uoBKmWGBKSUwRDtFbf3E/n/JtPEqKwq8gTEdnWX9rklkEGrFoftzF9Erx/CkJfrPYf9hQOZsSQ==
   dependencies:
-    datatables.net-bs4 "^2"
-    datatables.net-responsive "3.0.4"
-    jquery ">=1.7"
+    datatables.net-bs4 "^3.1"
+    datatables.net-responsive "4.1.1"
 
 datatables.net-responsive-bs4@^2.2.9:
   version "2.5.1"
@@ -1257,6 +1255,13 @@ datatables.net-responsive@3.0.4:
   dependencies:
     datatables.net "^2"
     jquery ">=1.7"
+
+datatables.net-responsive@4.1.1:
+  version "4.1.1"
+  resolved "https://registry.yarnpkg.com/datatables.net-responsive/-/datatables.net-responsive-4.1.1.tgz#50d93c147ea33abbe7c42d59f7c3a3edf9abdadd"
+  integrity sha512-FTo6k/Ov9ULpprImyupEB/3qr4W+7Ia14l1+dfk9voG4X0J6YaNrxftvumzZamZYcs9PZKDV1LXpDUBT8jnmYQ==
+  dependencies:
+    datatables.net "^3.1"
 
 datatables.net-rowgroup-bs4@^1.1.4:
   version "1.5.1"
@@ -1360,7 +1365,7 @@ datatables.net-select@1.7.1:
     datatables.net "^1.13.0"
     jquery ">=1.7"
 
-"datatables.net@1.11 - 2", datatables.net@2.2.1, datatables.net@>=1.11, datatables.net@>=1.11.0, datatables.net@^2:
+"datatables.net@1.11 - 2", datatables.net@>=1.11, datatables.net@>=1.11.0, datatables.net@^2:
   version "2.2.1"
   resolved "https://registry.npmjs.org/datatables.net/-/datatables.net-2.2.1.tgz"
   integrity sha512-Hz7f+a77xGdroAzej88aobT5nkQIJ2Oy1JI7yh2cl0QAXQSJDXOKkOLknu+nphVP8CP8w9MtLCmwMst/F8niiQ==
@@ -1380,6 +1385,11 @@ datatables.net@2.2.2:
   integrity sha512-gfODIKE3gpgbVeZy2QGj2Dq9roO6hy00S+k1knklrqlMyAMrh1wt0Q6ryBUM7gU96U77ysbq8dYhxFdmcC/oPQ==
   dependencies:
     jquery ">=1.7"
+
+datatables.net@3.1.8, datatables.net@^3.1:
+  version "3.1.8"
+  resolved "https://registry.yarnpkg.com/datatables.net/-/datatables.net-3.1.8.tgz#a629caace4274703e79d3ed5c9e60c370b7afeed"
+  integrity sha512-Om8spX39z/egllPF8LMT1nk16b5hKvh+ET3XpBZkKzqlkx9wSh1/wI5qyLR+FlOpAZEBewtBLWbWFKY0k4B+5g==
 
 daterangepicker@^3.1.0:
   version "3.1.0"
