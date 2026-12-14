@@ -496,6 +496,44 @@ jobs:
       - name: Verdict
         run: exit "${VERDICT_EXIT:-3}"
 
+  # ------------------------------------------------------------------ fix-it comment (pull requests)
+  # One sticky comment per pull request: what blocks, where, and how to fix it (harness/README.md
+  # section 2). Rendered from the verdict's run archive; it never decides anything. No secrets.
+  # Fork pull requests get a read-only token: the comment goes to the job summary only. Dependabot
+  # pull requests also start read-only; the job-level permissions below raise the token for them.
+  comment:
+    name: PR comment (fix-it summary)
+    if: always() && github.event_name == 'pull_request'
+    needs: [verdict]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read                    # job log links (jobs API)
+      pull-requests: write             # create or edit the one sticky comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            harness
+            .github/actions
+      - uses: ./.github/actions/harness-setup
+      - name: Run archive from verdict
+        continue-on-error: true          # no archive: the comment says the verdict did not finish
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-run-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
+            --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"
+
   # ------------------------------------------------------------------ notify (main only)
   notify:
     name: Notify (main only)

@@ -7,7 +7,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
-## 1.1.0 (14 Dec 2026)
+## 1.2.0 (14 Dec 2026)
 
 Azure part, tested by a full teardown and rebuild in a test subscription.
 
@@ -33,6 +33,21 @@ Azure part, tested by a full teardown and rebuild in a test subscription.
   add, never a FAIL.
 - Retention default 30 days (included in the ingestion price). `harness/azure/main.parameters.json`
   is now `main.parameters.example.json`: copy it, do not edit it.
+
+## 1.1.0 (14 Dec 2026)
+
+**Fix-it pull request comment.** New `pr-gate` job `PR comment (fix-it summary)` (pull requests
+only, after `verdict`). One sticky comment per pull request (marker `<!-- harness-verdict -->`):
+the verdict, a table of the blocking checks with what is wrong, where and how to fix it, links to
+each job's log, the checks that could not run, and, collapsed, the warn-only and passed checks.
+Fix text from the new `harness/config/fix-hints.yml`. Failed tests show their assertion message
+(first 300 characters, secret-looking values masked). Dependabot pull requests get update
+wording. Fork pull requests get the job summary only. Permissions: `actions: read`,
+`pull-requests: write`; no secrets. It does not change any check result.
+
+Findings files now also carry the rule id, the test name, the masked assertion message and, for
+NuGet Audit, the package, version, advisory and severity. Annotations and the verdict summary
+are unchanged.
 
 ## 1.0.0 (14 Dec 2026)
 

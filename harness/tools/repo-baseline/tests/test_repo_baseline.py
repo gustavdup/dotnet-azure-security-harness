@@ -67,7 +67,9 @@ class ConfigTests(unittest.TestCase):
             base_cfg(environments={"prod": {"required_reviewers": [f"u{i}" for i in range(7)]}})
 
     def test_placeholders_found(self):
-        cfg = C.load_config(REPO_CONFIG)
+        # baseline.toml in this repo holds real values; test the placeholder check on a copy
+        # with the template's CHANGE-ME reviewer.
+        cfg = base_cfg(environments={"prod": {"required_reviewers": [C.PLACEHOLDER]}})
         found = C.placeholders(cfg)
         self.assertIn("environments.prod.required_reviewers[0]", found)
         self.assertEqual(C.placeholders(base_cfg()), [])
@@ -796,7 +798,10 @@ class ApplyTests(unittest.TestCase):
             cli.main(["--config", str(self.clean), "plan", "--apply"])
 
     def test_placeholders_block_apply(self):
-        code, _, err = self.run_cli(["plan", "--repo", "o/r", "--apply", "--yes"])  # real baseline.toml
+        held = Path(self.tmp.name) / "held.toml"
+        held.write_text(CLEAN_TOML.replace('"alice", "bob"', '"%s"' % C.PLACEHOLDER, 1))
+        self.assertNotEqual(held.read_text(), CLEAN_TOML)
+        code, _, err = self.run_cli(["--config", str(held), "plan", "--repo", "o/r", "--apply", "--yes"])
         self.assertEqual(code, 3)
         self.assertIn("placeholders", err)
         self.assertEqual(RecordingGh.writes, [])
