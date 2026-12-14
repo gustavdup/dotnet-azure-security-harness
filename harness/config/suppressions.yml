@@ -1,65 +1,40 @@
-# Time-limited exceptions (harness/README.md#suppressions). Owned by CODEOWNERS.
+# Time-limited exceptions (harness/README.md#suppressions): the harness default, used when a repo has
+# no .harness/suppressions.yml. Product repos copy harness/templates/settings/suppressions.yml.
 #
-# Every entry needs: id, check, finding, reason, owner, expires (YYYY-MM-DD, SAST).
-# Optional: severity, created, approved_by, compensating_control, nuget_advisory_url.
+# Every entry needs: id, check, finding, reason, owner, severity (critical, high, medium, low),
+# created and expires (YYYY-MM-DD, SAST). Optional: approved_by, compensating_control,
+# nuget_advisory_url.
 #
-# - An expired entry fails HX-POLICY, so the verdict fails. Renew with a new reviewed change.
-# - With severity and created set, a critical exception may last 7 days and a high one 30 days.
+# - An expired or invalid entry fails HX-POLICY, so the verdict fails. Renew with a new reviewed change.
+# - A critical exception may last 7 days and a high one 30 days (created to expires).
 # - approved_by must not be the owner.
-# - PR-04 (secrets) can never be excepted. Rotate the secret.
-# - Tool-level suppressions (NuGetAuditSuppress, nosemgrep, checkov:skip, gitleaks allowlist)
-#   must cite an entry id here. NuGet suppressions are generated from this file
-#   (harnesslib nuget-props), so an expired entry also stops suppressing the advisory.
-# - PR-03 (dependency review): an active entry whose finding is a GHSA id is passed to the
-#   action's allow-ghsas (harnesslib dependency-review-allow), so it stops applying on expiry too.
+# - Only these checks take suppressions, because only for these does the harness apply them:
+#     PR-01, PR-01-MED  needs nuget_advisory_url: generated into NuGetAuditSuppress (harnesslib
+#                       nuget-props), so an expired entry stops suppressing the advisory.
+#     PR-03             finding is a GHSA id, passed to the dependency review action's allow-ghsas.
+#     PR-07             finding is a Checkov check id (CKV_AZURE_35), or CHECK_ID:resource for one
+#                       resource (CKV_AZURE_35:Microsoft.Storage/storageAccounts.storage). It covers
+#                       failed checks and `checkov:skip` comments.
+#     EST-07            finding is a GHSA id of an open Dependabot alert.
+#   Any other check is refused. PR-04 (secrets) can never be excepted: rotate the secret.
+# - Scanner-level suppressions do not work in the harness: Gitleaks runs with
+#   --ignore-gitleaks-allow, Semgrep with --disable-nosem, a `checkov:skip` comment counts as a
+#   failure unless an active PR-07 entry here covers it, and HX-SUPPRESS (the suppression audit)
+#   blocks .gitleaksignore, .semgrepignore and .checkov.yaml files and NuGet Audit switched off or
+#   suppressed in a project file. This file is the one place for exceptions.
 version: 1
 
-suppressions:
-  # AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2, the latest ABP release. The fixed
-  # AutoMapper releases change the API that ABP calls. Mapped from the sample app's .trivyignore,
-  # which uses 2027-03-31; shortened to the 30-day maximum for a High finding (harness/README.md#suppressions).
-  - id: EX-2026-001
-    check: PR-01
-    finding: GHSA-6vhm-j9h7-f9gh
-    nuget_advisory_url: https://github.com/advisories/GHSA-6vhm-j9h7-f9gh
-    severity: high
-    reason: AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2; no ABP release on a fixed AutoMapper yet.
-    compensating_control: Mapping is only applied to server-built DTOs, never to attacker-shaped object graphs.
-    owner: "[Dev lead]"
-    approved_by: "[Security owner]"
-    created: 2026-12-14
-    expires: 2027-01-13
-  - id: EX-2026-002
-    check: PR-01
-    finding: GHSA-gpwp-5797-mjff
-    nuget_advisory_url: https://github.com/advisories/GHSA-gpwp-5797-mjff
-    severity: high
-    reason: AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2; no ABP release on a fixed AutoMapper yet.
-    compensating_control: As EX-2026-001.
-    owner: "[Dev lead]"
-    approved_by: "[Security owner]"
-    created: 2026-12-14
-    expires: 2027-01-13
-  - id: EX-2026-003
-    check: PR-01
-    finding: GHSA-rvv3-g6hj-g44x
-    nuget_advisory_url: https://github.com/advisories/GHSA-rvv3-g6hj-g44x
-    severity: high
-    reason: AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2; no ABP release on a fixed AutoMapper yet.
-    compensating_control: As EX-2026-001.
-    owner: "[Dev lead]"
-    approved_by: "[Security owner]"
-    created: 2026-12-14
-    expires: 2027-01-13
-  # summernote 0.8.20 (CVE-2024-37629, the sample app's .trivyignore) is an npm client library in the
-  # MVC UI. No harness gate scans it today (npm is not in scope), so it is recorded here
-  # for the expiry report only.
-  - id: EX-2026-004
-    check: PR-01-MED
-    finding: CVE-2024-37629
-    severity: medium
-    reason: summernote 0.8.20 via abp-web-resources; no fixed version is published. The template UI does not use summernote.
-    owner: "[Dev lead]"
-    approved_by: "[Security owner]"
-    created: 2026-12-14
-    expires: 2027-03-31
+suppressions: []
+# Example (remove the [] above and uncomment):
+# suppressions:
+#   - id: EX-2027-001
+#     check: PR-01
+#     finding: GHSA-xxxx-xxxx-xxxx
+#     nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx
+#     severity: high
+#     reason: The fixed release needs a framework upgrade that is planned for the next sprint.
+#     compensating_control: The affected API is not reachable from user input.
+#     owner: "[Dev lead]"
+#     approved_by: "[Security owner]"
+#     created: 2027-01-04
+#     expires: 2027-02-03

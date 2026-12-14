@@ -197,3 +197,34 @@ def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
     return Outcome("FAIL", "workflow_hardening+dependabot_config_drift" if o.status == "FAIL" else "dependabot_config_drift", o.passed, o.total + 1,
                    new_findings=(o.new_findings if o.status == "FAIL" else 0) + len(problems), detail=detail[:900],
                    findings=list(o.findings) + found)
+
+
+# --------------------------------------------------------------------------- HX-SUPPRESS
+
+# Scanner ignore files that would take findings out of a check without a suppressions.yml entry.
+IGNORE_FILES = {
+    ".gitleaksignore": "PR-04 (Gitleaks); secrets are never excepted",
+    ".semgrepignore": "PR-02 and PR-05 (Semgrep)",
+    ".checkov.yaml": "PR-07 (Checkov)",
+    ".checkov.yml": "PR-07 (Checkov)",
+}
+
+
+def suppression_audit(files: list[str], extra_problems: list[str] | None = None) -> Outcome:
+    """HX-SUPPRESS, the suppression audit: a product repo may except a finding only through
+    suppressions.yml (dated, owned, reviewed). Scanner-native ways around a check fail here:
+    ignore files anywhere in the tree (Semgrep reads nested .semgrepignore files too), plus the
+    problems the caller adds (NuGet Audit switched off or suppressed in project files).
+    Inline markers need no audit: the scanners run with them switched off (gitleaks
+    --ignore-gitleaks-allow, semgrep --disable-nosem; checkov:skip counts as a PR-07 failure)."""
+    problems = []
+    for f in sorted(files):
+        name = f.rsplit("/", 1)[-1]
+        if name in IGNORE_FILES:
+            problems.append(f"{f}: {name} would hide findings from {IGNORE_FILES[name]}; remove it and use suppressions.yml")
+    problems += list(extra_problems or [])
+    total = 1 + len(problems)
+    if problems:
+        return Outcome("FAIL", "scanner_suppression_outside_suppressions_yml", 0, total, new_findings=len(problems),
+                       detail="; ".join(problems[:6]), findings=_findings(problems))
+    return Outcome("PASS", "ok", 1, 1)

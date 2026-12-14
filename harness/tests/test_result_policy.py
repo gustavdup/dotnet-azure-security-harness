@@ -1,3 +1,4 @@
+from pathlib import Path
 from datetime import date, datetime, timezone
 
 import pytest
@@ -115,9 +116,12 @@ def _sup(tmp_path, body):
 ENTRY = """  - id: EX-1
     check: PR-01
     finding: GHSA-x
+    nuget_advisory_url: https://github.com/advisories/GHSA-x
     reason: r
     owner: "[Dev lead]"
     approved_by: "[Security owner]"
+    severity: medium
+    created: 2026-12-01
     expires: {exp}
 """
 
@@ -141,14 +145,55 @@ def test_suppression_rules(tmp_path):
     assert "never excepted" in secret.errors[0]
     same = P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13").replace('"[Security owner]"', '"[Dev lead]"')), date(2027, 1, 1))
     assert "approver" in same.errors[0]
-    long = ENTRY.format(exp="2027-03-31") + "    severity: high\n    created: 2026-12-14\n"
+    long = ENTRY.format(exp="2027-03-31").replace("severity: medium", "severity: high")
     assert "at most 30 days" in P.load_suppressions(_sup(tmp_path, long), date(2027, 1, 1)).errors[0]
 
 
-def test_shipped_suppressions_are_valid_today(config_dir):
-    out = P.load_suppressions(config_dir / "suppressions.yml", date(2026, 12, 14))
-    assert out.errors == []
-    assert sum(1 for s in out.active if s.nuget_advisory_url) == 3
+def test_suppression_needs_created_and_severity_so_the_caps_always_apply(tmp_path):
+    no_dates = ENTRY.format(exp="2099-01-01").replace("    severity: medium\n", "").replace("    created: 2026-12-01\n", "")
+    out = P.load_suppressions(_sup(tmp_path, no_dates), date(2027, 1, 1))
+    assert out.errors and "missing severity, created" in out.errors[0] and not out.active
+    odd = ENTRY.format(exp="2027-01-13").replace("severity: medium", "severity: urgent")
+    assert "severity must be one of" in P.load_suppressions(_sup(tmp_path, odd), date(2027, 1, 1)).errors[0]
+    crit = ENTRY.format(exp="2026-12-09").replace("severity: medium", "severity: critical")
+    assert "at most 7 days" in P.load_suppressions(_sup(tmp_path, crit), date(2026, 12, 2)).errors[0]
+
+
+def test_suppressions_for_checks_the_harness_never_applies_are_refused(tmp_path):
+    for check in ("PR-02", "PR-05", "PR-06", "WF-01", "HX-SUPPRESS"):
+        out = P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13").replace("check: PR-01", f"check: {check}")),
+                                  date(2027, 1, 1))
+        assert out.errors and "does not apply suppressions" in out.errors[0] and not out.active, check
+    for check in ("PR-03", "PR-07", "EST-07"):
+        out = P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13").replace("check: PR-01", f"check: {check}")),
+                                  date(2027, 1, 1))
+        assert out.errors == [] and out.active, check
+
+
+def test_nuget_suppression_without_the_advisory_url_is_refused(tmp_path):
+    body = ENTRY.format(exp="2027-01-13").replace("    nuget_advisory_url: https://github.com/advisories/GHSA-x\n", "")
+    out = P.load_suppressions(_sup(tmp_path, body), date(2027, 1, 1))
+    assert out.errors and "nuget_advisory_url" in out.errors[0] and not out.active
+
+
+def test_shipped_suppressions_are_empty_and_valid(config_dir):
+    """The harness default and the product template ship no live exception (the 3.0.0 template
+    carried three from the old sample app, which expired and blocked every product)."""
+    for f in (config_dir / "suppressions.yml", Path(__file__).resolve().parents[1] / "templates" / "settings" / "suppressions.yml"):
+        out = P.load_suppressions(f, date(2026, 12, 14))
+        assert out.errors == [] and out.active == [], f
+
+
+def test_secrets_key_files_and_the_audit_always_block_whatever_rollout_says(tmp_path):
+    p = tmp_path / "r.yml"
+    p.write_text("default: warn-until:2099-12-31\ngates:\n  PR-04: { mode: \"warn-until:2099-12-31\" }\n"
+                 "  PR-04-KEYS: { mode: block-new }\n  PR-02: { mode: \"warn-until:2099-12-31\" }\n")
+    r = P.load_rollout(p)
+    for cid in ("PR-04", "PR-04-KEYS", "HX-SUPPRESS"):
+        g = r.gate(cid)
+        assert g.kind == "block" and g.decide("FAIL", 0, 3, date(2027, 1, 1)) == "block", cid
+        assert not g.in_warn_mode(date(2027, 1, 1)) and "forced" in g.mode_text, cid
+    assert r.gate("PR-02").decide("FAIL", 1, 0, date(2027, 1, 1)) == "warn"   # other checks keep their mode
 
 
 def test_registry_tiers_and_events(config_dir):

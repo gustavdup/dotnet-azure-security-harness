@@ -1,0 +1,17 @@
+# This repo's exceptions (harness/templates/settings/suppressions.yml explains every key).
+version: 1
+
+suppressions:
+  # The fixture's storage account name is computed (prefix plus uniqueString), so Checkov cannot
+  # evaluate CKV_AZURE_43 (naming rules). The prefix parameter is constrained to 3-11 characters.
+  # Also proves the PR-07 path: a checkov:skip comment passes only with an active entry here.
+  - id: EX-FIXTURE-001
+    check: PR-07
+    finding: CKV_AZURE_43:Microsoft.Storage/storageAccounts.storage
+    severity: low
+    reason: Computed storage account name; Checkov cannot evaluate the naming rule.
+    compensating_control: "@minLength(3) @maxLength(11) on namePrefix keeps the name valid."
+    owner: "[Dev lead]"
+    approved_by: "[Security owner]"
+    created: 2026-12-15
+    expires: 2027-12-15

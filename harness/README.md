@@ -46,7 +46,7 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Build, NuGet Audit, analysers and tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
 | Security tests (T01-T04 and yours) | PR-06-SEC |
 | Checkov and Bicep guard (infra/) | PR-07, PR-07-BASICAUTH |
-| SDK currency and workflow hardening | PR-09, WF-01 |
+| SDK currency and workflow hardening | PR-09, WF-01, HX-SUPPRESS |
 | Dependency review (needs Code Security, skipped when off) | PR-03 (Tier 1 only) |
 
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
@@ -126,30 +126,46 @@ report, and, for the nightly and the watch, the alert payloads, the delivery rec
 
 Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppressed: rotate them.
 
-1. Open `harness/config/suppressions.yml`.
+1. Open `.harness/suppressions.yml` (`harness/config/suppressions.yml` in the harness repo).
 2. Add an entry:
 
    ```yaml
-   - id: EX-2026-005              # next free number
-     check: PR-01                 # the check id from the verdict table
-     finding: GHSA-xxxx-xxxx-xxxx # the advisory, rule id or fingerprint
-     nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 only
-     severity: high
+   - id: EX-2027-001              # next free number
+     check: PR-01                 # PR-01, PR-01-MED, PR-03, PR-07 or EST-07 (see below)
+     finding: GHSA-xxxx-xxxx-xxxx # the advisory (PR-01, PR-03, EST-07) or Checkov check (PR-07)
+     nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 and PR-01-MED: required
+     severity: high                    # required: critical, high, medium or low
      reason: Why it cannot be fixed now.
      compensating_control: What reduces the risk meanwhile.
      owner: "[Dev lead]"
      approved_by: "[Security owner]"   # must not be the owner
-     created: 2026-12-14
-     expires: 2027-01-13               # at most 7 days for critical, 30 days for high
+     created: 2027-01-04               # required
+     expires: 2027-02-03               # at most 7 days for critical, 30 days for high
    ```
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
-4. The gate reads the file on every run. For NuGet advisories it also writes the
-   `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date. For
-   dependency review (PR-03, `check: PR-03`, `finding: GHSA-...`) it passes the active GHSA ids
-   to the action's `allow-ghsas`, with the same effect.
+4. The gate reads the file on every run and applies an active entry only where it has a way to:
+
+   | check | finding | how it is applied |
+   | --- | --- | --- |
+   | PR-01, PR-01-MED | GHSA id, with `nuget_advisory_url` | `NuGetAuditSuppress` items (harnesslib nuget-props) |
+   | PR-03 | GHSA id | the dependency review action's `allow-ghsas` |
+   | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
+   | EST-07 | GHSA id | the open Dependabot alert no longer counts |
+
+   An entry for any other check fails HX-POLICY: an exception that is accepted but never applied
+   would only look like one. Backlog for PR-02 and PR-07 goes in a dated baseline (rollout.yml
+   `baselines`). Every entry stops applying by itself on the expiry date.
 5. Fourteen days before expiry the entry appears under "Suppressions expiring soon" in the
    summary, the dashboard and the Azure dashboard. On the expiry date the verdict fails.
+
+**Scanner-level suppressions do not count.** suppressions.yml is the only place for an
+exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo's
+`.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
+finding unless an active PR-07 entry covers it. HX-SUPPRESS (the suppression audit, in the
+policy job, always blocking) fails on a `.gitleaksignore`, `.semgrepignore` or `.checkov.yaml`
+anywhere in the repo. PR-04, PR-04-KEYS and HX-SUPPRESS always block: rollout.yml cannot put
+them in warn mode, and the report shows `block (forced)` if it tries.
 
 <a id="tier-switches"></a>
 

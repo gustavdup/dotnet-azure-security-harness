@@ -12,6 +12,10 @@ Rollout modes (harness/config/rollout.yml), per gate:
                           allowed for the secrets checks. Listed on every run, the PR comment
                           and the dashboard, so a permanent warning stays visible.
 
+FORCE_BLOCK checks (secrets, key files, the scanner suppression audit) always block, whatever
+rollout.yml says: an entry for them, or the `default`, with any other mode is ignored and the
+report shows "block (forced)".
+
 "Today" is the calendar date in South African Standard Time (UTC+2, no daylight saving), set
 by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 SAST on 8 February 2027.
 The flip needs no commit: the next run after midnight SAST blocks.
@@ -29,7 +33,20 @@ MAX_LIFE_DAYS = {"critical": 7, "high": 30}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
-NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # secrets and key files must be able to block
+NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration error for these
+# Always block, whatever rollout.yml says (warn-until, block-new or the default are ignored).
+FORCE_BLOCK = NEVER_WARN_ONLY | {"HX-SUPPRESS"}
+SEVERITIES = ("critical", "high", "medium", "low")
+# Checks whose suppressions the harness applies, and how. Any other check is refused: an entry
+# that is accepted but never applied would only look like an exception.
+APPLIED = {
+    "PR-01": "NuGetAuditSuppress from nuget_advisory_url (harnesslib nuget-props)",
+    "PR-01-MED": "NuGetAuditSuppress from nuget_advisory_url (harnesslib nuget-props)",
+    "PR-03": "the dependency review action's allow-ghsas (finding: GHSA id)",
+    "PR-07": "Checkov failed checks and checkov:skip comments (finding: CHECK_ID, or CHECK_ID:resource)",
+    "EST-07": "open GitHub alerts (finding: GHSA id)",
+}
+NEEDS_ADVISORY_URL = {"PR-01", "PR-01-MED"}
 
 
 class PolicyError(ValueError):
@@ -77,9 +94,12 @@ class Gate:
     backlog_blocks_from: date | None = None
     owner: str = ""
     note: str = ""
+    forced: bool = False  # FORCE_BLOCK: rollout.yml asked for another mode, ignored
 
     @property
     def mode_text(self) -> str:
+        if self.forced:
+            return "block (forced; this check always blocks)"
         if self.kind == "warn-until":
             return f"warn-until:{self.until.isoformat()}"
         if self.kind == "warn":
@@ -128,7 +148,11 @@ class Rollout:
     default: Gate
 
     def gate(self, check_id: str) -> Gate:
-        return self.gates.get(check_id) or Gate(check_id, self.default.kind, self.default.until)
+        g = self.gates.get(check_id) or Gate(check_id, self.default.kind, self.default.until)
+        if check_id in FORCE_BLOCK and (g.kind != "block" or g.forced):
+            # Secrets, key files and the suppression audit must always be able to block.
+            return Gate(check_id, "block", owner=g.owner, note=g.note, forced=g.kind != "block" or g.forced)
+        return g
 
     def today(self, now: datetime | None = None) -> date:
         return today_local(self.offset_hours, now)
@@ -193,7 +217,7 @@ class PolicyFindings:
     active: list[Suppression] = field(default_factory=list)
 
 
-REQUIRED = ("id", "check", "finding", "reason", "owner", "expires")
+REQUIRED = ("id", "check", "finding", "reason", "owner", "severity", "created", "expires")
 
 
 def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFindings:
@@ -223,7 +247,7 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
         seen.add(sid)
         try:
             expires = to_date(e["expires"], f"{where} expires")
-            created = to_date(e["created"], f"{where} created") if e.get("created") else None
+            created = to_date(e["created"], f"{where} created")
         except PolicyError as exc:
             out.errors.append(str(exc))
             continue
@@ -236,9 +260,25 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
         if s.check in SECRET_CHECKS:
             out.errors.append(f"{where}: secrets are never excepted; rotate the secret instead")
             continue
+        if s.check not in APPLIED:
+            out.errors.append(
+                f"{where}: the harness does not apply suppressions for {s.check}; fix the finding, or for PR-02 "
+                f"backlog use a dated baseline (rollout.yml baselines). Suppressions apply to "
+                f"{', '.join(sorted(APPLIED))} only")
+            continue
+        if s.severity not in SEVERITIES:
+            out.errors.append(f"{where}: severity must be one of {', '.join(SEVERITIES)}, not {s.severity!r}")
+            continue
+        if s.check in NEEDS_ADVISORY_URL and not s.nuget_advisory_url:
+            out.errors.append(f"{where}: a {s.check} suppression needs nuget_advisory_url (the advisory link NuGet Audit "
+                              f"reports); without it nothing is suppressed")
+            continue
+        if s.created > s.expires:
+            out.errors.append(f"{where}: created {s.created} is after expires {s.expires}")
+            continue
         if s.approved_by and s.approved_by == s.owner:
             out.errors.append(f"{where}: approver must not be the owner")
-        if s.created and s.severity in MAX_LIFE_DAYS and (s.expires - s.created).days > MAX_LIFE_DAYS[s.severity]:
+        if s.severity in MAX_LIFE_DAYS and (s.expires - s.created).days > MAX_LIFE_DAYS[s.severity]:
             out.errors.append(
                 f"{where}: a {s.severity} exception may last at most {MAX_LIFE_DAYS[s.severity]} days "
                 f"({s.created} to {s.expires})"

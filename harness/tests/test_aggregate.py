@@ -8,7 +8,7 @@ from harnesslib import result as R
 
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
-          "PR-07-BASICAUTH", "PR-09", "WF-01", "HX-SELFTEST", "HX-ACTIONLINT"]
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT"]
 NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]
 
 
@@ -89,6 +89,9 @@ def test_block_new_backlog_only_warns(tmp_path, config_dir):
 
 def test_expired_suppression_fails_policy(tmp_path, config_dir):
     _all_pass(tmp_path / "res", PR_IDS)
+    (config_dir / "suppressions.yml").write_text(
+        "suppressions:\n  - { id: EX-2026-001, check: PR-01, finding: GHSA-a, nuget_advisory_url: https://github.com/advisories/GHSA-a,\n"
+        "      reason: r, owner: o, severity: high, created: 2026-12-14, expires: 2027-01-13 }\n")
     v = run(tmp_path, config_dir, now=datetime(2027, 1, 14, 10, 0, tzinfo=timezone.utc))
     pol = next(r for r in v.rows if r.check_id == "HX-POLICY")
     assert pol.outcome == "BLOCK" and "EX-2026-001" in pol.reason and v.exit_code == 1
