@@ -38,7 +38,7 @@
     "@types/node": "^22.13.5",
     "eslint": "^9.26.0",
     "eslint-plugin-jquery": "^1.5.1",
-    "globals": "^16.1.0",
+    "globals": "^17.15.0",
     "globby": "^14.1.0",
     "gulp": "^4.0.2",
     "gulp-clean-css": "^4.3.0",
