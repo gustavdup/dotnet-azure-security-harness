@@ -60,8 +60,9 @@ cd tools/repo-baseline
 # Write out/dependabot.yml and out/CODEOWNERS
 ./repo-baseline generate
 
-# Print the Entra federated-credential subjects
+# Print the Entra federated-credential subjects (exact prefix read from GitHub)
 ./repo-baseline oidc --repo owner/name
+./repo-baseline oidc --repo owner/name --environment harness-main --subject-only   # for scripts
 
 # Unit tests (no network)
 python3.12 -m unittest discover -s tests -v
@@ -177,8 +178,11 @@ These are explained next to each setting in `baseline.toml`. In short:
 ## OIDC and Entra federated credentials
 
 With GitHub's default subject template, a job that names an environment gets
-`sub = repo:<owner>/<repo>:environment:<env>`, for example
-`repo:owner/name:environment:prod`. Create one federated credential per environment
+`sub = <prefix>:environment:<env>`. The prefix is `repo:<owner>/<repo>` (classic) or, when GitHub
+uses immutable subjects (`use_immutable_subject`), `repo:<owner>@<owner id>/<repo>@<repo id>`, for
+example `repo:owner@123/name@456:environment:prod`. `oidc` reads the prefix from
+`GET /repos/{owner}/{repo}/actions/oidc/customization/sub` (`sub_claim_prefix`) and falls back to
+the classic form, with a warning, only when it cannot read it (or with `--offline`). Create one federated credential per environment
 (issuer `https://token.actions.githubusercontent.com`, audience
 `api://AzureADTokenExchange`), each on its own identity with the smallest role. The
 `plan` and `oidc` commands print the exact subjects and an `az` command for each.
@@ -272,3 +276,11 @@ Confirmed during the build and no longer marked: `sha_pinning_required` is retur
 by `GET actions/permissions`; the Actions, environments and repo endpoints and
 fields match GitHub's REST docs as read on 14 December 2026; required reviewers and
 wait timers on private repos need Enterprise.
+
+## Labels
+
+Every label `.github/dependabot.yml` puts on its pull requests must exist, or Dependabot reports
+"The following labels could not be found". The required set is every label used in
+`.github/dependabot.yml` (read from the repo checkout) plus `[labels]` in `baseline.toml`, which
+sets colours and descriptions. `plan` lists the missing ones, `--apply` creates only those
+(idempotent), and `verify` reports FAIL for each missing label.

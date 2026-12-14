@@ -115,7 +115,7 @@ collect() {
     ask WORKSPACE_NAME "Workspace name" "law-harness" '^[A-Za-z0-9][-A-Za-z0-9]{2,62}$'
   fi
   ask RETENTION_DAYS "Days to keep harness rows (30 included in the price)" "30" '^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$'
-  ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 15/month for 12 rules) or 15 (about USD 6)" "15" '^(5|10|15)$' \
+  ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 16 a month for 12 rules), 10, or 15 (about USD 6)" "15" '^(5|10|15)$' \
       "Each rule costs about USD 1.50/month at 5 minutes, USD 0.50 at 15. 15 means an alert can arrive up to 15 minutes later."
   ask EMAILS "Alert e-mail addresses, comma separated (all three action groups)" "" '^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$'
   ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 27:821234567)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
@@ -154,7 +154,9 @@ derive() {
   REPO="$(get GITHUB_REPO)"; ENVN="$(get GITHUB_ENVIRONMENT)"; ID_NAME="$(get IDENTITY_NAME)"
   WS_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$WS"
   ENTRA_URL="https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01"
-  nrules=$(( 12 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) - $( [ "$(get ENTRA_EXPORT)" = yes ] && echo 0 || echo 4 ) ))
+  # Rules at the chosen frequency: 8 identity rules (4 without the Entra export), W-6, verdict
+  # failed on main, and the escalation rule; plus the two hourly missed-run rules at USD 0.50.
+  nrules=$(( 10 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) - $( [ "$(get ENTRA_EXPORT)" = yes ] && echo 0 || echo 4 ) ))
   case "$(get FREQUENCY_MINUTES)" in 5) per=1.50 ;; 10) per=1.00 ;; *) per=0.50 ;; esac
 }
 
@@ -176,7 +178,7 @@ plan() {
     subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
  E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID
-Cost: about $nrules alert rules x USD $per = USD $(python3 -c "print(f'{$nrules*$per:.2f}')") per month, plus Log Analytics ingestion
+Cost: about $nrules alert rules x USD $per + 2 hourly rules x USD 0.50 = USD $(python3 -c "print(f'{$nrules*$per+1:.2f}')") per month, plus Log Analytics ingestion
 (small for the harness; AuditLogs and AzureActivity depend on the tenant) and a few cents for Logic App runs.
 Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying the rules
 writes alert rules and action groups, which rule W-4 (sev 0, page) reports once its own rule exists.
@@ -301,7 +303,8 @@ PY
   DCR_RESOURCE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrResourceId.value -o tsv)"
   # The GitHub identity may write to this DCR only (not the workspace, not the group).
   az role assignment create $(S) --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-    --role "Monitoring Metrics Publisher" --scope "$DCR_RESOURCE_ID" --query roleDefinitionName -o tsv
+    --role "Monitoring Metrics Publisher" --scope "$DCR_RESOURCE_ID" -o none
+  say "   Monitoring Metrics Publisher for $ID_NAME on dcr-harness-results"
 }
 
 stage_e2() {
@@ -325,6 +328,7 @@ stage_e2() {
   gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
   gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo "$REPO" --body "$DCR_ENDPOINT"
   gh variable set AZURE_MONITOR_DCR_ID --repo "$REPO" --body "$DCR_IMMUTABLE_ID"
+  say "   variables set: AZURE_CLIENT_ID=$CLIENT_ID AZURE_MONITOR_DCR_ID=$DCR_IMMUTABLE_ID"
 }
 
 # ------------------------------------------------------------------------------------- teardown

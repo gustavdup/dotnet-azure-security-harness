@@ -1,7 +1,7 @@
 # azure-monitoring: Azure-native identity and control-plane alerting
 
 This package is **not** run by GitHub Actions. You deploy it once into Azure, and Azure Monitor
-runs the rules every 5 minutes. It replaces the identity and control-plane parts of the old
+runs the rules every `evaluationFrequencyMinutes` (5, 10 or 15; 15 is the cheaper choice). It replaces the identity and control-plane parts of the old
 nightly (Entra diff, Azure RBAC diff, Key Vault and identity inventory, deploys outside the
 pipeline).
 
@@ -12,15 +12,21 @@ Why it is in Azure and not in GitHub:
    compromised, that identity would map your tenant for the attacker. Azure Monitor reads the
    logs where they already are.
 2. **Real time.** A nightly diff finds a new Global Administrator up to 24 hours later. These
-   rules alert within about 5 to 15 minutes (log ingestion delay plus the 5-minute schedule).
+   rules alert within about 5 to 30 minutes (log ingestion delay plus the schedule).
 
 ## Licence: read this first
 
-> **Exporting Entra ID audit logs (and sign-in logs) to Log Analytics needs Entra ID P1 or P2
-> on the tenant (VERIFY for your tenant and licence mix).** Without it, `entra-diagnostics.bicep`
-> fails, and rules W-1, W-2, N-4 and N-8 have no data. Deploy `main.bicep` with
-> `enableEntraRules=false` until the licence is in place. The Activity Log rules (W-3, W-4,
-> N-5, N-6) work without it.
+> **Exporting Entra ID AuditLogs to Log Analytics works on Entra ID Free** (tested on a Free
+> tenant). **SignInLogs need Entra ID P1 or P2** (a Free tenant is refused as "non-premium"); no
+> rule here uses them. The export needs Security Administrator or Global Administrator.
+> Create it with the `az rest` PUT in `SETUP-GUIDE.md` 2.5 or in the Entra portal:
+> `entra-diagnostics.bicep` deploys at tenant scope, which also needs rights at the tenant root
+> ("/") and otherwise fails with `AuthorizationFailed`. Without the export, deploy `main.bicep`
+> with `enableEntraRules=false`; the Activity Log rules (W-3, W-4, N-5, N-6) work without it.
+>
+> **W-4 gap:** a change to the Entra diagnostic setting itself is a tenant-level operation and is
+> not written to any subscription's Activity Log, so W-4 cannot see it. Keep the Security
+> Administrator role to few people and check the setting in the monthly review.
 
 ## Files
 
@@ -61,8 +67,9 @@ Acknowledged) or in the Azure mobile app (Alerts).
 ## How the rules avoid missing late rows
 
 Entra and Activity Log rows can arrive minutes after the event. Each rule looks back 2 hours by
-`TimeGenerated` but keeps only rows **ingested** in the last 5 minutes
-(`ingestion_time() > ago(5m)`). So a late row is caught once, on the run after it arrives. A
+`TimeGenerated` but keeps only rows **ingested** since the previous run
+(`ingestion_time() > ago(<evaluationFrequencyMinutes>m)`, built from the one parameter). So a late
+row is caught once, on the run after it arrives. A
 row could be alerted twice only if the schedule slips by more than a minute (VERIFY in a test).
 
 ## Action groups
@@ -101,11 +108,11 @@ Set `enableEscalation=true` and pass the three `harnessDcr*` outputs from `harne
 4. It reads the alert state with the Alerts Management API (managed identity, Monitoring Reader on
    the subscription).
 5. If the state is still **New** (or cannot be read: fail safe), it records a `sent` row. The rule
-   `harness-escalate-to-backup` sees that row within about a minute and pages
+   `harness-escalate-to-backup` sees that row at its next run (every `evaluationFrequencyMinutes`) and pages
    `ag-harness-page-backup`.
 6. If the state is **Acknowledged** or **Closed**, it records a `cancelled` row.
 
-Total time to the backup: the wait plus 1 to 5 minutes (VERIFY in the fire drill).
+Total time to the backup: the wait plus up to `evaluationFrequencyMinutes`, plus ingestion delay.
 
 Why a log row and not a direct call: an action group cannot be triggered directly by API except
 through its test-notification call, which labels messages as tests. A row plus a rule keeps every
