@@ -86,7 +86,7 @@ jobs:
     auto_merge: "off"
   npm:
     name: npm (app)
-    covers: Every package.json and lock file in the repo (today src/HarnessSample.Web.Mvc)
+    covers: Every package.json and lock file in the repo (here, the sample app's Web.Mvc project)
     kind: app
     ecosystem: npm
     directories: ["**/*"]

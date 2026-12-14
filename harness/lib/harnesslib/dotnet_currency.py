@@ -1,6 +1,6 @@
 """.NET SDK and runtime currency (PR-09 in the PR gate, EST-02 in the nightly).
 
-Rewritten for the harness from the idea in sample-app/.harness-proof/check_sdk_currency.py.
+Rewritten for the harness from the idea in the pre-harness proof run (check_sdk_currency.py).
 
 Sub-checks, each one PASS or FAIL:
 1. channel support: the pinned SDK's channel is not end of life, and not within `eol_warn_days`;
@@ -146,7 +146,7 @@ def fetch_json(http_get, url: str) -> dict:
 
 
 def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: int = 60,
-        global_json: str = "global.json") -> Outcome:
+        global_json: str = "global.json", app_root: str = ".") -> Outcome:
     """Read the repo, fetch metadata with http_get(url) -> parsed JSON, and evaluate."""
     gj = Path(repo) / global_json
     if not gj.exists():
@@ -156,7 +156,7 @@ def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: i
     except MetadataError as exc:
         return Outcome("FAIL", "global_json_unreadable", 0, 1, new_findings=1, detail=str(exc))
     projects = {str(p.relative_to(repo)): p.read_text(encoding="utf-8", errors="replace")
-                for p in Path(repo).rglob("*.csproj") if "/bin/" not in str(p) and "/obj/" not in str(p)}
+                for p in (Path(repo) / app_root).rglob("*.csproj") if "/bin/" not in str(p) and "/obj/" not in str(p)}
     try:
         index = fetch_json(http_get, INDEX_URL)
         t = vtuple(pinned)

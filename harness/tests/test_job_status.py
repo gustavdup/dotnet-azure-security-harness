@@ -216,12 +216,9 @@ def _repo(tmp_path, monkeypatch, patterns):
     import shutil
     root = tmp_path / "repo"
     shutil.copytree(Path(M.__file__).resolve().parents[2] / "config", root / "harness" / "config")
-    guard = root / "harness/config/guard.yml"
-    text = guard.read_text().replace("solution: HarnessSample.sln", "solution: App.sln")
     import yaml
-    data = yaml.safe_load(text)
-    data["security_test_projects"] = patterns
-    guard.write_text(yaml.safe_dump(data))
+    (root / "harness/config/app.yml").write_text(yaml.safe_dump(
+        {"version": 1, "root": ".", "solution": "App.sln", "security_test_projects": patterns}))
     (root / "App.sln").write_text(SLN)
     for p in ("test/App.Tests/App.Tests.csproj", "test/App.SecurityTests/App.SecurityTests.csproj",
               "test/App.IsolationChecks/App.IsolationChecks.csproj"):

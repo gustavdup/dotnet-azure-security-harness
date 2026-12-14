@@ -145,7 +145,9 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
 4. The gate reads the file on every run. For NuGet advisories it also writes the
-   `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date.
+   `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date. For
+   dependency review (PR-03, `check: PR-03`, `finding: GHSA-...`) it passes the active GHSA ids
+   to the action's `allow-ghsas`, with the same effect.
 5. Fourteen days before expiry the entry appears under "Suppressions expiring soon" in the
    summary, the dashboard and the Azure dashboard. On the expiry date the verdict fails.
 
@@ -285,7 +287,8 @@ push. If no fix exists, add a suppression with a compensating control.
 
 **code-finding** (PR-01-CA, PR-02, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
-`test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt` with a reason; T01 then
+the T01 allowlist (`anonymous_allowlist_file` in `harness/config/app.yml`; here
+`test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt`) with a reason; T01 then
 agrees. T01 is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
@@ -293,7 +296,7 @@ in their own job "Security tests (T01-T04 and yours)". A security test failing i
 not a flaky test: T01 (anonymous endpoints), T02 (tenant filter), T03 (ABP defaults), T04
 (production exposure). Skipped tests also fail: skip is not pass. To add a security test, put it
 in any test project whose name ends in `.SecurityTests`, or add your pattern to
-`security_test_projects` in `harness/config/guard.yml`. If no project matches, PR-06-SEC fails
+`security_test_projects` in `harness/config/app.yml`. If no project matches, PR-06-SEC fails
 with `no_security_tests_found`. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
 **iac-finding** (PR-07, PR-07-BASICAUTH). Fix the Bicep in `infra/`. For PR-07-BASICAUTH add
@@ -353,7 +356,8 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/config/suppressions.yml` | Time-limited exceptions |
 | `harness/config/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `harness/config/estate.yml` | Nightly settings and optional modules |
-| `harness/config/guard.yml` | Solution, security test project patterns (PR-06-SEC), T01 allowlist path, key file types |
+| `harness/config/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder, test project globs and security test patterns (PR-06-SEC), T01 allowlist path. Defaults to the repo root |
+| `harness/config/guard.yml` | Key file types, analyser rule pattern, extra anonymous methods |
 | `harness/config/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id |
 | `harness/VERSION`, `harness/CHANGELOG.md` | The harness version (semver) and what changed in each version |

@@ -89,6 +89,9 @@ post marked `[PAGE]`, and someone has to be watching Teams.
    ```
    `harness/azure/alerts/` is deployed from your machine (part 2). You can keep it in the repo too,
    for review; Actions never runs it.
+   If your solution, `global.json` and `infra/` are not at the repo root, set `root` (and any
+   other path) in `harness/config/app.yml`, and the NuGet `directory` in `.github/dependabot.yml`
+   and `harness/config/updates.yml` to that folder.
 3. Replace `@CHANGE-ME-org/...` in `.github/CODEOWNERS` with your real teams. Each team needs at
    least two people.
 4. Run the unit tests:
@@ -110,7 +113,7 @@ Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and y
 check PR-06-SEC. The four tests were written for the sample app. Port them or write your own
 before you rely on that job: see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`. To add a security test, put it in
 any test project whose name ends in `.SecurityTests`, or add your own name pattern to
-`security_test_projects` in `harness/config/guard.yml`.
+`security_test_projects` in `harness/config/app.yml`.
 
 Do not merge yet. Finish 1.2 to 1.6 first, then open the pull request (1.9).
 
@@ -1127,7 +1130,7 @@ compile error or a failed locked restore does. The security tests job builds on 
 NuGet Audit off, so a red build job never hides the security tests.
 
 FAIL "no_security_tests_found": no test project in the solution has a name that matches
-`security_test_projects` in `harness/config/guard.yml` (default `*.SecurityTests` and
+`security_test_projects` in `harness/config/app.yml` (default `*.SecurityTests` and
 `*.ProductionExposureTests`). Rename your security test project or add its pattern there. This
 is never a pass. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 

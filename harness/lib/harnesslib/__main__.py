@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from . import aggregate as A
+from . import app as appcfg
 from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners, tokens, updates, versions
 
 REPO = Path(os.environ.get("HARNESS_REPO_ROOT", ".")).resolve()
@@ -160,6 +161,15 @@ def cmd_nuget_props(a):
     return 0
 
 
+def cmd_dependency_review_allow(a):
+    """GHSA ids from active PR-03 suppressions, comma-separated, for the dependency review action's
+    allow-ghsas input. An expired entry is not active, so the advisory blocks again."""
+    sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
+    ids = sorted({s.finding for s in sup.active if s.check == "PR-03" and s.finding.upper().startswith("GHSA-")})
+    print(",".join(ids))
+    return 0
+
+
 def cmd_parse_dotnet(a):
     text = Path(a.log).read_text(encoding="utf-8", errors="replace") if Path(a.log).exists() else ""
     guard = policy.load_yaml(CONFIG / "guard.yml")
@@ -173,26 +183,62 @@ def cmd_parse_dotnet(a):
     return 0
 
 
+def _app() -> appcfg.App:
+    return appcfg.load(REPO, CONFIG)
+
+
 def _test_projects() -> tuple[list[str], list[str]]:
-    guard = policy.load_yaml(CONFIG / "guard.yml")
-    sln = (guard.get("dotnet") or {}).get("solution", "HarnessSample.sln")
-    patterns = guard.get("security_test_projects") or list(scanners.DEFAULT_SECURITY_TEST_PATTERNS)
+    """(security, unit) test project paths, repo-relative (app.yml decides where and which)."""
+    app = _app()
+    sln_dir = str(Path(app.solution).parent)
 
     def read(rel):
         try:
-            return (REPO / rel).read_text(encoding="utf-8", errors="replace")
+            return (REPO / sln_dir / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
-    text = read(sln)
-    if not text:
-        raise policy.PolicyError(f"solution {sln} not found (guard.yml dotnet.solution)")
-    return scanners.test_projects(text, read, patterns)
+    text = (REPO / app.solution).read_text(encoding="utf-8", errors="replace")
+    security, unit = scanners.test_projects(text, read, app.security_test_projects)
+
+    def keep(paths):
+        # .sln paths are relative to the .sln folder; return them repo-relative, filtered by test_globs
+        out = []
+        for p in paths:
+            rel = str(Path(sln_dir) / p) if sln_dir != "." else p
+            if any(_glob_match(app.from_root(rel), g) for g in app.test_globs):
+                out.append(rel)
+        return out
+    return keep(security), keep(unit)
+
+
+def _glob_match(path: str, pattern: str) -> bool:
+    """`**` any depth (also none), `*` one path segment."""
+    import re
+    rx, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            rx += "(?:.*/)?"; i += 3
+        elif pattern.startswith("**", i):
+            rx += ".*"; i += 2
+        elif pattern[i] == "*":
+            rx += "[^/]*"; i += 1
+        else:
+            rx += re.escape(pattern[i]); i += 1
+    return re.fullmatch(rx, path) is not None
 
 
 def cmd_test_projects(a):
+    """One project per line. --from-root prints them relative to app.yml root (dotnet runs there)."""
+    app = _app()
     security, unit = _test_projects()
     for p in security if a.kind == "security" else unit:
-        print(p)
+        print(app.from_root(p) if a.from_root else p)
+    return 0
+
+
+def cmd_app_env(a):
+    """APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON, APP_INFRA_DIR lines for $GITHUB_ENV (harness/config/app.yml)."""
+    print("\n".join(appcfg.env_lines(_app())))
     return 0
 
 
@@ -205,7 +251,7 @@ def cmd_parse_trx(a):
             projects = security if a.projects == "security" else unit
             if not projects:
                 return scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
-                                        detail=("no test project name matches guard.yml security_test_projects"
+                                        detail=("no test project name matches app.yml security_test_projects"
                                                 if a.projects == "security" else "the solution has no other test projects"))
             return scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
         return _with_start(a.check, run)
@@ -239,8 +285,9 @@ def cmd_keyfiles(a):
 def cmd_parse_semgrep(a):
     guard = policy.load_yaml(CONFIG / "guard.yml")
     allow = set(guard.get("harness_anonymous_allowlist") or [])
-    f = REPO / str(guard.get("abp_anonymous_allowlist_file") or "")
-    if f.is_file():
+    rel = _app().anonymous_allowlist_file
+    f = REPO / rel if rel else None
+    if f and f.is_file():
         allow |= scanners.load_allowlist(f.read_text(encoding="utf-8"))
     baseline = set()
     if a.baseline and Path(a.baseline).exists():
@@ -253,7 +300,7 @@ def cmd_parse_semgrep(a):
 
 def cmd_parse_checkov(a):
     keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir))
+    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir))
 
 
 def cmd_checkov_canary(a):
@@ -266,7 +313,7 @@ def cmd_checkov_canary(a):
 
 
 def cmd_bicep_guard(a):
-    return _with_start("PR-07-BASICAUTH", lambda: guards.bicep_basic_auth(guards.read_tree(REPO, "infra/**/*.bicep")))
+    return _with_start("PR-07-BASICAUTH", lambda: guards.bicep_basic_auth(guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep")))
 
 
 def cmd_wf_guard(a):
@@ -277,10 +324,11 @@ def cmd_wf_guard(a):
 
 def cmd_currency(a):
     cfg = policy.load_yaml(CONFIG / "estate.yml").get("dotnet_currency") or {}
-    gj = (policy.load_yaml(CONFIG / "guard.yml").get("dotnet") or {}).get("global_json", "global.json")
+    app = _app()
 
     def run():
-        o = dotnet_currency.run(REPO, http_json, _today(), int(cfg.get("grace_days", 0)), int(cfg.get("eol_warn_days", 60)), gj)
+        o = dotnet_currency.run(REPO, http_json, _today(), int(cfg.get("grace_days", 0)), int(cfg.get("eol_warn_days", 60)),
+                                app.global_json, app.root)
         if a.check == "PR-09" and o.status == "FAIL" and not a.changed:
             # The PR did not touch global.json: the finding is backlog, so block-new warns.
             o.backlog_findings, o.new_findings = o.new_findings, 0
@@ -564,12 +612,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-trx"); s.add_argument("--check", default="PR-06"); s.add_argument("--glob", action="append", required=True)
     s.add_argument("--expect", action="append")
     s.add_argument("--projects", choices=("security", "unit"),
-                   help="also expect every test project of this kind (guard.yml security_test_projects); none found is a FAIL")
+                   help="also expect every test project of this kind (app.yml security_test_projects); none found is a FAIL")
     s.set_defaults(fn=cmd_parse_trx)
     s = sub.add_parser("parse-junit", help="HX-SELFTEST: pytest --junitxml files; every --expect suite must have one")
     s.add_argument("--check", default="HX-SELFTEST"); s.add_argument("--glob", action="append", required=True)
     s.add_argument("--expect", action="append"); s.set_defaults(fn=cmd_parse_junit)
     s = sub.add_parser("test-projects"); s.add_argument("--kind", choices=("security", "unit"), required=True)
+    s.add_argument("--from-root", action="store_true", help="paths relative to app.yml root")
     s.set_defaults(fn=cmd_test_projects)
     s = sub.add_parser("job-status", help="apply the verdict's rules to one job's checks; exit non-zero if one would block")
     s.add_argument("--check", action="append", required=True); s.add_argument("--workflow", default="pr-gate")
@@ -581,7 +630,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
     s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
-    s.add_argument("--dir", default="infra", help="the folder Checkov scanned (-d), for repo-relative finding paths")
+    s.add_argument("--dir", help="the folder Checkov scanned (-d), for repo-relative finding paths; default app.yml infra_dir")
     s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
     s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)
@@ -591,6 +640,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/github/advisory-watch/stack-manifest.yml")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
+    s = sub.add_parser("dependency-review-allow", help="GHSA ids of active PR-03 suppressions, comma-separated"); s.set_defaults(fn=cmd_dependency_review_allow)
+    s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from harness/config/app.yml"); s.set_defaults(fn=cmd_app_env)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")
     s.set_defaults(fn=cmd_image_pins)
     s = sub.add_parser("semgrep-rules", help="exit 3 with a configuration error unless updates.yml semgrep_rules is usable")

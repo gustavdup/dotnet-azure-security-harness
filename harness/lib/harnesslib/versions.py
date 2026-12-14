@@ -256,6 +256,9 @@ def resolve_pins(repo: Path, c: Component, usage: Usage) -> list[Pin]:
         low = min(good, key=lambda v: _pad(vtuple(v))) if good else vers[0]
         shown = low if len(vers) == 1 else f"{low} (also {', '.join(v for v in vers if v != low)})"
         return [Pin(c.id, c.name, shown, version=low, package=c.id, file=f)]
+    if src == "app:global_json":   # the app's SDK pin, wherever harness/config/app.yml puts it
+        from . import app as appcfg
+        src = appcfg.load(repo).global_json
     p = repo / src
     if src.endswith("Dockerfile"):
         try:

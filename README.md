@@ -1,5 +1,15 @@
 # HarnessSample: test target for the GitHub Actions security harness
 
+This repo holds two things:
+
+| Paths | What | Copy into your repo? |
+| --- | --- | --- |
+| `.github/`, `harness/` | The security harness. Operator guide: [harness/README.md](harness/README.md); setup: [harness/docs/SETUP-GUIDE.md](harness/docs/SETUP-GUIDE.md) | Yes |
+| `src/`, `test/`, `infra/`, `build/`, `docker/`, `HarnessSample.sln`, `Directory.Build.props`, `global.json`, `NuGet.Config`, `LICENSE.template-MIT`, `PLANTS.md`, `PROOF-RUN.md`, `.harness-proof/`, `.dockerignore`, `.trivyignore` | The sample application used to test the harness. Do not copy into your repo. Its tests, including the example security tests T01 to T04, were written for this sample app: write your own for your app | No |
+
+The harness finds the application through `harness/config/app.yml` (here the repo root).
+The rest of this page describes the sample application.
+
 > **Warning.** This repository is a test target. Every secret, password, key and certificate on the
 > `planted` branch is fake, generated for this repository and worthless. Never put real data,
 > real credentials or real connection strings in this repository, and never deploy it.

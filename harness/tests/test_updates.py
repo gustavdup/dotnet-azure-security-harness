@@ -14,6 +14,10 @@ PATCH, MINOR, MAJOR = "version-update:semver-patch", "version-update:semver-mino
 GATED = {"verdict"}
 
 
+# The NuGet directory as shipped (the app root, harness/config/app.yml).
+NUGET_DIR = yaml.safe_load(SHIPPED.read_text())["jobs"]["nuget"]["directories"][0]
+
+
 def _cfg(tmp_path, **auto):
     data = yaml.safe_load(SHIPPED.read_text())
     for job, value in auto.items():
@@ -69,13 +73,13 @@ def test_docker_auto_merge_is_refused_at_load(tmp_path):
 ])
 def test_decision_matrix(tmp_path, setting, update_type, allow):
     cfg = _cfg(tmp_path, nuget=setting)
-    d = U.decide(cfg, BOT, "nuget", "/", update_type, GATED)
+    d = U.decide(cfg, BOT, "nuget", NUGET_DIR, update_type, GATED)
     assert d.allow is allow, d.reason
 
 
 def test_major_is_never_auto_merged(tmp_path):
     cfg = _cfg(tmp_path, nuget="patch-and-minor", github_actions="patch-and-minor", pip_harness="patch-and-minor")
-    for eco, d in (("nuget", "/"), ("github_actions", "/"), ("pip", "/harness")):
+    for eco, d in (("nuget", NUGET_DIR), ("github_actions", "/"), ("pip", "/harness")):
         r = U.decide(cfg, BOT, eco, d, MAJOR, GATED)
         assert not r.allow and "major" in r.reason
 
@@ -90,15 +94,15 @@ def test_docker_is_never_auto_merged_even_if_the_config_were_bypassed(tmp_path):
 
 def test_only_dependabot_pull_requests(tmp_path):
     cfg = _cfg(tmp_path, nuget="patch-and-minor")
-    assert not U.decide(cfg, "someone", "nuget", "/", PATCH, GATED).allow
-    assert U.decide(cfg, BOT, "nuget", "/", PATCH, GATED).allow
+    assert not U.decide(cfg, "someone", "nuget", NUGET_DIR, PATCH, GATED).allow
+    assert U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, GATED).allow
 
 
 def test_never_without_verdict_as_a_required_check(tmp_path):
     cfg = _cfg(tmp_path, nuget="patch-and-minor")
-    assert not U.decide(cfg, BOT, "nuget", "/", PATCH, set()).allow
-    assert not U.decide(cfg, BOT, "nuget", "/", PATCH, {"something-else"}).allow
-    assert not U.decide(cfg, BOT, "nuget", "/", PATCH, None).allow
+    assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, set()).allow
+    assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {"something-else"}).allow
+    assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, None).allow
 
 
 def test_job_matching_by_directory(tmp_path):
@@ -246,14 +250,14 @@ def _deps(*types):
 ])
 def test_group_decisions(tmp_path, group, update_type, deps, allow):
     cfg = _cfg(tmp_path, nuget="patch-and-minor")
-    d = U.decide(cfg, BOT, "nuget", "/", update_type, GATED, dependency_group=group, updated_dependencies_json=deps)
+    d = U.decide(cfg, BOT, "nuget", NUGET_DIR, update_type, GATED, dependency_group=group, updated_dependencies_json=deps)
     assert d.allow is allow, d.reason
 
 
 def test_group_with_minor_under_patch_only_waits(tmp_path):
     # the aggregate says patch, but a dependency in the group is minor: patch-only waits
     cfg = _cfg(tmp_path, nuget="patch")
-    d = U.decide(cfg, BOT, "nuget", "/", PATCH, GATED, dependency_group="nuget-minor-patch",
+    d = U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, GATED, dependency_group="nuget-minor-patch",
                  updated_dependencies_json=_deps(PATCH, MINOR))
     assert not d.allow and "minor" in d.reason
 
