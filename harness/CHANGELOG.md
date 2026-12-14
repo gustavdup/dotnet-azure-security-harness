@@ -7,6 +7,27 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.2.0 (14 Dec 2026)
+
+**The fix-it summary is on the `verdict` check itself; optional nightly checks that are off are
+visible by name.**
+
+- pr-gate `verdict` job: new step "Fix-it summary on this check" (`python -m harnesslib
+  verdict-output`). It writes the same text as the sticky pull request comment (what blocks, where,
+  how to fix it) into the verdict job summary, which is what opens from the red X, with the full
+  report collapsed under it, and adds one error annotation per blocking or failed check. Display
+  only: the verdict still comes from the result files. The sticky comment is unchanged. The verdict
+  job gets `actions: read` for the job log links. `aggregate --no-step-summary` keeps the report
+  from being written twice.
+- "Not running in this repo" is one shared table (check, what it checks, why it did not run, how to
+  turn it on): in the pull request comment, the verdict check output and the nightly and advisory
+  watch run summaries (it replaces the one-line "Not configured" list).
+- checks.yml: optional checks carry `turn_on` (how to switch them on); EST-04 and EST-05 have it.
+- nightly-estate: a step "Optional checks on or off (estate.yml)" (`python -m harnesslib
+  estate-switches`) names the EST-04 and EST-05 steps "on" or "OFF: not running, enable ... in
+  estate.yml", so an off check is visible by name in the run. An off check still records
+  NOT_CONFIGURED, never PASS.
+
 ## 2.1.0 (14 Dec 2026)
 
 **Where the app lives is now one file, `harness/config/app.yml`; PR-03 honours suppressions.yml.**

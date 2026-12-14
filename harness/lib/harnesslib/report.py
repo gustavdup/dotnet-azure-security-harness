@@ -20,6 +20,37 @@ def _cell(s) -> str:
     return str(s if s is not None else "").replace("|", "/").replace("\n", " ")[:300]
 
 
+TIER_TEXT = {
+    "code_security": ("GitHub Code Security is off for this repository (HARNESS_CODE_SECURITY)",
+                      "Buy Code Security for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
+    "secret_protection": ("GitHub Secret Protection is off for this repository (HARNESS_SECRET_PROTECTION)",
+                          "Buy Secret Protection for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
+}
+
+
+def why_not_running(r: dict) -> tuple[str, str]:
+    """(why it did not run, how to turn it on) for a NOT_CONFIGURED verdict row (a dict)."""
+    reason = str(r.get("reason") or "")
+    if reason.startswith("needs_tier:"):
+        return TIER_TEXT.get(reason.split(":", 1)[1], (_cell(reason), "See harness/README.md"))
+    why = _cell(r.get("detail") or "") or "Switched off or not set up for this repository"
+    return why, _cell(r.get("turn_on") or "") or "See harness/README.md"
+
+
+def not_running_table(rows: list[dict]) -> list[str]:
+    """The "Not running in this repo" table: one line per NOT_CONFIGURED row. Same text in the
+    pull request comment, the verdict check output and the nightly run summary."""
+    nr = [r for r in rows if r.get("outcome") == "NOT_CONFIGURED"]
+    if not nr:
+        return []
+    out = ["These checks did not run, so they are not a pass. Turn them on to get their protection.", "",
+           "| Check | What it checks | Why it did not run | How to turn it on |", "|---|---|---|---|"]
+    for r in nr:
+        why, how = why_not_running(r)
+        out.append(f"| {_cell(r.get('check_id'))} | {_cell(r.get('name'))} | {why} | {how} |")
+    return out + [""]
+
+
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
             "CONFIG_ERROR": "CONFIGURATION ERROR"}[v.overall]
@@ -46,7 +77,8 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines += [f"- {s['id']} ({s['check']} {s['finding']}) expires {s['expires']} ({s['days_left']} days), owner {s['owner']}"
                   for s in v.expiring_soon] + [""]
     if v.not_configured:
-        lines += ["**Not configured (left out of the overall status):** " + ", ".join(v.not_configured), ""]
+        lines += [f"**Not running in this repo ({len(v.not_configured)})** (left out of the overall status):", ""]
+        lines += not_running_table([asdict(r) for r in v.rows])
     if v.unexpected:
         lines += [f"Result files not expected by checks.yml (ignored): {', '.join(v.unexpected)}", ""]
     lines.append("A skip is not a pass. INFRA means the check could not finish; it is never treated as PASS. "

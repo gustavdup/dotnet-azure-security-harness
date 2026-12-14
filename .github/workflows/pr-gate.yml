@@ -540,6 +540,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read                    # job log links in the fix-it summary (jobs API)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -563,8 +564,21 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set +e
-          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings
+          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings \
+            --no-step-summary
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Fix-it summary on this check (what blocks, where, how to fix)
+        # The same text as the sticky pull request comment, shown where the red X is: the job
+        # summary of this check run, one annotation per blocking check, the full report collapsed
+        # under it. Display only: the next step's exit code is the verdict.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          python -m harnesslib verdict-output --verdict harness-out/archive/verdict.json --report harness-out/archive/report.md \
+            --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" || true
       - name: Run archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

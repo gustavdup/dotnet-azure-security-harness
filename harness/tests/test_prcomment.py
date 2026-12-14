@@ -351,3 +351,47 @@ def test_not_running_section_says_why_and_how():
     body = PC.render(verdict, PC.Hints({}), PC.Context(run_url="", readme_url=""))
     assert "<summary>Not running in this repo (1)</summary>" in body
     assert "| PR-03 | Dependency review | GitHub Code Security is off" in body and "repo-baseline plan --apply" in body
+
+
+# --------------------------------------------------------------------------- the verdict check run output
+
+
+def test_verdict_check_output_has_the_fix_it_summary_and_annotations(tmp_path, config_dir):
+    v = _verdict(tmp_path, config_dir, {"PR-04": ("FAIL", "secrets_found", 0, 1, 1)})
+    vf, rep, summary = tmp_path / "verdict.json", tmp_path / "report.md", tmp_path / "summary.md"
+    vf.write_text(json.dumps(v), encoding="utf-8")
+    rep.write_text("FULL-REPORT-TABLE\n", encoding="utf-8")
+    env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_STEP_SUMMARY": str(summary)}
+    md, notes = P.check_output(vf, HINTS, rep, env=env, api=FakeAPI())
+    text = summary.read_text(encoding="utf-8")
+    assert text == md and P.MARKER not in text
+    assert "### Security harness: FAIL: 1 check blocks this pull request" in text
+    assert "Full verdict report (every check)" in text and "FULL-REPORT-TABLE" in text
+    assert "The same summary is the pull request comment." in text
+    assert len(notes) == 1 and notes[0].startswith("::error title=verdict%3A PR-04::PR-04 ")
+
+
+def test_verdict_check_output_without_a_verdict_is_an_error(tmp_path):
+    md, notes = P.check_output(tmp_path / "nope.json", HINTS, None, env={})
+    assert "no verdict" in md and notes and "not a pass" in notes[0]
+
+
+def test_nightly_report_lists_optional_checks_that_are_off(tmp_path, config_dir):
+    """EST-04 and EST-05 off: the nightly summary shows them by name with why and how to turn them on."""
+    from harnesslib import estate as E
+    from harnesslib import policy as PO
+    from harnesslib import report as REP
+    reg = PO.load_registry(HARNESS / "config" / "checks.yml")
+    res = tmp_path / "res"
+    for c in reg.workflows["nightly-estate"]:
+        if c.id == "EST-04":
+            R.not_configured(res, c.id, E.not_configured("fortigate_diff.enabled is false in estate.yml").detail)
+        elif c.id == "EST-05":
+            R.not_configured(res, c.id, "deployed_runtime.enabled is false in estate.yml")
+        else:
+            R.finish(res, c.id, "PASS", "ok", 1, 1)
+    v = A.aggregate(res, config_dir, "nightly-estate", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
+    md = REP.markdown(v)
+    assert "**Not running in this repo (2)**" in md
+    assert "| EST-04 | FortiGate configuration diff | fortigate_diff.enabled is false in estate.yml | Set fortigate_diff.enabled: true" in md
+    assert "| EST-05 | Deployed runtime and package hash | deployed_runtime.enabled is false in estate.yml | Set deployed_runtime.enabled: true" in md

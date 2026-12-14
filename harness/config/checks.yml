@@ -5,6 +5,7 @@
 #   events:   [pull_request, push, ...]            expected only on those events (default: all)
 #   optional: true                                 may report NOT_CONFIGURED (estate modules only)
 #   page_on_fail: true                             a FAIL is sent with page=true (paging list, PLAN 13.3)
+#   turn_on: "..."                                 optional checks: how to switch it on (the "Not running in this repo" table)
 version: 1
 
 workflows:
@@ -30,8 +31,10 @@ workflows:
     checks:
       - { id: EST-01, name: "KEV full sweep",                    owner: "[Security owner]", card: advisory-match, page_on_fail: true, severity: critical }
       - { id: EST-02, name: ".NET runtime and SDK currency",     owner: "[Dev lead]",       card: runtime-behind }
-      - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true }
-      - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true }
+      - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true,
+          turn_on: "Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container" }
+      - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true,
+          turn_on: "Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app" }
       - { id: EST-06, name: "Default-branch dependency rescan",  owner: "[Dev lead]",       card: vulnerable-dependency }
       - { id: EST-07, name: "GitHub security alerts summary",    owner: "[Security owner]", card: secret-found }
       - { id: GH-BASELINE, name: "Repo settings baseline (repo-baseline verify)", owner: "[Security owner]", card: gate-drift }
