@@ -18,8 +18,8 @@
 # directory-read identity.
 #
 # Tokens: the job token cannot read every repo setting. For Dependabot alerts the job asks for
-# `vulnerability-alerts: read` (VERIFY that GitHub honours it for the job token; the repo must
-# have Dependabot alerts on). Without a token that can read them, EST-07 and GH-BASELINE report
+# `vulnerability-alerts: read` (it works on the public sample repo; VERIFY on a private repo;
+# the repo must have Dependabot alerts on). Without a token that can read them, EST-07 and GH-BASELINE report
 # INFRA, which is expected and is shown as such, never as PASS. The optional BASELINE_TOKEN and
 # ESTATE_READER_TOKEN secrets fill the gaps; HX-VERSIONS warns 14 days before either expires.
 name: nightly-estate

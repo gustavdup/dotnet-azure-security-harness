@@ -169,8 +169,9 @@ No pull request job reads any secret. The workflow guard (WF-01) fails if one do
 ## 6. VERIFY items left
 
 GitHub
-1. Whether the job token (`GITHUB_TOKEN`) reads Dependabot alerts with
-   `vulnerability-alerts: read` (section 7). If not, EST-07 needs `ESTATE_READER_TOKEN`.
+1. The job token (`GITHUB_TOKEN`) reads Dependabot alerts with `vulnerability-alerts: read`
+   on the public sample repo (section 7). Confirm on the team's private repo; if EST-07 says
+   HTTP 403 there, it needs `ESTATE_READER_TOKEN`.
 2. All four workflows on GitHub-hosted runners: none has run on GitHub yet. Run the fire drill.
 3. `actions/cache` save and restore across runs (state, notify state, history) and the 7-day
    eviction behaviour on a quiet repo.
@@ -265,7 +266,7 @@ Deviations, with reasons:
 8. **The unit tests are not run by the pr-gate.** The inventory test (`test_versions.py`) runs
    locally; HX-VERSIONS runs the same coverage check every night.
 
-Validation (this build): see the pull request description for the run links.
+Validation (this build), pull request #9:
 
 - actionlint (Docker `rhysd/actionlint` 1.7.12, by digest): one finding, `unknown permission
   scope "vulnerability-alerts"` in `nightly-estate.yml`. actionlint 1.7.12 does not know the
@@ -273,13 +274,23 @@ Validation (this build): see the pull request description for the run links.
 - Harness tests, repo-baseline tests and advisory-watch tests: all pass.
 - WF-01 on the shipped workflows (now five): PASS.
 - Bicep build and lint of `harness/azure/main.bicep` with Bicep v0.49.2: clean.
-- HX-VERSIONS run locally against the live APIs before push: the three existing update jobs
-  PASS; `pip-tools` and `docker-scanners` FAIL until Dependabot runs them from `main` (they only
-  exist on this branch); Semgrep 1.188.0 BEHIND (1.189.0 is 4 days old).
+- pr-gate on the pull request (run 49332050381): verdict PASS. The scan jobs read the image
+  pins from `harness/images/` through `harness-setup`. Same rows as `main` (PR-01-CA and
+  PR-07-BASICAUTH warn by date).
+- nightly-estate dispatched on `versioning` (run 49332052267): HX-VERSIONS FAIL 29/31, new 2:
+  `pip-tools` and `docker-scanners` have no successful run, because those update jobs exist
+  only on this branch. Dependabot runs them once `dependabot.yml` is on `main`. The other three
+  jobs PASS; 25 components tracked, Semgrep 1.188.0 BEHIND (1.189.0 is 4 days old), 5 shown as
+  NOT_TRACKED with their reason, no security fix waiting, no inventory drift, no token rows (no
+  reader token is set). EST-07 PASS 1/1 with the job token only (it was INFRA, HTTP 403, on
+  `main` in run 49323413425): `vulnerability-alerts: read` works here. GH-BASELINE FAIL as on
+  `main` (visibility public and other known drift), plus a new INFRA row `repo.allow_auto_merge`
+  (the job token cannot see merge settings; `BASELINE_TOKEN` can).
 
 VERIFY (new):
 
-21. `vulnerability-alerts: read` on the job token lets EST-07 read Dependabot alerts.
+21. `vulnerability-alerts: read` on the job token: proven on the public sample repo; confirm on
+    a private repo.
 22. Dependabot's docker updater refreshes the digest in `FROM image:tag@sha256:...` when it
     bumps the tag (third-party sources say yes; check the first docker pull request).
 23. The Dependabot run title format (`<ecosystem> in <dirs> - Update #<n>`, with ` for <deps>`
