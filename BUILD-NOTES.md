@@ -308,3 +308,130 @@ VERIFY (new):
 24. `github-authentication-token-expiration` is sent for fine-grained tokens with an expiry;
     tested here only with fakes (no reader token is set on the sample repo).
 25. `dependabot-auto-merge` has not run with a job switched on (all off by design).
+
+## 8. Grouped Dependabot updates and reader tokens (harness 1.3.0, 14 Dec 2026)
+
+Decision from the owner: group updates; important (security) updates at once; the rest weekly for
+now, which the team can change.
+
+**dependabot.yml shape.** Six update jobs (nuget, npm, github-actions, pip-harness, pip-tools,
+docker-scanners; the npm job was npm-web). Each now has `open-pull-requests-limit: 5`, the same weekly Monday
+schedule and 7-day cooldown, and three groups named after its updates.yml job id:
+`<job>-security` (`applies-to: security-updates`, patterns `*`), `<job>-minor-patch`
+(`update-types: [minor, patch]`) and `<job>-major` (`update-types: [major]`). The old nuget groups
+`abp` and `microsoft` and the github-actions group `actions` are gone: one minor-and-patch group per
+job replaces them. Labels are unchanged.
+
+What GitHub's docs say (Dependabot options reference,
+https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference):
+- `groups.applies-to` takes `version-updates` (the default) or `security-updates`.
+- `cooldown` is "only available for version updates, not security updates"; `schedule` is marked
+  "version updates only". So the security groups arrive as soon as an alert has a fix.
+- `open-pull-requests-limit` does not govern security updates: those have a fixed limit of 10
+  open pull requests that the option cannot change.
+- About grouped security updates
+  (https://docs.github.com/en/code-security/dependabot/dependabot-security-updates/about-dependabot-security-updates):
+  Dependabot never groups across ecosystems and groups across directories of one ecosystem only
+  under some conditions, so the docker job (`/harness/images/*`) may still get more than one
+  security pull request (VERIFY 26).
+
+**Multi-ecosystem groups: evaluated, not used.** `multi-ecosystem-groups` (top level) with
+`multi-ecosystem-group: <name>` on each entry is generally available
+(https://github.blog/changelog/2025-07-01-single-pull-request-for-dependabot-multi-ecosystem-support/,
+docs: https://docs.github.com/en/code-security/concepts/supply-chain-security/multi-ecosystem-updates
+and https://docs.github.com/en/code-security/dependabot/working-with-dependabot/configuring-multi-ecosystem-updates).
+Not used because: the docs say nothing about security updates in such a group, nor about keeping
+major apart from minor and patch (a group has one schedule and `patterns`, no `update-types`
+split); one pull request for NuGet, npm, Actions, pip and scanner images together mixes owners and
+risk (scanner images are never auto-merged, the rest may be); and the harness ties a pull request
+to its job by group name. Per-ecosystem groups are documented and give the same "few pull
+requests" result. Revisit if the docs cover security updates and update types for these groups.
+
+**One place for the schedule.** `harness/config/updates.yml` has a `schedule` block (interval
+daily | weekly | monthly, day, time, timezone, cooldown_days, open_pull_requests_limit). It is
+validated, not generated (a generator would drop the comments in dependabot.yml): WF-01 in the
+pr-gate (no change to pr-gate.yml; `harnesslib wf-guard` adds the check) and HX-VERSIONS in the
+nightly fail when an entry differs or its three groups are missing or changed, with the value to
+set. HX-VERSIONS derives its run and pull request age limits from the interval unless estate.yml
+sets them (the explicit 8 and 14 there are now comments): a monthly schedule would otherwise fail
+the 8-day run limit every month.
+
+**Auto-merge with groups.** fetch-metadata's `update-type` is the highest in a group. The
+workflow now also passes `dependency-group` and `updated-dependencies-json`; `decide` refuses a
+`<job>-major` group, any group with a major or unknown update in its list, and a group without the
+list. Tests cover mixed patch+major, patch+unknown, the security group and the major group.
+
+**Pull request age with groups.** A grouped pull request is tied to its job by its group name in
+the branch (`dependabot/<ecosystem>/<dir>/<group>-<digest>`); single-package branches still map
+by directory. The update jobs view adds the kinds of open pull requests per job, and the
+"open more than 14 days" warning names the pull request and its group. Dependabot does NOT update a
+group pull request in place when its set of updates changes: on this repo #3
+(`microsoft-b764464ffa`) was closed unmerged 6 seconds after #21 (`microsoft-93c0522545`) opened.
+So HX-VERSIONS also reads the last 100 closed Dependabot pull requests and counts a group's age
+from the first unmerged pull request in the chain (same group, closed within two hours of the next
+opening). If the closed list cannot be read, ages count from the open pull request (never older
+than true).
+
+**Harness updates vs app updates (owner decision).** Harness jobs (github-actions, pip x2,
+docker-scanners) are always on. App jobs (nuget, npm) are `kind: app` in updates.yml.
+- `app_version_updates` (`off`, `weekly` or `monthly`) is `off` by default. The dependabot.yml
+  entry then has `open-pull-requests-limit: 0`. GitHub documents this: "you can set
+  `open-pull-requests-limit` to `0` in order to prevent version updates for a given
+  `package-ecosystem`"
+  (https://docs.github.com/en/code-security/dependabot/dependabot-security-updates/configuring-dependabot-security-updates).
+  Security updates still come, grouped.
+- `app_security_updates` is `on` only. `off` is a configuration error. Neither `ignore` nor any
+  other option is documented as stopping security updates for one ecosystem. Security updates are
+  a repository setting.
+- App security groups are never auto-merged.
+- HX-VERSIONS does not fail "update job missed" for an app job whose version updates are off. It
+  shows it as NOT_TRACKED.
+- Vulnerability reporting for app packages (NuGet Audit PR-01, EST-07 alerts) does not depend on
+  Dependabot pull requests.
+
+**Path-independent app entries and manifest coverage.**
+- nuget stays at `/`: Dependabot finds every project from the solution, as the open pull requests
+  for `src/...` and `test/...` projects show.
+- npm moved from `/src/HarnessSample.Web.Mvc` to `directories: ["**/*"]`, the documented globstar
+  form: "Specify all directories from the current layer and below recursively"
+  (https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/controlling-dependencies-updated).
+  It also gets `exclude-paths: ["**/node_modules/**", "**/wwwroot/lib/**"]`. exclude-paths has been
+  GA since Aug 2025
+  (https://github.blog/changelog/2025-08-26-dependabot-can-now-exclude-automatic-pull-requests-for-manifests-in-selected-subdirectories/).
+- HX-VERSIONS now finds every manifest (package.json, yarn.lock, package-lock.json,
+  pnpm-lock.yaml, *.csproj, Directory.Packages.props, packages.config, requirements*.txt,
+  harness/images/*/Dockerfile) and FAILs on one no entry covers, with the directory to add.
+  It skips node_modules, bin, obj and wwwroot/lib.
+- The two app Dockerfiles (src/HarnessSample.Web.Host, src/HarnessSample.Web.Mvc) are not
+  covered by any job and are not checked. This is a gap to decide on separately.
+
+**Reader tokens.** EST-07 read `ESTATE_READER_TOKEN || github.token` only, so a `BASELINE_TOKEN`
+on its own did not help EST-07 (secret scanning alerts were INFRA, HTTP 403, with the job token).
+Now one token serves both (`harnesslib/tokens.py`): EST-07 uses `ESTATE_READER_TOKEN`, then
+`BASELINE_TOKEN`, then the job token; GH-BASELINE uses `BASELINE_TOKEN` first, then
+`ESTATE_READER_TOKEN`, then the job token (its own token first; with one token the order does not
+matter). One fine-grained token with read-only Administration, Variables, Secret scanning alerts,
+Dependabot alerts and Code scanning alerts is enough. A secret pasted with a trailing newline gave
+`net/http: invalid header field value for "Authorization"` from `gh` (inside repo-baseline) and
+`BASELINE_TOKEN: ValueError` in HX-VERSIONS. Now: surrounding whitespace is removed before use (in
+Python, and in the GH-BASELINE shell step before `gh` sees it); `harnesslib token-check` probes the
+GH-BASELINE token first and records INFRA "BASELINE_TOKEN is set but GitHub rejects it: copy it
+again and re-run `gh secret set BASELINE_TOKEN`" instead of running verify. A rejected secret in
+HX-VERSIONS is INFRA with the same message (it was FAIL with a bare exception name for a
+malformed one). The exception text is never shown: it can hold the header, so the token.
+
+VERIFY (new):
+
+26. Grouped security updates for a job with several directories (docker `/harness/images/*`,
+    github-actions `/` and `/.github/actions/*`) arrive as one pull request; the docs say
+    cross-directory grouping happens "under certain conditions".
+27. Group branch names follow `dependabot/<ecosystem>/<dir>/<group>-<digest>` for the new groups
+    (seen today on `microsoft-93c0522545`); the first group pull requests will show it.
+28. The nightly on a branch: the `harness-main` environment only allows `main`, so a manual run
+    on a branch is held by the environment; the token fixes are proven on `main` after merge.
+29. `directories: ["**/*"]` together with `exclude-paths` on the npm entry: the docs say
+    exclude-paths is relative to `directory`; check the first npm security pull request after
+    merge and Insights > Dependency graph > Dependabot for a config error. Also whether a glob
+    over directories without a package.json gives errors in the npm job log.
+30. App entries with `open-pull-requests-limit: 0` still run on the schedule (no pull requests)
+    and still open grouped security pull requests.

@@ -1,0 +1,63 @@
+"""Reader tokens for the nightly: which one to use, cleaned, and plain messages when GitHub refuses it.
+
+One fine-grained personal access token (or a GitHub App) with read-only Administration,
+Variables, Secret scanning alerts, Dependabot alerts and Code scanning alerts is enough for every
+reader in the nightly. Store it as BASELINE_TOKEN (or ESTATE_READER_TOKEN); each reader uses the
+first one that is set, then the job token:
+
+    EST-07       ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token
+    GH-BASELINE  BASELINE_TOKEN, then ESTATE_READER_TOKEN, then the job token
+
+A secret pasted with a trailing newline or spaces is cleaned before use (surrounding whitespace is
+never part of a GitHub token). When GitHub still refuses it, the check reports INFRA with a message
+that says what to do, never a bare exception name, and never the token or the request headers.
+"""
+from __future__ import annotations
+
+SECRET_NAMES = ("ESTATE_READER_TOKEN", "BASELINE_TOKEN")
+JOB_TOKEN = "the job token"
+ORDER = {
+    "EST-07": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
+    "GH-BASELINE": ("BASELINE_TOKEN", "ESTATE_READER_TOKEN"),
+}
+
+
+class TokenRejected(Exception):
+    """GitHub refused a token secret (401), or the secret cannot be sent as a header at all.
+    str(exc) is the plain message for the check's detail; it never contains the token."""
+
+
+def clean(value) -> str:
+    """The token without surrounding whitespace (a pasted newline, a space, a carriage return)."""
+    return str(value or "").strip()
+
+
+def header_safe(token: str) -> bool:
+    """False when the token still holds characters an HTTP header cannot carry (for example a
+    line break in the middle, from a paste of two lines)."""
+    return bool(token) and all(33 <= ord(ch) <= 126 for ch in token)
+
+
+def pick(env, check: str, job_token_var: str = "GH_API_TOKEN") -> tuple[str, str]:
+    """(name, cleaned token) for a check: the first secret in its order that is set, else the job
+    token from `job_token_var` (or GITHUB_TOKEN). name is the secret name or JOB_TOKEN."""
+    for name in ORDER.get(check, SECRET_NAMES):
+        tok = clean(env.get(name))
+        if tok:
+            return name, tok
+    return JOB_TOKEN, clean(env.get(job_token_var) or env.get("GITHUB_TOKEN"))
+
+
+def rejected_message(name: str) -> str:
+    if name == JOB_TOKEN:
+        return "GitHub rejects the job token (unexpected; re-run the workflow)"
+    return (f"{name} is set but GitHub rejects it: copy it again and re-run `gh secret set {name}` "
+            "(one fine-grained token with read-only Administration, Variables, Secret scanning alerts, "
+            "Dependabot alerts and Code scanning alerts serves every reader; harness/README.md, \"Reader tokens\")")
+
+
+def unusable_message(name: str) -> str:
+    if name == JOB_TOKEN:
+        return "the job token cannot be sent as a header (unexpected; re-run the workflow)"
+    return (f"{name} is set but holds characters a header cannot carry (a line break inside it?): copy it "
+            f"again and re-run `gh secret set {name}`")
