@@ -5,6 +5,10 @@
     verify    read-only drift report and harness result file
     generate  write dependabot.yml and CODEOWNERS templates to out/
     oidc      print the Entra federated-credential subjects (exact prefix read from GitHub)
+    init --repo owner/name [--config ANSWERS.toml --yes] [--apply]
+              ask for the dev lead, security owner, approvals and reviewers (or read them from an
+              answers file), check the users and teams exist with write access, write
+              <settings>/baseline.toml, owners.yml and the CODEOWNERS block, then plan (--apply: apply)
 """
 
 from __future__ import annotations
@@ -210,6 +214,25 @@ def cmd_oidc(args, cfg) -> int:
     return 0
 
 
+def cmd_init(args, _cfg) -> int:
+    from . import init as I
+    owner, repo = C.parse_repo(args.repo)
+    try:
+        answers = I.load_answers(Path(args.answers)) if args.answers else None
+        if answers is None and args.yes:
+            return _err("--yes needs --config ANSWERS.toml (the answers file)", 3)
+        code, written = I.run(owner, repo, Path(args.repo_root), args.settings_dir, Path(args.template),
+                              GhRunner(allow_writes=False), answers, args.yes)
+    except I.InitError as exc:
+        return _err(str(exc), 3)
+    if code or written is None:
+        return code
+    cfg = C.load_config(written)
+    print(f"\nNext: review and commit the files above, then apply the settings.")
+    args.config, args.resolve = str(written), not args.apply
+    return cmd_plan(args, cfg)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="repo-baseline", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -237,6 +260,17 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--subject-only", action="store_true",
                    help="print only the subject for --environment (default harness-main), for scripts")
     o.add_argument("--offline", action="store_true", help="do not call GitHub; print the classic subject form")
+    i = sub.add_parser("init", help="set up owners and reviewers (interactive, or --config ANSWERS.toml --yes)")
+    i.add_argument("--repo", required=True, help="owner/name")
+    i.add_argument("--config", dest="answers", help="answers file (TOML): dev_lead, security_owner, network_owner, "
+                   "required_approvals, require_code_owner_review, require_last_push_approval, prod_reviewers, "
+                   "prevent_self_review, tier, plan, test_repo")
+    i.add_argument("--yes", action="store_true", help="no questions: write the files (needs --config); with --apply, "
+                   "also skip the typed confirmation")
+    i.add_argument("--apply", action="store_true", help="after writing, run plan --apply")
+    i.add_argument("--repo-root", default=".", help="the product repo checkout (default: current folder)")
+    i.add_argument("--settings-dir", default=".harness", help="settings folder in the repo (default .harness)")
+    i.add_argument("--template", default=str(DEFAULT_CONFIG), help="baseline template (default: the shipped baseline.toml)")
     for sp in (p, v):
         sp.add_argument("--tier", choices=C.TIERS, help="override tier from config")
         sp.add_argument("--plan", dest="gh_plan", choices=C.PLANS, help="override plan from config")
@@ -246,6 +280,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.cmd == "init":
+            return cmd_init(args, None)
         cfg = C.load_config(args.config)
         if getattr(args, "tier", None):
             cfg["tier"] = args.tier

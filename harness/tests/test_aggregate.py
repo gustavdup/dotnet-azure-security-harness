@@ -175,3 +175,14 @@ def test_tier_off_check_is_listed_not_dropped(tmp_path, config_dir):
     row = next(r for r in v.rows if r.check_id == "PR-03")
     assert row.outcome == "NOT_CONFIGURED" and row.reason == "needs_tier:code_security"
     assert v.exit_code == 0 and any(s.startswith("PR-03") for s in v.not_configured)
+
+
+def test_owners_yml_names_the_owner_of_each_check(tmp_path, config_dir):
+    """repo-baseline init writes owners.yml; the role names become the real owners."""
+    (config_dir / "owners.yml").write_text('version: 1\nowners:\n  "[Dev lead]": "@lead"\n  "[Security owner]": "@acme/sec"\n')
+    res = tmp_path / "res"
+    _all_pass(res, PR_IDS)
+    v = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=_baselines(config_dir))
+    owners = {r.check_id: r.owner for r in v.rows}
+    assert owners["PR-01"] == "@lead" and owners["PR-04"] == "@acme/sec"
+    assert all(g["owner"].startswith("@") for g in v.warn_gates)

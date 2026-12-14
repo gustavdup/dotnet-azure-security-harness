@@ -200,6 +200,16 @@ def aggregate(
         v.exit_code, v.overall = EXIT_INFRA, "INFRA"  # nothing enabled actually ran
     else:
         v.exit_code, v.overall = EXIT_PASS, "PASS"
+    try:
+        owners = P.load_owners(config_dir / "owners.yml")
+    except P.PolicyError as exc:
+        owners = {}
+        v.errors.append(str(exc))
+    if owners:
+        for r in v.rows:
+            r.owner = P.apply_owners(r.owner, owners)
+        for g in v.warn_gates:
+            g["owner"] = P.apply_owners(str(g.get("owner", "")), owners)
     return v
 
 

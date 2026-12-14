@@ -1,0 +1,362 @@
+"""repo-baseline init: set up who reviews and who owns, for one repo, instead of hard-coding it.
+
+Asks (or reads from an answers file with --config FILE --yes):
+  dev lead and security owner      a GitHub user (@login) or an org team (@org/team)
+  network owner                    optional, defaults to the security owner
+  required approvals               0 to 6 (0 only for a test repo with one person)
+  code owner review                CODEOWNERS binding
+  last-push approval               the newest push needs someone else's approval
+  prod reviewers                   users or teams for the prod environment (private repo: Enterprise)
+  prevent self-review              the person who started a deploy cannot approve it
+  tier, plan                       what the account has bought
+
+Checks every user and team exists and has write access to the repo (read-only calls), then writes:
+  <settings>/baseline.toml         from the shipped baseline.toml, with these values
+  <settings>/owners.yml            role -> owner, used for the owner column of every check
+  .github/CODEOWNERS               one marked block (replaced on re-run; lines outside it are kept)
+  <settings>/rollout.yml, alert-routes.yml   role placeholders replaced, when those files exist
+Then prints the plan (dry run). With --apply it runs `plan --apply` (typed confirmation, or --yes).
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import config as C
+
+ROLE_DEV, ROLE_SEC, ROLE_NET = "[Dev lead]", "[Security owner]", "[Network owner]"
+BEGIN = "# BEGIN harness owners (repo-baseline init; edit with init, not by hand)"
+END = "# END harness owners"
+OWNER_RE = re.compile(r"^@?[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9._-]+)?$")
+WRITE_PERMS = ("admin", "maintain", "write", "push")
+
+
+class InitError(Exception):
+    """Bad answers or a failed lookup: nothing is written (exit code 3)."""
+
+
+@dataclass
+class Answers:
+    dev_lead: str
+    security_owner: str
+    network_owner: str = ""
+    required_approvals: int = 1
+    require_code_owner_review: bool = True
+    require_last_push_approval: bool = True
+    prod_reviewers: list = field(default_factory=list)
+    prevent_self_review: bool = True
+    tier: str = "free"
+    plan: str = "team"
+    test_repo: bool = False
+
+    @property
+    def network(self) -> str:
+        return self.network_owner or self.security_owner
+
+
+def norm_owner(v: str) -> str:
+    v = str(v or "").strip()
+    if not v:
+        return ""
+    if not OWNER_RE.match(v):
+        raise InitError(f"{v!r} is not a GitHub login (@name) or team (@org/team)")
+    return v if v.startswith("@") else "@" + v
+
+
+def is_team(owner: str) -> bool:
+    return "/" in owner
+
+
+def from_mapping(d: dict) -> Answers:
+    known = set(Answers.__dataclass_fields__)
+    unknown = set(d) - known
+    if unknown:
+        raise InitError(f"answers: unknown keys {sorted(unknown)}")
+    if not d.get("dev_lead") or not d.get("security_owner"):
+        raise InitError("answers: dev_lead and security_owner are required")
+    a = Answers(**{k: v for k, v in d.items() if k in known})
+    return validate(a)
+
+
+def validate(a: Answers) -> Answers:
+    a.dev_lead, a.security_owner = norm_owner(a.dev_lead), norm_owner(a.security_owner)
+    a.network_owner = norm_owner(a.network_owner)
+    a.prod_reviewers = [norm_owner(x) for x in (a.prod_reviewers or []) if str(x).strip()]
+    if a.tier not in C.TIERS:
+        raise InitError(f"tier must be one of {C.TIERS}")
+    if a.plan not in C.PLANS:
+        raise InitError(f"plan must be one of {C.PLANS}")
+    try:
+        a.required_approvals = int(a.required_approvals)
+    except (TypeError, ValueError):
+        raise InitError("required_approvals must be a number from 0 to 6") from None
+    if not 0 <= a.required_approvals <= 6:
+        raise InitError("required_approvals must be from 0 to 6")
+    if a.required_approvals == 0 and not a.test_repo:
+        raise InitError("required_approvals = 0 lets anyone merge unreviewed; only allowed with test_repo = true")
+    if len(a.prod_reviewers) > C.MAX_ENV_REVIEWERS:
+        raise InitError(f"at most {C.MAX_ENV_REVIEWERS} prod reviewers (GitHub limit)")
+    if a.prevent_self_review and len(a.prod_reviewers) == 1 and not is_team(a.prod_reviewers[0]):
+        raise InitError("prevent_self_review with a single prod reviewer: that person could never deploy their own "
+                        "change. List two people, a team, or set prevent_self_review = false")
+    return a
+
+
+# --------------------------------------------------------------------------- lookups (read only)
+
+
+def check_owners(runner, owner_name: str, repo: str, a: Answers) -> tuple[list[str], list[str], str]:
+    """(errors, warnings, visibility). Every user and team must exist and have write access."""
+    errors, warnings = [], []
+    meta = runner.get(f"repos/{owner_name}/{repo}")
+    if not meta.ok:
+        return [f"cannot read {owner_name}/{repo} (HTTP {meta.status})"], [], ""
+    m = meta.data or {}
+    org = (m.get("owner") or {}).get("type") == "Organization"
+    seen = set()
+    for who in [a.dev_lead, a.security_owner, a.network_owner, *a.prod_reviewers]:
+        if not who or who in seen:
+            continue
+        seen.add(who)
+        name = who[1:]
+        if is_team(name):
+            t_org, slug = name.split("/", 1)
+            if not org or t_org.lower() != owner_name.lower():
+                errors.append(f"{who}: a team must belong to the org that owns the repo ({owner_name})")
+                continue
+            t = runner.get(f"orgs/{t_org}/teams/{slug}")
+            if not t.ok:
+                errors.append(f"{who}: team not found (HTTP {t.status})")
+                continue
+            r = runner.get(f"orgs/{t_org}/teams/{slug}/repos/{owner_name}/{repo}")
+            perms = (r.data or {}).get("permissions") or {} if r.ok else {}
+            if not (perms.get("push") or perms.get("maintain") or perms.get("admin")):
+                errors.append(f"{who}: the team has no write access to {owner_name}/{repo}; its review would not count")
+            mem = runner.get(f"orgs/{t_org}/teams/{slug}/members?per_page=100")
+            if mem.ok and isinstance(mem.data, list) and len(mem.data) < 2:
+                warnings.append(f"{who}: fewer than two members; its only member cannot get their own change approved")
+        else:
+            u = runner.get(f"users/{name}")
+            if not u.ok:
+                errors.append(f"{who}: user not found (HTTP {u.status})")
+                continue
+            p = runner.get(f"repos/{owner_name}/{repo}/collaborators/{name}/permission")
+            perm = str((p.data or {}).get("permission", "")) if p.ok else ""
+            if perm not in WRITE_PERMS:
+                errors.append(f"{who}: needs write access to {owner_name}/{repo} (has {perm or 'none'})")
+    for who, role in ((a.dev_lead, "dev lead"), (a.security_owner, "security owner")):
+        if who and not is_team(who[1:]) and a.require_code_owner_review and not a.test_repo:
+            warnings.append(f"{role} {who} is one person: with code owner review on, their own changes to the "
+                            "files they own need a second owner. A team of two or more is safer")
+    vis = str(m.get("visibility") or "private")
+    if a.prod_reviewers and vis != "public" and a.plan != "enterprise":
+        warnings.append("prod reviewers on a private repo need GitHub Enterprise; on other plans GitHub ignores them")
+    return errors, warnings, vis
+
+
+# --------------------------------------------------------------------------- writers
+
+
+def _toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def set_key(text: str, section: str, key: str, value, mark: str = "") -> str:
+    """Replace `key = ...` inside [section] ("" = top level), keeping the file's comments."""
+    lines = text.split("\n")
+    cur = ""
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("[") and not s.startswith("[["):
+            cur = s.strip("[]").strip()
+            continue
+        if cur == section and re.match(rf"^{re.escape(key)}\s*=", s):
+            end = i
+            rhs = s.split("=", 1)[1].split("#", 1)[0].strip()
+            if rhs.startswith("[") and "]" not in rhs:   # a multi-line array: replace through its "]"
+                while end + 1 < len(lines) and not lines[end].split("#", 1)[0].rstrip().endswith("]"):
+                    end += 1
+            lines[i:end + 1] = [f"{key} = {_toml_value(value)}" + (f"  # {mark}" if mark else "")]
+            return "\n".join(lines)
+    raise InitError(f"baseline template has no {section + '.' if section else ''}{key}")
+
+
+def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str) -> str:
+    mark = "TEST REPO" if a.test_repo else ""
+    users = [x[1:] for x in a.prod_reviewers if not is_team(x[1:])]
+    teams = [x[1:].split("/", 1)[1] for x in a.prod_reviewers if is_team(x[1:])]
+    t = template
+    t = set_key(t, "", "tier", a.tier)
+    t = set_key(t, "", "plan", a.plan)
+    t = set_key(t, "", "expected_visibility", visibility or "private", mark if visibility == "public" else "")
+    t = set_key(t, "", "config_path_in_repo", f"{settings_rel}/baseline.toml")
+    t = set_key(t, "branch_ruleset", "required_approvals", a.required_approvals, mark)
+    t = set_key(t, "branch_ruleset", "require_last_push_approval", a.require_last_push_approval, mark)
+    t = set_key(t, "branch_ruleset", "require_code_owner_review", a.require_code_owner_review, mark)
+    t = set_key(t, "environments.prod", "required_reviewers", users, mark)
+    t = set_key(t, "environments.prod", "reviewer_teams", teams)
+    t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
+    owners = sorted({a.dev_lead, a.security_owner})
+    t = set_key(t, "codeowners", "owners", owners, mark)
+    t = set_key(t, "codeowners", "paths", ["/.github/", f"/{settings_rel}/"])
+    return t
+
+
+def owners_yml(a: Answers) -> str:
+    return "\n".join([
+        "# Who owns what in this repo. Written by repo-baseline init; re-run init to change it.",
+        "# The harness shows these in place of the role names in checks, gates and alert routes.",
+        "version: 1",
+        "owners:",
+        f'  "{ROLE_DEV}": "{a.dev_lead}"',
+        f'  "{ROLE_SEC}": "{a.security_owner}"',
+        f'  "{ROLE_NET}": "{a.network}"',
+    ]) + "\n"
+
+
+def codeowners_block(a: Answers, settings_rel: str) -> str:
+    both = " ".join(sorted({a.dev_lead, a.security_owner}))
+    sec = " ".join(sorted({a.dev_lead, a.security_owner}))
+    rows = [
+        ("/.github/", a.dev_lead if a.dev_lead == a.security_owner else both),
+        (f"/{settings_rel}/", a.dev_lead),
+        (f"/{settings_rel}/rollout.yml", sec),
+        (f"/{settings_rel}/suppressions.yml", sec),
+        (f"/{settings_rel}/alert-routes.yml", sec),
+        (f"/{settings_rel}/owners.yml", sec),
+        (f"/{settings_rel}/baseline.toml", sec),
+        (f"/{settings_rel}/baselines/", sec),
+    ]
+    body = [BEGIN, "# Later lines win in CODEOWNERS, so this block stays last."]
+    body += [f"{p:<40} {o}" for p, o in rows]
+    return "\n".join(body + [END]) + "\n"
+
+
+def merge_codeowners(existing: str, block: str) -> str:
+    if BEGIN in existing and END in existing:
+        pre, rest = existing.split(BEGIN, 1)
+        post = rest.split(END, 1)[1].lstrip("\n")
+        return pre.rstrip("\n") + ("\n\n" if pre.strip() else "") + block + (("\n" + post) if post.strip() else "")
+    return (existing.rstrip("\n") + "\n\n" if existing.strip() else "") + block
+
+
+def replace_roles(text: str, a: Answers) -> str:
+    for role, who in ((ROLE_DEV, a.dev_lead), (ROLE_SEC, a.security_owner), (ROLE_NET, a.network)):
+        text = text.replace(role, who)
+    return text
+
+
+def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str) -> list[Path]:
+    settings = repo_root / settings_rel
+    settings.mkdir(parents=True, exist_ok=True)
+    out = []
+    bt = baseline_text(template, a, visibility, settings_rel)
+    try:
+        C.parse_config(tomllib.loads(bt))
+    except (C.ConfigError, tomllib.TOMLDecodeError) as exc:
+        raise InitError(f"the written baseline would not load: {exc}") from None
+    (settings / "baseline.toml").write_text(bt, encoding="utf-8")
+    out.append(settings / "baseline.toml")
+    (settings / "owners.yml").write_text(owners_yml(a), encoding="utf-8")
+    out.append(settings / "owners.yml")
+    co = repo_root / ".github" / "CODEOWNERS"
+    co.parent.mkdir(parents=True, exist_ok=True)
+    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel)),
+                  encoding="utf-8")
+    out.append(co)
+    for name in ("rollout.yml", "alert-routes.yml"):
+        f = settings / name
+        if f.exists():
+            new = replace_roles(f.read_text(encoding="utf-8"), a)
+            f.write_text(new, encoding="utf-8")
+            out.append(f)
+    return out
+
+
+# --------------------------------------------------------------------------- interactive
+
+
+def _ask(prompt: str, default: str = "", inp=input) -> str:
+    v = inp(f"{prompt}" + (f" [{default}]" if default else "") + ": ").strip()
+    return v or default
+
+
+def _yes(prompt: str, default: bool, inp=input) -> bool:
+    v = _ask(prompt + " (y/n)", "y" if default else "n", inp).lower()
+    return v.startswith("y")
+
+
+def ask(inp=input) -> Answers:
+    print("Owners: a GitHub user (@login) or an org team (@org/team). Teams of two or more are safer.")
+    dev = _ask("Dev lead", "", inp)
+    sec = _ask("Security owner", dev, inp)
+    net = _ask("Network owner (FortiGate alerts)", sec, inp)
+    appr = _ask("Required approvals per pull request (1 for a team of three)", "1", inp)
+    cor = _yes("Require code owner review (CODEOWNERS binding)", True, inp)
+    lpa = _yes("Require approval of the most recent push by someone else", True, inp)
+    print("Prod deploy reviewers. On a private repo GitHub honours these only on Enterprise.")
+    prod = [x for x in re.split(r"[\s,]+", _ask("Prod reviewers (space separated, empty for none)", "", inp)) if x]
+    psr = _yes("Prevent self-review of deploys", True, inp)
+    tier = _ask("Tier: free or ghas (Secret Protection and Code Security bought)", "free", inp)
+    plan = _ask("GitHub plan: free, pro, team or enterprise", "team", inp)
+    test = _yes("Is this a TEST repo (allows 0 approvals; marks values # TEST REPO)", False, inp)
+    return validate(Answers(dev, sec, net, appr, cor, lpa, prod, psr, tier, plan, test))
+
+
+def load_answers(path: Path) -> Answers:
+    try:
+        return from_mapping(tomllib.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise InitError(f"answers file {path}: {exc}") from None
+
+
+def summary(a: Answers) -> str:
+    return "\n".join([
+        f"  dev lead            {a.dev_lead}",
+        f"  security owner      {a.security_owner}",
+        f"  network owner       {a.network}",
+        f"  approvals           {a.required_approvals}",
+        f"  code owner review   {a.require_code_owner_review}",
+        f"  last-push approval  {a.require_last_push_approval}",
+        f"  prod reviewers      {' '.join(a.prod_reviewers) or 'none'}",
+        f"  prevent self-review {a.prevent_self_review}",
+        f"  tier / plan         {a.tier} / {a.plan}",
+        f"  test repo           {a.test_repo}",
+    ])
+
+
+def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path: Path, runner,
+        answers: Answers | None, yes: bool, inp=input) -> tuple[int, Path | None]:
+    """Returns (exit code, path of the written baseline.toml or None)."""
+    settings_rel = settings_rel.strip("/") or ".harness"
+    if answers is None:
+        if not sys.stdin.isatty():
+            raise InitError("no terminal: pass --config ANSWERS.toml --yes")
+        answers = ask(inp)
+    errors, warnings, vis = check_owners(runner, owner, repo, answers)
+    print(f"repo-baseline init for {owner}/{repo} ({vis or 'unknown visibility'}):")
+    print(summary(answers))
+    for w in warnings:
+        print(f"WARNING: {w}")
+    if errors:
+        for e in errors:
+            print(f"error: {e}", file=sys.stderr)
+        print("Nothing was written.", file=sys.stderr)
+        return 3, None
+    if not yes:
+        if not sys.stdin.isatty() or not _yes(f"Write these into {repo_root}", True, inp):
+            print("Nothing was written.")
+            return 3, None
+    for p in write_all(repo_root, settings_rel, Path(template_path).read_text(encoding="utf-8"), answers, vis):
+        print(f"wrote {p}")
+    return 0, repo_root / settings_rel / "baseline.toml"

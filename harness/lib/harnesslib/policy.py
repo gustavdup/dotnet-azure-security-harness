@@ -354,3 +354,24 @@ def tiers_from_env(env: dict) -> dict[str, bool]:
         return str(env.get(name, "")).strip().lower() in ("true", "on", "1", "yes")
 
     return {"secret_protection": on("HARNESS_SECRET_PROTECTION"), "code_security": on("HARNESS_CODE_SECURITY")}
+
+
+# --------------------------------------------------------------------------- owners (owners.yml)
+
+
+def load_owners(path: Path) -> dict[str, str]:
+    """Role name -> owner ("[Dev lead]" -> "@octo" or "@org/team"), from owners.yml written by
+    repo-baseline init. Missing file: {} (the role names are shown as they are)."""
+    if not Path(path).exists():
+        return {}
+    data = load_yaml(path) or {}
+    owners = data.get("owners") or {}
+    if not isinstance(owners, dict):
+        raise PolicyError("owners.yml: owners must be a mapping of role to owner")
+    return {str(k): str(v) for k, v in owners.items() if v}
+
+
+def apply_owners(text: str, owners: dict[str, str]) -> str:
+    for role, who in owners.items():
+        text = text.replace(role, who)
+    return text
