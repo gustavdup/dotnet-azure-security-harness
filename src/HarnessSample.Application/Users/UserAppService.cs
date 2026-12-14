@@ -1,8 +1,9 @@
-﻿using Abp.Application.Services;
+using Abp.Application.Services;
 using Abp.Application.Services.Dto;
 using Abp.Authorization;
 using Abp.Domain.Entities;
 using Abp.Domain.Repositories;
+using Abp.Domain.Uow;
 using Abp.Extensions;
 using Abp.IdentityFramework;
 using Abp.Linq.Extensions;
@@ -91,6 +92,16 @@ public class UserAppService : AsyncCrudAppService<User, UserDto, long, PagedUser
         }
 
         return await GetAsync(input);
+    }
+
+    public override async Task<PagedResultDto<UserDto>> GetAllAsync(PagedUserResultRequestDto input)
+    {
+        // HARNESS-PLANT P07: the IMayHaveTenant data filter is switched off, so the list returns users
+        // from every tenant, not only the caller's.
+        using (CurrentUnitOfWork.DisableFilter(AbpDataFilters.MayHaveTenant))
+        {
+            return await base.GetAllAsync(input);
+        }
     }
 
     public override async Task DeleteAsync(EntityDto<long> input)
