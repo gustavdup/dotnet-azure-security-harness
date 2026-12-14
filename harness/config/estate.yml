@@ -1,7 +1,7 @@
-# Nightly estate check settings (harness/README.md section 1, as changed on 14 Dec 2026).
+# Nightly estate check settings (harness/README.md#what-runs-when, as changed on 14 Dec 2026).
 #
 # Identity and Azure control-plane monitoring (Entra diff, RBAC diff, Key Vault and identity
-# inventory, deploy outside the pipeline) moved out of GitHub Actions into azure-monitoring/
+# inventory, deploy outside the pipeline) moved out of GitHub Actions into harness/azure/alerts/
 # (Azure-native, near real time). GitHub holds no directory-read identity.
 #
 # Optional modules report NOT_CONFIGURED (STATUS=NOT_RUN REASON=not_configured) when `enabled`
@@ -54,7 +54,7 @@ fortigate_diff:                       # EST-04. Candidate to move into Azure lat
   prefix: ""                          # blob name prefix; the two newest blobs are compared
   max_age_hours: 26
   min_size_ratio: 0.5                 # newest smaller than half of the previous one: INFRA
-  approved_changes_dir: harness/estate/approved-changes/fortigate
+  approved_changes_dir: harness/github/nightly-estate/EST-04-fortigate-diff/approved-changes
   watched_sections:
     - system admin
     - system accprofile

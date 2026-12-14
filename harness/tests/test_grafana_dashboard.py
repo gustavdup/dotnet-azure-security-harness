@@ -1,5 +1,5 @@
 """The Grafana dashboard (harness/azure/grafana): generated file current, valid, portable, and every
-HarnessResults_CL query uses only columns that harness/azure/main.bicep declares."""
+HarnessResults_CL query uses only columns that harness/azure/results/main.bicep declares."""
 import importlib.util
 import json
 import re
@@ -17,7 +17,7 @@ DASH = json.loads((GRAFANA / "dashboard.json").read_text(encoding="utf-8"))
 
 
 def schema_columns() -> set[str]:
-    bicep = (AZURE / "main.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "results" / "main.bicep").read_text(encoding="utf-8")
     block = bicep[bicep.index("var columns = ["):bicep.index("resource workspace")]
     return set(re.findall(r"name: '(\w+)'", block))
 

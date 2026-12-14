@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from harnesslib import harness_version  # noqa: E402
 from harnesslib.result import read_dir  # noqa: E402

@@ -1,0 +1,80 @@
+# Harness guard rule ABP-04 (harness/README.md#response-cards): ABP turns every public method of an application
+# service into an API endpoint. Each one needs [AbpAuthorize] or [Authorize] on the method or
+# the class, or [AbpAllowAnonymous]/[AllowAnonymous] on purpose, or a line in the reviewed
+# anonymous allowlist (the T01 allowlist when the repo has one; see harness/config/guard.yml).
+# Semgrep sees one file at a time, so a base class that carries [AbpAuthorize] is not seen;
+# the xUnit test T01 (reflection) stays the authoritative check.
+rules:
+  - id: harness-abp-appservice-method-without-authorization
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      Public method $METHOD on application service $CLASS has no [AbpAuthorize]/[Authorize] on
+      the method or the class. ABP exposes it as an API endpoint, so anonymous callers can reach it.
+      Add an authorisation attribute, or add Class.Method to the reviewed anonymous allowlist.
+    metadata:
+      harness_check: PR-05
+      rule: ABP-04
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+    patterns:
+      # $BASE binds to the first base type, with its generic arguments.
+      - pattern-inside: |
+          class $CLASS : $BASE { ... }
+      - metavariable-regex:
+          metavariable: $BASE
+          regex: ^(ApplicationService|(Async)?CrudAppService\s*<.*>|\w*AppServiceBase)$
+      - pattern: |
+          public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [AbpAuthorize] public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [AbpAuthorize(...)] public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [Authorize] public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [Authorize(...)] public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [AbpAllowAnonymous] public $RET $METHOD(...) { ... }
+      - pattern-not: |
+          [AllowAnonymous] public $RET $METHOD(...) { ... }
+      - pattern-not-inside: |
+          [AbpAuthorize] class $C { ... }
+      - pattern-not-inside: |
+          [AbpAuthorize(...)] class $C { ... }
+      - pattern-not-inside: |
+          [Authorize] class $C { ... }
+      - pattern-not-inside: |
+          [Authorize(...)] class $C { ... }
+      - pattern-not-inside: |
+          [AbpAllowAnonymous] class $C { ... }
+      - pattern-not-inside: |
+          [AllowAnonymous] class $C { ... }
+      - pattern-not-inside: |
+          abstract class $C { ... }
+
+  - id: harness-abp-crud-appservice-without-authorization
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      CRUD application service $CLASS has no class-level [AbpAuthorize]/[Authorize]. Its inherited
+      Create, Get, GetAll, Update and Delete methods are all API endpoints.
+    metadata:
+      harness_check: PR-05
+      rule: ABP-04
+      category: security
+      cwe: "CWE-862: Missing Authorization"
+    patterns:
+      - pattern: |
+          class $CLASS : $BASE { ... }
+      - metavariable-regex:
+          metavariable: $BASE
+          regex: ^(Async)?CrudAppService\s*<.*>$
+      - pattern-not: |
+          [AbpAuthorize] class $CLASS { ... }
+      - pattern-not: |
+          [AbpAuthorize(...)] class $CLASS { ... }
+      - pattern-not: |
+          [Authorize] class $CLASS { ... }
+      - pattern-not: |
+          [Authorize(...)] class $CLASS { ... }

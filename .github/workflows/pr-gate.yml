@@ -1,5 +1,5 @@
 # pr-gate: the blocking checks for every pull request to main and every push to main
-# (harness/README.md section 1). `verdict` is the ONLY required status check. Each job writes
+# (harness/README.md#what-runs-when). `verdict` is the ONLY required status check. Each job writes
 # INFRA check_started before its tool runs and uploads its result files even when it fails, so a
 # crash shows as INFRA and a missing job as a missing result (FAIL), never as PASS.
 #
@@ -76,10 +76,10 @@ jobs:
           # Git mode reads the commits in the range. It does not report binary files, so dir mode
           # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
           docker run --rm -v "$PWD":/repo -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
-            git /repo --config /repo/harness/config/gitleaks.toml --log-opts="$LOG_OPTS" \
+            git /repo --config /repo/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="$LOG_OPTS" \
             --report-format json --report-path /out/git.json --redact --exit-code 0 --no-banner
           docker run --rm -v "$PWD":/repo -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
-            dir /repo --config /repo/harness/config/gitleaks.toml \
+            dir /repo --config /repo/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml \
             --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner
       - name: Record PR-04
         if: always()
@@ -140,11 +140,11 @@ jobs:
           python -m harnesslib semgrep-rules || exit 3
           docker run --rm -v "$PWD":/src -v "$PWD/harness-out/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
-             --config harness/config/semgrep --metrics=off --quiet --json --output /out/semgrep.json --exclude harness "$@"' \
+             --config harness/github/pr-gate/PR-02-semgrep/rules --config harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --exclude harness "$@"' \
             semgrep "${extra[@]}"
       - name: Record PR-02 and PR-05
         if: always()
-        run: python -m harnesslib parse-semgrep --report harness-out/semgrep/semgrep.json ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline harness/config/baselines/semgrep.baseline.json
+        run: python -m harnesslib parse-semgrep --report harness-out/semgrep/semgrep.json ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -247,7 +247,7 @@ jobs:
   # ------------------------------------------------------------------ PR-06-SEC
   # Test projects named like guard.yml `security_test_projects` (default *.SecurityTests and
   # *.ProductionExposureTests). Own build, not the build job's output: a NuGet Audit failure, a
-  # red build job or a cancelled one must never stop the security tests. See harness/SECURITY-TESTS.md.
+  # red build job or a cancelled one must never stop the security tests. See harness/github/pr-gate/PR-06-SEC-security-tests/README.md.
   security-tests:
     name: Security tests (T01-T04 and yours)
     runs-on: ubuntu-24.04
@@ -320,13 +320,21 @@ jobs:
           python -m harnesslib start PR-07
           python -m harnesslib start PR-07-BASICAUTH
       - name: Checkov (with the dated baseline and the harness custom checks)
+        env:
+          CUSTOM: harness/github/pr-gate/PR-07-checkov/custom-checks
+          CANARY: harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep
         run: |
           mkdir -p harness-out/checkov
+          # Checkov says nothing when --external-checks-dir is wrong: the custom checks just do not
+          # run. Scan the canary first; every custom check must fail on it, or stop (PR-07 INFRA).
+          docker run --rm -v "$PWD":/repo -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov-canary.json"
+          python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
           docker run --rm -v "$PWD":/repo -w /repo "$CHECKOV_IMAGE" -d infra --framework bicep \
-            --external-checks-dir harness/config/checkov --compact --soft-fail -o json > harness-out/checkov/checkov.json
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
       - name: Record PR-07
         if: always()
-        run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline harness/config/baselines/checkov.baseline.json --dir infra
+        run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline harness/github/pr-gate/PR-07-checkov/checkov.baseline.json --dir infra
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib bicep-guard
@@ -429,8 +437,8 @@ jobs:
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
           pt=(python -m pytest -q -p no:cacheprovider)
           (cd harness && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
-          (cd harness/tools/advisory-watch && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
-          (cd harness/tools/repo-baseline && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
+          (cd harness/github/advisory-watch && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
+          (cd harness/github/repo-baseline && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
       - name: Record HX-SELFTEST
         if: always()
@@ -555,8 +563,8 @@ jobs:
         run: exit "${VERDICT_EXIT:-3}"
 
   # ------------------------------------------------------------------ fix-it comment (pull requests)
-  # One sticky comment per pull request: what blocks, where, and how to fix it (harness/README.md
-  # section 2). Rendered from the verdict's run archive; it never decides anything. No secrets.
+  # One sticky comment per pull request: what blocks, where, and how to fix it
+  # (harness/README.md#reading-the-results). Rendered from the verdict's run archive; it never decides anything. No secrets.
   # Fork pull requests get a read-only token: the comment goes to the job summary only. Dependabot
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:

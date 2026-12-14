@@ -1,8 +1,8 @@
-# One list of what wakes someone up and what waits for the morning (harness/README.md section 6, refined
+# One list of what wakes someone up and what waits for the morning (harness/README.md#alert-routes, refined
 # 14 Dec 2026). Used by:
-#   - harness/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
-#   - azure-monitoring/ (Azure side): each rule there names its item id below and its action group;
-#   - harness/README.md and azure-monitoring/README.md: the same list, with owner and first step.
+#   - harness/lib/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
+#   - harness/azure/alerts/ (Azure side): each rule there names its item id below and its action group;
+#   - harness/README.md and harness/azure/alerts/README.md: the same list, with owner and first step.
 # Changing a route is a reviewed change (CODEOWNERS).
 version: 1
 
@@ -11,22 +11,22 @@ version: 1
 wake_up:
   - id: W-1
     name: "Privileged directory role added (Global Admin, Privileged Role Admin, User Admin, Application Admin, ...)"
-    source: "azure-monitoring rule priv-role-added"
+    source: "Azure alert rule priv-role-added"
     owner: "[Entra admin]"
     first_step: "Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident."
   - id: W-2
     name: "Credential, secret or certificate added to a service principal or app registration"
-    source: "azure-monitoring rule sp-credential-added"
+    source: "Azure alert rule sp-credential-added"
     owner: "[Entra admin]"
     first_step: "Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal."
   - id: W-3
     name: "App Service or Function deploy or configuration change by a non-pipeline identity (P-4)"
-    source: "azure-monitoring rule app-change-outside-pipeline"
+    source: "Azure alert rule app-change-outside-pipeline"
     owner: "[Dev lead]"
     first_step: "Record the app's deployment details before changing anything, then redeploy the approved package and rotate the app's credentials."
   - id: W-4
     name: "Diagnostic settings deleted or changed (monitoring being blinded)"
-    source: "azure-monitoring rule diagnostic-settings-changed"
+    source: "Azure alert rule diagnostic-settings-changed"
     owner: "[Security owner]"
     first_step: "Restore the setting from Bicep, then find who changed it. Treat as an incident until explained."
   - id: W-5

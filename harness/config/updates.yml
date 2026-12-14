@@ -113,7 +113,7 @@ jobs:
     covers: Advisory watch (repo-baseline has no dependencies)
     kind: harness
     ecosystem: pip
-    directories: ["/harness/tools/advisory-watch"]
+    directories: ["/harness/github/advisory-watch"]
     auto_merge: "off"
   docker-scanners:
     name: Docker (scanners)

@@ -1,4 +1,4 @@
-# Time-limited exceptions (harness/README.md section 3). Owned by CODEOWNERS.
+# Time-limited exceptions (harness/README.md#suppressions). Owned by CODEOWNERS.
 #
 # Every entry needs: id, check, finding, reason, owner, expires (YYYY-MM-DD, SAST).
 # Optional: severity, created, approved_by, compensating_control, nuget_advisory_url.
@@ -15,7 +15,7 @@ version: 1
 suppressions:
   # AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2, the latest ABP release. The fixed
   # AutoMapper releases change the API that ABP calls. Mapped from sample-app/.trivyignore,
-  # which uses 2027-03-31; shortened to the 30-day maximum for a High finding (harness/README.md section 3).
+  # which uses 2027-03-31; shortened to the 30-day maximum for a High finding (harness/README.md#suppressions).
   - id: EX-2026-001
     check: PR-01
     finding: GHSA-6vhm-j9h7-f9gh

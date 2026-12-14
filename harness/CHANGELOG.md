@@ -7,6 +7,57 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.0.0 (14 Dec 2026)
+
+**Layout change: files moved, nothing else changed.** Every check, rule, rollout date and result
+is the same; only paths moved. Major version because anything outside the harness that names an
+old path (your own scripts, local parameter files, bookmarks) must change.
+
+| Old path | New path |
+| --- | --- |
+| `harness/harnesslib/` | `harness/lib/harnesslib/` (`PYTHONPATH=harness/lib`) |
+| `harness/config/gitleaks.toml` | `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml` |
+| `harness/config/semgrep/efcore-raw-sql.yml` | `harness/github/pr-gate/PR-02-semgrep/rules/efcore-raw-sql.yml` |
+| `harness/config/semgrep/abp-authorization.yml` | `harness/github/pr-gate/PR-05-abp-guard/rules/abp-authorization.yml` |
+| `harness/config/baselines/semgrep.baseline.json` | `harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json` |
+| `harness/config/baselines/checkov.baseline.json` | `harness/github/pr-gate/PR-07-checkov/checkov.baseline.json` |
+| `harness/config/checkov/` | `harness/github/pr-gate/PR-07-checkov/custom-checks/` |
+| `harness/SECURITY-TESTS.md` | `harness/github/pr-gate/PR-06-SEC-security-tests/README.md` |
+| `azure-monitoring/snippets/disable-basic-auth.bicep` | `harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep` |
+| `harness/tools/advisory-watch/` | `harness/github/advisory-watch/` |
+| `harness/tools/repo-baseline/` | `harness/github/repo-baseline/` |
+| `azure-monitoring/` | `harness/azure/alerts/` |
+| `harness/azure/main.bicep`, `main.parameters.example.json` | `harness/azure/results/` |
+| `SETUP-GUIDE.md`, `BUILD-NOTES.md` | `harness/docs/` |
+| `harness/report/dashboard-mockup.html` | `harness/docs/dashboard-mockup.html` |
+
+Deleted: `harness/tools/advisory-watch/workflow-example.yml` (stale; the real workflow is
+`.github/workflows/advisory-watch.yml`) and a committed local repo-baseline result file
+(`out/` is now ignored).
+
+Also in this version:
+
+- PR-07: the iac job scans a canary Bicep file first and stops with a configuration error unless
+  every harness custom Checkov check fails on it. Checkov does not complain when
+  `--external-checks-dir` is wrong; the custom checks would silently stop running.
+- Every repo link the harness builds (PR comment, Grafana) comes from one map,
+  `harnesslib/doclinks.py`, and points at the default branch (`HEAD`), not at a row's commit,
+  so links from rows older than this move do not 404.
+- `harness/README.md` has named anchors (`#suppressions`, `#rollout-dates`, `#response-cards`,
+  ...). References by section number are replaced and a test forbids new ones.
+- New tests: paths named in workflows and scripts exist, every CODEOWNERS pattern matches a file,
+  every README anchor the code names exists.
+
+Upgrading:
+
+- Move local, uncommitted files: `harness/azure/main.parameters.json` to
+  `harness/azure/results/`, `azure-monitoring/main.parameters.json` to `harness/azure/alerts/`.
+  `harness/azure/setup.env` stays. `.gitignore` covers the new paths.
+- No Azure redeploy is needed. The next deploy of the alert rules updates one rule description
+  (it names the new README path), which pages W-4 once: tell the on-call person first. Redeploy
+  the dashboard (`harness/azure/setup.sh --only dashboard`) to get the new links.
+- Dependabot: the pip job for the advisory watch moved to `/harness/github/advisory-watch`. Run
+  "Check for updates" on it once after merging, or HX-VERSIONS can report it as missed.
 ## 1.6.0 (14 Dec 2026)
 
 - **New check HX-SELFTEST: the harness tests itself.** A `selftest` job in `pr-gate` runs the

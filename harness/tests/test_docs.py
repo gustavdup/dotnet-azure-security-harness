@@ -2,7 +2,7 @@
 Markdown anchor the code links to exists.
 
 - Every `harness/...` or `.github/...` path written in backticks in harness/README.md and
-  SETUP-GUIDE.md exists (local-only files such as setup.env are listed below).
+  harness/docs/SETUP-GUIDE.md exists (local-only files such as setup.env are listed below).
 - Every check id in harness/config/checks.yml is named in harness/README.md, and every check id
   the README names is in checks.yml (or is a synthetic verdict row or a rollout-only gate).
 - Every `<file>.md#<anchor>` in harness code, config, workflows or the generated dashboard points
@@ -17,7 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "harness"
-DOCS = [HARNESS / "README.md", ROOT / "SETUP-GUIDE.md"]
+DOCS = [HARNESS / "README.md", HARNESS / "docs" / "SETUP-GUIDE.md"]
 # Files a person creates locally from an *.example and never commits (ignored by .gitignore).
 LOCAL_ONLY = {"setup.env", "main.parameters.json"}
 PATH_IN_CODE = re.compile(r"(?<![\w/.-])((?:\.github|harness)/[\w./-]*)")

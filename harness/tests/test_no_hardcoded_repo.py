@@ -149,8 +149,8 @@ def test_no_phone_numbers_or_real_email_addresses():
 
 def test_the_scan_sees_the_files_that_matter():
     seen = {str(p.relative_to(ROOT)) for p in _files()}
-    for must in (".github/workflows/pr-gate.yml", "harness/config/checks.yml", "harness/harnesslib/prcomment.py",
-                 "harness/azure/grafana/dashboard.json", "harness/azure/main.bicep"):
+    for must in (".github/workflows/pr-gate.yml", "harness/config/checks.yml", "harness/lib/harnesslib/prcomment.py",
+                 "harness/azure/grafana/dashboard.json", "harness/azure/results/main.bicep"):
         assert must in seen, must
 
 

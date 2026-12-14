@@ -14,7 +14,7 @@ runs:
         python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements.txt
         mkdir -p harness-out/results harness-out/archive
         {
-          echo "PYTHONPATH=${GITHUB_WORKSPACE}/harness"
+          echo "PYTHONPATH=${GITHUB_WORKSPACE}/harness/lib"
           echo "HARNESS_REPO_ROOT=${GITHUB_WORKSPACE}"
           echo "HARNESS_RESULTS_DIR=${GITHUB_WORKSPACE}/harness-out/results"
         } >> "$GITHUB_ENV"

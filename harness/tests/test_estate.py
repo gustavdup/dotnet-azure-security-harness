@@ -7,8 +7,8 @@ from harnesslib import estate as E
 
 NOW = datetime(2026, 12, 14, 0, 30, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 14)
-AW_FIX = Path(__file__).resolve().parents[1] / "tools" / "advisory-watch" / "tests" / "fixtures"
-MANIFEST = Path(__file__).resolve().parents[1] / "tools" / "advisory-watch" / "stack-manifest.yml"
+AW_FIX = Path(__file__).resolve().parents[1] / "github" / "advisory-watch" / "tests" / "fixtures"
+MANIFEST = Path(__file__).resolve().parents[1] / "github" / "advisory-watch" / "stack-manifest.yml"
 
 
 def _load(fixtures, name):

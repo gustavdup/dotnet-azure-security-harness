@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Security harness: Azure setup in one go (SETUP-GUIDE.md part 2 to 4, stages A to E).
+# Security harness: Azure setup in one go (harness/docs/SETUP-GUIDE.md part 2 to 4, stages A to E).
 #
 #   harness/azure/setup.sh                      ask, show the plan, then apply (after a "yes")
 #   harness/azure/setup.sh --dry-run            ask, show the plan, change nothing
@@ -45,7 +45,7 @@ done
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
-for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed (see SETUP-GUIDE.md 0.4)"; done
+for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed (see harness/docs/SETUP-GUIDE.md 0.4)"; done
 
 # ------------------------------------------------------------------------------------- answers
 KEYS="SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_NAME WORKSPACE_ID RETENTION_DAYS
@@ -128,7 +128,7 @@ collect() {
   ask BACKUP_VOICE "Backup voice numbers" "$(get BACKUP_SMS)" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$'
   ask USE_TEAMS "Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)" "no" "$yesno"
   ask PIPELINE_CALLER_IDS "Deploy pipeline identities for W-3 (object or app ids, comma separated)" "" '^$|^[-0-9a-fA-F,]+$' \
-      "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See azure-monitoring/README.md."
+      "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/alerts/README.md."
   ask GITHUB_REPO "GitHub repository (owner/name)" "$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)" '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
   ask GITHUB_ENVIRONMENT "GitHub environment for the Azure login (main only)" "harness-main" '^[A-Za-z0-9_.-]+$'
   ask IDENTITY_NAME "Managed identity GitHub Actions logs in as" "id-harness-github" '^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$'
@@ -170,13 +170,13 @@ plan() {
  A  Resource group $RG ($LOC) and workspace $WS, $(get RETENTION_DAYS) days retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
  B1 Activity Log export to the workspace (subscription diagnostic setting harness-activity-log): $(get ACTIVITY_LOG_EXPORT)
  B2 Entra export, diagnostic setting harness-entra: $(get ENTRA_EXPORT) (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'))
- C  azure-monitoring/main.bicep: action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify,
+ C  harness/azure/alerts/main.bicep: action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify,
     identity and control-plane rules every $(get FREQUENCY_MINUTES) minutes, Teams Logic App: $(get USE_TEAMS)
       e-mail: $(mask "$(get EMAILS)")   page SMS: $(mask "$(get PAGE_SMS)")   page voice: $(mask "$(get PAGE_VOICE)")
       backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
- D  harness/azure/main.bicep: table HarnessResults_CL, DCR dcr-harness-results, Grafana dashboard
+ D  harness/azure/results/main.bicep: table HarnessResults_CL, DCR dcr-harness-results, Grafana dashboard
     "$DASHBOARD" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
  C2 Escalation Logic App la-harness-escalation (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the
     subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
@@ -190,7 +190,7 @@ EOF
 }
 
 oidc_subject() {
-  "$ROOT/harness/tools/repo-baseline/repo-baseline" oidc --repo "$REPO" --environment "$ENVN" --subject-only
+  "$ROOT/harness/github/repo-baseline/repo-baseline" oidc --repo "$REPO" --environment "$ENVN" --subject-only
 }
 
 csv_json() {  # csv_json "a,b" -> ["a","b"]
@@ -212,7 +212,7 @@ stage_a() {
 stage_b() {
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     step "B1 Activity Log export"
-    az deployment sub create $(S) -n harness-activity-log -l "$LOC" -f "$ROOT/azure-monitoring/activity-log.bicep" \
+    az deployment sub create $(S) -n harness-activity-log -l "$LOC" -f "$ROOT/harness/azure/alerts/activity-log.bicep" \
       -p workspaceId="$WS_ID" --query properties.provisioningState -o tsv
   fi
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
@@ -226,7 +226,7 @@ print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": [
 PY
     if ! az rest --method put --url "$ENTRA_URL" --body @"$body" --query name -o tsv; then
       say "   Entra export failed. Needs Security Administrator or Global Administrator. SignInLogs need Entra ID P1."
-      say "   Portal: Entra admin centre > Monitoring and health > Diagnostic settings (SETUP-GUIDE.md 2.3)."
+      say "   Portal: Entra admin centre > Monitoring and health > Diagnostic settings (harness/docs/SETUP-GUIDE.md 2.3)."
       rm -f "$body"; return 1
     fi
     rm -f "$body"
@@ -270,7 +270,7 @@ stage_c() {  # $1 = escalation yes|no
   local pf; pf="$(monitoring_params "$1")"; TMPFILES="$TMPFILES $pf"
   local teams=()
   [ "$(get USE_TEAMS)" = yes ] && teams=(-p "teamsWebhookUrl=$TEAMS_WEBHOOK_URL")
-  az deployment group create $(S) -g "$RG" -n harness-monitoring -f "$ROOT/azure-monitoring/main.bicep" \
+  az deployment group create $(S) -g "$RG" -n harness-monitoring -f "$ROOT/harness/azure/alerts/main.bicep" \
     -p @"$pf" ${teams[@]+"${teams[@]}"} --query properties.provisioningState -o tsv
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)"
@@ -317,7 +317,7 @@ p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "
 json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
            "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
 PY
-  az deployment group create $(S) -g "$RG" -n harness-results -f "$ROOT/harness/azure/main.bicep" -p @"$pf" \
+  az deployment group create $(S) -g "$RG" -n harness-results -f "$ROOT/harness/azure/results/main.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv
   DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv)"
   DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv)"
@@ -339,7 +339,7 @@ stage_e2() {
   fi
   local branch; branch="$(gh api "repos/$REPO" -q .default_branch)"
   if [ "$(gh api "repos/$REPO/environments/$ENVN" -q '.deployment_branch_policy.custom_branch_policies' 2>/dev/null)" != true ]; then
-    say "   WARNING: $ENVN does not use selected branches; limit it to $branch by hand (SETUP-GUIDE.md 1.2)"
+    say "   WARNING: $ENVN does not use selected branches; limit it to $branch by hand (harness/docs/SETUP-GUIDE.md 1.2)"
   elif ! gh api "repos/$REPO/environments/$ENVN/deployment-branch-policies" -q '.branch_policies[].name' 2>/dev/null | grep -qx "$branch"; then
     gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$branch" -f type=branch >/dev/null
     say "   deployment branch policy: $branch"
@@ -425,7 +425,7 @@ cat <<EOF
 Dashboard: portal > Monitor > Dashboards with Grafana > "$DASHBOARD" (resource group $RG), or
   $(dashboard_url)
 Viewers need Reader on the dashboard and Monitoring Reader (or Log Analytics Reader) on the workspace
-(SETUP-GUIDE.md 3.2).
+(harness/docs/SETUP-GUIDE.md 3.2).
 Next: run the nightly on $(gh api "repos/$REPO" -q .default_branch 2>/dev/null || echo main) (Actions > nightly-estate > Run workflow) and check rows
 with: az monitor log-analytics query --subscription $SUB -w $(az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query customerId -o tsv) \\
   --analytics-query 'HarnessResults_CL | summarize count() by RecordType, workflow'

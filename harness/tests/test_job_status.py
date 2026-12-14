@@ -215,7 +215,7 @@ def test_test_projects_split_by_name_pattern():
 def _repo(tmp_path, monkeypatch, patterns):
     import shutil
     root = tmp_path / "repo"
-    shutil.copytree(Path(M.__file__).resolve().parent.parent / "config", root / "harness" / "config")
+    shutil.copytree(Path(M.__file__).resolve().parents[2] / "config", root / "harness" / "config")
     guard = root / "harness/config/guard.yml"
     text = guard.read_text().replace("solution: HarnessSample.sln", "solution: App.sln")
     import yaml

@@ -7,7 +7,7 @@ Azure Monitor dashboards with Grafana are the free Grafana dashboards built into
 harness/azure/grafana/dashboard.bicep. The same file can be imported by hand (New > Import).
 
 This script is the only source: never edit dashboard.json by hand. Layout follows
-harness/report/dashboard-mockup.html:
+harness/docs/dashboard-mockup.html:
 
   stat tiles: open page alerts, checks failing, INFRA, warn gates near their date,
               components behind, security update waiting
@@ -24,8 +24,8 @@ Sources, all in the same Log Analytics workspace unless noted:
   - HarnessResults_CL: rows from GitHub Actions (the notify step's azure_monitor sink). Column
     names: alert_title (the payload's title) and latest_version, because Azure custom tables
     reserve 'title' and 'latest';
-  - AuditLogs and AzureActivity: Entra and control-plane events exported by azure-monitoring/;
-  - Azure Resource Graph (alertsmanagementresources): alerts fired by the azure-monitoring rules,
+  - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/alerts/;
+  - Azure Resource Graph (alertsmanagementresources): alerts fired by the Azure alert rules (harness/azure/alerts),
     last 30 days, for the Identity row.
 
 Run after changing a panel:  python3 harness/azure/grafana/build_dashboard.py
@@ -39,6 +39,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from harnesslib import doclinks  # noqa: E402  (every linked repo path and anchor, one map)
 
 T = "HarnessResults_CL"
 DS_TYPE = "grafana-azure-monitor-datasource"
@@ -101,15 +104,16 @@ COMMIT_URL = f'iff(isnotempty(repo) and isnotempty(commit), {GH}, "/commit/", co
 REPO_URL = f'iff(isnotempty(repo), {GH}), "")'
 
 
-def doc_url(anchor: str, path: str = "harness/README.md") -> str:
-    """A file in the repo at the row's commit (main when the row has none), at an anchor."""
-    return f'iff(isnotempty(repo), {GH}, "/blob/", iff(isnotempty(commit), commit, "HEAD"), "/{path}{anchor}"), "")'
+def doc_url(key: str) -> str:
+    """A repo file (and anchor) from harnesslib.doclinks, at HEAD (the default branch). Not at the
+    row's commit: rows older than a file move carry commits where the new path does not exist."""
+    return f'iff(isnotempty(repo), {GH}, "/blob/{doclinks.REF}/{doclinks.path(key)}"), "")'
 
 
-# Each check's response card is in harness/README.md section 7.
-CHECK_DOC = doc_url("#7-response-cards")
-ROLLOUT_DOC = doc_url("#5-rollout-dates")
-SUPPRESSIONS_FILE = doc_url("", "harness/config/suppressions.yml")
+# Each check's response card is in harness/README.md#response-cards.
+CHECK_DOC = doc_url("response-cards")
+ROLLOUT_DOC = doc_url("rollout-dates")
+SUPPRESSIONS_FILE = doc_url("suppressions-file")
 # An advisory: the row's url, else the GitHub advisory (GHSA) or the NVD entry (CVE).
 ADVISORY_URL = ('case(isnotempty(url), url, advisory_id startswith "GHSA-", strcat("https://github.com/advisories/", advisory_id), '
                 'advisory_id startswith "CVE-", strcat("https://nvd.nist.gov/vuln/detail/", advisory_id), "")')
@@ -123,7 +127,7 @@ PENDING_PR_URL = f'iff(isnotempty(repo) and pending_pr matches regex @"#[0-9]+",
 # Else harness/versions.yml, where the component is listed.
 RELEASE_URL = ('case(isnotempty(url), url, component_type == "action", strcat("https://github.com/", component_id, "/releases"), '
                'component_type == "python-requirements", strcat("https://pypi.org/project/", tostring(split(component_id, ":")[1]), "/"), '
-               + doc_url("", "harness/versions.yml") + ')')
+               + doc_url("versions-file") + ')')
 AZURE_RESOURCE = "https://portal.azure.com/#@/resource"
 ACTIVITY_LOG_URL = "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/ActivityLogBlade"  # VERIFY link
 ENTRA_AUDIT_URL = "https://portal.azure.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Audit"  # VERIFY link
@@ -514,7 +518,7 @@ ADVISORIES = [
 # ---------------------------------------------------------------------------------------------- Identity
 
 IDENTITY = [
-    text("About these alerts", "Fired by the Azure Monitor alert rules in `azure-monitoring/` on Entra audit logs and "
+    text("About these alerts", "Fired by the Azure Monitor alert rules in `harness/azure/alerts/` on Entra audit logs and "
          "the Activity Log (separate from GitHub). Acknowledge a page in **Azure Monitor > Alerts** (Change state) or "
          "the Azure mobile app; the escalation Logic App pages the backup when nobody does. Alert history keeps 30 "
          "days. Delivery of an SMS or voice call to a handset is not confirmed anywhere (VERIFY).", pos(0, 0, 24, 3)),
@@ -588,7 +592,7 @@ VERSIONS = [
     ["Update jobs ran"] = countif(RecordType == "update_job" and status in ("PASS", "WARN")),
     ["Update jobs"] = countif(RecordType == "update_job"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow, harness_version)
 | project ["Harness version"] = harness_version, ["Components behind"], Tracked, ["Security update waiting"], ["Update jobs ran"], ["Update jobs"],
-    link_changelog = {doc_url("", "harness/CHANGELOG.md")}, link_prs = iff(isnotempty(repo), {DEPENDABOT_PRS}, ""),
+    link_changelog = {doc_url("changelog")}, link_prs = iff(isnotempty(repo), {DEPENDABOT_PRS}, ""),
     link_run = {RUN_URL}""", pos(0, 3, 24, 4),
           "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran "
           "for the nightly run.",
@@ -601,7 +605,7 @@ VERSIONS = [
 | summarize arg_max(TimeGenerated, *) by component_id
 | project ["Update job"] = alert_title, Covers = summary, Schedule = schedule, ["Last run"] = last_run,
     ["Open PRs"] = open_prs, ["Auto-merge"] = auto_merge, State = status, Note = reason,
-    link_prs = {JOB_PRS}, link_config = {doc_url("", "harness/config/updates.yml")}
+    link_prs = {JOB_PRS}, link_config = {doc_url("updates-file")}
 | order by ["Update job"] asc""", pos(0, 7, 24, 8),
           "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
           links={"Update job": ("link_prs", "Open Dependabot pull requests"), "Open PRs": ("link_prs", "Open Dependabot pull requests"),
@@ -614,7 +618,7 @@ VERSIONS = [
 | where "$show" == "All" or status !in ("PASS", "BEHIND", "NOT_TRACKED")
 | project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, ["Days behind"] = days_behind,
     ["Updated by"] = updated_by, ["Pending PR"] = pending_pr, State = status, Note = summary,
-    link_release = {RELEASE_URL}, link_pr = iff(isempty(pending_pr), "", coalesce({PENDING_PR_URL}, {DEPENDABOT_PRS})), link_inventory = {doc_url("", "harness/versions.yml")}
+    link_release = {RELEASE_URL}, link_pr = iff(isempty(pending_pr), "", coalesce({PENDING_PR_URL}, {DEPENDABOT_PRS})), link_inventory = {doc_url("versions-file")}
 | order by State asc, Component asc""", pos(0, 15, 24, 10), "Show variable: Needs attention (default) or All. Click "
           "Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
           links={"Component": ("link_release", "Releases"), "Latest": ("link_release", "Releases"),

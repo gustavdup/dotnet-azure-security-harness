@@ -1,4 +1,4 @@
-# nightly-estate: the full sweep of the team's OWN estate (harness/README.md section 1, as changed on
+# nightly-estate: the full sweep of the team's OWN estate (harness/README.md#what-runs-when, as changed on
 # 14 Dec 2026). 00:00 UTC = 02:00 SAST. It never blocks a pull request.
 #
 #   EST-01        KEV full sweep (reuses the advisory-watch KEV adapter and the watch's state)
@@ -14,7 +14,7 @@
 #                 reader token expiry
 #
 # Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
-# pipeline) is NOT here: it runs Azure-native from azure-monitoring/, so GitHub never holds a
+# pipeline) is NOT here: it runs Azure-native from harness/azure/alerts/, so GitHub never holds a
 # directory-read identity.
 #
 # Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot
@@ -171,7 +171,7 @@ jobs:
               if [ -n "$t" ]; then GH_TOKEN="$t"; break; fi
             done
             export GH_TOKEN
-            python harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+            python harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
               verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
               --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
           fi
