@@ -28,7 +28,9 @@ CODE_SUFFIXES = {".py", ".yml", ".yaml", ".sh", ".json", ".bicep", ".html", ".to
 
 
 def _existing_docs():
-    return [d for d in DOCS if d.exists()]
+    missing = [str(d.relative_to(ROOT)) for d in DOCS if not d.exists()]
+    assert not missing, f"docs this test must cover are gone (moved? update DOCS): {missing}"
+    return DOCS
 
 
 def test_backticked_paths_in_the_docs_exist():
@@ -51,8 +53,11 @@ def _registry_ids() -> set[str]:
 
 def test_readme_names_every_registry_check_and_no_unknown_one():
     ids = {i for i in _registry_ids() if CHECK_ID.fullmatch(i)}
+    readme = (HARNESS / "README.md").read_text(encoding="utf-8")
+    other = sorted(i for i in _registry_ids() - ids if i not in readme)  # ids like advisory-watch
+    assert not other, f"checks.yml ids the README never names: {other}"
     gates = set((yaml.safe_load((HARNESS / "config" / "rollout.yml").read_text(encoding="utf-8")).get("gates") or {}))
-    named = set(CHECK_ID.findall((HARNESS / "README.md").read_text(encoding="utf-8")))
+    named = set(CHECK_ID.findall(readme))
     assert not ids - named, f"checks.yml ids the README never names: {sorted(ids - named)}"
     unknown = named - ids - SYNTHETIC - gates
     assert not unknown, f"the README names check ids that do not exist: {sorted(unknown)}"

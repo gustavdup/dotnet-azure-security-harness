@@ -23,15 +23,21 @@ SKIP_PARTS = {"fixtures", "__pycache__", ".pytest_cache", ".venv", "node_modules
 THIS = Path(__file__).resolve()
 
 # github.com/<owner>/... that may appear: third-party tools, feeds and APIs, and placeholders.
+# For API paths (api.github.com/repos/<owner>/...) the owner is the segment after the prefix.
+API_PREFIXES = {"repos", "orgs", "users"}
 ALLOWED_GITHUB_OWNERS = {
-    "repos", "advisories", "orgs", "users", "apps", "settings", "login", "marketplace",
+    "advisories", "apps", "settings", "login", "marketplace",
     "actions", "github", "dependabot", "dotnet", "aspnetboilerplate", "gitleaks", "zricethezav",
     "rhysd", "semgrep", "returntocorp", "bridgecrewio", "azure", "microsoft", "advisory-database",
     "o", "org", "owner", "example-owner", "OWNER", "example",
 }
 GITHUB_URL = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+
+
+def _owner(o: str, r: str) -> str:
+    return r if o in API_PREFIXES else o
 GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-SUBSCRIPTION = re.compile(r"(?i)(subscriptions/|subscription[_-]?id[\"' :=]+)(" + GUID + ")")
+SUBSCRIPTION = re.compile(r"(?i)(subscriptions/|subscription[\w-]*[\"' :=]+)(" + GUID + ")")
 ZERO_GUID = "00000000-0000-0000-0000-000000000000"
 # Resource group names are parameters. `rg-harness` is the documented default; any other
 # literal rg-... name is a real resource group leaking in.
@@ -79,7 +85,7 @@ def _this_repo() -> tuple[str, str] | None:
 
 def test_no_github_owner_repo_urls():
     bad = [f"{where}: github.com/{o}/{r}" for where, line in _lines()
-           for o, r in GITHUB_URL.findall(line) if o not in ALLOWED_GITHUB_OWNERS]
+           for o, r in GITHUB_URL.findall(line) if _owner(o, r) not in ALLOWED_GITHUB_OWNERS]
     assert not bad, "hard-coded GitHub repo URL (build it from GITHUB_SERVER_URL/GITHUB_REPOSITORY):\n" + "\n".join(bad)
 
 
@@ -112,7 +118,10 @@ def test_the_scan_sees_the_files_that_matter():
 def test_the_patterns_catch_what_they_should():
     o, r = "acme" + "-corp", "web" + "-app"  # built at run time so this file never matches itself
     assert GITHUB_URL.findall(f"see https://github.com/{o}/{r}/blob/main/x") == [(o, r)]
+    assert _owner(*GITHUB_URL.findall(f"https://api.github.com/repos/{o}/{r}/pulls")[0]) == o
+    assert _owner(*GITHUB_URL.findall("https://api.github.com/repos/dotnet/core")[0]) in ALLOWED_GITHUB_OWNERS
     guid = "1234abcd-" + "12ab-34cd-56ef-" + "1234567890ab"
     assert SUBSCRIPTION.search(f"/subscriptions/{guid}/resourceGroups/x")
+    assert SUBSCRIPTION.search(f'"subscription": "{guid}"') and SUBSCRIPTION.search(f"subscriptionId: '{guid}'")
     assert SUBSCRIPTION.search(f"/subscriptions/{ZERO_GUID}").group(2) == ZERO_GUID  # the placeholder, filtered out
     assert RESOURCE_GROUP.findall("rg-" + "prod-west") == ["rg-prod-west"]

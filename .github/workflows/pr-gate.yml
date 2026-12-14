@@ -424,7 +424,9 @@ jobs:
           out="$PWD/harness-out/selftest"
           mkdir -p "$out"
           # Run as a developer does locally: none of the harness job variables in the tests' env.
-          clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR)
+          clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR
+                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION)
+          for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
           pt=(python -m pytest -q -p no:cacheprovider)
           (cd harness && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
           (cd harness/tools/advisory-watch && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
