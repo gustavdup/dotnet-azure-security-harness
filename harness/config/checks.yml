@@ -24,6 +24,7 @@ workflows:
       - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding }
       - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind }
       - { id: WF-01,     name: "Workflow hardening guard",               owner: "[Dev lead]",       card: gate-drift }
+      - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift }
 
   nightly-estate:
     checks:

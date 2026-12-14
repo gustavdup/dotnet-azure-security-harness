@@ -154,7 +154,7 @@ def test_pass_verdict(tmp_path, config_dir):
     body = P.render(_verdict(tmp_path, config_dir, {}), _hints(), _ctx())
     top, collapsed = _sections(body)
     assert "PASS: nothing blocks this pull request" in top and "**Blocking**" not in top
-    assert "<summary>Passed (15)</summary>" in collapsed
+    assert "<summary>Passed (16)</summary>" in collapsed
 
 
 def test_no_verdict_is_not_a_pass():
@@ -182,7 +182,7 @@ def test_check_job_map_matches_pr_gate():
                 for cid in re.findall(r"--check (\S+)", run):
                     seen[cid] = job["name"]
     assert seen and all(P.CHECK_JOB[cid] == name for cid, name in seen.items()), seen
-    assert {k for k in P.CHECK_JOB if not k.startswith("HX-")} == set(seen)
+    assert {k for k in P.CHECK_JOB if k not in ("HX-POLICY", "HX-RESULTS")} == set(seen)
     comment = wf["jobs"]["comment"]
     assert comment["permissions"] == {"actions": "read", "pull-requests": "write"}
     assert comment["needs"] == ["verdict"] and "pull_request" in comment["if"]
