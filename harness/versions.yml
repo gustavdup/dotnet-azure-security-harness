@@ -1,0 +1,107 @@
+# Inventory of every component the harness runs, with how it is pinned and what updates it.
+#
+# Read by the nightly check HX-VERSIONS (harnesslib/versions.py) and by the dashboard's
+# "Versions and updates" page. A test (harness/tests/test_versions.py) and HX-VERSIONS both fail
+# when a workflow uses an action, a runner or a scanner image that is not listed here.
+#
+# Where the pin lives in a file that Dependabot updates (workflows, Dockerfiles, requirements,
+# global.json), this file names the file (`pinned_in`) instead of repeating the version, so a
+# Dependabot pull request never makes this inventory stale. Only components that nothing
+# updates carry a `pinned` value here, and those need a `reason`.
+#
+# Fields:
+#   id           unique id; for an action, owner/repo (the `uses:` value without @ref and subpath)
+#   name         display name
+#   type         action | scanner-image | python-requirements | python-tool | runtime | runner | tool | rules | azure-api
+#   pinned_in    where the real pin is read from:
+#                  workflows                  the `# vX.Y.Z` comment after the SHA in .github/
+#                  harness/images/<tool>/Dockerfile, <path>/requirements.txt, global.json
+#   pinned       the pin, only when no file holds it
+#   updated_by   an update job id from harness/config/updates.yml, or manual
+#   latest_from  how HX-VERSIONS finds the newest release:
+#                  github_release: owner/repo   (GitHub releases API; tag_prefix strips a prefix)
+#                  pypi                         (one lookup per package in the requirements file)
+#                  dotnet                       (the .NET release metadata, as EST-02 uses)
+#                  none                         (no lookup; `reason` says why)
+#   advisories   GitHub Advisory Database lookup for a security fix: {ecosystem, package}.
+#                Without it a waiting security fix cannot be detected (shown as such).
+#   reason       why a component is not pinned, not looked up, or updated by hand
+version: 1
+
+components:
+  # ---------------------------------------------------------------- GitHub Actions
+  - { id: actions/checkout, name: actions/checkout, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/checkout }, advisories: { ecosystem: actions, package: actions/checkout } }
+  - { id: actions/setup-python, name: actions/setup-python, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/setup-python }, advisories: { ecosystem: actions, package: actions/setup-python } }
+  - { id: actions/setup-dotnet, name: actions/setup-dotnet, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/setup-dotnet }, advisories: { ecosystem: actions, package: actions/setup-dotnet } }
+  - { id: actions/cache, name: actions/cache (restore, save), type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/cache }, advisories: { ecosystem: actions, package: actions/cache } }
+  - { id: actions/upload-artifact, name: actions/upload-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/upload-artifact }, advisories: { ecosystem: actions, package: actions/upload-artifact } }
+  - { id: actions/download-artifact, name: actions/download-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/download-artifact }, advisories: { ecosystem: actions, package: actions/download-artifact } }
+  - { id: actions/dependency-review-action, name: actions/dependency-review-action, type: action, pinned_in: workflows,
+      updated_by: github-actions, latest_from: { github_release: actions/dependency-review-action },
+      advisories: { ecosystem: actions, package: actions/dependency-review-action } }
+  - { id: azure/login, name: azure/login, type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: Azure/login }, advisories: { ecosystem: actions, package: azure/login } }
+  - { id: github/codeql-action, name: github/codeql-action (init, analyze), type: action, pinned_in: workflows,
+      updated_by: github-actions, latest_from: { github_release: github/codeql-action, tag_prefix: "v" },
+      advisories: { ecosystem: actions, package: github/codeql-action } }
+  - { id: dependabot/fetch-metadata, name: dependabot/fetch-metadata, type: action, pinned_in: workflows,
+      updated_by: github-actions, latest_from: { github_release: dependabot/fetch-metadata },
+      advisories: { ecosystem: actions, package: dependabot/fetch-metadata } }
+
+  # ---------------------------------------------------------------- scanner images
+  - { id: gitleaks, name: Gitleaks, type: scanner-image, pinned_in: harness/images/gitleaks/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: gitleaks/gitleaks },
+      advisories: { ecosystem: go, package: github.com/zricethezav/gitleaks/v8 } }
+  - { id: semgrep, name: Semgrep CE, type: scanner-image, pinned_in: harness/images/semgrep/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: semgrep/semgrep },
+      advisories: { ecosystem: pip, package: semgrep } }
+  - { id: checkov, name: Checkov, type: scanner-image, pinned_in: harness/images/checkov/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: bridgecrewio/checkov },
+      advisories: { ecosystem: pip, package: checkov } }
+  - { id: actionlint, name: actionlint (validation only), type: scanner-image, pinned_in: harness/images/actionlint/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: rhysd/actionlint },
+      advisories: { ecosystem: go, package: github.com/rhysd/actionlint },
+      reason: "Run by hand before a workflow change (BUILD-NOTES.md); no workflow runs it" }
+  - { id: azure-cli, name: Azure CLI image (validation only), type: scanner-image, pinned_in: harness/images/azure-cli/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: Azure/azure-cli, tag_prefix: "azure-cli-" },
+      advisories: { ecosystem: pip, package: azure-cli },
+      reason: "Used by hand for Bicep build and lint (BUILD-NOTES.md); no workflow runs it" }
+
+  # ---------------------------------------------------------------- Python
+  - { id: harness-requirements, name: Harness engine (harness/requirements.txt), type: python-requirements,
+      pinned_in: harness/requirements.txt, updated_by: pip-harness, latest_from: pypi, advisories: { ecosystem: pip } }
+  - { id: advisory-watch-requirements, name: Advisory watch (tools/advisory-watch/requirements.txt), type: python-requirements,
+      pinned_in: harness/tools/advisory-watch/requirements.txt, updated_by: pip-tools, latest_from: pypi,
+      advisories: { ecosystem: pip } }
+  - { id: repo-baseline, name: repo-baseline tool, type: python-tool, pinned: "standard library only", updated_by: manual,
+      latest_from: none, reason: "No third-party packages, so nothing to pin or update; Dependabot has no file to read" }
+  - { id: python, name: Python (actions/setup-python), type: runtime, pinned: "3.12", updated_by: manual, latest_from: none,
+      reason: "Minor version pin in .github/actions/harness-setup; setup-python installs the newest 3.12 patch each run" }
+
+  # ---------------------------------------------------------------- .NET, runner, tools
+  - { id: dotnet-sdk, name: .NET SDK (global.json), type: runtime, pinned_in: global.json, updated_by: manual,
+      latest_from: dotnet, reason: "Dependabot does not update global.json; EST-02 and PR-09 check it too" }
+  - { id: ubuntu-24.04, name: Runner image, type: runner, pinned: ubuntu-24.04, updated_by: manual, latest_from: none,
+      reason: "A label, not a version. GitHub updates the image weekly. Move to the next LTS label by hand" }
+  - { id: bicep-cli, name: Bicep CLI, type: tool, pinned: v0.49.2, updated_by: manual,
+      latest_from: { github_release: Azure/bicep },
+      reason: "Installed by the operator (az bicep install --version, SETUP-GUIDE 0.4); no Dependabot support" }
+
+  # ---------------------------------------------------------------- app packages (not harness code)
+  - { id: app-npm-packages, name: App JavaScript packages (src/HarnessSample.Web.Mvc/yarn.lock), type: app-packages,
+      pinned: yarn.lock, updated_by: npm-web, latest_from: none,
+      reason: "Dependabot npm job and Dependabot alerts (EST-07). No pr-gate check reads yarn.lock yet (queued)" }
+
+  # ---------------------------------------------------------------- rules and API versions
+  - { id: semgrep-rule-packs, name: Semgrep rule packs (p/csharp, p/secrets), type: rules, pinned: live, updated_by: manual,
+      latest_from: none,
+      reason: "Fetched from the Semgrep registry each run (updates.yml semgrep_rules: live). They change without a pull request" }
+  - { id: bicep-api-versions, name: Bicep resource API versions, type: azure-api, pinned_in: bicep-files, updated_by: manual,
+      latest_from: none,
+      reason: "One per resource in *.bicep. The Bicep linter rule use-recent-api-versions warns when they age" }

@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import config as C
 from . import generate as G
+from . import payloads as P
 from . import planner as PL
 from . import verify as V
 from .gh import GhRunner, WriteRefused
@@ -48,6 +49,14 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     if ctx.visibility != cfg["expected_visibility"]:
         problems.append(f"repo visibility is {ctx.visibility}, config expects {cfg['expected_visibility']}")
     ex = PL.Existing()
+    for name in P.HARNESS_VARIABLES.values():
+        v = runner.get(f"{base}/actions/variables/{name}")
+        if v.ok:
+            ex.variables[name] = str((v.data or {}).get("value", ""))
+        elif v.status == 404:
+            ex.variables[name] = None
+        else:
+            problems.append(f"cannot read repo variable {name} (HTTP {v.status})")
     r = runner.get(f"{base}/rulesets?includes_parents=false&per_page=100")
     if r.ok and isinstance(r.data, list):
         ex.rulesets = {x["name"]: x["id"] for x in r.data if x.get("source_type", "Repository") == "Repository"}

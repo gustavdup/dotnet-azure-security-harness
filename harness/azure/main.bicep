@@ -34,7 +34,7 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 
 // Columns: the alert payload schema 1.0 (tools/advisory-watch/alert-payload.schema.json), the
 // envelope (RecordType, state, route, workflow, run_id, repo, commit), delivery records and the
-// dashboard rows (check, warn_gate, suppression_expiring).
+// dashboard rows (check, warn_gate, suppression_expiring, version_component, update_job, token_expiry).
 var columns = [
   { name: 'TimeGenerated', type: 'datetime' }
   { name: 'RecordType', type: 'string' }
@@ -75,6 +75,18 @@ var columns = [
   { name: 'suppression_id', type: 'string' }
   { name: 'finding', type: 'string' }
   { name: 'expires', type: 'string' }
+  // Versions and updates (HX-VERSIONS) and the harness version on every row
+  { name: 'harness_version', type: 'string' }
+  { name: 'component_type', type: 'string' }
+  { name: 'pinned', type: 'string' }
+  { name: 'latest', type: 'string' }
+  { name: 'days_behind', type: 'int' }
+  { name: 'updated_by', type: 'string' }
+  { name: 'pending_pr', type: 'string' }
+  { name: 'schedule', type: 'string' }
+  { name: 'last_run', type: 'string' }
+  { name: 'open_prs', type: 'int' }
+  { name: 'auto_merge', type: 'string' }
 ]
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {

@@ -41,6 +41,11 @@ gates:
   EST-07: { mode: block }
   GH-BASELINE: { mode: block }
   AW-HEARTBEAT: { mode: block }
+  # HX-VERSIONS: a missed Dependabot job, a waiting security fix, inventory drift or a rejected
+  # reader token are NEW findings and turn the nightly red. A component more than 60 days behind,
+  # an update pull request open more than 14 days and a token expiring within 14 days are
+  # reported as BACKLOG, so they only warn (block-new with no backlog_blocks_from).
+  HX-VERSIONS: { mode: block-new, owner: "[Dev lead]", note: "Versions and updates" }
 
 # Dated backlog baselines: a bulk exception with one shared expiry. An expired or missing
 # baseline fails HX-POLICY. The sample app is clean, so both start empty.

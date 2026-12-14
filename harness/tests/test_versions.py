@@ -1,0 +1,326 @@
+"""Inventory coverage, scanner image pins and HX-VERSIONS (all offline: every lookup is faked)."""
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from harnesslib import versions as V
+from harnesslib.policy import PolicyError
+
+REPO = Path(__file__).resolve().parents[2]
+NOW = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+
+
+def _iso(days_ago: float) -> str:
+    return (NOW - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------- the shipped repo
+
+
+def test_every_action_runner_and_image_in_the_workflows_is_listed():
+    """Fails when a workflow uses an action, a runner or a scanner image that versions.yml does not list."""
+    comps = V.load_inventory(REPO / "harness" / "versions.yml")
+    assert V.coverage(REPO, comps) == []
+
+
+def test_every_listed_action_is_used_and_has_a_version_comment():
+    comps = V.load_inventory(REPO / "harness" / "versions.yml")
+    usage = V.scan_usage(REPO)
+    for c in comps:
+        for pin in V.resolve_pins(REPO, c, usage):
+            assert not pin.problem, f"{pin.key}: {pin.problem}"
+
+
+def test_shipped_image_pins_have_digests():
+    pins = V.image_pins(REPO / "harness" / "images")
+    assert {"GITLEAKS_IMAGE", "SEMGREP_IMAGE", "CHECKOV_IMAGE"} <= set(pins)
+    assert all("@sha256:" in v for v in pins.values())
+
+
+def test_workflows_do_not_pin_images_themselves():
+    text = (REPO / ".github" / "workflows" / "pr-gate.yml").read_text()
+    assert "@sha256:" not in text
+
+
+# ---------------------------------------------------------------- coverage on a copy
+
+
+@pytest.fixture
+def repo_copy(tmp_path):
+    dst = tmp_path / "repo"
+    shutil.copytree(REPO / ".github", dst / ".github")
+    shutil.copytree(REPO / "harness" / "images", dst / "harness" / "images")
+    shutil.copy(REPO / "harness" / "versions.yml", tmp_path / "versions.yml")
+    return dst
+
+
+def test_coverage_flags_unlisted_action_runner_and_image(repo_copy, tmp_path):
+    wf = repo_copy / ".github" / "workflows" / "extra.yml"
+    wf.write_text("""name: x
+on: push
+permissions: {}
+jobs:
+  a:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.60.0@sha256:%s
+    steps:
+      - uses: someone/thing@%s # v1.2.3
+      - run: docker run --rm "$TRIVY_IMAGE"
+""" % ("a" * 64, "b" * 40))
+    (repo_copy / "harness" / "images" / "newtool").mkdir()
+    (repo_copy / "harness" / "images" / "newtool" / "Dockerfile").write_text("FROM x/y:1@sha256:" + "c" * 64 + "\n")
+    probs = "\n".join(V.coverage(repo_copy, V.load_inventory(tmp_path / "versions.yml")))
+    assert "action someone/thing is not listed" in probs
+    assert "runner windows-2025 is not listed" in probs
+    assert "TRIVY_IMAGE is pinned in the workflow" in probs
+    assert "$TRIVY_IMAGE has no harness/images" in probs
+    assert "harness/images/newtool/Dockerfile is not listed" in probs
+
+
+def test_image_pin_without_digest_is_a_config_error(tmp_path):
+    (tmp_path / "gitleaks").mkdir()
+    (tmp_path / "gitleaks" / "Dockerfile").write_text("FROM zricethezav/gitleaks:v8.30.1\n")
+    with pytest.raises(PolicyError):
+        V.image_pins(tmp_path)
+    (tmp_path / "gitleaks" / "Dockerfile").write_text("FROM a/b:1@sha256:" + "d" * 64 + "\nRUN echo hi\n")
+    with pytest.raises(PolicyError):
+        V.image_pins(tmp_path)
+
+
+def test_inventory_needs_a_reason_for_manual_items(tmp_path):
+    p = tmp_path / "v.yml"
+    p.write_text("version: 1\ncomponents:\n  - { id: x, type: tool, pinned: '1', updated_by: manual, latest_from: none }\n")
+    with pytest.raises(PolicyError):
+        V.load_inventory(p)
+
+
+# ---------------------------------------------------------------- versions and titles
+
+
+def test_vtuple_and_newer():
+    assert V.vtuple("v8.30.1") == (8, 30, 1)
+    assert V.vtuple("2.0.0rc1") is None and V.vtuple("1.2.0-beta.1") is None
+    assert V.newer((7, 0, 1), (7,)) and not V.newer((7, 0, 0), (7,))
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("github_actions in /., /.github/actions/* - Update #1789537327", ("github-actions", ["/", "/.github/actions/*"])),
+    ("pip in /harness - Update #1789537331", ("pip", ["/harness"])),
+    ("nuget in / for Microsoft.AspNetCore.Authentication.JwtBearer, Microsoft.Bcl.Cryptography - Update #17", ("nuget", ["/"])),
+    ("docker in /harness/images/gitleaks, /harness/images/semgrep - Update #9", ("docker", ["/harness/images/gitleaks", "/harness/images/semgrep"])),
+])
+def test_parse_run_title(title, expected):
+    assert V.parse_run_title(title) == expected
+
+
+def test_unreadable_title():
+    assert V.parse_run_title("Dependabot Updates") is None
+
+
+# ---------------------------------------------------------------- the whole check with fakes
+
+
+class Fake:
+    """gh_get and http_json for one scenario. Unknown URLs fail loudly as a lookup error."""
+
+    def __init__(self, runs=None, prs=None, releases=None, advisories=None, pypi=None, fail=()):
+        self.runs = runs if runs is not None else []
+        self.prs = prs or []
+        self.releases = releases or {}
+        self.advisories = advisories or {}
+        self.pypi = pypi or {}
+        self.fail = set(fail)
+        self.calls = []
+
+    def gh_get(self, path):
+        self.calls.append(path)
+        for f in self.fail:
+            if f in path:
+                return 500, None
+        if "/actions/runs?event=dynamic" in path:
+            return 200, {"workflow_runs": self.runs}
+        if "/pulls?state=open" in path:
+            return 200, self.prs
+        if "/releases?" in path:
+            repo = path.split("/repos/")[1].split("/releases")[0]
+            return 200, self.releases.get(repo, [{"tag_name": "v1.0.0", "published_at": _iso(400)}])
+        if path.startswith("/advisories?"):
+            for key, advs in self.advisories.items():
+                if key in path:
+                    return 200, advs
+            return 200, []
+        return 404, None
+
+    def http_json(self, url):
+        if "pypi.org" in url:
+            name = url.split("/pypi/")[1].split("/")[0]
+            if name in self.fail:
+                raise OSError("down")
+            return self.pypi.get(name) or {"releases": {}}
+        raise OSError("no fake for " + url)
+
+
+def _pypi_current():
+    """Every pinned package is the newest release (read from the shipped requirements)."""
+    import re
+    out = {}
+    for req in ("harness/requirements.txt", "harness/tools/advisory-watch/requirements.txt"):
+        for m in re.finditer(r"^([A-Za-z0-9._-]+)==(\S+)", (REPO / req).read_text(), re.M):
+            out[m.group(1).lower()] = {"releases": {m.group(2): [{"upload_time_iso_8601": _iso(30)}]}}
+    return out
+
+
+def _current_releases():
+    """Releases equal to every pin, so nothing is behind."""
+    usage = V.scan_usage(REPO)
+    rel = {}
+    for c in V.load_inventory(REPO / "harness" / "versions.yml"):
+        lf = c.latest_from
+        if isinstance(lf, dict) and lf.get("github_release"):
+            pin = V.resolve_pins(REPO, c, usage)[0]
+            tag = (lf.get("tag_prefix") or "") + pin.version
+            rel[lf["github_release"]] = [{"tag_name": tag, "published_at": _iso(100)}]
+    return rel
+
+
+def _ok_runs():
+    return [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1), "updated_at": _iso(1),
+             "display_title": t} for t in (
+        "nuget in /. - Update #1", "github_actions in /., /.github/actions/* - Update #2", "pip in /harness - Update #3",
+        "pip in /harness/tools/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
+        "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6")]
+
+
+def _dotnet(monkeypatch, newer_security=False):
+    def fake(http_json, pinned):
+        rels = [V.Release(pinned, V.vtuple(pinned), NOW - timedelta(days=20))]
+        if newer_security:
+            rels.append(V.Release("10.0.406", (10, 0, 406), NOW - timedelta(days=3), security=True))
+        return rels
+    monkeypatch.setattr(V, "dotnet_releases", fake)
+
+
+def _run(fake, tokens=None, probe=None):
+    return V.hx_versions(REPO, "o/r", V.Lookups(fake.gh_get, fake.http_json, probe), NOW, {}, tokens=tokens)
+
+
+def test_all_current_passes(monkeypatch):
+    _dotnet(monkeypatch)
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()))
+    assert o.status == "PASS", o.detail
+    assert o.passed == o.total > 0
+    assert rep.harness_version and rep.summary["security_waiting"] == 0
+    assert any(c["state"] == "NOT_TRACKED" for c in rep.components)  # runner, rule packs: shown, not counted
+
+
+def test_missed_update_job_fails(monkeypatch):
+    _dotnet(monkeypatch)
+    runs = [r for r in _ok_runs() if not r["display_title"].startswith("docker")]
+    o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
+    assert o.status == "FAIL" and "update_job_missed" in o.reason and o.new_findings >= 1
+    assert next(j for j in rep.jobs if j["id"] == "docker-scanners")["state"] == "FAIL"
+
+
+def test_failed_run_does_not_count(monkeypatch):
+    _dotnet(monkeypatch)
+    runs = _ok_runs()
+    runs[0]["conclusion"] = "failure"
+    o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
+    assert next(j for j in rep.jobs if j["id"] == "nuget")["state"] == "FAIL"
+
+
+def test_unreadable_titles_are_infra_not_fail(monkeypatch):
+    _dotnet(monkeypatch)
+    runs = [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1),
+             "display_title": "Something new"}]
+    o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
+    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs)
+
+
+def test_security_fix_waiting_fails(monkeypatch):
+    _dotnet(monkeypatch)
+    rel = _current_releases()
+    rel["gitleaks/gitleaks"] = [{"tag_name": "v8.30.1", "published_at": _iso(100)}, {"tag_name": "v8.30.2", "published_at": _iso(3)}]
+    adv = {"github.com/zricethezav/gitleaks/v8@8.30.1": [{"ghsa_id": "GHSA-xxxx", "severity": "high", "vulnerabilities": [
+        {"package": {"name": "github.com/zricethezav/gitleaks/v8"}, "first_patched_version": "8.30.2"}]}]}
+    o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current(), advisories=adv))
+    row = next(c for c in rep.components if c["id"] == "gitleaks")
+    assert row["state"] == "FAIL" and "GHSA-xxxx" in row["note"]
+    assert o.status == "FAIL" and "security_fix_waiting" in o.reason
+
+
+def test_dotnet_security_release_fails(monkeypatch):
+    _dotnet(monkeypatch, newer_security=True)
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()))
+    assert next(c for c in rep.components if c["id"] == "dotnet-sdk")["state"] == "FAIL"
+
+
+def test_far_behind_warns_only(monkeypatch):
+    _dotnet(monkeypatch)
+    rel = _current_releases()
+    rel["semgrep/semgrep"] = [{"tag_name": "v1.188.0", "published_at": _iso(200)}, {"tag_name": "v1.190.0", "published_at": _iso(75)},
+                              {"tag_name": "v1.200.0", "published_at": _iso(10)}]
+    o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current()))
+    row = next(c for c in rep.components if c["id"] == "semgrep")
+    assert row["state"] == "WARN" and row["days_behind"] == 75 and row["latest"] == "v1.200.0"
+    # FAIL with backlog only: rollout mode block-new turns it into a warning
+    assert o.status == "FAIL" and o.new_findings == 0 and o.backlog_findings == 1
+
+
+def test_recently_behind_is_not_a_finding(monkeypatch):
+    _dotnet(monkeypatch)
+    rel = _current_releases()
+    rel["semgrep/semgrep"] = [{"tag_name": "v1.188.0", "published_at": _iso(200)}, {"tag_name": "v1.189.0", "published_at": _iso(4)}]
+    o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current()))
+    assert next(c for c in rep.components if c["id"] == "semgrep")["state"] == "BEHIND"
+    assert o.status == "PASS" and rep.summary["behind"] == 1
+
+
+def test_old_update_pr_warns(monkeypatch):
+    _dotnet(monkeypatch)
+    prs = [{"number": 3, "user": {"login": "dependabot[bot]"}, "created_at": _iso(20), "title": "Bump Castle.Windsor",
+            "head": {"ref": "dependabot/nuget/src/HarnessSample.Core/Castle.Windsor-6.0.0"}}]
+    o, rep = _run(Fake(runs=_ok_runs(), prs=prs, releases=_current_releases(), pypi=_pypi_current()))
+    job = next(j for j in rep.jobs if j["id"] == "nuget")
+    assert job["state"] == "WARN" and job["open_prs"] == 1 and job["oldest_pr_days"] == 20
+    assert o.status == "FAIL" and o.new_findings == 0 and o.backlog_findings >= 1
+
+
+def test_lookup_failure_is_infra_never_pass(monkeypatch):
+    _dotnet(monkeypatch)
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"/repos/gitleaks/gitleaks/releases"}))
+    assert next(c for c in rep.components if c["id"] == "gitleaks")["state"] == "INFRA"
+    assert o.status == "INFRA"
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"actions/runs"}))
+    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs)
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"/advisories?"}))
+    assert o.status == "INFRA"
+
+
+def test_token_expiry(monkeypatch):
+    _dotnet(monkeypatch)
+
+    def probe(tok):
+        return {"soon": (200, {"github-authentication-token-expiration": "2026-12-20 10:00:00 UTC"}),
+                "later": (200, {"github-authentication-token-expiration": "2027-06-01 10:00:00 +0000"}),
+                "app": (200, {}), "dead": (401, {})}[tok]
+    rows = V.token_rows(probe, {"A": "soon", "B": "later", "C": "app", "D": "dead", "E": ""}, NOW, 14)
+    by = {r["name"]: r for r in rows}
+    assert by["A"]["state"] == "WARN" and by["A"]["days_left"] == 6
+    assert by["B"]["state"] == "PASS" and by["C"]["state"] == "NOT_TRACKED" and by["D"]["state"] == "FAIL"
+    assert "E" not in by  # a secret that is not set is not probed
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()), tokens={"ESTATE_READER_TOKEN": "soon"},
+                  probe=probe)
+    assert o.status == "FAIL" and o.new_findings == 0 and o.backlog_findings == 1
+
+
+def test_report_json_round_trip(monkeypatch):
+    import json
+    _dotnet(monkeypatch)
+    _o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()))
+    d = json.loads(rep.to_json())
+    assert {"components", "jobs", "tokens", "summary", "harness_version"} <= set(d)

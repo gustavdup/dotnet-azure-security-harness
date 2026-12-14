@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import harness_version
 from .aggregate import JobStatus, Row, Verdict
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED"}
@@ -23,7 +24,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
             "CONFIG_ERROR": "CONFIGURATION ERROR"}[v.overall]
     lines = [f"## Harness verdict ({v.workflow}): {head}", ""]
-    lines.append(f"Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
+    lines.append(f"Harness {v.harness_version or '-'}. Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
@@ -145,7 +146,7 @@ def job_markdown(js: JobStatus, job: str) -> str:
                          f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(js.rows)
-    lines.append("The `verdict` job applies the same rules to every check and is the only required check.")
+    lines.append(f"The `verdict` job applies the same rules to every check and is the only required check. Harness {harness_version()}.")
     return "\n".join(lines) + "\n"
 
 
@@ -155,7 +156,7 @@ def job_markdown(js: JobStatus, job: str) -> str:
 def history_record(v: Verdict, extra: dict | None = None) -> dict:
     rec = {
         "workflow": v.workflow, "event": v.event, "run_id": v.run_id, "commit": v.commit, "timestamp": v.generated_at,
-        "overall": v.overall, "exit_code": v.exit_code,
+        "overall": v.overall, "exit_code": v.exit_code, "harness_version": v.harness_version,
         "checks": [{"check_id": r.check_id, "name": r.name, "outcome": r.outcome, "status": r.status, "reason": r.reason,
                     "owner": r.owner, "new": r.new_findings, "backlog": r.backlog_findings} for r in v.rows],
         "warn_gates": v.warn_gates, "expiring_soon": v.expiring_soon, "not_configured": v.not_configured,

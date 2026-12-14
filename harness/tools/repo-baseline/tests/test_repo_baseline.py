@@ -223,7 +223,8 @@ class PlannerTests(unittest.TestCase):
         steps = PL.build_plan(base_cfg(), ctx())
         writes = [s for s in steps if s.kind == "write"]
         skips = [s.why for s in steps if s.kind == "skip"]
-        self.assertFalse(any(s.method == "PATCH" and s.path == "repos/o/r" for s in writes))
+        self.assertFalse(any(s.method == "PATCH" and s.path == "repos/o/r" and "security_and_analysis" in (s.body or {})
+                             for s in writes))
         self.assertTrue(any("Secret scanning" in w for w in skips))
         self.assertTrue(any("Code scanning" in w for w in skips))
         self.assertTrue(any("required reviewers" in w for w in skips))
@@ -310,7 +311,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     prod = cfg["environments"]["prod"]
     r = {
         b: Response(200, {"permissions": {"admin": admin}, "visibility": visibility, "default_branch": "main",
-                          "owner": {"type": "Organization"},
+                          "owner": {"type": "Organization"}, "allow_auto_merge": cfg["repo"]["allow_auto_merge"],
                           "security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                                     "secret_scanning_push_protection": {"status": "enabled"},
                                                     "code_security": {"status": "enabled"}}}),
@@ -345,6 +346,8 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     }
     path, body = P.fork_pr_endpoint_and_payload(cfg, c)
     r[f"{b}/{path}"] = Response(200, body)
+    for name, value in P.harness_variables(cfg, c).items():
+        r[f"{b}/actions/variables/{name}"] = Response(200, {"name": name, "value": value})
     return r
 
 
@@ -384,6 +387,59 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(status["actions.default_token_permissions"], "FAIL")
         self.assertEqual(status["actions.can_approve_pull_requests"], "FAIL")
         self.assertEqual(V.summarise(rows)["exit"], 1)
+
+    def test_allow_auto_merge(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data["allow_auto_merge"] = True
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.FAIL)
+        routes["repos/o/r"].data.pop("allow_auto_merge")
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
+        step = next(s for s in PL.build_plan(cfg, ctx()) if s.body == {"allow_auto_merge": False})
+        self.assertEqual((step.method, step.path), ("PATCH", "repos/o/r"))
+        bad = copy.deepcopy(cfg)
+        bad["repo"]["allow_auto_merge"] = "yes"
+        with self.assertRaises(C.ConfigError):
+            C.validate(bad)
+
+    def test_harness_variables_follow_tier_and_visibility(self):
+        both = ("HARNESS_SECRET_PROTECTION", "HARNESS_CODE_SECURITY")
+        self.assertEqual(P.harness_variables(base_cfg(), ctx()), dict.fromkeys(both, "false"))            # free, private
+        self.assertEqual(P.harness_variables(base_cfg(), ctx(tier="ghas")), dict.fromkeys(both, "true"))  # bought
+        self.assertEqual(P.harness_variables(base_cfg(), ctx(visibility="public")), dict.fromkeys(both, "true"))  # free on public
+        cfg = base_cfg(harness_variables={"code_security": False})
+        self.assertEqual(P.harness_variables(cfg, ctx(tier="ghas"))["HARNESS_CODE_SECURITY"], "false")    # explicit wins
+        bad = copy.deepcopy(base_cfg())
+        bad["harness_variables"]["code_security"] = "yes"
+        with self.assertRaises(C.ConfigError):
+            C.validate(bad)
+
+    def test_harness_variable_drift(self):
+        cfg = self.cfg()  # ghas: both want true
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/actions/variables/HARNESS_CODE_SECURITY"] = Response(200, {"value": "false"})
+        routes["repos/o/r/actions/variables/HARNESS_SECRET_PROTECTION"] = Response(404)
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        by = {r.id: r.status for r in rows}
+        self.assertEqual(by["variables.HARNESS_CODE_SECURITY"], V.FAIL)
+        self.assertEqual(by["variables.HARNESS_SECRET_PROTECTION"], V.FAIL)   # not set reads as false
+        routes["repos/o/r/actions/variables/HARNESS_CODE_SECURITY"] = Response(403)
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(next(r for r in rows if r.id == "variables.HARNESS_CODE_SECURITY").status, V.INFRA)
+
+    def test_harness_variable_plan_steps(self):
+        steps = PL.build_plan(base_cfg(), ctx(tier="ghas"))
+        var = [s for s in steps if "actions/variables" in s.path]
+        self.assertEqual({s.body["name"]: s.body["value"] for s in var},
+                         {"HARNESS_SECRET_PROTECTION": "true", "HARNESS_CODE_SECURITY": "true"})
+        ex = PL.Existing(variables={"HARNESS_SECRET_PROTECTION": None, "HARNESS_CODE_SECURITY": "true"})
+        steps = PL.build_plan(base_cfg(), ctx(tier="ghas"), ex)
+        sp = next(s for s in steps if "HARNESS_SECRET_PROTECTION" in s.why)
+        cs = next(s for s in steps if "HARNESS_CODE_SECURITY" in s.why)
+        self.assertEqual((sp.kind, sp.method, sp.path), ("write", "POST", "repos/o/r/actions/variables"))
+        self.assertEqual(cs.kind, "note")
 
     def test_status_check_drift(self):
         cfg = self.cfg()
@@ -632,7 +688,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Stopped", err)
         self.assertEqual(RecordingGh.writes[-1][1], "repos/o/r/automated-security-fixes")
-        self.assertEqual(len(RecordingGh.writes), 2)
+        self.assertEqual(len(RecordingGh.writes), 5)  # allow_auto_merge, two tier variables, alerts, security fixes
 
     def test_code_security_switch(self):
         cfg = base_cfg()

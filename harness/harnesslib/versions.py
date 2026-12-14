@@ -1,0 +1,752 @@
+"""Versions and updates: the inventory (harness/versions.yml), scanner image pins and HX-VERSIONS.
+
+HX-VERSIONS (nightly-estate, rollout mode block-new):
+
+- new findings (they turn the nightly red):
+    an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`;
+    a component whose pinned version has a GitHub advisory fixed in a newer release;
+    inventory drift: a workflow uses an action, runner or image that versions.yml does not list,
+    or updates.yml and dependabot.yml disagree; a reader token GitHub rejects;
+- backlog findings (they warn):
+    a component more than `behind_warn_days` behind the oldest newer release;
+    a Dependabot pull request open longer than `pr_open_warn_days`;
+    a reader token that expires within `token_warn_days`;
+- INFRA: a lookup failed (GitHub, PyPI, .NET metadata) or a Dependabot run title could not be
+  read. INFRA is never PASS. A component with no lookup source (`latest_from: none`) is shown as
+  NOT_TRACKED with its reason and is left out of PASSED/TOTAL.
+
+Every external call goes through an injected function, so the logic is tested offline.
+"""
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+
+from . import harness_version
+from . import updates as U
+from .policy import PolicyError, load_yaml
+from .scanners import Outcome
+
+IMAGE_FROM = re.compile(r"^FROM\s+(?P<ref>(?P<image>[a-z0-9][a-z0-9._/-]*(?::\d+)?/?[a-z0-9._/-]*):(?P<tag>[A-Za-z0-9._-]+)"
+                        r"@sha256:(?P<digest>[0-9a-f]{64}))\s*$")
+_USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?(?P<ref>[^@\s'\"]+)@(?P<sha>[^\s'\"#]+)['\"]?\s*(?:#\s*(?P<comment>\S+))?", re.M)
+_IMAGE_VAR = re.compile(r"\$\{?([A-Z][A-Z0-9_]*_IMAGE)\b")
+_LITERAL_IMAGE = re.compile(r"(?:docker://|^\s*image:\s*)(\S+)", re.M)
+_REQ = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<ver>[^\s;\\]+)", re.M)
+_BICEP_API = re.compile(r"resource\s+\w+\s+'[^'@]+@(\d{4}-\d{2}-\d{2}(?:-preview)?)'")
+_PRERELEASE = re.compile(r"(a|b|rc|dev|alpha|beta|pre|preview)\d*", re.I)
+
+
+class LookupFailed(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------- image pins
+
+
+def image_pins(images_dir: Path) -> dict[str, str]:
+    """{TOOL_IMAGE: image:tag@sha256:...} from harness/images/<tool>/Dockerfile.
+
+    Each Dockerfile must be exactly one FROM line with a tag and a digest. Anything else is a
+    configuration error: the gate never runs an image that is not pinned by digest."""
+    out: dict[str, str] = {}
+    files = sorted(Path(images_dir).glob("*/Dockerfile"))
+    if not files:
+        raise PolicyError(f"no scanner image Dockerfiles under {images_dir}")
+    for f in files:
+        lines = [ln.strip() for ln in f.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        m = IMAGE_FROM.match(lines[0]) if len(lines) == 1 else None
+        if not m:
+            raise PolicyError(f"{f}: must be one line 'FROM image:tag@sha256:<64 hex>' (found {len(lines)} instruction lines)")
+        out[f.parent.name.upper().replace("-", "_") + "_IMAGE"] = m.group("ref")
+    return out
+
+
+def parse_image(ref: str) -> dict:
+    m = IMAGE_FROM.match("FROM " + ref)
+    return m.groupdict() if m else {}
+
+
+# --------------------------------------------------------------------------- inventory
+
+
+@dataclass
+class Component:
+    id: str
+    name: str
+    type: str
+    updated_by: str
+    pinned_in: str = ""
+    pinned: str = ""
+    latest_from: object = "none"
+    advisories: dict = field(default_factory=dict)
+    reason: str = ""
+
+
+def load_inventory(path: Path) -> list[Component]:
+    data = load_yaml(path)
+    comps, seen = [], set()
+    for c in data.get("components") or []:
+        if not isinstance(c, dict) or not c.get("id") or not c.get("type") or not c.get("updated_by"):
+            raise PolicyError(f"{path}: every component needs id, type and updated_by ({c!r:.80})")
+        if c["id"] in seen:
+            raise PolicyError(f"{path}: duplicate component id {c['id']}")
+        seen.add(c["id"])
+        if not c.get("pinned_in") and not c.get("pinned"):
+            raise PolicyError(f"{path}: {c['id']} needs pinned_in or pinned")
+        if (c.get("latest_from") in (None, "none") or c.get("updated_by") == "manual") and not c.get("reason"):
+            raise PolicyError(f"{path}: {c['id']} is not looked up or is updated by hand, so it needs a reason")
+        comps.append(Component(id=str(c["id"]), name=str(c.get("name") or c["id"]), type=str(c["type"]),
+                               updated_by=str(c["updated_by"]), pinned_in=str(c.get("pinned_in") or ""),
+                               pinned=str(c.get("pinned") or ""), latest_from=c.get("latest_from", "none") or "none",
+                               advisories=c.get("advisories") or {}, reason=str(c.get("reason") or "")))
+    return comps
+
+
+def _workflow_files(repo: Path) -> list[Path]:
+    gh = Path(repo) / ".github"
+    return sorted([*gh.glob("workflows/*.yml"), *gh.glob("workflows/*.yaml"), *gh.glob("actions/*/action.yml"),
+                   *gh.glob("actions/*/action.yaml")])
+
+
+@dataclass
+class Usage:
+    actions: dict[str, set] = field(default_factory=dict)      # owner/repo -> {version comments}
+    action_files: dict[str, str] = field(default_factory=dict)  # owner/repo -> first file using it
+    runners: dict[str, str] = field(default_factory=dict)      # label -> first file
+    image_vars: dict[str, str] = field(default_factory=dict)   # GITLEAKS_IMAGE -> first file
+    literal_images: dict[str, str] = field(default_factory=dict)
+    images_defined_in_workflows: dict[str, str] = field(default_factory=dict)
+
+
+def _runs_on(job: dict) -> list[str]:
+    r = job.get("runs-on")
+    if isinstance(r, str):
+        return [r]
+    if isinstance(r, list):
+        return [str(x) for x in r]
+    if isinstance(r, dict) and r.get("labels"):
+        lab = r["labels"]
+        return [lab] if isinstance(lab, str) else [str(x) for x in lab]
+    return []
+
+
+def scan_usage(repo: Path) -> Usage:
+    u = Usage()
+    for f in _workflow_files(repo):
+        rel = f.relative_to(repo).as_posix()
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for m in _USES.finditer(text):
+            ref = m.group("ref")
+            if ref.startswith("./") or ref.startswith("docker://"):
+                continue
+            key = "/".join(ref.split("/")[:2]).lower()
+            u.actions.setdefault(key, set()).add((m.group("comment") or "").strip())
+            u.action_files.setdefault(key, rel)
+        for m in _IMAGE_VAR.finditer(text):
+            u.image_vars.setdefault(m.group(1), rel)
+        for m in _LITERAL_IMAGE.finditer(text):
+            u.literal_images.setdefault(m.group(1).strip("'\""), rel)
+        try:
+            doc = yaml.safe_load(text) or {}
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for scope in [doc] + [j for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)]:
+            for k, v in (scope.get("env") or {}).items() if isinstance(scope.get("env"), dict) else []:
+                if str(k).endswith("_IMAGE") and "@sha256:" in str(v):
+                    u.images_defined_in_workflows.setdefault(str(k), rel)
+        for job in (doc.get("jobs") or {}).values():
+            if isinstance(job, dict):
+                for label in _runs_on(job):
+                    u.runners.setdefault(label, rel)
+    return u
+
+
+def coverage(repo: Path, comps: list[Component]) -> list[str]:
+    """Problems: anything a workflow runs that the inventory does not list (and the reverse for images)."""
+    u = scan_usage(repo)
+    ids = {c.id.lower() for c in comps}
+    problems = []
+    for action, f in sorted(u.action_files.items()):
+        if action not in ids:
+            problems.append(f"{f}: action {action} is not listed in harness/versions.yml")
+    for label, f in sorted(u.runners.items()):
+        if label.lower() not in ids:
+            problems.append(f"{f}: runner {label} is not listed in harness/versions.yml")
+    image_dirs = {p.parent.name for p in (Path(repo) / "harness" / "images").glob("*/Dockerfile")}
+    listed_images = {c.pinned_in for c in comps if c.type == "scanner-image"}
+    for d in sorted(image_dirs):
+        if f"harness/images/{d}/Dockerfile" not in listed_images:
+            problems.append(f"harness/images/{d}/Dockerfile is not listed in harness/versions.yml")
+    for p in sorted(listed_images):
+        if not (Path(repo) / p).is_file():
+            problems.append(f"harness/versions.yml lists {p}, which does not exist")
+    known_vars = {d.upper().replace("-", "_") + "_IMAGE" for d in image_dirs}
+    for var, f in sorted(u.image_vars.items()):
+        if var not in known_vars:
+            problems.append(f"{f}: ${var} has no harness/images/<tool>/Dockerfile (scanner images are pinned there)")
+    for var, f in sorted(u.images_defined_in_workflows.items()):
+        problems.append(f"{f}: {var} is pinned in the workflow; pin it in harness/images/<tool>/Dockerfile instead")
+    for img, f in sorted(u.literal_images.items()):
+        problems.append(f"{f}: image {img} is used directly; pin it in harness/images/<tool>/Dockerfile and list it")
+    return problems
+
+
+# --------------------------------------------------------------------------- pins
+
+
+def vtuple(v: str) -> tuple | None:
+    """A comparable tuple from a version string, or None. 'v8.30.1' -> (8, 30, 1). Pre-releases -> None."""
+    s = str(v or "").strip().lstrip("vV")
+    m = re.match(r"^(\d+(?:\.\d+)*)", s)
+    if not m:
+        return None
+    rest = s[m.end():]
+    if rest and _PRERELEASE.match(rest.lstrip(".-")):
+        return None  # a pre-release is never "the latest release"
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def _pad(t: tuple, width: int = 6) -> tuple:
+    return tuple(list(t) + [0] * max(0, width - len(t)))
+
+
+def newer(a: tuple, b: tuple) -> bool:
+    """a > b, padding with zeros (v7 == 7.0.0)."""
+    n = max(len(a), len(b))
+    return tuple(list(a) + [0] * (n - len(a))) > tuple(list(b) + [0] * (n - len(b)))
+
+
+@dataclass
+class Pin:
+    key: str              # component id, or <component id>:<package>
+    name: str
+    pinned: str           # as shown
+    version: str = ""     # comparable version ('' when none)
+    package: str = ""     # package name for PyPI and advisories
+    file: str = ""
+    problem: str = ""
+
+
+def resolve_pins(repo: Path, c: Component, usage: Usage) -> list[Pin]:
+    repo = Path(repo)
+    if c.pinned and not c.pinned_in:
+        return [Pin(c.id, c.name, c.pinned, version=c.pinned if vtuple(c.pinned) else "")]
+    src = c.pinned_in
+    if src == "workflows":
+        vers = sorted(v for v in usage.actions.get(c.id.lower(), set()) if v)
+        f = usage.action_files.get(c.id.lower(), "")
+        if c.id.lower() not in usage.actions:
+            return [Pin(c.id, c.name, "not used", file=f, problem="listed but no workflow uses it")]
+        if not vers or "" in usage.actions.get(c.id.lower(), set()):
+            return [Pin(c.id, c.name, "no version comment", file=f,
+                        problem="pinned by SHA without a '# vX.Y.Z' comment; the version cannot be compared")]
+        good = [v for v in vers if vtuple(v)]
+        low = min(good, key=lambda v: _pad(vtuple(v))) if good else vers[0]
+        shown = low if len(vers) == 1 else f"{low} (also {', '.join(v for v in vers if v != low)})"
+        return [Pin(c.id, c.name, shown, version=low, package=c.id, file=f)]
+    p = repo / src
+    if src.endswith("Dockerfile"):
+        try:
+            ref = next(iter(image_pins_file(p).values()))
+        except (OSError, PolicyError, StopIteration) as exc:
+            return [Pin(c.id, c.name, "unreadable", file=src, problem=str(exc)[:200])]
+        img = parse_image(ref)
+        return [Pin(c.id, c.name, f"{img['tag']} ({img['digest'][:12]})", version=img["tag"], package=c.advisories.get("package", ""), file=src)]
+    if src.endswith(".txt"):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError as exc:
+            return [Pin(c.id, c.name, "unreadable", file=src, problem=str(exc)[:200])]
+        pins = [Pin(f"{c.id}:{m.group('name').lower()}", f"{m.group('name').lower()} ({c.name.split(' (')[0]})", m.group("ver"),
+                    version=m.group("ver"), package=m.group("name").lower(), file=src) for m in _REQ.finditer(text)]
+        return pins or [Pin(c.id, c.name, "no pins", file=src, problem="no name==version lines")]
+    if src.endswith("global.json"):
+        try:
+            v = str(json.loads(p.read_text(encoding="utf-8"))["sdk"]["version"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return [Pin(c.id, c.name, "unreadable", file=src, problem=f"global.json has no sdk.version: {exc}"[:200])]
+        return [Pin(c.id, c.name, v, version=v, file=src)]
+    if src == "bicep-files":
+        found = sorted({m.group(1) for f in repo.rglob("*.bicep") if ".git" not in f.parts
+                        for m in _BICEP_API.finditer(f.read_text(encoding="utf-8", errors="replace"))})
+        return [Pin(c.id, c.name, f"{found[0]} to {found[-1]} ({len(found)} versions)" if found else "none found")]
+    return [Pin(c.id, c.name, "unknown source", problem=f"pinned_in {src!r} is not a known source")]
+
+
+def image_pins_file(p: Path) -> dict[str, str]:
+    lines = [ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    m = IMAGE_FROM.match(lines[0]) if len(lines) == 1 else None
+    if not m:
+        raise PolicyError(f"{p.name}: not one 'FROM image:tag@sha256:...' line")
+    return {p.parent.name: m.group("ref")}
+
+
+# --------------------------------------------------------------------------- lookups
+
+
+@dataclass
+class Release:
+    version: str
+    vt: tuple
+    published: datetime | None
+    security: bool = False
+
+
+def _ts(s) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def github_releases(gh_get, repo: str, tag_prefix: str | None = None) -> list[Release]:
+    code, body = gh_get(f"/repos/{repo}/releases?per_page=100")
+    if code != 200 or not isinstance(body, list):
+        raise LookupFailed(f"GitHub releases for {repo}: HTTP {code}")
+    out = []
+    for r in body:
+        if r.get("draft") or r.get("prerelease"):
+            continue
+        tag = str(r.get("tag_name") or "")
+        if tag_prefix:
+            if not tag.startswith(tag_prefix):
+                continue
+            tag = tag[len(tag_prefix):]
+        vt = vtuple(tag)
+        if vt:
+            out.append(Release(tag, vt, _ts(r.get("published_at") or r.get("created_at"))))
+    if not out:
+        raise LookupFailed(f"GitHub releases for {repo}: no release tag could be read")
+    return out
+
+
+def pypi_releases(http_json, package: str) -> list[Release]:
+    try:
+        data = http_json(f"https://pypi.org/pypi/{urllib.parse.quote(package)}/json")
+        rels = data["releases"]
+    except Exception as exc:  # network or format: INFRA for this package
+        raise LookupFailed(f"PyPI {package}: {type(exc).__name__}: {exc}"[:200]) from exc
+    out = []
+    for ver, files in (rels or {}).items():
+        vt = vtuple(ver)
+        files = [f for f in files or [] if not f.get("yanked")]
+        if vt and files:
+            out.append(Release(ver, vt, min((_ts(f.get("upload_time_iso_8601") or f.get("upload_time")) for f in files),
+                                            key=lambda d: d or datetime.max.replace(tzinfo=timezone.utc))))
+    if not out:
+        raise LookupFailed(f"PyPI {package}: no releases")
+    return out
+
+
+def dotnet_releases(http_json, pinned: str) -> list[Release]:
+    from . import dotnet_currency as D
+    try:
+        t = vtuple(pinned)
+        index = D.fetch_json(http_json, D.INDEX_URL)
+        row = next((c for c in index["releases-index"] if c.get("channel-version") == f"{t[0]}.{t[1]}"), None)
+        if row is None:
+            raise LookupFailed(f".NET channel {t[0]}.{t[1]} is not in the release index")
+        rel = D.fetch_json(http_json, row["releases.json"])
+    except LookupFailed:
+        raise
+    except Exception as exc:
+        raise LookupFailed(f".NET release metadata: {type(exc).__name__}: {exc}"[:200]) from exc
+    out = []
+    for r in rel.get("releases") or []:
+        sdks = [s.get("version") for s in r.get("sdks") or []] or [(r.get("sdk") or {}).get("version")]
+        for s in sdks:
+            vt = vtuple(s or "")
+            if vt:
+                out.append(Release(s, vt, _ts(str(r.get("release-date", "")) + "T00:00:00+00:00"), bool(r.get("security"))))
+    if not out:
+        raise LookupFailed(".NET release metadata: no SDK releases")
+    return out
+
+
+def advisories_for(gh_get, ecosystem: str, package: str, version: str) -> list[dict]:
+    """GitHub-reviewed advisories that affect package@version. Raises LookupFailed."""
+    q = urllib.parse.quote(f"{package}@{version}", safe="@/")
+    code, body = gh_get(f"/advisories?ecosystem={urllib.parse.quote(ecosystem)}&affects={q}&per_page=100")
+    if code != 200 or not isinstance(body, list):
+        raise LookupFailed(f"advisories for {package}@{version}: HTTP {code}")
+    out = []
+    for a in body:
+        if a.get("withdrawn_at"):
+            continue
+        for v in a.get("vulnerabilities") or []:
+            name = str(((v.get("package") or {}).get("name")) or "")
+            if name.lower().replace("_", "-") == package.lower().replace("_", "-"):
+                out.append({"ghsa": a.get("ghsa_id"), "severity": a.get("severity"), "patched": v.get("first_patched_version") or ""})
+    return out
+
+
+# --------------------------------------------------------------------------- Dependabot runs and PRs
+
+_TITLE = re.compile(r"^(?P<eco>[a-z][a-z_-]*) in (?P<dirs>.+?)(?: for .+)? - Update #\d+$")
+
+
+def parse_run_title(title: str) -> tuple[str, list[str]] | None:
+    """'github_actions in /., /.github/actions/* - Update #1' -> ('github-actions', ['/', '/.github/actions/*'])."""
+    m = _TITLE.match(str(title or "").strip())
+    if not m:
+        return None
+    return U.norm_ecosystem(m.group("eco")), [U.norm_dir(d) for d in m.group("dirs").split(", ") if d.strip()]
+
+
+def dependabot_runs(gh_get, repo: str, since: datetime, max_pages: int = 5) -> list[dict]:
+    runs = []
+    for page in range(1, max_pages + 1):
+        code, body = gh_get(f"/repos/{repo}/actions/runs?event=dynamic&created=%3E%3D{since:%Y-%m-%d}&per_page=100&page={page}")
+        if code != 200 or not isinstance(body, dict):
+            raise LookupFailed(f"Dependabot runs: HTTP {code}")
+        batch = body.get("workflow_runs") or []
+        runs += [r for r in batch if str(r.get("path", "")).startswith("dynamic/dependabot/dependabot-updates")
+                 or r.get("name") == "Dependabot Updates"]
+        if len(batch) < 100:
+            break
+    return runs
+
+
+def dependabot_prs(gh_get, repo: str) -> list[dict]:
+    code, body = gh_get(f"/repos/{repo}/pulls?state=open&per_page=100")
+    if code != 200 or not isinstance(body, list):
+        raise LookupFailed(f"open pull requests: HTTP {code}")
+    return [p for p in body if ((p.get("user") or {}).get("login")) == U.DEPENDABOT_LOGIN]
+
+
+def pr_job(pr: dict, jobs: list[U.UpdateJob]) -> U.UpdateJob | None:
+    """dependabot/<ecosystem>/<directory...>/<dependency>: the job whose directory is the longest prefix."""
+    parts = str(((pr.get("head") or {}).get("ref")) or "").split("/")
+    if len(parts) < 3 or parts[0] != "dependabot":
+        return None
+    eco = U.norm_ecosystem(parts[1])
+    rest = "/" + "/".join(parts[2:])
+    same = [j for j in jobs if j.ecosystem == eco]
+    best, best_len = None, -1
+    for j in same:
+        for d in j.directories:
+            base = d.split("*")[0].rstrip("/")
+            if rest.startswith(base + "/") or base == "":
+                if len(base) > best_len:
+                    best, best_len = j, len(base)
+    return best or (same[0] if len(same) == 1 else None)
+
+
+# --------------------------------------------------------------------------- tokens
+
+
+def parse_expiry(value: str) -> datetime | None:
+    v = str(value or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S %Z", "%Y-%m-%d %H:%M:%S %z"):
+        try:
+            d = datetime.strptime(v, fmt)
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    d = _ts(v)
+    if d and not d.tzinfo:
+        d = d.replace(tzinfo=timezone.utc)
+    return d
+
+
+def token_rows(probe, tokens: dict[str, str], now: datetime, warn_days: int) -> list[dict]:
+    """probe(token) -> (http status, headers dict with lower-case keys). One row per token that is set."""
+    rows = []
+    for name, tok in tokens.items():
+        if not tok:
+            continue
+        try:
+            code, headers = probe(tok)
+        except Exception as exc:
+            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None, "note": f"{type(exc).__name__}"})
+            continue
+        if code == 401:
+            rows.append({"name": name, "state": "FAIL", "expires": "", "days_left": None,
+                         "note": "GitHub rejected the token (expired or revoked): the checks that use it report INFRA"})
+            continue
+        if code != 200:
+            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None, "note": f"HTTP {code}"})
+            continue
+        raw = (headers or {}).get("github-authentication-token-expiration", "")
+        if not raw:
+            rows.append({"name": name, "state": "NOT_TRACKED", "expires": "", "days_left": None,
+                         "note": "no expiry date reported (a GitHub App token or a token without expiry)"})
+            continue
+        exp = parse_expiry(raw)
+        if exp is None:
+            rows.append({"name": name, "state": "INFRA", "expires": raw, "days_left": None, "note": "expiry header unreadable"})
+            continue
+        days = (exp - now).total_seconds() / 86400
+        rows.append({"name": name, "state": "WARN" if days <= warn_days else "PASS", "expires": exp.strftime("%Y-%m-%d"),
+                     "days_left": int(days), "note": f"expires in {int(days)} days; rotate it" if days <= warn_days else ""})
+    return rows
+
+
+# --------------------------------------------------------------------------- the check
+
+
+@dataclass
+class Lookups:
+    gh_get: object
+    http_json: object
+    token_probe: object = None
+
+
+@dataclass
+class Report:
+    harness_version: str
+    generated_at: str
+    components: list[dict] = field(default_factory=list)
+    jobs: list[dict] = field(default_factory=list)
+    tokens: list[dict] = field(default_factory=list)
+    inventory: list[str] = field(default_factory=list)
+    summary: dict = field(default_factory=dict)
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), indent=1, sort_keys=True, default=str)
+
+
+def _releases(c: Component, pin: Pin, lk: Lookups) -> list[Release]:
+    lf = c.latest_from
+    if isinstance(lf, dict) and lf.get("github_release"):
+        return github_releases(lk.gh_get, lf["github_release"], lf.get("tag_prefix"))
+    if lf == "pypi":
+        return pypi_releases(lk.http_json, pin.package)
+    if lf == "dotnet":
+        return dotnet_releases(lk.http_json, pin.version)
+    raise LookupFailed(f"latest_from {lf!r} is not a known source")
+
+
+def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict, prs: list[dict] | None) -> dict:
+    row = {"id": pin.key, "name": pin.name, "type": c.type, "pinned": pin.pinned, "latest": "", "days_behind": None,
+           "updated_by": c.updated_by, "pending_pr": "", "state": "PASS", "note": "", "security": "", "file": pin.file}
+    if pin.problem:
+        # A listed component that nothing uses is stale inventory: warn. Anything else unreadable: INFRA.
+        row.update(state="WARN" if pin.pinned == "not used" else "INFRA", note=pin.problem)
+        return row
+    if c.latest_from in (None, "none"):
+        row.update(state="NOT_TRACKED", latest="-", note=c.reason)
+        return row
+    pv = vtuple(pin.version)
+    if not pv:
+        row.update(state="INFRA", note=f"pinned version {pin.version or pin.pinned!r} cannot be compared")
+        return row
+    try:
+        rels = _releases(c, pin, lk)
+    except LookupFailed as exc:
+        row.update(state="INFRA", note=str(exc))
+        return row
+    latest = max(rels, key=lambda r: _pad(r.vt))
+    newer_rels = [r for r in rels if newer(r.vt, pv)]
+    row["latest"] = latest.version
+    if newer_rels:
+        first = min((r.published for r in newer_rels if r.published), default=None)
+        row["days_behind"] = int((now - first).total_seconds() // 86400) if first else None
+    # Pending update pull request for this component (title or body names the package).
+    needle = (pin.package or c.id).lower()
+    for pr in prs or []:
+        text = f"{pr.get('title', '')}\n{pr.get('body') or ''}".lower()
+        if needle and needle in text:
+            opened = _ts(pr.get("created_at"))
+            age = int((now - opened).total_seconds() // 86400) if opened else 0
+            row["pending_pr"] = f"#{pr.get('number')}, open {age} days"
+            row["_pr_age"] = age
+            break
+    # Security: a GitHub advisory that affects the pinned version.
+    fix_waiting, unfixed = [], []
+    if c.latest_from == "dotnet":
+        fix_waiting = [f"security release {r.version}" for r in newer_rels if r.security]
+        row["security"] = "checked (.NET release metadata)"
+    elif c.advisories.get("ecosystem") and (c.advisories.get("package") or pin.package):
+        pkg = c.advisories.get("package") or pin.package
+        try:
+            advs = advisories_for(lk.gh_get, c.advisories["ecosystem"], pkg, pin.version.lstrip("vV"))
+        except LookupFailed as exc:
+            row.update(state="INFRA", note=str(exc))
+            return row
+        row["security"] = "checked (GitHub advisories)"
+        for a in advs:
+            if a["patched"]:
+                fix_waiting.append(f"{a['ghsa']} ({a['severity']}) fixed in {a['patched']}")
+            else:
+                unfixed.append(f"{a['ghsa']} ({a['severity']}) has no fixed release")
+    else:
+        row["security"] = "not detectable (no advisory source)"
+    behind_warn = int(cfg.get("behind_warn_days", 60))
+    pr_warn = int(cfg.get("pr_open_warn_days", 14))
+    notes = []
+    if fix_waiting:
+        row["state"] = "FAIL"
+        notes.append("security fix waiting: " + "; ".join(fix_waiting[:3]))
+    if unfixed:
+        notes.append("; ".join(unfixed[:3]))
+    days = row["days_behind"]
+    if row["state"] != "FAIL":
+        if (days is not None and days > behind_warn) or unfixed or row.get("_pr_age", 0) > pr_warn:
+            row["state"] = "WARN"
+        elif newer_rels:
+            row["state"] = "BEHIND"
+    if days is not None and days > behind_warn:
+        notes.append(f"{days} days behind (limit {behind_warn})")
+    if row.get("_pr_age", 0) > pr_warn:
+        notes.append(f"update pull request open {row['_pr_age']} days (limit {pr_warn})")
+    row.pop("_pr_age", None)
+    row["note"] = "; ".join(notes) or (c.reason if c.reason else "")
+    return row
+
+
+def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
+              prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str]) -> list[dict]:
+    limit = int(cfg.get("max_days_since_update_run", 8))
+    pr_warn = int(cfg.get("pr_open_warn_days", 14))
+    parsed, unparsed = [], 0
+    for r in runs or []:
+        p = parse_run_title(r.get("display_title") or r.get("name") or "")
+        if p is None:
+            unparsed += 1
+        else:
+            parsed.append((p, r))
+    rows = []
+    for j in cfg_updates.jobs:
+        same_eco = [j2 for j2 in cfg_updates.jobs if j2.ecosystem == j.ecosystem]
+        mine = [r for (eco, dirs), r in parsed
+                if eco == j.ecosystem and (j.matches(eco, dirs) or len(same_eco) == 1)]
+        ok = [r for r in mine if r.get("conclusion") == "success"]
+        last_any = max((r.get("created_at", "") for r in mine), default="")
+        last_ok = max((r.get("updated_at") or r.get("created_at", "") for r in ok), default="")
+        my_prs = [p for p in prs or [] if pr_job(p, cfg_updates.jobs) is j]
+        ages = [int((now - _ts(p["created_at"])).total_seconds() // 86400) for p in my_prs if _ts(p.get("created_at"))]
+        row = {"id": j.id, "name": j.name, "covers": j.covers, "ecosystem": j.ecosystem, "directories": j.directories,
+               "schedule": schedule.get(j.id, ""), "last_run": last_any[:16].replace("T", " "),
+               "last_success": last_ok[:16].replace("T", " "), "open_prs": len(my_prs) if prs is not None else None,
+               "oldest_pr_days": max(ages) if ages else None,
+               "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
+               {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
+               "state": "PASS", "note": ""}
+        if runs is None:
+            row.update(state="INFRA", note=runs_error)
+        elif not ok:
+            if unparsed and not mine:
+                row.update(state="INFRA", note=f"{unparsed} Dependabot run title(s) could not be read; cannot tell if this job ran")
+            else:
+                row.update(state="FAIL", note=f"no successful run in {limit} days" + (f" ({len(mine)} run(s), none succeeded)" if mine else ""))
+        if row["state"] == "PASS" and ages and max(ages) > pr_warn:
+            row.update(state="WARN", note=f"update pull request open {max(ages)} days (limit {pr_warn})")
+        if prs is None and row["state"] == "PASS":
+            row.update(state="INFRA", note=prs_error)
+        rows.append(row)
+    return rows
+
+
+def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, str]:
+    out = {}
+    try:
+        data = load_yaml(dependabot_yml)
+    except PolicyError:
+        return out
+    for u in data.get("updates") or []:
+        eco = U.norm_ecosystem(u.get("package-ecosystem", ""))
+        dirs = [U.norm_dir(d) for d in (u.get("directories") or [u.get("directory", "/")])]
+        s = u.get("schedule") or {}
+        text = f"{str(s.get('interval', '?')).capitalize()}" + (f", {str(s.get('day', '')).capitalize()[:3]}" if s.get("day") else "") \
+            + (f" {s.get('time')}" if s.get("time") else "")
+        cd = (u.get("cooldown") or {}).get("default-days")
+        if cd is not None:
+            text += f", cooldown {cd} days"
+        for j in cfg_updates.jobs:
+            if j.ecosystem == eco and sorted(j.directories) == sorted(dirs):
+                out[j.id] = text
+    return out
+
+
+def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None) -> tuple[Outcome, Report]:
+    repo = Path(repo)
+    rep = Report(harness_version=harness_version(), generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    try:
+        comps = load_inventory(repo / "harness" / "versions.yml")
+        upd = U.load_updates(repo / "harness" / "config" / "updates.yml")
+        entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
+    except PolicyError as exc:
+        return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep
+    rep.inventory = coverage(repo, comps) + U.config_drift(upd, entries)
+    job_ids = {j.id for j in upd.jobs}
+    for c in comps:
+        if c.updated_by != "manual" and c.updated_by not in job_ids:
+            rep.inventory.append(f"harness/versions.yml: {c.id} updated_by {c.updated_by} is not a job in updates.yml or manual")
+
+    since = now - timedelta(days=int(cfg.get("max_days_since_update_run", 8)))
+    runs, runs_error = None, ""
+    try:
+        runs = dependabot_runs(lk.gh_get, repo_name, since)
+    except LookupFailed as exc:
+        runs_error = str(exc)
+    prs, prs_error = None, ""
+    try:
+        prs = dependabot_prs(lk.gh_get, repo_name)
+    except LookupFailed as exc:
+        prs_error = str(exc)
+    rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd))
+
+    usage = scan_usage(repo)
+    for c in comps:
+        # Pending pull requests are looked for among the component's own update job only.
+        mine = [p for p in prs or [] if (pr_job(p, upd.jobs) or U.UpdateJob("", "", "", [])).id == c.updated_by]
+        for pin in resolve_pins(repo, c, usage):
+            rep.components.append(_component_row(c, pin, lk, now, cfg, mine))
+
+    if tokens and lk.token_probe:
+        rep.tokens = token_rows(lk.token_probe, tokens, now, int(cfg.get("token_warn_days", 14)))
+
+    rows = rep.components + rep.jobs + rep.tokens
+    fails = [r for r in rows if r["state"] == "FAIL"]
+    warns = [r for r in rows if r["state"] == "WARN"]
+    infra = [r for r in rows if r["state"] == "INFRA"]
+    counted = [r for r in rows if r["state"] != "NOT_TRACKED"]
+    total = len(counted) + 1  # + the inventory check
+    passed = sum(1 for r in counted if r["state"] in ("PASS", "BEHIND")) + (0 if rep.inventory else 1)
+    new = len(fails) + len(rep.inventory)
+    rep.summary = {
+        "components": len(rep.components),
+        "tracked": sum(1 for r in rep.components if r["state"] != "NOT_TRACKED"),
+        "behind": sum(1 for r in rep.components if r["state"] in ("BEHIND", "WARN", "FAIL") and r.get("days_behind") is not None),
+        "security_waiting": sum(1 for r in rep.components if r["state"] == "FAIL"),
+        "jobs": len(rep.jobs), "jobs_ok": sum(1 for r in rep.jobs if r["state"] in ("PASS", "WARN")),
+        "fail": len(fails), "warn": len(warns), "infra": len(infra), "inventory_problems": len(rep.inventory),
+    }
+
+    def label(r):
+        return f"{r.get('name') or r.get('id')}: {r.get('note') or r['state']}"
+    infra_note = f" (also INFRA: {'; '.join(label(r) for r in infra[:4])})" if infra else ""
+    if new:
+        reasons = []
+        if any(r in rep.jobs for r in fails):
+            reasons.append("update_job_missed")
+        if any(r in rep.components and r["state"] == "FAIL" for r in fails):
+            reasons.append("security_fix_waiting")
+        if rep.inventory:
+            reasons.append("inventory_drift")
+        if any(r in rep.tokens for r in fails):
+            reasons.append("token_rejected")
+        detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + infra_note
+        o = Outcome("FAIL", "+".join(reasons) or "versions_need_action", passed, total, new_findings=new,
+                    backlog_findings=len(warns), detail=detail)
+    elif infra:
+        o = Outcome("INFRA", "lookup_failed", passed, total, backlog_findings=len(warns),
+                    detail="; ".join(label(r) for r in infra[:6]))
+    elif warns:
+        o = Outcome("FAIL", "behind_or_waiting", passed, total, backlog_findings=len(warns),
+                    detail="; ".join(label(r) for r in warns[:6]))
+    else:
+        o = Outcome("PASS", "ok", total, total, detail=f"{rep.summary['tracked']} components tracked, {len(rep.jobs)} update jobs ran")
+    o.findings = [{"file": r.get("file") or None, "line": None, "message": f"{r['state']} {label(r)}"}
+                  for r in fails + infra + warns] + [{"file": None, "line": None, "message": p} for p in rep.inventory]
+    return o, rep

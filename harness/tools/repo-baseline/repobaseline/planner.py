@@ -41,6 +41,7 @@ class Existing:
     branch_policies: dict[str, set] = field(default_factory=dict)     # env -> {(name, type)}
     reviewer_ids: dict[str, int] = field(default_factory=dict)        # login -> id
     team_ids: dict[str, int] = field(default_factory=dict)            # slug -> id
+    variables: dict[str, str | None] = field(default_factory=dict)    # name -> value (None = not set)
 
 
 def _ruleset_step(why: str, body: dict, ctx: Context, existing: Existing | None) -> Step:
@@ -63,6 +64,30 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     sec = cfg["security"]
     base = ctx.base
     steps: list[Step] = []
+
+    # 0. Repo merge settings -------------------------------------------------
+    am = cfg["repo"]["allow_auto_merge"]
+    steps.append(Step("write", f"Allow auto-merge {'on' if am else 'off'} (harness/config/updates.yml auto_merge)",
+                      "PATCH", base, {"allow_auto_merge": am},
+                      note="On only when an update job in updates.yml has auto_merge other than off."))
+
+    # 0b. Harness tier variables (read by pr-gate and nightly-estate) ----------
+    for name, value in P.harness_variables(cfg, ctx).items():
+        why = f"Repo variable {name}={value} (tier={cfg['tier']}, visibility={ctx.visibility})"
+        body = {"name": name, "value": value}
+        if existing is not None and name in existing.variables:
+            have = existing.variables[name]
+            if have == value:
+                steps.append(Step("note", why, note="Already set."))
+            elif have is None:
+                steps.append(Step("write", why, "POST", f"{base}/actions/variables", body, note="Not set: created."))
+            else:
+                steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
+                                  note=f"Was {have!r}: updated."))
+        else:
+            steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
+                              note="Idempotent: --apply reads the variable first and uses POST "
+                                   f"{base}/actions/variables if it is not set."))
 
     # 1. Security features ---------------------------------------------------
     if sec["dependabot_alerts"]:

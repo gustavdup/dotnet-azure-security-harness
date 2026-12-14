@@ -27,6 +27,17 @@ DEFAULTS: dict = {
     "default_branch_fallback": "main",
     "config_path_in_repo": "tools/repo-baseline/baseline.toml",
     "check_id": "GH-BASELINE",
+    "repo": {
+        "allow_auto_merge": False,
+    },
+    # Repo variables the harness workflows read (HARNESS_SECRET_PROTECTION, HARNESS_CODE_SECURITY).
+    # "auto": true when the feature is available (tier = "ghas", or a public repo, where secret
+    # scanning, push protection, CodeQL and dependency review are free); false otherwise.
+    # true or false: set it that way whatever the tier.
+    "harness_variables": {
+        "secret_protection": "auto",
+        "code_security": "auto",
+    },
     "security": {
         "dependabot_alerts": True,
         "dependabot_security_updates": True,
@@ -139,6 +150,11 @@ def validate(cfg: dict) -> None:
         errors.append(f"plan must be one of {PLANS}")
     if cfg["expected_visibility"] not in VISIBILITIES:
         errors.append(f"expected_visibility must be one of {VISIBILITIES}")
+    for k in ("secret_protection", "code_security"):
+        if cfg["harness_variables"][k] not in ("auto", True, False):
+            errors.append(f"harness_variables.{k} must be \"auto\", true or false")
+    if not isinstance(cfg["repo"]["allow_auto_merge"], bool):
+        errors.append("repo.allow_auto_merge must be true or false")
     sec = cfg["security"]
     if sec["code_scanning"] not in ("default", "advanced", "off"):
         errors.append("security.code_scanning must be default, advanced or off")

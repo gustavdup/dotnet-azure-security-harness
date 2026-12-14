@@ -1,0 +1,81 @@
+# dependabot-auto-merge: OPTIONAL auto-merge for Dependabot pull requests (harness/README.md,
+# "Versions and updates"). Off by default: with every update job's auto_merge set to off in
+# harness/config/updates.yml, the `config` job reads the file and nothing else runs.
+#
+# When a job's setting allows the update type, `merge` runs `gh pr merge --auto --squash`. GitHub
+# then merges only after every required check passes (`verdict`, the PR gate) and the approvals
+# the ruleset asks for. The 7-day cooldown in dependabot.yml means the release is a week old.
+# Never auto-merged, enforced in harnesslib/updates.py and tested: semver-major, an unknown update
+# type, the docker ecosystem (scanner images), a pull request not opened by Dependabot, and any
+# base branch where `verdict` is not a required status check.
+#
+# Needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) only when a job is switched on.
+# The decision code and settings come from the BASE commit, so a pull request cannot switch
+# auto-merge on for itself.
+name: dependabot-auto-merge
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  config:
+    name: Auto-merge setting (updates.yml)
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      enabled: ${{ steps.cfg.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - id: cfg
+        run: python -m harnesslib automerge --config-only >> "$GITHUB_OUTPUT"
+
+  merge:
+    name: Turn on auto-merge when allowed
+    needs: [config]
+    if: needs.config.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write          # gh pr merge --auto
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ github.token }}
+      - id: decide
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          DIRECTORY: ${{ steps.meta.outputs.directory }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          python -m harnesslib automerge --author "$AUTHOR" --ecosystem "$ECOSYSTEM" --directory "$DIRECTORY" \
+            --update-type "$UPDATE_TYPE" --base "$BASE" >> "$GITHUB_OUTPUT"
+      - name: gh pr merge --auto --squash
+        if: steps.decide.outputs.allow == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"

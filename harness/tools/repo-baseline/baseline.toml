@@ -38,7 +38,27 @@ config_path_in_repo = "tools/repo-baseline/baseline.toml"
 # CHECK_ID written to the harness result file by verify.
 check_id = "GH-BASELINE"
 
+[repo]
+# "Allow auto-merge". Keep false while every update job in harness/config/updates.yml has
+# auto_merge = off (the default). Set true only when the team switches auto-merge on for an
+# update job; `verdict` must then be a required check (branch_ruleset below), or a Dependabot
+# pull request would merge without the gate. The auto-merge workflow refuses in that case.
+allow_auto_merge = false
+
+[harness_variables]
+# The repo variables the harness workflows read: HARNESS_SECRET_PROTECTION and
+# HARNESS_CODE_SECURITY. plan prints the calls, --apply sets them, verify fails when a variable
+# disagrees (INFRA when it cannot be read). Do not set them by hand.
+#   "auto"  = true when the feature is available: tier = "ghas", or a PUBLIC repo, where secret
+#             scanning, push protection, CodeQL and dependency review are free without the
+#             paid tier. On a private repo with tier = "free": false.
+#   true / false = that value, whatever the tier (for example false on a public repo to keep
+#             the Tier 1 jobs off).
+secret_protection = "auto"
+code_security = "auto"
+
 [security]
+# Dependabot alerts must be on: EST-07 reads them and HX-VERSIONS relies on Dependabot.
 dependabot_alerts = true
 dependabot_security_updates = true
 # Secret Protection on a private repo (GHAS). Free on public repos.
@@ -165,6 +185,7 @@ patterns_allowed = [
   "azure/functions-action@*",
   "azure/arm-deploy@*",
   "gitleaks/gitleaks-action@*",
+  "dependabot/fetch-metadata@*",   # dependabot-auto-merge.yml (runs only when auto-merge is on)
 ]
 # Require actions to be pinned to a full commit SHA. Matches the harness rule
 # "pinned everything".
