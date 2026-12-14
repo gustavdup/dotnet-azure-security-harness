@@ -88,7 +88,7 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     # Blocking first; warn and passed collapsed.
     assert top.index("**Blocking**") < top.index("**Could not run**")
     assert "PR-07-BASICAUTH" not in top and "PR-07-BASICAUTH" in collapsed and "blocks from 2026-12-28" in collapsed
-    assert "<summary>Passed (" in collapsed and "PR-04 " in collapsed
+    assert "<summary>Passed (" in collapsed and "| PR-04 | " in collapsed and "| Check | What it checks |" in collapsed
 
 
 def test_a_human_pull_request_gets_the_upgrade_wording(tmp_path, config_dir):
