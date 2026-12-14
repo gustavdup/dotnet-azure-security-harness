@@ -41,6 +41,8 @@ def test_shipped_image_pins_have_digests():
 
 def test_workflows_do_not_pin_images_themselves():
     text = (REPO / ".github" / "workflows" / "pr-gate.yml").read_text()
+    # The one exception: the harness image itself, pinned on the release branch (pin-image.sh).
+    text = "\n".join(line for line in text.splitlines() if not line.rstrip().endswith("# harness-image"))
     assert "@sha256:" not in text
 
 

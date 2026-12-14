@@ -117,3 +117,18 @@ def test_job_links_match_jobs_run_through_a_caller():
     from harnesslib import prcomment as PC
     api = lambda m, path: (200, {"jobs": [{"name": "harness / Harness self-test", "html_url": "u"}]})  # noqa: E731
     assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test"] == "u"
+
+
+def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):
+    import shutil
+    import subprocess
+    shutil.copytree(ROOT / ".github" / "workflows", tmp_path / ".github" / "workflows")
+    ref = "ghcr.io/o/dotnet-security-harness:3.0.0@sha256:" + "a" * 64
+    pin = ROOT / "harness" / "bin" / "pin-image.sh"
+    bad = subprocess.run(["bash", str(pin), "ghcr.io/o/x:3.0.0"], cwd=tmp_path, capture_output=True, text=True)
+    assert bad.returncode != 0                      # a tag without a digest is refused
+    done = subprocess.run(["bash", str(pin), ref], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    for name in ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge"):
+        doc = yaml.safe_load((tmp_path / ".github" / "workflows" / f"{name}.yml").read_text())
+        assert doc["env"]["HARNESS_IMAGE"] == "${{ inputs.harness-image || '" + ref + "' }}"
