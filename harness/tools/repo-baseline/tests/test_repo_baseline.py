@@ -218,6 +218,109 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(subs[0].audiences, ["api://AzureADTokenExchange"])
 
 
+class OidcSubjectTests(unittest.TestCase):
+    IMMUTABLE = {"use_default": True, "use_immutable_subject": True,
+                 "sub_claim_prefix": "repo:acme@111/app@222"}
+
+    def test_prefix_from_sub_claim_prefix(self):
+        prefix, note = P.oidc_subject_prefix("acme", "app", self.IMMUTABLE)
+        self.assertEqual(prefix, "repo:acme@111/app@222")
+        self.assertIn("read from GitHub", note)
+        subs = P.oidc_subjects(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"), prefix)
+        self.assertEqual(subs[1].subject, "repo:acme@111/app@222:environment:prod")
+
+    def test_prefix_built_from_ids_when_no_sub_claim_prefix(self):
+        prefix, _ = P.oidc_subject_prefix("acme", "app", {"use_default": True, "use_immutable_subject": True},
+                                          {"id": 222, "owner": {"id": 111}})
+        self.assertEqual(prefix, "repo:acme@111/app@222")
+
+    def test_classic_fallbacks(self):
+        self.assertEqual(P.oidc_subject_prefix("acme", "app", {"use_default": True})[0], "repo:acme/app")
+        prefix, note = P.oidc_subject_prefix("acme", "app", None)
+        self.assertEqual(prefix, "repo:acme/app")
+        self.assertIn("classic form is assumed", note)
+        prefix, note = P.oidc_subject_prefix("acme", "app", {"use_default": False, "include_claim_keys": ["repo"]})
+        self.assertIn("custom subject template", note)
+
+    def test_read_prefix_uses_the_api(self):
+        r = FakeRunner({"repos/acme/app/actions/oidc/customization/sub": Response(200, self.IMMUTABLE)})
+        self.assertEqual(P.read_oidc_subject_prefix(r, "acme", "app")[0], "repo:acme@111/app@222")
+        r = FakeRunner({"repos/acme/app/actions/oidc/customization/sub": Response(
+            200, {"use_default": True, "use_immutable_subject": True}),
+            "repos/acme/app": Response(200, {"id": 222, "owner": {"id": 111}})})
+        self.assertEqual(P.read_oidc_subject_prefix(r, "acme", "app")[0], "repo:acme@111/app@222")
+        r = FakeRunner({})  # 404: not readable
+        self.assertEqual(P.read_oidc_subject_prefix(r, "acme", "app")[0], "repo:acme/app")
+
+    def test_render_prints_exact_subject(self):
+        out = PL.render_oidc(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"),
+                             "repo:acme@111/app@222", "read from GitHub (sub_claim_prefix)")
+        self.assertIn("subject:  repo:acme@111/app@222:environment:dev", out)
+        self.assertNotIn("subject:  repo:acme/app:", out)
+
+
+DEPENDABOT = """version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    labels: [dependencies, nuget]
+  - package-ecosystem: npm
+    directory: "/web"
+    labels:
+      - dependencies
+      - "npm"   # quoted
+  - package-ecosystem: docker
+    directory: "/img"
+    labels: ['dependencies', scanner-images]
+"""
+
+
+class LabelTests(unittest.TestCase):
+    def test_labels_read_from_dependabot(self):
+        self.assertEqual(C.dependabot_labels(DEPENDABOT), ["dependencies", "nuget", "npm", "scanner-images"])
+
+    def test_required_labels_merge_config_and_dependabot(self):
+        cfg = C.parse_config({"labels": {"label": [{"name": "nuget", "color": "#004880", "description": "NuGet"},
+                                                   {"name": "security", "color": "b60205"}]}}, DEPENDABOT)
+        req = {x["name"]: x for x in cfg["labels"]["required"]}
+        self.assertEqual(set(req), {"nuget", "security", "dependencies", "npm", "scanner-images"})
+        self.assertEqual(req["nuget"]["color"], "004880")
+        self.assertEqual(req["npm"]["color"], "ededed")
+
+    def test_bad_label_colour_rejected(self):
+        with self.assertRaises(C.ConfigError):
+            C.parse_config({"labels": {"label": [{"name": "x", "color": "red"}]}})
+
+    def test_repo_config_covers_every_dependabot_label(self):
+        # The shipped config, read from the repo checkout: every Dependabot label is required, and
+        # each has a colour and description in baseline.toml (none falls back to the default).
+        cfg = C.load_config(REPO_CONFIG)
+        self.assertTrue(cfg["labels"]["dependabot_found"])
+        configured = {x["name"] for x in cfg["labels"]["label"]}
+        dep = C.dependabot_labels(C.find_up(".github/dependabot.yml", REPO_CONFIG.parent).read_text())
+        self.assertTrue(dep)
+        self.assertLessEqual(set(dep), configured)
+
+    def test_plan_creates_only_missing_labels(self):
+        cfg = C.parse_config({}, DEPENDABOT)
+        ex = PL.Existing(labels={"dependencies", "nuget"})
+        steps = PL.build_plan(cfg, ctx(), ex)
+        posts = [s.body["name"] for s in steps if s.kind == "write" and s.path.endswith("/labels")]
+        self.assertEqual(posts, ["npm", "scanner-images"])
+        offline = [s for s in PL.build_plan(cfg, ctx()) if s.kind == "write" and s.path.endswith("/labels")]
+        self.assertEqual(len(offline), 4)
+
+    def test_verify_fails_on_missing_label(self):
+        cfg = base_cfg(tier="ghas", plan="enterprise")
+        cfg["labels"]["required"] = C.required_labels(cfg, DEPENDABOT)
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/labels?per_page=100"] = Response(200, [{"name": "dependencies"}, {"name": "NuGet"}])
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        st = {r.id: r.status for r in rows}
+        self.assertEqual(st["labels.nuget"], "PASS")  # GitHub label names are case-insensitive
+        self.assertEqual(st["labels.npm"], "FAIL")
+
+
 class PlannerTests(unittest.TestCase):
     def test_free_tier_skips_and_never_patches_security(self):
         steps = PL.build_plan(base_cfg(), ctx())
@@ -343,6 +446,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
         f"{b}/actions/permissions/selected-actions": Response(200, P.selected_actions_payload(cfg)),
         f"{b}/actions/permissions/workflow": Response(200, P.workflow_permissions_payload(cfg)),
         f"{b}/actions/oidc/customization/sub": Response(200, {"use_default": True}),
+        f"{b}/labels?per_page=100": Response(200, [{"name": x["name"]} for x in cfg["labels"]["required"]]),
     }
     path, body = P.fork_pr_endpoint_and_payload(cfg, c)
     r[f"{b}/{path}"] = Response(200, body)
@@ -606,6 +710,8 @@ class RecordingGh:
             return Response(200, {"id": {"users/alice": 11, "users/bob": 12}[path]})
         if "rulesets" in path:
             return Response(200, [{"id": 7, "name": "baseline-default-branch", "source_type": "Repository"}])
+        if path.startswith("repos/o/r/labels"):
+            return Response(200, [{"name": "dependencies"}])  # a fresh repo has GitHub's defaults plus this
         return Response(404, {"message": "Not Found"})
 
     def send(self, method, path, body=None):
@@ -681,6 +787,9 @@ class ApplyTests(unittest.TestCase):
         prod = next(b for m, p, b in RecordingGh.writes if p == "repos/o/r/environments/prod")
         self.assertEqual([r["id"] for r in prod["reviewers"]], [11, 12])
         self.assertFalse(any(m in ("GET", "DELETE") for m, _, _ in RecordingGh.writes))
+        labels = [b["name"] for m, p, b in RecordingGh.writes if p == "repos/o/r/labels"]
+        self.assertTrue(labels)
+        self.assertNotIn("dependencies", labels)  # exists already: not created again
 
     def test_failed_write_stops(self):
         RecordingGh.fail_on = "automated-security-fixes"

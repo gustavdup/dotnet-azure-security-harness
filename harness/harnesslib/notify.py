@@ -44,6 +44,10 @@ from .result import Result  # noqa: E402
 
 STREAM = "Custom-HarnessResults_CL"
 INGEST_API_VERSION = "2023-01-01"
+# Azure custom tables reserve some column names ("Columns 'title;latest' are invalid or
+# reserved"). The payload contract and the run archive keep their own names; only the rows sent
+# to HarnessResults_CL use these. harness/azure/main.bicep declares the same names.
+AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version"}
 STATES = ("Open", "Acknowledged", "Resolved")
 
 
@@ -206,6 +210,12 @@ class TeamsSink:
         return Delivery(p["dedup_key"], self.channel, "failed", http_status=status, error=f"HTTP {status}")
 
 
+def azure_row(row: dict) -> dict:
+    """A row as HarnessResults_CL takes it: reserved names renamed, and keys whose value is None
+    left out, so the column is null in Azure (never the text "None" or an empty string)."""
+    return {AZURE_COLUMN_RENAMES.get(k, k): v for k, v in row.items() if v is not None}
+
+
 class AzureMonitorSink:
     """Logs Ingestion API through a Direct-kind DCR (no DCE). Token from `az account
     get-access-token --resource https://monitor.azure.com` after azure/login with OIDC."""
@@ -220,7 +230,7 @@ class AzureMonitorSink:
         self.rows: list[dict] = []
 
     def add(self, row: dict) -> None:
-        self.rows.append({"TimeGenerated": utcnow(), **row})
+        self.rows.append(azure_row({"TimeGenerated": utcnow(), **row}))
 
     def flush(self) -> Delivery:
         if not self.rows:

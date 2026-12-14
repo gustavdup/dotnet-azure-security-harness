@@ -71,6 +71,14 @@ DEFAULTS: dict = {
         "restrict_creation": False,
     },
     "environments": {},
+    # Issue and pull request labels. The required set is every label in [[labels.label]] plus
+    # every label that dependabot_file uses (so a new Dependabot entry cannot reference a label
+    # that does not exist: Dependabot then says "labels could not be found").
+    "labels": {
+        "dependabot_file": ".github/dependabot.yml",
+        "default_color": "ededed",
+        "label": [],
+    },
     "actions": {
         "default_workflow_permissions": "read",
         "can_approve_pull_request_reviews": False,
@@ -118,14 +126,72 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
-def parse_config(raw: dict) -> dict:
-    """Merge defaults into a raw config dict and validate it. Pure function."""
+def parse_config(raw: dict, dependabot_text: str | None = None) -> dict:
+    """Merge defaults into a raw config dict and validate it. Pure function.
+
+    dependabot_text: the content of labels.dependabot_file, if it was found (load_config reads it).
+    """
     cfg = _merge(DEFAULTS, raw)
     cfg["environments"] = {
         name: _merge(ENV_DEFAULTS, env or {}) for name, env in cfg.get("environments", {}).items()
     }
     validate(cfg)
+    cfg["labels"]["required"] = required_labels(cfg, dependabot_text)
+    cfg["labels"]["dependabot_found"] = dependabot_text is not None
     return cfg
+
+
+_LABELS_FLOW = re.compile(r"^\s*labels:\s*\[(.*)\]\s*(#.*)?$")
+_LABELS_BLOCK = re.compile(r"^(\s*)labels:\s*(#.*)?$")
+_ITEM = re.compile(r"^(\s*)-\s*(.+?)\s*(#.*)?$")
+
+
+def dependabot_labels(text: str) -> list[str]:
+    """Every label named in a dependabot.yml, in order, without duplicates.
+
+    Reads the two YAML forms Dependabot files use: labels: [a, b] and a block list under labels:.
+    """
+    out: list[str] = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        names: list[str] = []
+        m = _LABELS_FLOW.match(line)
+        if m:
+            names = [x.strip() for x in m.group(1).split(",")]
+        else:
+            m = _LABELS_BLOCK.match(line)
+            if m:
+                indent = len(m.group(1))
+                for nxt in lines[i + 1:]:
+                    if not nxt.strip() or nxt.lstrip().startswith("#"):
+                        continue
+                    it = _ITEM.match(nxt)
+                    if not it or len(it.group(1)) < indent:
+                        break
+                    names.append(it.group(2))
+        for n in names:
+            n = n.strip().strip("'\"")
+            if n and n not in out:
+                out.append(n)
+    return out
+
+
+def required_labels(cfg: dict, dependabot_text: str | None) -> list[dict]:
+    """[{name, color, description}] the repo must have: configured labels plus Dependabot's."""
+    lab = cfg["labels"]
+    by_name = {x["name"]: {"name": x["name"], "color": str(x.get("color") or lab["default_color"]).lstrip("#").lower(),
+                           "description": str(x.get("description") or "")} for x in lab["label"]}
+    for n in dependabot_labels(dependabot_text or ""):
+        by_name.setdefault(n, {"name": n, "color": lab["default_color"], "description": "Used by .github/dependabot.yml"})
+    return list(by_name.values())
+
+
+def find_up(rel: str, start: Path) -> Path | None:
+    """rel under start or the nearest parent that has it (the repo root for a file in the repo)."""
+    for d in (start, *start.parents):
+        if (d / rel).is_file():
+            return d / rel
+    return None
 
 
 def load_config(path: str | Path) -> dict:
@@ -137,7 +203,9 @@ def load_config(path: str | Path) -> dict:
         raise ConfigError(f"config file not found: {p}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"config file is not valid TOML: {p}: {exc}") from exc
-    return parse_config(raw)
+    rel = ((raw.get("labels") or {}).get("dependabot_file") or DEFAULTS["labels"]["dependabot_file"])
+    found = find_up(rel, Path.cwd()) or find_up(rel, p.resolve().parent)
+    return parse_config(raw, found.read_text(encoding="utf-8") if found else None)
 
 
 def validate(cfg: dict) -> None:
@@ -179,6 +247,11 @@ def validate(cfg: dict) -> None:
             errors.append(f"environments.{name}.wait_timer must be 0 to 43200 minutes")
         if env["prevent_self_review"] and total == 0:
             errors.append(f"environments.{name}: prevent_self_review needs at least one reviewer")
+    for x in cfg["labels"]["label"]:
+        if not isinstance(x, dict) or not str(x.get("name") or "").strip():
+            errors.append("labels.label entries need a name")
+        elif x.get("color") and not re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(x["color"])):
+            errors.append(f"labels.label {x['name']}: color must be 6 hex digits")
     act = cfg["actions"]
     if act["default_workflow_permissions"] not in ("read", "write"):
         errors.append("actions.default_workflow_permissions must be read or write")

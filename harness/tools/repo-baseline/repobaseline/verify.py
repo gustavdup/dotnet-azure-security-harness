@@ -176,6 +176,19 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         else:
             rows.append(Row(f"variables.{name}", INFRA, w))
 
+    # Labels (configured plus .github/dependabot.yml) ------------------------------
+    if cfg["labels"]["required"]:
+        r = runner.get(f"{base}/labels?per_page=100")
+        k, w = classify(r, admin)
+        if k == "ok" and isinstance(r.data, list):
+            have = {str(x.get("name", "")).lower() for x in r.data}
+            for lab in cfg["labels"]["required"]:
+                ok = lab["name"].lower() in have
+                rows.append(Row(f"labels.{lab['name']}", PASS if ok else FAIL,
+                                "exists" if ok else "missing: Dependabot cannot label its pull requests (plan --apply creates it)"))
+        else:
+            rows.append(Row("labels", INFRA, w or "cannot list labels"))
+
     # Security features -------------------------------------------------------
     if sec["dependabot_alerts"]:
         k, w = classify(runner.get(f"{base}/vulnerability-alerts"), admin)
@@ -402,8 +415,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         k, w = classify(r, admin)
         if k == "ok":
             ud = (r.data or {}).get("use_default")
+            prefix, _ = P.oidc_subject_prefix(owner, repo, r.data, m)
             rows.append(Row("oidc.subject_template", PASS if ud is True else FAIL,
-                            "default template: subjects repo:<o>/<r>:environment:<env> hold"
+                            f"default template: subjects are {prefix}:environment:<env>"
                             if ud is True else
                             f"custom template {r.data}: printed federated-credential subjects are wrong"))
         else:

@@ -119,6 +119,62 @@ def test_azure_monitor_sink_rows(routes, tmp_path):
     assert all("TimeGenerated" in r and r["run_id"] == "9" for r in sent["body"])
 
 
+AZURE_ENV = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dcr-x.westeurope-1.ingest.monitor.azure.com",
+             "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9"}
+
+
+def _bicep_columns() -> dict:
+    import re
+    text = (Path(__file__).resolve().parents[1] / "azure" / "main.bicep").read_text(encoding="utf-8")
+    return dict(re.findall(r"\{ name: '([A-Za-z_]+)', type: '([a-z]+)' \}", text))
+
+
+def _sent_rows(routes, tmp_path, payloads, rows):
+    sent = {}
+
+    def az_post(url, body, headers=None):
+        sent["body"] = json.loads(json.dumps(body))  # what goes on the wire
+        return 204
+    N.notify(payloads, routes, "nightly-estate", "schedule", tmp_path / "a", N.NotifyState(None), env=AZURE_ENV,
+             teams_poster=lambda u, b: 200, azure_poster=az_post, out=open("/dev/null", "w"), extra_rows=rows)
+    return sent["body"]
+
+
+def test_azure_rows_have_no_none_values(routes, tmp_path):
+    # Python None must arrive as a missing key (null column), never as null-looking text.
+    rows = [{"RecordType": "check", "check_id": "EST-02", "title": "x", "outcome": "PASS", "new_findings": None,
+             "backlog_findings": None, "days_left": None},
+            {"RecordType": "version_component", "component_id": "c", "title": "C", "pinned": "1", "latest": None,
+             "days_behind": None, "pending_pr": None}]
+    body = _sent_rows(routes, tmp_path, [pay(component_id=None, url=None)], rows)
+    for r in body:
+        for k, v in r.items():
+            assert v is not None and v != "None", (k, r)
+    check = next(r for r in body if r["RecordType"] == "check")
+    assert "new_findings" not in check and "days_left" not in check
+    delivery = next(r for r in body if r["RecordType"] == "delivery")
+    assert "http_status" not in delivery  # a skipped Teams send has no HTTP status
+
+
+def test_azure_rows_use_table_column_names(routes, tmp_path):
+    cols = _bicep_columns()
+    assert "title" not in cols and "latest" not in cols
+    assert cols["alert_title"] == "string" and cols["latest_version"] == "string"
+    rows = [{"RecordType": "version_component", "component_id": "c", "title": "C", "pinned": "1", "latest": "2",
+             "days_behind": 3, "status": "BEHIND"}]
+    body = _sent_rows(routes, tmp_path, [pay()], rows)
+    alert = next(r for r in body if r["RecordType"] == "alert")
+    assert alert["alert_title"] == "t" and "title" not in alert
+    ver = next(r for r in body if r["RecordType"] == "version_component")
+    assert ver["latest_version"] == "2" and ver["alert_title"] == "C"
+    for r in body:
+        unknown = set(r) - set(cols)
+        assert not unknown, f"{r['RecordType']} row has columns the table does not declare: {unknown}"
+    # The archive keeps the payload contract's own names.
+    arch = [json.loads(x) for x in (tmp_path / "a" / "payloads.jsonl").read_text().splitlines()]
+    assert arch[0]["title"] == "t"
+
+
 def test_azure_never_on_pull_request(routes, tmp_path):
     env = {"AZURE_MONITOR_DCR_ENDPOINT": "https://x", "AZURE_MONITOR_DCR_ID": "d", "AZURE_MONITOR_TOKEN": "t"}
     ok, why = N.azure_configured(env, "pull_request")

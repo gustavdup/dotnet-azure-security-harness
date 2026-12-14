@@ -11,6 +11,7 @@
     "useTeamsLogicApp": { "value": true },
     "enableEscalation": { "value": false },
     "escalationWaitMinutes": { "value": 15 },
+    "evaluationFrequencyMinutes": { "value": 15 },
     "pipelineCallerIds": { "value": [ "CHANGE-ME-pipeline-identity-object-or-app-id" ] },
     "enableEntraRules": { "value": true },
     "appInsightsId": { "value": "" },

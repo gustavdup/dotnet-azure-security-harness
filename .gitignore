@@ -17,3 +17,9 @@ App_Data/Logs/
 
 # Local scan output
 .harness-proof/out/
+
+# Azure deployment answers and parameters with real ids, phone numbers or e-mail addresses
+# (copy the committed *.example files; harness/azure/setup.sh writes setup.env here)
+harness/azure/setup.env
+harness/azure/main.parameters.json
+azure-monitoring/main.parameters.json

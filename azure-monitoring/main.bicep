@@ -4,13 +4,13 @@
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
 //   - action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify;
-//   - scheduled query rules (every 5 minutes) on AuditLogs and AzureActivity;
+//   - scheduled query rules (every evaluationFrequencyMinutes, default 5) on AuditLogs and AzureActivity;
 //   - optional: the Teams Logic App (common alert schema -> Adaptive Card);
 //   - optional: the escalation Logic App (15 minutes unacknowledged -> backup);
 //   - optional: App Insights standard tests for production up (W-5) and exposure URLs (N-3).
 // Separate files deploy the diagnostic settings that feed the workspace:
 //   - activity-log.bicep   (subscription scope)
-//   - entra-diagnostics.bicep (tenant scope; needs Entra ID P1 or P2, VERIFY)
+//   - entra-diagnostics.bicep (tenant scope; AuditLogs work on Entra ID Free, SignInLogs need P1)
 //
 // Build only here: az bicep build -f azure-monitoring/main.bicep
 
@@ -64,6 +64,10 @@ param harnessDcrImmutableId string = ''
 param harnessDcrResourceId string = ''
 
 // ---- rule tuning ------------------------------------------------------------------------------
+
+@description('How often every identity and control-plane rule runs, in minutes. Each rule costs about USD 1.50 a month at 5 and USD 0.50 at 15 (Azure Monitor log alert pricing, VERIFY for your region). 15 means an alert can arrive up to 15 minutes later.')
+@allowed([ 5, 10, 15 ])
+param evaluationFrequencyMinutes int = 5
 
 @description('Entra roles whose assignment wakes someone up (W-1). Display names as in the audit log.')
 param privilegedRoles array = [
@@ -375,7 +379,7 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
                     workflow: 'azure-escalation'
                     dedup_key: '@{outputs(\'Alert_id\')}'
                     check_id: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                    title: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
+                    alert_title: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
                     channel: 'escalation'
                     outcome: 'sent'
                     retry_count: 0
@@ -508,8 +512,16 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 // ============================================================================ alert rules
-// Each query keeps only rows ingested in the last 5 minutes, over a 2-hour window, so a late
-// AuditLogs or AzureActivity row (ingestion delay) is still caught once. Frequency 5 minutes.
+// Each query keeps only rows ingested since the previous run (__FRESH__ becomes
+// ingestion_time() > ago(<evaluationFrequencyMinutes>m)), over a 2-hour window, so a late AuditLogs
+// or AzureActivity row (ingestion delay) is still caught once. Stateless: every new row alerts.
+//
+// W-4 and Entra: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
+// operation and is NOT written to the subscription Activity Log, so the AzureActivity part of
+// W-4 never sees it. W-4b covers it from AuditLogs instead (needs the Entra export, 2.3).
+
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes}m)'
+var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 var roleList = string(privilegedRoles)
 var pipelineList = string(pipelineCallerIds)
@@ -522,9 +534,9 @@ var rules = [
     display: 'W-1 Privileged directory role added'
     severity: 0
     page: true
-    query: replace('''
+    query: replace(replace('''
 AuditLogs
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where Category == "RoleManagement" and Result == "success"
 | where OperationName in ("Add member to role", "Add eligible member to role", "Add member to role completed (PIM activation)", "Add scoped member to role")
 | mv-expand Target = TargetResources
@@ -534,7 +546,7 @@ AuditLogs
 | where Role in (dynamic(__ROLES__))
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
 | project TimeGenerated, OperationName, Role, Actor, CorrelationId
-''', '__ROLES__', roleList)
+''', '__ROLES__', roleList), '__FRESH__', fresh)
   }
   {
     name: 'harness-w2-sp-credential-added'
@@ -543,15 +555,15 @@ AuditLogs
     display: 'W-2 Credential, secret or certificate added to a service principal or app'
     severity: 0
     page: true
-    query: '''
+    query: replace('''
 AuditLogs
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where Result == "success"
 | where OperationName in ("Add service principal credentials", "Update service principal credentials")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor, CorrelationId
-'''
+''', '__FRESH__', fresh)
   }
   {
     name: 'harness-w3-app-change-outside-pipeline'
@@ -560,9 +572,9 @@ AuditLogs
     display: 'W-3 App Service or Function deploy or config change by a non-pipeline identity'
     severity: 0
     page: true
-    query: replace('''
+    query: replace(replace('''
 AzureActivity
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.WEB/SITES/WRITE", "MICROSOFT.WEB/SITES/CONFIG/WRITE", "MICROSOFT.WEB/SITES/SLOTS/WRITE",
     "MICROSOFT.WEB/SITES/SLOTS/CONFIG/WRITE", "MICROSOFT.WEB/SITES/EXTENSIONS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/EXTENSIONS/WRITE",
@@ -570,7 +582,7 @@ AzureActivity
     "MICROSOFT.WEB/SITES/SLOTS/SLOTSSWAP/ACTION", "MICROSOFT.WEB/SITES/SLOTSSWAP/ACTION")
 | where isempty(Caller) or Caller !in~ (dynamic(__PIPELINE__))
 | project TimeGenerated, OperationNameValue, ResourceGroup, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
-''', '__PIPELINE__', pipelineList)
+''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
   }
   {
     name: 'harness-w4-diagnostic-settings-changed'
@@ -579,9 +591,9 @@ AzureActivity
     display: 'W-4 Diagnostic settings or monitoring changed or deleted'
     severity: 0
     page: true
-    query: '''
+    query: replace('''
 AzureActivity
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
     "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/DELETE",
@@ -590,7 +602,7 @@ AzureActivity
     "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/DELETE", "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/PURGE/ACTION",
     "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/DELETE")
 | project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
-'''
+''', '__FRESH__', fresh)
   }
   {
     name: 'harness-n4-new-user-or-guest'
@@ -599,13 +611,13 @@ AzureActivity
     display: 'N-4 New user or guest invite'
     severity: 2
     page: false
-    query: '''
+    query: replace('''
 AuditLogs
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where Result == "success" and OperationName in ("Add user", "Invite external user")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].userPrincipalName)
 | project TimeGenerated, OperationName, Target, Actor
-'''
+''', '__FRESH__', fresh)
   }
   {
     name: 'harness-n8-app-or-consent'
@@ -614,14 +626,14 @@ AuditLogs
     display: 'N-8 New app registration or consent grant'
     severity: 2
     page: false
-    query: '''
+    query: replace('''
 AuditLogs
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where Result == "success"
 | where OperationName in ("Add application", "Consent to application", "Add delegated permission grant", "Add app role assignment to service principal")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor
-'''
+''', '__FRESH__', fresh)
   }
   {
     name: 'harness-n5-role-assignment'
@@ -630,16 +642,16 @@ AuditLogs
     display: 'N-5 Role assignment at subscription or resource group scope'
     severity: 2
     page: false
-    query: '''
+    query: replace('''
 AzureActivity
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE")
 | extend Scope = tostring(parse_json(Properties).entity)
 | where Scope !contains "/providers/Microsoft.KeyVault/"
 | extend Level = iff(Scope matches regex @"(?i)^/subscriptions/[^/]+/providers/Microsoft.Authorization/", "subscription", "resource group or below")
 | project TimeGenerated, OperationNameValue, Level, Scope, Caller, CallerIpAddress
-'''
+''', '__FRESH__', fresh)
   }
   {
     name: 'harness-n6-key-vault-access'
@@ -648,15 +660,15 @@ AzureActivity
     display: 'N-6 Key Vault access policy or RBAC change'
     severity: 1
     page: false
-    query: '''
+    query: replace('''
 AzureActivity
-| where ingestion_time() > ago(5m)
+| where __FRESH__
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE", "MICROSOFT.KEYVAULT/VAULTS/WRITE")
     or (OperationNameValue in~ ("MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE")
         and tostring(parse_json(Properties).entity) contains "/providers/Microsoft.KeyVault/")
 | project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress
-'''
+''', '__FRESH__', fresh)
   }
 ]
 
@@ -669,7 +681,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
     severity: r.severity
     enabled: true
     scopes: [ ws ]
-    evaluationFrequency: 'PT5M'
+    evaluationFrequency: frequency
     windowSize: 'PT2H'
     criteria: {
       allOf: [
@@ -693,7 +705,9 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 }]
 
 // The escalation Logic App writes outcome "sent" after the wait; this rule pages the backup.
-// Rows are in HarnessResults_CL, so harness/azure must be deployed first.
+// Rows are in HarnessResults_CL, so harness/azure must be deployed first. It runs at the same
+// frequency as the other rules, so the backup is paged escalationWaitMinutes plus up to
+// evaluationFrequencyMinutes (plus ingestion delay) after the first page.
 resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (enableEscalation) {
   name: 'harness-escalate-to-backup'
   location: location
@@ -702,12 +716,12 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     severity: 0
     enabled: true
     scopes: [ ws ]
-    evaluationFrequency: 'PT1M'
+    evaluationFrequency: frequency
     windowSize: 'PT1H'
     criteria: {
       allOf: [
         {
-          query: 'HarnessResults_CL | where ingestion_time() > ago(1m) | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | project TimeGenerated, check_id, dedup_key'
+          query: 'HarnessResults_CL | where ${fresh} | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | project TimeGenerated, check_id, dedup_key'
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0
