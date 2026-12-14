@@ -369,7 +369,10 @@ def cmd_wf_guard(a):
     sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
     # A product repo's run (harness from a released image): the callers must point at that release's source.
     source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
-    return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source), sync))
+    tpl = HOME / "templates" / "caller" / "pr-gate.yml"
+    template = ((yaml_load(tpl).get("jobs") or {}).get("verdict")) if tpl.exists() else None
+    return _with_start("WF-01", lambda: guards.with_dependabot_sync(
+        guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync))
 
 
 def _tracked_files() -> list[str]:
@@ -393,10 +396,21 @@ def cmd_suppression_audit(a):
     return _with_start("HX-SUPPRESS", run)
 
 
+def cmd_results_digest(a):
+    """sha256 of one job's result files, for the job output the verdict checks (result.results_digest)."""
+    print(result.results_digest(Path(a.dir)))
+    return 0
+
+
 def cmd_semgrep_excludes(a):
     """Extra semgrep arguments: the harness's own tree is left out only in the harness repo itself."""
     print("--exclude=harness" if paths.is_central() else "")
     return 0
+
+
+def yaml_load(p: Path) -> dict:
+    import yaml
+    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
 
 def cmd_currency(a):
@@ -589,10 +603,9 @@ def cmd_estate_switches(a):
 def _product_source() -> str:
     """The approved harness source when this run is a product repo's; '' in the harness repo itself
     (checkout or its own pull request image, which may call its workflows locally)."""
-    if paths.is_workspace():
+    if paths.is_central():
         return ""
-    src = paths.source()
-    return "" if src.lower() == os.environ.get("GITHUB_REPOSITORY", "").lower() else src
+    return paths.source()
 
 
 def cmd_verdict_output(a):
@@ -607,8 +620,11 @@ def cmd_verdict_output(a):
 
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
+    digests = None
+    if a.digests is not None:
+        digests = dict(x.split("=", 1) for x in a.digests.split(",") if "=" in x)
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, repo_root=REPO, central_dir=CENTRAL,
-                    findings_dir=Path(a.findings) if a.findings else FINDINGS)
+                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "verdict.json").write_text(report.verdict_json(v), encoding="utf-8")
@@ -781,6 +797,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
+    s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")
+    s.add_argument("dir"); s.set_defaults(fn=cmd_results_digest)
     s = sub.add_parser("semgrep-excludes", help="extra semgrep exclude arguments (the harness tree, in the harness repo only)")
     s.set_defaults(fn=cmd_semgrep_excludes)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
@@ -810,6 +828,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
     s.add_argument("--findings", help="findings sidecar folder (display only)")
+    s.add_argument("--digests", help="job=sha256,... from the scan jobs' outputs: each job artifact must match its job's digest")
     s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
                    "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
     s.set_defaults(fn=cmd_aggregate)

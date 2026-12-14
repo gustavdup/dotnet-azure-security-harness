@@ -102,3 +102,23 @@ def test_aggregate_reads_registry_from_the_harness_and_settings_from_the_product
                     repo_root=_baselines(config_dir), central_dir=config_dir)
     assert v.overall == "FAIL"
     assert any(r.check_id == "PR-01" and r.reason == "missing_result" for r in v.rows)
+
+
+def test_central_mode_is_never_decided_by_files_in_the_checkout(product, monkeypatch):
+    """3.0.0 called a product repo with a leftover 2.x harness/ folder (harness/config/checks.yml and
+    harness/tests) the harness repo. Now only GitHub's contexts (HARNESS_CENTRAL, set by the harness
+    step) or the image's SOURCE decide."""
+    home, repo = product
+    (repo / "harness" / "config").mkdir(parents=True, exist_ok=True)
+    (repo / "harness" / "config" / "checks.yml").write_text("version: 1\n")
+    (repo / "harness" / "tests").mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("HARNESS_CENTRAL", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "someone/product")
+    assert not paths.is_central()
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example-owner/dotnet-security-harness")   # the image's SOURCE
+    assert paths.is_central()
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")
+    assert not paths.is_central()
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "someone/product")
+    assert paths.is_central()

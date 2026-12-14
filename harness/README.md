@@ -581,9 +581,13 @@ fallback. `checks.yml`, `fix-hints.yml`, the guard patterns, the scanner rules a
 come from the harness only: a product repo cannot switch a check off with its own copy. On this
 repo's `main` the image pin is empty and the jobs use this repo's own `harness/` folder.
 
-**What WF-01 adds in a product repo.** Every reusable workflow the product repo calls must be
+**What WF-01 adds in a product repo.** Every call to the harness (this source, any workflow file
+named like a harness workflow, or any call passing `settings-dir` or `harness-image`) must be
 this harness (the source written into the image at release), pinned to a full commit SHA, and
-one of them must be `pr-gate.yml`. A branch, a tag or another repo fails WF-01. HX-VERSIONS
+one of them must be `pr-gate.yml`. A branch, a tag or another repo fails WF-01; the product's
+own reusable workflows and pinned third-party ones are not affected. Exactly one job may be named
+`verdict` (job id or `name:`), the caller's, and it must match the template's `verdict` job (needs
+the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
 version and source, for example `3.0.0 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
@@ -593,7 +597,26 @@ example `workspace`) is not the central harness.
 `verdict` that passes only when that verdict passed (output `verdict` of the reusable workflow),
 so the required status check stays `verdict` in every repo, as in `baseline.toml`. This repo runs
 the gate the same way, from `.github/workflows/gate.yml`: `pr-gate.yml` has no triggers of its
-own, so each pull request runs the gate once.
+own, so each pull request runs the gate once. The baseline ruleset binds the check to the GitHub
+Actions app (`status_checks_integration_id = 15368`): a `verdict` status from another app or the
+commit status API does not satisfy it.
+
+**How the verdict trusts the results.** Each check belongs to one job (`job:` in `checks.yml`).
+Each job uploads its own `harness-results-<job>` artifact and publishes a digest of it as a job
+output; the verdict downloads the artifacts into one folder per job (never merged), refuses an
+artifact that does not match its job's digest, and refuses a result for a check from a job that
+does not own it (HX-RESULTS blocks). The steps that record results after the app's own code ran
+(build and tests) use a fixed shell, Python and harness path from the harness step's outputs,
+not from `$GITHUB_ENV`. What remains: code from the pull request runs with root on that runner,
+so it can still change that same job's own results (PR-01, PR-01-CA, PR-01-MED and PR-06 in
+build-test, PR-06-SEC in security-tests). Code review (CODEOWNERS) is the control for that.
+
+**Workspace mode and the test image.** The harness step uses the repo's own `harness/` folder
+only when the reusable workflow's repo (`job.workflow_repository`) is the calling repo, that is
+in the harness repo itself; a product repo calling a commit without a pinned image fails. The
+`harness-image` input is refused outside the harness repo, and a release pins the image on the
+`# harness-image` line itself, so the input has no effect in a release. Central mode (self-tests,
+semgrep excluding `harness/`) is decided the same way, never by files in the checkout.
 
 **Private harness repo.** A caller's `GITHUB_TOKEN` cannot read another private repo, which is why
 the code comes as an image. For private use: in this repo, Settings, Actions, General, Access,

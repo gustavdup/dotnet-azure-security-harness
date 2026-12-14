@@ -46,9 +46,96 @@ def test_reusable_workflows_need_no_local_action_and_pin_the_image_on_one_marked
             assert text.count("# harness-image\n") == 1 and "HARNESS_HOME" in text, name
 
 
+def _verdict_template():
+    return yaml.safe_load((TPL / "caller" / "pr-gate.yml").read_text())["jobs"]["verdict"]
+
+
+def _wf01(files):
+    return G.workflow_hardening(files, harness_source=SRC, verdict_template=_verdict_template())
+
+
 def test_the_callers_pass_wf01_as_a_product_repo():
-    o = G.workflow_hardening(_callers(), harness_source=SRC)
+    o = _wf01(_callers())
     assert o.status == "PASS", o.detail
+
+
+def test_wf01_holds_the_callers_verdict_job_to_the_template():
+    gate = ".github/workflows/pr-gate.yml"
+    for old, new, why in (
+        ('[ "$RESULT" = "pass" ]', "true", "steps"),
+        ("    if: always()\n    needs: [harness]", "    needs: [harness]", "if: always()"),
+        ("    needs: [harness]\n", "    needs: [harness]\n    continue-on-error: true\n", "continue-on-error"),
+        ("    needs: [harness]\n", "    needs: []\n", "need the harness call"),
+    ):
+        files = _callers()
+        assert old in files[gate], old
+        files[gate] = files[gate].replace(old, new, 1)
+        o = _wf01(files)
+        assert o.status == "FAIL" and why in o.detail, (why, o.detail)
+
+
+def test_wf01_refuses_a_second_job_named_verdict():
+    files = _callers()
+    files[".github/workflows/fake.yml"] = ("name: fake\non: { pull_request: {} }\npermissions: {}\njobs:\n  check:\n"
+                                           "    name: verdict\n    runs-on: ubuntu-24.04\n    timeout-minutes: 1\n"
+                                           "    steps:\n      - run: \"true\"\n")
+    o = _wf01(files)
+    assert o.status == "FAIL" and "2 jobs are named verdict" in o.detail
+    # The harness repo itself: only gate.yml may hold it.
+    central = {f".github/workflows/{n}.yml": (ROOT / ".github" / "workflows" / f"{n}.yml").read_text() for n in REUSABLE + ("gate",)}
+    assert G.workflow_hardening(central).status == "PASS"
+    central[".github/workflows/fake.yml"] = files[".github/workflows/fake.yml"]
+    assert "only the gate's may be" in G.workflow_hardening(central).detail
+
+
+def test_wf01_lets_a_product_call_its_own_reusable_workflows():
+    files = _callers()
+    files[".github/workflows/lib.yml"] = ("name: lib\non: { workflow_call: {} }\npermissions: {}\njobs:\n  b:\n"
+                                          "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: \"true\"\n")
+    files[".github/workflows/ci.yml"] = ("name: ci\non: { push: {} }\npermissions: {}\njobs:\n  lib:\n"
+                                         "    uses: ./.github/workflows/lib.yml\n  ext:\n"
+                                         f"    uses: other-org/tools/.github/workflows/build.yml@{SHA}\n")
+    assert _wf01(files).status == "PASS", _wf01(files).detail
+    # ...but not the harness under another name, or a harness workflow from another repo.
+    files[".github/workflows/ci.yml"] += "  gate2:\n    uses: ./.github/workflows/lib.yml\n    with:\n      settings-dir: .harness\n"
+    assert "with harness inputs" in _wf01(files).detail
+    files = _callers()
+    files[".github/workflows/x.yml"] = f"on: push\npermissions: {{}}\njobs:\n  g:\n    uses: fork-owner/dotnet-security-harness/.github/workflows/pr-gate.yml@{SHA}\n"
+    assert "not the approved harness source" in _wf01(files).detail
+
+
+def test_workspace_mode_and_the_test_image_input_only_in_the_harness_repo():
+    """A product repo pinning a main commit (empty image pin) must not run its own harness/ folder,
+    and a product repo may not pass its own image (the harness step, before any harness code)."""
+    for name in ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge"):
+        text = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
+        assert "SAME_REPO: ${{ job.workflow_repository == github.repository }}" in text, name
+        assert 'elif [ "$central" = 1 ]; then\n            home="$GITHUB_WORKSPACE/harness"' in text, name
+        assert 'if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]' in text, name
+    wf = (ROOT / ".github" / "workflows" / "pr-gate.yml").read_text()
+    assert "hashFiles('harness/config/checks.yml')" not in wf and "env.HARNESS_CENTRAL == '1'" in wf
+
+
+def test_verdict_takes_each_check_only_from_its_own_job_and_reruns_find_the_archive():
+    wf = (ROOT / ".github" / "workflows" / "pr-gate.yml").read_text()
+    doc = yaml.safe_load(wf)
+    assert "merge-multiple" not in wf
+    reg = P.load_registry(ROOT / "harness" / "config" / "checks.yml")
+    owners = reg.owners("pr-gate")
+    for c in reg.workflows["pr-gate"]:
+        assert c.job in doc["jobs"], c.id
+        assert f"harness-results-{c.job}" in wf
+        assert doc["jobs"][c.job]["outputs"]["results-digest"] == "${{ steps.digest.outputs.sha }}"
+        assert f"{c.job}=${{{{ needs.{c.job}.outputs.results-digest }}}}" in wf
+    assert owners["PR-04"] == "secrets" and owners["PR-06-SEC"] == "security-tests"
+    # The run archive has no attempt number: "Re-run failed jobs" keeps comment and notify working.
+    assert "harness-run-pr-gate-${{ github.run_id }}-" not in wf and wf.count("name: harness-run-pr-gate-${{ github.run_id }}\n") == 3
+    # Steps after the app's own code ran take nothing from $GITHUB_ENV, BASH_ENV or PATH.
+    for job in ("build-test", "security-tests"):
+        for st in doc["jobs"][job]["steps"]:
+            if st.get("name", "").startswith(("Record", "Job status", "Results digest")):
+                assert st["shell"].startswith("/usr/bin/env -u BASH_ENV"), st["name"]
+                assert "steps.harness.outputs.home" in st["run"] and "steps.python.outputs.python-path" in st["run"], st["name"]
 
 
 def test_wf01_refuses_a_branch_another_source_a_local_gate_and_the_test_image_input():
@@ -131,4 +218,5 @@ def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):
     assert done.returncode == 0, done.stderr
     for name in ("pr-gate", "nightly-estate", "advisory-watch", "dependabot-auto-merge"):
         doc = yaml.safe_load((tmp_path / ".github" / "workflows" / f"{name}.yml").read_text())
-        assert doc["env"]["HARNESS_IMAGE"] == "${{ inputs.harness-image || '" + ref + "' }}"
+        # A release pins the image itself: no harness-image input can replace it.
+        assert doc["env"]["HARNESS_IMAGE"] == ref and "inputs.harness-image" not in str(doc["env"])

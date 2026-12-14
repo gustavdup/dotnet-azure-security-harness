@@ -123,7 +123,7 @@ class PayloadTests(unittest.TestCase):
         self.assertTrue(pr["require_last_push_approval"])
         self.assertEqual(pr["allowed_merge_methods"], ["squash", "rebase"])
         checks = body["rules"][1]["parameters"]["required_status_checks"]
-        self.assertEqual(checks, [{"context": "verdict"}])
+        self.assertEqual(checks, [{"context": "verdict", "integration_id": 15368}])
 
     def test_branch_ruleset_options(self):
         cfg = base_cfg(branch_ruleset={"require_linear_history": False, "require_signed_commits": True,
@@ -134,6 +134,20 @@ class PayloadTests(unittest.TestCase):
         self.assertIn("required_signatures", types)
         self.assertIn("merge", body["rules"][0]["parameters"]["allowed_merge_methods"])
         self.assertEqual(len(body["rules"][1]["parameters"]["required_status_checks"]), 2)
+
+    def test_required_check_is_bound_to_github_actions(self):
+        """A "verdict" status from another app or the commit status API must not satisfy the rule."""
+        rule = P.branch_ruleset_payload(base_cfg())["rules"][1]
+        self.assertEqual(V.compare_rule(rule, copy.deepcopy(rule)), [])
+        unbound = copy.deepcopy(rule)
+        unbound["parameters"]["required_status_checks"] = [{"context": "verdict"}]
+        self.assertTrue(any("any app" in d for d in V.compare_rule(rule, unbound)))
+        other = copy.deepcopy(rule)
+        other["parameters"]["required_status_checks"] = [{"context": "verdict", "integration_id": 1}]
+        self.assertTrue(any("source 1" in d for d in V.compare_rule(rule, other)))
+        anyapp = base_cfg(branch_ruleset={"status_checks_integration_id": 0})
+        checks = P.branch_ruleset_payload(anyapp)["rules"][1]["parameters"]["required_status_checks"]
+        self.assertEqual(checks, [{"context": "verdict"}])
 
     def test_signed_commits_off_by_default(self):
         types = [r["type"] for r in P.branch_ruleset_payload(base_cfg())["rules"]]

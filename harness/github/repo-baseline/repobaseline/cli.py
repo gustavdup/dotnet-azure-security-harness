@@ -221,8 +221,13 @@ def cmd_init(args, _cfg) -> int:
         answers = I.load_answers(Path(args.answers)) if args.answers else None
         if answers is None and args.yes:
             return _err("--yes needs --config ANSWERS.toml (the answers file)", 3)
+        source = args.harness_source or I.harness_source_from(Path(__file__).resolve().parents[3])
+        if not source:
+            return _err("cannot tell which repo the harness comes from (no origin remote on this checkout): "
+                        "pass --harness-source OWNER/REPO", 3)
+        I.harness_pattern(source)
         code, written = I.run(owner, repo, Path(args.repo_root), args.settings_dir, Path(args.template),
-                              GhRunner(allow_writes=False), answers, args.yes)
+                              GhRunner(allow_writes=False), answers, args.yes, harness_source=source)
     except I.InitError as exc:
         return _err(str(exc), 3)
     if code or written is None:
@@ -271,6 +276,9 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--repo-root", default=".", help="the product repo checkout (default: current folder)")
     i.add_argument("--settings-dir", default=".harness", help="settings folder in the repo (default .harness)")
     i.add_argument("--template", default=str(DEFAULT_CONFIG), help="baseline template (default: the shipped baseline.toml)")
+    i.add_argument("--harness-source", default="", help="owner/repo of the harness (default: the origin remote of the "
+                   "harness release checkout this runs from); added to actions.patterns_allowed as "
+                   "OWNER/REPO/.github/workflows/*@*")
     for sp in (p, v):
         sp.add_argument("--tier", choices=C.TIERS, help="override tier from config")
         sp.add_argument("--plan", dest="gh_plan", choices=C.PLANS, help="override plan from config")

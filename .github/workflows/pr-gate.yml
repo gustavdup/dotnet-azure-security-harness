@@ -48,19 +48,20 @@ concurrency:
 
 env:
   # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
-  # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
-  # The harness-image input is only for this repo's integration test; WF-01 fails a product repo
-  # that sets it.
+  # repo's own harness/ folder, which only the harness repo itself may do (the harness step checks
+  # job.workflow_repository). The release replaces this line with the plain pinned image
+  # (harness/bin/pin-image.sh), so a release ignores the harness-image input. On main the input
+  # is only for this repo's integration test; a product repo setting it fails WF-01 and the step.
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
   HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
   HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
   # Scanner images: pinned by multi-arch index digest in harness/images/<tool>/Dockerfile (one
-  # FROM line each, updated by Dependabot). harness-setup exports GITLEAKS_IMAGE, SEMGREP_IMAGE
-  # and CHECKOV_IMAGE from those files and refuses any pin without a digest. It also exports
-  # where the app lives (APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON, APP_INFRA_DIR) from
-  # harness/config/app.yml. dotnet runs inside APP_ROOT so the app's global.json applies.
+  # FROM line each, updated by Dependabot). harness/bin/setup-job.sh exports GITLEAKS_IMAGE,
+  # SEMGREP_IMAGE and CHECKOV_IMAGE from those files and refuses any pin without a digest. It also
+  # exports where the app lives (APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON, APP_INFRA_DIR) from the
+  # settings' app.yml (.harness/app.yml). dotnet runs inside APP_ROOT so the app's global.json applies.
 
 jobs:
   # ------------------------------------------------------------------ PR-04, PR-04-KEYS
@@ -70,24 +71,41 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - &setup-python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - &harness
         # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
-        # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
-        # product repo always calls a release, WF-01). Then the job setup from that tree.
+        # this repo's own harness/ folder when the image pin is empty, which only the harness repo
+        # itself may use: job.workflow_repository (the repo of this reusable workflow) must be the
+        # calling repo. Then the job setup from that tree. Its outputs (home, settings, central)
+        # cannot be changed by later steps; the steps after the app's own code ran use them.
         name: Harness (pinned image, or this repo's harness/)
+        id: harness
         env:
           GH_TOKEN: ${{ github.token }}
+          # true only when this reusable workflow's own repo is the calling repo (the harness repo).
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
         run: |
           set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
+          if [[ ! "$HARNESS_SETTINGS" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$HARNESS_SETTINGS" == *..* ]]; then
+            echo "::error title=harness::settings-dir must be a plain folder path in the repo, not $HARNESS_SETTINGS"; exit 3
+          fi
           if [ -n "$HARNESS_IMAGE" ]; then
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
               # A private harness package: the job token needs packages: read and the package
@@ -99,12 +117,15 @@ jobs:
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
             docker rm "$cid" >/dev/null
             home="$RUNNER_TEMP/harness"
-          else
+          elif [ "$central" = 1 ]; then
             home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
           fi
           test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
-          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; } >> "$GITHUB_ENV"
-          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          { echo "home=$home"; echo "settings=$HARNESS_SETTINGS"; echo "central=$central"; } >> "$GITHUB_OUTPUT"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - name: Start results
         run: |
           python -m harnesslib start PR-04
@@ -149,6 +170,10 @@ jobs:
       - name: Key container files (PR-04-KEYS)
         if: always()
         run: python -m harnesslib keyfiles
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,6 +181,7 @@ jobs:
           name: harness-results-secrets
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,6 +190,7 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-04, PR-04-KEYS)
         if: always()
         run: python -m harnesslib job-status --job "PR-04, PR-04-KEYS" --check PR-04 --check PR-04-KEYS
@@ -175,6 +202,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -216,6 +245,10 @@ jobs:
       - name: Record PR-02 and PR-05
         if: always()
         run: python -m harnesslib parse-semgrep --report harness-out/semgrep/semgrep.json ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,6 +256,7 @@ jobs:
           name: harness-results-semgrep
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -231,6 +265,7 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-02, PR-05)
         if: always()
         run: python -m harnesslib job-status --job "PR-02, PR-05" --check PR-02 --check PR-05
@@ -246,6 +281,8 @@ jobs:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -300,11 +337,23 @@ jobs:
           echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
       - name: Record PR-01, PR-01-CA, PR-01-MED
         if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
-          cat harness-out/restore.log harness-out/build.log > harness-out/dotnet.log 2>/dev/null
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          cat harness-out/restore.log harness-out/build.log > harness-out/dotnet.log 2>/dev/null || true
           code=0
           if [ "${RESTORE_EXIT:-1}" != "0" ] || [ "${BUILD_EXIT:-1}" != "0" ]; then code=1; fi
-          python -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
+          "$py" -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
       - name: Unit tests (every test project except the security tests)
         if: env.BUILD_EXIT == '0'
         run: |
@@ -321,7 +370,37 @@ jobs:
           true   # the job-status step decides; PR-06 reads the TRX files
       - name: Record PR-06
         if: always()
-        run: python -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          "$py" -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          echo "sha=$("$py" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -329,6 +408,7 @@ jobs:
           name: harness-results-build-test
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -337,9 +417,23 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-01, PR-01-CA, PR-01-MED, PR-06)
         if: always()
-        run: python -m harnesslib job-status --job "PR-01, PR-01-CA, PR-01-MED, PR-06" --check PR-01 --check PR-01-CA --check PR-01-MED --check PR-06
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          "$py" -m harnesslib job-status --job "PR-01, PR-01-CA, PR-01-MED, PR-06" --check PR-01 --check PR-01-CA --check PR-01-MED --check PR-06
 
   # ------------------------------------------------------------------ PR-06-SEC
   # Test projects named like app.yml `security_test_projects` (default *.SecurityTests and
@@ -355,6 +449,8 @@ jobs:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -383,7 +479,37 @@ jobs:
           true   # the job-status step decides; PR-06-SEC reads the TRX files
       - name: Record PR-06-SEC
         if: always()
-        run: python -m harnesslib parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          "$py" -m harnesslib parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          echo "sha=$("$py" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -391,6 +517,7 @@ jobs:
           name: harness-results-security-tests
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -399,9 +526,23 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-06-SEC)
         if: always()
-        run: python -m harnesslib job-status --job "PR-06-SEC" --check PR-06-SEC
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. Code with root on the runner can still change this job's own
+          # results; only this job's checks are affected (the verdict takes each check from its job).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          "$py" -m harnesslib job-status --job "PR-06-SEC" --check PR-06-SEC
 
   # ------------------------------------------------------------------ PR-07, PR-07-BASICAUTH
   iac:
@@ -410,6 +551,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -441,6 +584,10 @@ jobs:
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib bicep-guard
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -448,6 +595,7 @@ jobs:
           name: harness-results-iac
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -456,6 +604,7 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-07, PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
@@ -467,6 +616,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -494,6 +645,10 @@ jobs:
       - name: Suppression audit (HX-SUPPRESS)
         if: always()
         run: python -m harnesslib suppression-audit
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -501,6 +656,7 @@ jobs:
           name: harness-results-policy
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -509,6 +665,7 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-09, WF-01, HX-SUPPRESS)
         if: always()
         run: python -m harnesslib job-status --job "PR-09, WF-01, HX-SUPPRESS" --check PR-09 --check WF-01 --check HX-SUPPRESS
@@ -524,6 +681,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -531,22 +690,24 @@ jobs:
       - *setup-python
       - *harness
       - name: Start results
-        if: hashFiles('harness/config/checks.yml') != ''
+        if: env.HARNESS_CENTRAL == '1'
         run: python -m harnesslib start HX-SELFTEST
       - name: Test dependencies (hash-pinned)
-        if: hashFiles('harness/config/checks.yml') != ''
+        if: env.HARNESS_CENTRAL == '1'
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: Harness, advisory watch and repo-baseline tests
-        # Only in the harness repo itself: a product repo runs a released, already tested harness
+        # Only in the harness repo itself (HARNESS_CENTRAL from the harness step, which compares
+        # job.workflow_repository with the calling repo; files in the checkout never decide it): a product repo runs a released, already tested harness
         # (HX-SELFTEST is `requires: central` and not expected there).
-        if: hashFiles('harness/config/checks.yml') != ''
+        if: env.HARNESS_CENTRAL == '1'
         run: |
           set +e
           out="$PWD/harness-out/selftest"
           mkdir -p "$out"
           # Run as a developer does locally: none of the harness job variables in the tests' env.
           clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR
-                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR)
+                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR
+                 -u HARNESS_CENTRAL)
           # The checkout's harness/ (the tests read the repo around it), not the image copy.
           src="$GITHUB_WORKSPACE/harness"
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
@@ -556,13 +717,14 @@ jobs:
           (cd "$src/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
       - name: actionlint on the workflows and the caller templates (HX-ACTIONLINT)
-        if: always() && hashFiles('harness/config/checks.yml') != ''
+        if: always() && env.HARNESS_CENTRAL == '1'
         run: |
           python -m harnesslib start HX-ACTIONLINT
           set +e
-          # vulnerability-alerts is a real job-token scope (EST-07) that actionlint does not know yet.
+          # vulnerability-alerts (a documented job-token scope, EST-07) and job.workflow_repository (a
+          # documented job context property, the harness step) are newer than this actionlint.
           docker run --rm -v "$PWD":/repo -w /repo "$ACTIONLINT_IMAGE" -no-color \
-            -ignore 'unknown permission scope "vulnerability-alerts"' \
+            -ignore 'unknown permission scope "vulnerability-alerts"' -ignore 'property "workflow_repository" is not defined' \
             .github/workflows/*.yml harness/templates/caller/*.yml > harness-out/actionlint.txt 2>&1
           code=$?
           cat harness-out/actionlint.txt
@@ -575,10 +737,14 @@ jobs:
             python -m harnesslib finish HX-ACTIONLINT INFRA actionlint_did_not_run --total 1 --detail "exit $code"
           fi
       - name: Record HX-SELFTEST
-        if: always() && hashFiles('harness/config/checks.yml') != ''
+        if: always() && env.HARNESS_CENTRAL == '1'
         run: |
           python -m harnesslib parse-junit --check HX-SELFTEST --glob 'harness-out/selftest/*.xml' \
             --expect harness --expect advisory-watch --expect repo-baseline
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -586,6 +752,7 @@ jobs:
           name: harness-results-selftest
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -594,8 +761,9 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for HX-SELFTEST, HX-ACTIONLINT)
-        if: always() && hashFiles('harness/config/checks.yml') != ''
+        if: always() && env.HARNESS_CENTRAL == '1'
         run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT" --check HX-SELFTEST --check HX-ACTIONLINT
 
   # ------------------------------------------------------------------ PR-03 (Tier 1)
@@ -606,6 +774,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -636,6 +806,10 @@ jobs:
           else
             python -m harnesslib finish PR-03 FAIL dependency_review_failed --total 1 --new 1 --detail "see the dependency-review step"
           fi
+      - name: Results digest (the verdict checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -643,6 +817,7 @@ jobs:
           name: harness-results-dependency-review
           path: harness-out/results/
           retention-days: 30
+          overwrite: true            # a re-run of this job replaces its own results
       - name: Upload findings (display only)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -651,6 +826,7 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
+          overwrite: true
       - name: Job status (the verdict's rules for PR-03)
         if: always()
         run: python -m harnesslib job-status --job "PR-03" --check PR-03
@@ -678,25 +854,27 @@ jobs:
       - *setup-python
       - *harness
       - name: Collect result files
+        # One folder per job artifact (no merging): a check counts only from the artifact of the job
+        # that owns it (checks.yml `job`), and each artifact must match its job's digest output.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-results-*
           path: harness-out/results
-          merge-multiple: true
       - name: Collect findings (display only)
         continue-on-error: true          # findings only add detail to the report; they never decide
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: harness-findings-*
           path: harness-out/findings
-          merge-multiple: true
       - name: Aggregate
         env:
           EVENT: ${{ github.event_name }}
+          DIGESTS: >-
+            secrets=${{ needs.secrets.outputs.results-digest }},semgrep=${{ needs.semgrep.outputs.results-digest }},build-test=${{ needs.build-test.outputs.results-digest }},security-tests=${{ needs.security-tests.outputs.results-digest }},iac=${{ needs.iac.outputs.results-digest }},policy=${{ needs.policy.outputs.results-digest }},selftest=${{ needs.selftest.outputs.results-digest }},dependency-review=${{ needs.dependency-review.outputs.results-digest }}
         run: |
           set +e
           python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings \
-            --no-step-summary
+            --digests "$DIGESTS" --no-step-summary
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Fix-it summary on this check (what blocks, where, how to fix)
         # The same text as the sticky pull request comment, shown where the red X is: the job
@@ -722,12 +900,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harness-run-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          # No attempt number: after "Re-run failed jobs" the comment and notify jobs find the
+          # latest verdict's archive whichever attempt wrote it.
+          name: harness-run-pr-gate-${{ github.run_id }}
           path: |
             harness-out/results/
             harness-out/findings/
             harness-out/archive/
           retention-days: 90
+          overwrite: true
       - name: Verdict
         id: final
         run: |
@@ -762,7 +943,7 @@ jobs:
         continue-on-error: true          # no archive: the comment says the verdict did not finish
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: harness-run-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: harness-run-pr-gate-${{ github.run_id }}
           path: harness-out
       - name: Post or update the comment
         env:
@@ -797,7 +978,7 @@ jobs:
       - name: Run archive from verdict
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: harness-run-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          name: harness-run-pr-gate-${{ github.run_id }}
           path: harness-out
       - name: Restore notify state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -848,6 +1029,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-notify-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          overwrite: true
           path: |
             harness-out/archive/payloads.jsonl
             harness-out/archive/deliveries.jsonl

@@ -191,7 +191,21 @@ def set_key(text: str, section: str, key: str, value, mark: str = "") -> str:
     raise InitError(f"baseline template has no {section + '.' if section else ''}{key}")
 
 
-def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str) -> str:
+def harness_pattern(source: str) -> str:
+    """The allowed-actions pattern for the harness's reusable workflows (owner/repo)."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source or ""):
+        raise InitError(f"harness source must be owner/repo, not {source!r} (--harness-source)")
+    return f"{source}/.github/workflows/*@*"
+
+
+def _array(text: str, section: str, key: str) -> list:
+    data = tomllib.loads(text)
+    for part in [p for p in section.split(".") if p]:
+        data = data.get(part, {})
+    return list(data.get(key) or [])
+
+
+def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str, harness_source: str = "") -> str:
     mark = "TEST REPO" if a.test_repo else ""
     users = [x[1:] for x in a.prod_reviewers if not is_team(x[1:])]
     teams = [x[1:].split("/", 1)[1] for x in a.prod_reviewers if is_team(x[1:])]
@@ -209,6 +223,12 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str)
     owners = sorted({a.dev_lead, a.security_owner})
     t = set_key(t, "codeowners", "owners", owners, mark)
     t = set_key(t, "codeowners", "paths", ["/.github/", f"/{settings_rel}/"])
+    if harness_source:
+        # allowed_actions "selected" also governs reusable workflows: without this the callers fail.
+        pats = _array(t, "actions", "patterns_allowed")
+        want = harness_pattern(harness_source)
+        if want not in pats:
+            t = set_key(t, "actions", "patterns_allowed", pats + [want])
     return t
 
 
@@ -256,11 +276,12 @@ def replace_roles(text: str, a: Answers) -> str:
     return text
 
 
-def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str) -> list[Path]:
+def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str,
+              harness_source: str = "") -> list[Path]:
     settings = repo_root / settings_rel
     settings.mkdir(parents=True, exist_ok=True)
     out = []
-    bt = baseline_text(template, a, visibility, settings_rel)
+    bt = baseline_text(template, a, visibility, settings_rel, harness_source)
     try:
         C.parse_config(tomllib.loads(bt))
     except (C.ConfigError, tomllib.TOMLDecodeError) as exc:
@@ -335,8 +356,20 @@ def summary(a: Answers) -> str:
     ])
 
 
+def harness_source_from(tree: Path) -> str:
+    """owner/repo of the harness release checkout init runs from (its origin remote); '' if unknown."""
+    import subprocess
+    try:
+        url = subprocess.run(["git", "-C", str(tree), "remote", "get-url", "origin"], capture_output=True,
+                             text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else ""
+
+
 def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path: Path, runner,
-        answers: Answers | None, yes: bool, inp=input) -> tuple[int, Path | None]:
+        answers: Answers | None, yes: bool, inp=input, harness_source: str = "") -> tuple[int, Path | None]:
     """Returns (exit code, path of the written baseline.toml or None)."""
     settings_rel = settings_rel.strip("/") or ".harness"
     if answers is None:
@@ -357,6 +390,9 @@ def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path
         if not sys.stdin.isatty() or not _yes(f"Write these into {repo_root}", True, inp):
             print("Nothing was written.")
             return 3, None
-    for p in write_all(repo_root, settings_rel, Path(template_path).read_text(encoding="utf-8"), answers, vis):
+    if harness_source:
+        print(f"harness workflows allowed: {harness_pattern(harness_source)}")
+    for p in write_all(repo_root, settings_rel, Path(template_path).read_text(encoding="utf-8"), answers, vis,
+                       harness_source):
         print(f"wrote {p}")
     return 0, repo_root / settings_rel / "baseline.toml"

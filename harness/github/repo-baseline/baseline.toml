@@ -104,6 +104,9 @@ require_conversation_resolution = true
 # "verdict" job in pr-gate. Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
 required_status_checks = ["verdict"]
+# The app the required checks must come from: 15368 is GitHub Actions. Without it any app, or any
+# token that can post commit statuses, could report "verdict" (0 = any source; not recommended).
+status_checks_integration_id = 15368
 # Branch must be up to date with main before merging. Costs a rebase now and
 # then; with three people that is rare.
 strict_status_checks = true
@@ -186,6 +189,8 @@ patterns_allowed = [
   "azure/arm-deploy@*",
   "gitleaks/gitleaks-action@*",
   "dependabot/fetch-metadata@*",   # dependabot-auto-merge.yml (runs only when auto-merge is on)
+  # The harness's reusable workflows. init adds "<harness owner>/<harness repo>/.github/workflows/*@*"
+  # here (with allowed_actions = "selected" the callers cannot run them otherwise).
 ]
 # Require actions to be pinned to a full commit SHA. Matches the harness rule
 # "pinned everything".
@@ -207,11 +212,11 @@ expect_default_subject_template = true
 # Owners for the protected paths. Replace before use. A team must have write
 # access to the repo for its review to count.
 owners = ["@CHANGE-ME-org/security-owners"]
+# The harness settings folder (.harness/ in a product repo) and the workflows. init writes these
+# (with the settings folder it was given); add your own infra folder if you want it owned too.
 paths = [
   "/.github/",
-  "/infra/",
-  "/harness/",
-  "/tools/repo-baseline/",
+  "/.harness/",
 ]
 
 [dependabot]

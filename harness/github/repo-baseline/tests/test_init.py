@@ -136,6 +136,17 @@ class WriteTests(unittest.TestCase):
             self.assertIn("/src/ @someone", co2)
             self.assertNotIn("@lead", co2)
 
+    def test_harness_pattern_is_added_once_and_the_source_is_checked(self):
+        a = answers()
+        text = I.baseline_text(TEMPLATE.read_text(), a, "private", ".harness", "o/h")
+        text = I.baseline_text(text, a, "private", ".harness", "o/h")
+        pats = tomllib.loads(text)["actions"]["patterns_allowed"]
+        self.assertEqual(pats.count("o/h/.github/workflows/*@*"), 1)
+        self.assertIn("azure/login@*", pats)
+        self.assertEqual(tomllib.loads(text)["codeowners"]["paths"], ["/.github/", "/.harness/"])
+        with self.assertRaises(I.InitError):
+            I.harness_pattern("not a repo")
+
     def test_test_repo_values_are_marked(self):
         a = answers(required_approvals=0, prod_reviewers=["lead"], prevent_self_review=False, test_repo=True)
         text = I.baseline_text(TEMPLATE.read_text(), a, "public", ".harness")
@@ -159,13 +170,17 @@ class CliTests(unittest.TestCase):
             try:
                 out, err = io.StringIO(), io.StringIO()
                 with redirect_stdout(out), redirect_stderr(err):
-                    code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", d])
+                    code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", d,
+                                     "--harness-source", "example-owner/dotnet-security-harness"])
             finally:
                 cli.GhRunner, cli.cmd_plan = orig_runner, orig_plan
             self.assertEqual(code, 0, err.getvalue())
             self.assertFalse(seen["apply"])
             self.assertEqual(seen["cfg"]["codeowners"]["owners"], ["@acme/sec", "@lead"])
             self.assertTrue((root / ".harness" / "owners.yml").is_file())
+            # allowed_actions "selected" must let the callers run the harness's reusable workflows.
+            self.assertIn("example-owner/dotnet-security-harness/.github/workflows/*@*",
+                          seen["cfg"]["actions"]["patterns_allowed"])
 
     def test_yes_without_answers_is_refused(self):
         err = io.StringIO()

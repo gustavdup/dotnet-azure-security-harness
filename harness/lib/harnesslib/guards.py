@@ -93,27 +93,68 @@ def _on(doc: dict):
     return doc.get("on", doc.get(True))
 
 
-def harness_source_problems(files: dict[str, str], source: str) -> list[str]:
-    """A product repo's run (the harness came from a released image of `source`): every reusable
-    workflow it calls must be the harness at `source`, pinned to a full commit SHA (a release),
-    and the pull request gate must be one of them. A branch, a tag or another repo is refused:
-    it would run harness code nobody released or reviewed."""
+HARNESS_WORKFLOWS = ("pr-gate.yml", "nightly-estate.yml", "advisory-watch.yml", "codeql.yml", "dependabot-auto-merge.yml")
+HARNESS_INPUTS = ("settings-dir", "harness-image")
+
+
+def _is_harness_call(ref: str, job: dict, source: str) -> bool:
+    """A job that calls the harness: the approved source, a harness workflow file from any repo,
+    or a call that passes the harness's inputs. Other reusable workflows (the product's own, or a
+    third party's pinned by SHA) are none of WF-01's source rule's business."""
+    target = ref.partition("@")[0].lower()
+    if target.startswith(f"{source.lower()}/"):
+        return True
+    if ref.startswith("./"):
+        return bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
+    return target.rsplit("/", 1)[-1] in HARNESS_WORKFLOWS or bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
+
+
+def _event_names(doc: dict) -> set:
+    on = _on(doc)
+    return set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
+
+
+def _norm(v):
+    return [v] if isinstance(v, str) else list(v or [])
+
+
+def harness_source_problems(files: dict[str, str], source: str, verdict_template: dict | None = None) -> list[str]:
+    """A product repo's run (the harness came from a released image of `source`): every call to the
+    harness must be the harness at `source`, pinned to a full commit SHA (a release), and the pull
+    request gate must be one of them. A branch, a tag or another repo is refused: it would run
+    harness code nobody released or reviewed.
+
+    The required `verdict` check: exactly one job may be named `verdict` (job id or name) in the
+    workflows that run on events, and it must be the caller's verdict job, shaped like the template
+    (needs the gate call, if: always(), reads its verdict output, fails unless it is pass, no
+    continue-on-error). A pull request can still edit its own caller; CODEOWNERS on .github/ is what
+    keeps such an edit reviewed. WF-01 makes the drift visible and blocks it."""
     problems: list[str] = []
-    calls_gate = False
+    gate_calls: list[tuple[str, str]] = []
+    verdicts: list[tuple[str, str, dict]] = []
     prefix = f"{source.lower()}/.github/workflows/"
     for path, text in sorted(files.items()):
         try:
             doc = yaml.safe_load(text)
         except yaml.YAMLError:
             continue
-        for jname, job in ((doc or {}).get("jobs") or {}).items() if isinstance(doc, dict) else []:
-            if not isinstance(job, dict) or "uses" not in job:
+        if not isinstance(doc, dict):
+            continue
+        events = _event_names(doc)
+        for jname, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            if events - {"workflow_call"} and (str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict"):
+                verdicts.append((path, str(jname), job))
+            if "uses" not in job:
                 continue
             ref = str(job["uses"]).strip()
+            if not _is_harness_call(ref, job, source):
+                continue
             if "harness-image" in (job.get("with") or {}):
                 problems.append(f"{path}:{jname}: sets harness-image; a product repo runs the image its harness release pins")
             if ref.startswith("./"):
-                problems.append(f"{path}:{jname}: calls a local workflow ({ref}); the harness must come from {source}")
+                problems.append(f"{path}:{jname}: calls a local workflow ({ref}) with harness inputs; the harness must come from {source}")
                 continue
             target, _, at = ref.partition("@")
             if not target.lower().startswith(prefix):
@@ -124,14 +165,74 @@ def harness_source_problems(files: dict[str, str], source: str) -> list[str]:
                                 f"commit SHA with its version comment (# vX.Y.Z)")
                 continue
             if target.lower() == prefix + "pr-gate.yml":
-                calls_gate = True
-    if not calls_gate:
+                gate_calls.append((path, str(jname)))
+    if not gate_calls:
         problems.append(f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit")
+    problems += verdict_problems(gate_calls, verdicts, verdict_template)
     return problems
 
 
-def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "") -> Outcome:
-    problems: list[str] = harness_source_problems(files, harness_source) if harness_source else []
+def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str, str, dict]],
+                     template: dict | None) -> list[str]:
+    """The one required check `verdict`: one job, in the gate caller's workflow, shaped like the template."""
+    out = []
+    if not verdicts:
+        return [".github/workflows: no `verdict` job; copy it from harness/templates/caller/pr-gate.yml (it is the required check)"]
+    if len(verdicts) > 1:
+        names = ", ".join(f"{p}:{j}" for p, j, _ in verdicts)
+        out.append(f".github/workflows: {len(verdicts)} jobs are named verdict ({names}); only the gate caller's may be, "
+                   f"or another workflow can satisfy the required check")
+    gate_files = {p: j for p, j in gate_calls}
+    for path, jname, job in verdicts:
+        if path not in gate_files:
+            if len(verdicts) == 1:
+                out.append(f"{path}:{jname}: the `verdict` job is not in the workflow that calls the harness pr-gate")
+            continue
+        caller = gate_files[path]
+        if caller not in _norm(job.get("needs")):
+            out.append(f"{path}:{jname}: verdict must need the harness call ({caller})")
+        if str(job.get("if", "")).replace("${{", "").replace("}}", "").strip() != "always()":
+            out.append(f"{path}:{jname}: verdict must have if: always() (a skipped verdict is no verdict)")
+        if "continue-on-error" in job:
+            out.append(f"{path}:{jname}: verdict must not set continue-on-error")
+        if f"needs.{caller}.outputs.verdict" not in yaml.safe_dump(job.get("steps") or []):
+            out.append(f"{path}:{jname}: verdict must read needs.{caller}.outputs.verdict")
+        if template is not None:
+            want = yaml.safe_load(yaml.safe_dump(template).replace("needs.harness.", f"needs.{caller}."))
+            want["needs"] = [caller]
+            have = dict(job)
+            have["needs"] = _norm(have.get("needs"))
+            if have != want:
+                diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
+                out.append(f"{path}:{jname}: verdict differs from the template job (harness/templates/caller/pr-gate.yml) "
+                           f"in: {', '.join(diff)}; copy the template's verdict job")
+    return out
+
+
+def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> list[str]:
+    """The harness repo itself: jobs named verdict in event-triggered workflows other than the allowed ones."""
+    out = []
+    for path, text in sorted(files.items()):
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict) or not (_event_names(doc) - {"workflow_call"}):
+            continue
+        for jname, job in (doc.get("jobs") or {}).items():
+            if isinstance(job, dict) and (str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict") \
+                    and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
+                out.append(f"{path}:{jname}: a job named verdict; only the gate's may be (the required check)")
+    return out
+
+
+def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
+                       verdict_template: dict | None = None) -> Outcome:
+    if harness_source:
+        problems: list[str] = harness_source_problems(files, harness_source, verdict_template)
+    else:
+        # The harness repo itself: its gate caller (gate.yml) holds the one `verdict` job.
+        problems = other_verdict_jobs(files, {("gate.yml", "verdict")})
     for path, text in sorted(files.items()):
         try:
             doc = yaml.safe_load(text)

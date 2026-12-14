@@ -63,9 +63,20 @@ def is_workspace() -> bool:
 
 
 def is_central() -> bool:
-    """True when the checked-out repo is the harness repo itself, whichever way the harness was loaded."""
-    return is_workspace() or ((repo() / "harness" / "config" / "checks.yml").is_file()
-                              and (repo() / "harness" / "tests").is_dir())
+    """True when the checked-out repo is the harness repo itself, whichever way the harness was loaded.
+
+    Never decided by files in the checkout, which a product repo (or a pull request) could add.
+    In a workflow run the harness step sets HARNESS_CENTRAL from GitHub's own contexts
+    (job.workflow_repository == github.repository: the reusable workflow lives in this repo).
+    Elsewhere: a released image whose SOURCE is this repository, or a local run of the harness
+    from its own checkout (HARNESS_HOME inside the repo)."""
+    flag = os.environ.get("HARNESS_CENTRAL", "").strip()
+    if flag:
+        return flag == "1"
+    src, here = source(), os.environ.get("GITHUB_REPOSITORY", "")
+    if src and here:
+        return src.lower() == here.lower()
+    return is_workspace()
 
 
 def source() -> str:

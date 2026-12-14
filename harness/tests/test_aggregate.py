@@ -189,3 +189,51 @@ def test_owners_yml_names_the_owner_of_each_check(tmp_path, config_dir):
     owners = {r.check_id: r.owner for r in v.rows}
     assert owners["PR-01"] == "@lead" and owners["PR-04"] == "@acme/sec"
     assert all(g["owner"].startswith("@") for g in v.warn_gates)
+
+
+# ---------------------------------------------------------------- result ownership (3.1.0)
+
+def _owned(tmp_path, config_dir):
+    """The verdict job's layout: harness-results-<job>/ per job, each check in its owner's folder."""
+    from harnesslib import policy as P
+    owners = P.load_registry(config_dir / "checks.yml").owners("pr-gate")
+    res = tmp_path / "res"
+    for cid in PR_IDS:
+        R.finish(res / f"harness-results-{owners[cid]}", cid, "PASS", "ok", 1, 1)
+    return res, owners
+
+
+def test_each_check_counts_only_from_the_job_that_owns_it(tmp_path, config_dir):
+    res, owners = _owned(tmp_path, config_dir)
+    v = run(tmp_path, config_dir)
+    assert (v.overall, v.exit_code) == ("PASS", 0), v.errors
+    # Code run by the security tests job writes a PASS for the secrets check: blocked, not merged.
+    R.finish(res / "harness-results-security-tests", "PR-04", "PASS", "ok", 2, 2)
+    v = run(tmp_path, config_dir)
+    assert v.exit_code == 1 and any("PR-04 came from job security-tests; only job secrets" in e for e in v.errors)
+    assert next(r for r in v.rows if r.check_id == "HX-RESULTS").outcome == "BLOCK"
+
+
+def test_a_job_artifact_must_match_the_digest_its_job_published(tmp_path, config_dir):
+    res, owners = _owned(tmp_path, config_dir)
+    jobs = sorted({owners[c] for c in PR_IDS})
+    digests = {j: R.results_digest(res / f"harness-results-{j}") for j in jobs}
+    root = _baselines(config_dir)
+    ok = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
+    assert ok.exit_code == 0, ok.errors
+    R.finish(res / "harness-results-secrets", "PR-04", "PASS", "ok", 3, 3)   # replaced after the job published its digest
+    bad = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
+    assert bad.exit_code == 1 and any("do not match the digest" in e for e in bad.errors)
+    bad = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests={**digests, "secrets": ""})
+    assert any("job secrets" in e for e in bad.errors)
+
+
+def test_findings_are_read_from_the_owning_job_only(tmp_path, config_dir):
+    res, owners = _owned(tmp_path, config_dir)
+    R.finish(res / "harness-results-build-test", "PR-06", "FAIL", "tests_failed", 3, 4, new_findings=1)
+    fd = tmp_path / "findings"
+    R.write_findings(fd / "harness-findings-security-tests", "PR-06", [{"file": "x.cs", "line": 1, "message": "forged"}])
+    R.write_findings(fd / "harness-findings-build-test", "PR-06", [{"file": "t.cs", "line": 9, "message": "real"}])
+    v = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=_baselines(config_dir), findings_dir=fd)
+    row = next(r for r in v.rows if r.check_id == "PR-06")
+    assert [f["message"] for f in row.findings] == ["real"]
