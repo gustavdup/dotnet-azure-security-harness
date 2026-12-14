@@ -449,7 +449,7 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
 
 
 def _dashboard_rows(v: dict) -> list[dict]:
-    """Rows for the Workbook tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
+    """Rows for the Azure dashboard tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
              "backlog_findings": r["backlog_findings"], "overall": v["overall"],
@@ -462,7 +462,7 @@ def _dashboard_rows(v: dict) -> list[dict]:
 
 
 def _versions_rows(ver: dict) -> list[dict]:
-    """Workbook rows for the Versions and updates page, from HX-VERSIONS' versions.json."""
+    """Azure dashboard rows for the Versions and updates page, from HX-VERSIONS' versions.json."""
     hv = ver.get("harness_version", "")
     rows = [{"RecordType": "version_component", "check_id": "HX-VERSIONS", "component_id": c.get("id"), "title": c.get("name"),
              "component_type": c.get("type"), "pinned": c.get("pinned"), "latest": c.get("latest"),

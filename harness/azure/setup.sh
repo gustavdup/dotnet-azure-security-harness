@@ -5,6 +5,8 @@
 #   harness/azure/setup.sh --dry-run            ask, show the plan, change nothing
 #   harness/azure/setup.sh --config F --yes     no questions: answers from F (a pipeline, a re-run)
 #   harness/azure/setup.sh --teardown           remove what this script created (asks first)
+#   harness/azure/setup.sh --only dashboard     deploy only the Grafana dashboard (with --config F --yes:
+#                                               no questions); changes no rule, action group or GitHub setting
 #
 # Answers are saved to harness/azure/setup.env (gitignored; copy setup.env.example to start
 # from a file). A re-run offers them as defaults. Phone numbers and e-mail addresses stay in that
@@ -24,9 +26,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; TEARDOWN=0; KEEP_GITHUB=0
+YES=0; DRY=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONFIG="$2"; shift 2 ;;
@@ -34,6 +36,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --teardown) TEARDOWN=1; shift ;;
     --keep-github) KEEP_GITHUB=1; shift ;;
+    --only) ONLY="$2"; shift 2; [ "$ONLY" = dashboard ] || { echo "--only takes: dashboard" >&2; exit 2; } ;;
     -h|--help) usage 0 ;;
     *) echo "unknown option: $1" >&2; usage 2 ;;
   esac
@@ -153,6 +156,7 @@ derive() {
   SUB="$(get SUBSCRIPTION_ID)"; RG="$(get RESOURCE_GROUP)"; LOC="$(get LOCATION)"; WS="$(get WORKSPACE_NAME)"
   REPO="$(get GITHUB_REPO)"; ENVN="$(get GITHUB_ENVIRONMENT)"; ID_NAME="$(get IDENTITY_NAME)"
   WS_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$WS"
+  DASHBOARD=security-harness
   ENTRA_URL="https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01"
   # Rules at the chosen frequency: 8 identity rules (4 without the Entra export), W-6, verdict
   # failed on main, and the escalation rule; plus the two hourly missed-run rules at USD 0.50.
@@ -172,8 +176,8 @@ plan() {
       backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
- D  harness/azure/main.bicep: table HarnessResults_CL, DCR dcr-harness-results, Workbook "Security harness",
-    harness rules (missed-run rules on: $(get MISSED_RUN_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
+ D  harness/azure/main.bicep: table HarnessResults_CL, DCR dcr-harness-results, Grafana dashboard
+    "$DASHBOARD" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
  C2 Escalation Logic App la-harness-escalation (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the
     subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
  E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
@@ -283,8 +287,25 @@ stage_e1() {
     --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
 }
 
+register_dashboard_provider() {  # Azure Monitor dashboards with Grafana are Microsoft.Dashboard/dashboards resources
+  az provider register $(S) --namespace Microsoft.Dashboard --wait -o none
+}
+
+dashboard_url() {
+  printf 'https://portal.azure.com/#@%s/resource/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Dashboard/dashboards/%s' \
+    "$(get TENANT_ID)" "$SUB" "$RG" "$DASHBOARD"
+}
+
+stage_dashboard() {  # --only dashboard: the dashboard on its own, nothing else
+  step "D  Grafana dashboard $DASHBOARD (harness/azure/grafana/dashboard.bicep)"
+  register_dashboard_provider
+  az deployment group create $(S) -g "$RG" -n harness-dashboard -f "$ROOT/harness/azure/grafana/dashboard.bicep" \
+    -p workspaceName="$WS" dashboardName="$DASHBOARD" --query properties.provisioningState -o tsv
+}
+
 stage_d() {
-  step "D  table, DCR, Workbook, harness rules, role on the DCR"
+  step "D  table, DCR, Grafana dashboard, harness rules, role on the DCR"
+  register_dashboard_provider
   local pf; pf="$(mktemp)"; TMPFILES="$TMPFILES $pf"
   P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get RETENTION_DAYS)" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_MISSED="$(get MISSED_RUN_RULES)" python3 - "$pf" <<'PY'
@@ -338,7 +359,7 @@ teardown() {
  1 Entra diagnostic setting harness-entra (tenant level): $(get ENTRA_EXPORT)
  2 Subscription diagnostic setting harness-activity-log: $(get ACTIVITY_LOG_EXPORT)
  3 Subscription-scope role assignments of the escalation Logic App identity
- 4 $( [ "$(get WORKSPACE_MODE)" = existing ] && echo "Harness resources in $RG (rules, action groups, Logic Apps, DCR, Workbook, table, identity); the workspace and group are kept" || echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME")
+ 4 $( [ "$(get WORKSPACE_MODE)" = existing ] && echo "Harness resources in $RG (rules, action groups, Logic Apps, DCR, dashboard $DASHBOARD, table, identity); the workspace and group are kept" || echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME")
  5 GitHub variables AZURE_* on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
 EOF
   confirm "Delete these? Type the resource group name to confirm" "$RG"
@@ -350,10 +371,9 @@ EOF
     az role assignment delete $(S) --assignee "$la_pid" --scope "/subscriptions/$SUB" -o none 2>/dev/null && say "deleted the escalation identity's subscription role" || true
   fi
   if [ "$(get WORKSPACE_MODE)" = existing ]; then
-    local ids wb
-    wb="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.workbookId.value -o tsv 2>/dev/null || true)"
-    ids="$(az resource list $(S) -g "$RG" --query "[?starts_with(name,'harness-') || starts_with(name,'ag-harness-') || starts_with(name,'la-harness-') || name=='dcr-harness-results' || name=='$ID_NAME'].id" -o tsv)"
-    [ -n "$ids$wb" ] && az resource delete $(S) --ids $ids $wb -o none
+    local ids
+    ids="$(az resource list $(S) -g "$RG" --query "[?starts_with(name,'harness-') || starts_with(name,'ag-harness-') || starts_with(name,'la-harness-') || name=='dcr-harness-results' || name=='$ID_NAME' || (name=='$DASHBOARD' && type=='Microsoft.Dashboard/dashboards')].id" -o tsv)"
+    [ -n "$ids" ] && az resource delete $(S) --ids $ids -o none
     az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
   else
     az monitor log-analytics workspace delete $(S) -g "$RG" -n "$WS" --force true --yes -o none 2>/dev/null || true
@@ -380,6 +400,13 @@ az account show -o none 2>/dev/null || die "not signed in to Azure: az login"
 collect
 derive
 if [ "$TEARDOWN" = 1 ]; then teardown; exit 0; fi
+if [ "$ONLY" = dashboard ]; then
+  step "Plan: only the Grafana dashboard $DASHBOARD in $RG (workspace $WS), subscription $SUB"
+  [ "$DRY" = 1 ] && { say "Dry run: nothing changed."; exit 0; }
+  stage_dashboard
+  say "Dashboard: $(dashboard_url)"
+  exit 0
+fi
 plan
 if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing changed."; exit 0; fi
 if [ "$YES" = 0 ]; then
@@ -395,7 +422,10 @@ stage_d
 stage_e2
 step "Done"
 cat <<EOF
-Workbook: portal > Monitor > Workbooks > "Security harness" (resource group $RG).
+Dashboard: portal > Monitor > Dashboards with Grafana > "$DASHBOARD" (resource group $RG), or
+  $(dashboard_url)
+Viewers need Reader on the dashboard and Monitoring Reader (or Log Analytics Reader) on the workspace
+(SETUP-GUIDE.md 3.2).
 Next: run the nightly on $(gh api "repos/$REPO" -q .default_branch 2>/dev/null || echo main) (Actions > nightly-estate > Run workflow) and check rows
 with: az monitor log-analytics query --subscription $SUB -w $(az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query customerId -o tsv) \\
   --analytics-query 'HarnessResults_CL | summarize count() by RecordType, workflow'
