@@ -7,6 +7,33 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 1.1.0 (14 Dec 2026)
+
+Azure part, tested by a full teardown and rebuild in a test subscription.
+
+- **One setup script.** `harness/azure/setup.sh` does Azure stages A to E (workspace, Activity Log
+  and Entra exports, action groups and rules, GitHub identity and federated credential, table,
+  DCR, Workbook, escalation, GitHub environment and variables). It asks for what varies, saves the
+  answers in the gitignored `setup.env`, prints a plan, and runs with `--config F --yes` without
+  questions. `--dry-run` and `--teardown`. `SETUP-GUIDE.md` part 2 gives the same steps by hand.
+- **Column names.** Azure custom tables reserve `title` and `latest`. The sink sends `alert_title`
+  and `latest_version`; the table and DCR declare them and the DCR transform is plain `source`.
+  The run archive and the payload contract keep `title`. Redeploy `harness/azure/main.bicep`.
+- **No `None` values.** The sink leaves out keys whose value is None, so the column is null.
+- **One frequency setting.** `evaluationFrequencyMinutes` (5, 10 or 15) in both templates builds
+  every rule's frequency and its `ingestion_time()` lookback. Missed-run windows cover their
+  lookback (12 hours, 2 days) and resolve themselves.
+- **Workbook tabs.** Overview, PR gates, Advisories, Identity (Azure alerts), Versions and
+  updates, as in the mockup, with the State filter on recent alerts. Built only by
+  `build_workbook.py`.
+- **OIDC subject.** repo-baseline `oidc` reads the exact subject prefix from GitHub (immutable
+  subjects `repo:<owner>@<id>/<repo>@<id>`); `--subject-only` for scripts.
+- **Labels.** repo-baseline creates and verifies every label `.github/dependabot.yml` uses.
+- **Token permissions.** A 403 caused by the token is INFRA naming the fine-grained permission to
+  add, never a FAIL.
+- Retention default 30 days (included in the ingestion price). `harness/azure/main.parameters.json`
+  is now `main.parameters.example.json`: copy it, do not edit it.
+
 ## 1.0.0 (14 Dec 2026)
 
 First versioned release. What it holds:
