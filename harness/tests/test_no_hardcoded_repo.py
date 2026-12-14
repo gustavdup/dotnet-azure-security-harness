@@ -67,8 +67,8 @@ def _lines():
         except (UnicodeDecodeError, OSError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
-            if "# TEST REPO" in line:
-                continue
+            if "# TEST REPO" in line or line.rstrip().endswith("# harness-image"):
+                continue  # test values, and the release pin of this repo's own image (pin-image.sh)
             yield f"{p.relative_to(ROOT)}:{n}", line
 
 
