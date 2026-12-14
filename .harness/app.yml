@@ -1,0 +1,14 @@
+# Where this repo's application is: the harness fixture (fixture-app/), the smallest app that gives
+# every pr-gate check something to check. A product repo has its own .harness/app.yml
+# (harness/templates/settings/app.yml).
+version: 1
+root: fixture-app
+solution: Fixture.sln
+global_json: global.json
+nuget_config: NuGet.Config
+infra_dir: infra
+test_globs:
+  - "test/**/*.csproj"
+security_test_projects:
+  - "*.SecurityTests"
+anonymous_allowlist_file: ""

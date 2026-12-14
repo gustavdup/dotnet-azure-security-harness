@@ -261,8 +261,8 @@ run reports INFRA.
 
 Teams only, never a page.
 
-- **Before deploy:** test T04 (`test/HarnessSample.ProductionExposureTests`, check PR-06-SEC) fails the PR gate
-  if Swagger or Hangfire would be served in Production.
+- **Before deploy:** a production exposure test (example T04 in `examples/security-tests/`, check PR-06-SEC) fails
+  the PR gate if Swagger or Hangfire would be served in Production.
 - **After deploy, UptimeRobot:** add a **Keyword** monitor per production URL
   (`https://<prod>/swagger/index.html`, `https://<prod>/hangfire`), keyword `swagger-ui` and
   `Hangfire Dashboard`, alert type **"keyword exists"**. Send its alerts to the Teams channel
@@ -287,8 +287,8 @@ push. If no fix exists, add a suppression with a compensating control.
 
 **code-finding** (PR-01-CA, PR-02, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
-the T01 allowlist (`anonymous_allowlist_file` in `harness/config/app.yml`; here
-`test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt`) with a reason; T01 then
+the T01 allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
+`examples/security-tests/anonymous-allowlist.txt`) with a reason; T01 then
 agrees. T01 is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
@@ -365,7 +365,7 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
 | `harness/github/pr-gate/<ID>-<slug>/` | Files one check owns: Gitleaks config (PR-04), Semgrep rules (PR-02, PR-05), Checkov custom checks (PR-07), the basic-auth snippet (PR-07-BASICAUTH), the security tests guide (PR-06-SEC), and the dated baselines (`*.baseline.json`: Semgrep in PR-02, Checkov in PR-07) |
 | `harness/lib/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
-| `harness/github/pr-gate/PR-06-SEC-security-tests/README.md` | The security tests T01 to T04, and how to add your own |
+| `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example tests T01 to T04 |
 | `harness/report/build_dashboard.py` | Offline dashboard |
 | `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (dashboard) |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |

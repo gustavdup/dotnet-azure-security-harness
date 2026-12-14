@@ -27,7 +27,7 @@ plan = "team"
 
 # What the repo is expected to be. Used for dry-run without network access, and
 # checked against the real repo in --apply and verify.
-expected_visibility = "public"  # TEST REPO: public while testing; set back to "private" when made private
+expected_visibility = "private"
 
 # Used only when the real default branch cannot be read (offline dry-run).
 default_branch_fallback = "main"
@@ -83,7 +83,7 @@ name = "baseline-default-branch"
 # Three developers. One approval is the most a team of three can sustain:
 # with two, every pull request needs both other people, and one person on
 # leave blocks all merges.
-required_approvals = 0  # TEST REPO: one person, cannot approve own PRs; the team uses 1
+required_approvals = 1
 # A new push after approval clears the approval. Without it, an approved
 # pull request can be changed and merged without anyone seeing the change.
 dismiss_stale_reviews = true
@@ -94,11 +94,11 @@ dismiss_stale_reviews = true
 # one person away, the remaining two must avoid pushing to each other's
 # branches. This is intended: it stops one person from merging their own code
 # by pushing on top of someone else's approval.
-require_last_push_approval = false  # TEST REPO: needs a second reviewer
+require_last_push_approval = true
 # Makes CODEOWNERS binding. Without it CODEOWNERS only requests a review.
 # Three-person trade-off: every code owner team must hold at least two people,
 # or the only owner cannot get their own change to .github/ or infra/ merged.
-require_code_owner_review = false  # TEST REPO: the only code owner is also the PR author
+require_code_owner_review = true
 require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
 # "verdict" job in pr-gate. Keep this list short. A check that never reports
@@ -152,9 +152,9 @@ deploy_tag_patterns = ["v*"]
 # Three-person trade-off: list at least two people. With prevent_self_review,
 # the person who started the deploy cannot approve it, so a single listed
 # reviewer could never deploy their own change.
-required_reviewers = ["gustavdup"]  # TEST REPO
+required_reviewers = ["CHANGE-ME-dev-lead", "CHANGE-ME-developer-2"]
 reviewer_teams = []      # org team slugs, for example "release-approvers"
-prevent_self_review = false  # TEST REPO: only one reviewer exists
+prevent_self_review = true
 wait_timer = 0
 
 [environments.harness-main]
@@ -206,7 +206,7 @@ expect_default_subject_template = true
 [codeowners]
 # Owners for the protected paths. Replace before use. A team must have write
 # access to the repo for its review to count.
-owners = ["@gustavdup"]  # TEST REPO
+owners = ["@CHANGE-ME-org/security-owners"]
 paths = [
   "/.github/",
   "/infra/",

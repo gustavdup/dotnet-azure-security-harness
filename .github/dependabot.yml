@@ -96,7 +96,7 @@ updates:
         patterns: ["*"]
     labels: [dependencies, npm]
 
-  # GitHub Actions: workflows and the two local composite actions. Keeps the SHA pins current
+  # GitHub Actions: the reusable workflows, gate and release. Keeps the SHA pins current
   # (the version comment is updated with the SHA).
   - package-ecosystem: github-actions
     directories:
