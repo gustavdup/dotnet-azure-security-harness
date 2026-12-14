@@ -148,8 +148,8 @@ Expiry: 90 days.
 
 Without them those checks report INFRA ("could not read"), never PASS. The nightly job asks for
 `vulnerability-alerts: read` on the job token (`GITHUB_TOKEN`), so EST-07 may read Dependabot
-alerts without `ESTATE_READER_TOKEN` (VERIFY on your repo: if EST-07 still says HTTP 403, add the
-token). Dependabot alerts must be switched on for the repo either way (1.4).
+alerts without `ESTATE_READER_TOKEN`. This worked on the public sample repo; check it on yours: if
+EST-07 says HTTP 403, add the token. Dependabot alerts must be switched on for the repo either way (1.4).
 
 **Token expiry.** HX-VERSIONS reads the expiry date GitHub sends back for each token and warns
 14 days before it. A rejected token (expired or revoked) fails HX-VERSIONS. Rotate it before the
