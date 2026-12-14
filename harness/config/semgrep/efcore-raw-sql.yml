@@ -1,0 +1,25 @@
+# Harness SAST addition (PR-02): p/csharp covers SqlCommand and CommandText sinks, but not the
+# EF Core raw SQL APIs (PROOF-RUN finding 6). These rules flag string concatenation or
+# String.Format into FromSqlRaw / ExecuteSqlRaw. Interpolated strings passed to the *Raw
+# methods are flagged too: FromSqlInterpolated / FromSql parameterise them, the Raw methods do not.
+rules:
+  - id: harness-efcore-raw-sql-concatenation
+    languages: [csharp]
+    severity: ERROR
+    message: >-
+      SQL built from a string expression is passed to an EF Core raw SQL method. Use
+      FromSql/FromSqlInterpolated/ExecuteSql with parameters instead.
+    metadata:
+      harness_check: PR-02
+      category: security
+      cwe: "CWE-89: SQL Injection"
+    pattern-either:
+      - pattern: $X.FromSqlRaw($A + $B, ...)
+      - pattern: $X.ExecuteSqlRaw($A + $B, ...)
+      - pattern: $X.ExecuteSqlRawAsync($A + $B, ...)
+      - pattern: $X.FromSqlRaw(String.Format(...), ...)
+      - pattern: $X.ExecuteSqlRaw(String.Format(...), ...)
+      - pattern: $X.ExecuteSqlRawAsync(String.Format(...), ...)
+      - pattern: $X.FromSqlRaw($"...", ...)
+      - pattern: $X.ExecuteSqlRaw($"...", ...)
+      - pattern: $X.ExecuteSqlRawAsync($"...", ...)

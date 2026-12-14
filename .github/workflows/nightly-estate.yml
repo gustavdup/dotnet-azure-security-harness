@@ -1,0 +1,222 @@
+# nightly-estate: the full sweep of the team's OWN estate (PLAN.md section 5, as changed on
+# 14 Dec 2026). 00:00 UTC = 02:00 SAST. It never blocks a pull request.
+#
+#   EST-01        KEV full sweep (reuses the advisory-watch KEV adapter and the watch's state)
+#   EST-02        .NET SDK and runtime currency (global.json and every TargetFramework)
+#   EST-04        FortiGate config diff         optional, NOT_CONFIGURED until enabled in estate.yml
+#   EST-05        deployed runtime and hash     optional, NOT_CONFIGURED until enabled in estate.yml
+#   EST-06        default-branch dependency rescan (NuGet Audit, all mode)
+#   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
+#   GH-BASELINE   repo-baseline verify (settings drift)
+#   AW-HEARTBEAT  the advisory watch succeeded in the last 10 hours
+#
+# Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
+# pipeline) is NOT here: it runs Azure-native from azure-monitoring/, so GitHub never holds a
+# directory-read identity.
+#
+# Tokens: the job token cannot read every repo setting or Dependabot alerts (VERIFY). Without
+# the optional BASELINE_TOKEN and ESTATE_READER_TOKEN secrets those checks report INFRA, which
+# is expected and is shown as such, never as PASS.
+name: nightly-estate
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-estate
+  cancel-in-progress: false
+
+jobs:
+  estate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: harness-main
+    permissions:
+      contents: read
+      actions: read            # AW-HEARTBEAT reads workflow runs
+      security-events: read    # EST-07 code scanning alerts (Tier 1)
+      deployments: read        # EST-05 deployment records
+      id-token: write          # azure/login with OIDC, only when the Azure variables are set
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+      SOLUTION: HarnessSample.sln
+      HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
+      HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - name: Restore the advisory watch state (read only, for EST-01)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/advisory-watch
+          key: advisory-watch-state-nightly-${{ github.run_id }}
+          restore-keys: advisory-watch-state-
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-nightly-estate-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/nightly-estate.json
+          key: harness-history-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-nightly-estate-
+      - name: Restore pr-gate history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/pr-gate.json
+          key: harness-history-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-pr-gate-
+      - name: Restore advisory-watch history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/advisory-watch.json
+          key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-advisory-watch-
+      - name: Azure login (OIDC)
+        if: env.AZURE_ON == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
+          allow-no-subscriptions: true
+      - name: Azure variables for the optional modules
+        if: env.AZURE_ON == 'true'
+        env:
+          CID: ${{ vars.AZURE_CLIENT_ID }}
+          TID: ${{ vars.AZURE_TENANT_ID }}
+          SID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          { echo "AZURE_CLIENT_ID=$CID"; echo "AZURE_TENANT_ID=$TID"; echo "AZURE_SUBSCRIPTION_ID=$SID"; } >> "$GITHUB_ENV"
+
+      - name: EST-01 KEV full sweep
+        if: always()
+        run: python -m harnesslib estate EST-01 --aw-state harness-state/advisory-watch/state.json
+      - name: EST-02 .NET currency
+        if: always()
+        run: python -m harnesslib currency --check EST-02
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: always()
+        with:
+          dotnet-version: "10.0.x"
+      - name: EST-06 dependency rescan of main
+        if: always()
+        run: |
+          python -m harnesslib start EST-06
+          python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
+          set +e
+          dotnet restore "$SOLUTION" -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" 2>&1 | tee harness-out/restore.log
+          code=${PIPESTATUS[0]}
+          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --only PR-01 --rename PR-01=EST-06
+      - name: EST-07 GitHub security alerts
+        if: always()
+        env:
+          # Dependabot alerts need a token with "Dependabot alerts: read" (VERIFY whether the job
+          # token can). Without ESTATE_READER_TOKEN this check may report INFRA.
+          GH_API_TOKEN: ${{ secrets.ESTATE_READER_TOKEN || github.token }}
+        run: python -m harnesslib estate EST-07
+      - name: GH-BASELINE repo-baseline verify
+        if: always()
+        env:
+          # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read). With
+          # the job token some rows are INFRA by design ("could not read", never "fine").
+          GH_TOKEN: ${{ secrets.BASELINE_TOKEN || github.token }}
+          TIER: ${{ vars.HARNESS_CODE_SECURITY == 'true' && 'ghas' || 'free' }}
+        run: |
+          python -m harnesslib start GH-BASELINE
+          python harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+            verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE --tier "$TIER" \
+            --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
+      - name: AW-HEARTBEAT advisory watch ran in the last 10 hours
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate AW-HEARTBEAT
+      - name: EST-04 FortiGate diff (optional)
+        if: always()
+        run: python -m harnesslib estate EST-04
+      - name: EST-05 deployed runtime and hash (optional)
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate EST-05
+
+      - name: Aggregate
+        if: always()
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow nightly-estate --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Logs Ingestion token
+        if: always() && env.MONITOR_ON == 'true'
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        uses: ./.github/actions/notify
+        with:
+          workflow: nightly-estate
+          verdict: harness-out/archive/verdict.json
+          teams-webhook-url: ${{ env.TEAMS_WEBHOOK_URL }}
+          azure-token: ${{ env.AZURE_MONITOR_TOKEN }}
+          dcr-endpoint: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          dcr-id: ${{ vars.AZURE_MONITOR_DCR_ID }}
+      - name: Heartbeat (only when the run completed, whatever the verdict)
+        if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/nightly-estate.json
+          key: harness-history-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 90
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-nightly-estate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.exit-code }}
+        run: |
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
+          if [ "${VERDICT_EXIT:-3}" != "0" ]; then exit "${VERDICT_EXIT:-3}"; fi
+          if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi

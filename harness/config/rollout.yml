@@ -1,0 +1,54 @@
+# Gate rollout modes (PLAN.md section 3.6). Owned by CODEOWNERS: changing a date is a
+# reviewed change approved by [Dev lead] and [Security owner]. One extension per gate.
+#
+# Modes:
+#   block                  a FAIL blocks the pull request
+#   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
+#                          until backlog_blocks_from, when they block too
+#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST)
+#
+# The dates below are SUGGESTIONS from PLAN.md (2 to 4 weeks from switch-on, 14 Dec 2026).
+# Item 0A.2: size the backlog on the real repo first, then set these from the counts.
+version: 1
+timezone_offset_hours: 2     # SAST. "Today" for every date in this file and in suppressions.yml
+default: block               # any gate not listed blocks
+
+gates:
+  # pr-gate
+  PR-01:     { mode: block, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
+  PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
+  PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
+  PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
+  PR-02-CQL: { mode: block-new, owner: "[Security owner]", note: "CodeQL (Tier 1); gated by the code scanning ruleset rule" }
+  PR-03:     { mode: block, owner: "[Dev lead]", note: "Dependency review (Tier 1)" }
+  PR-04:     { mode: block, owner: "[Security owner]", note: "Gitleaks; secrets are never excepted" }
+  PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key container files (.pfx, .p12, .key, .pem, .publishsettings)" }
+  PR-05:     { mode: block-new, backlog_blocks_from: 2026-12-28, owner: "[Security owner]", note: "ABP guard rules (Semgrep custom)" }
+  PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit, including security tests T01 to T04" }
+  PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
+  PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (azure-monitoring W-3 prerequisite)" }
+  PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
+  WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow hardening guard" }
+
+  # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
+  # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
+  EST-01: { mode: block }
+  EST-02: { mode: block }
+  EST-04: { mode: block }
+  EST-05: { mode: block }
+  EST-06: { mode: block }
+  EST-07: { mode: block }
+  GH-BASELINE: { mode: block }
+  AW-HEARTBEAT: { mode: block }
+
+# Dated backlog baselines: a bulk exception with one shared expiry. An expired or missing
+# baseline fails HX-POLICY. The sample app is clean, so both start empty.
+baselines:
+  checkov:
+    file: harness/config/baselines/checkov.baseline.json
+    expires: 2027-01-11
+    owner: "[Dev lead]"
+  semgrep:
+    file: harness/config/baselines/semgrep.baseline.json
+    expires: 2027-01-11
+    owner: "[Security owner]"

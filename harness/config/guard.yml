@@ -1,0 +1,20 @@
+# Guard settings for the pr-gate scanners. Owned by CODEOWNERS.
+version: 1
+
+dotnet:
+  solution: HarnessSample.sln          # solution file at the repo root
+  global_json: global.json
+
+# ABP-04: methods that may be called anonymously. Reuses the T01 allowlist from the app's
+# security tests when it exists, so there is one reviewed list (format: Namespace.Class.Method # reason).
+# Entries in harness_anonymous_allowlist apply too (same format), for repos without T01.
+abp_anonymous_allowlist_file: test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt
+harness_anonymous_allowlist: []
+
+# PR-04-KEYS: key material by file name (ABP-08). .pem only counts when it holds a private key.
+key_file_extensions: [".pfx", ".p12", ".key", ".publishsettings", ".jks"]
+pem_private_key_marker: "PRIVATE KEY-----"
+key_file_allowlist: []                 # repo paths, each with a suppression id in a comment
+
+# PR-01-CA: analyser rule ids counted as security findings.
+ca_security_rule_pattern: '^CA(2100|2109|2119|21[5-9]\d|23\d\d|3\d{3}|5\d{3})$'

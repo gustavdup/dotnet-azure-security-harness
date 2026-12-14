@@ -1,0 +1,46 @@
+# CodeQL for C# (Tier 1, PLAN.md 12.2). Runs only when the repo variable
+# HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought). With it off, the job is skipped
+# and Semgrep CE (pr-gate PR-02) carries static analysis.
+#
+# build-mode: none needs no build and skips generated code. Results go to the Security tab.
+# Blocking: add the "Code scanning results" rule (high or higher) to the main ruleset
+# (tools/repo-baseline tier = ghas). CodeQL is not one of the verdict's inputs because a
+# separate workflow's result cannot be read reliably from inside pr-gate.
+name: codeql
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 1 * * 1"   # weekly full analysis, Monday 03:41 SAST
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: CodeQL (C#, build-mode none)
+    if: vars.HARNESS_CODE_SECURITY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: csharp
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:csharp

@@ -1,0 +1,123 @@
+"""Microsoft Security Response Center: Security Update Guide CVRF API.
+
+Checked 14 Dec 2026, no API key needed:
+- GET https://api.msrc.microsoft.com/cvrf/v3.0/updates (Accept: application/json)
+  gives value[] with ID, Alias, DocumentTitle, InitialReleaseDate,
+  CurrentReleaseDate, CvrfUrl. IDs are not always plain month names
+  ("Dec-2026" was an "Early Security Updates" document), so documents are
+  chosen by CurrentReleaseDate, never by building IDs from dates.
+- GET <CvrfUrl> (Accept: application/json) gives ProductTree.FullProductName[]
+  (ProductID, Value, CPE) and Vulnerability[] with CVE, Title.Value, Notes,
+  ProductStatuses (Type 3 = known affected), Threats (Type 3 = severity:
+  Critical, Important, Moderate, Low; Type 1 = "Exploited:Yes|No" text).
+
+Documents are chosen by InitialReleaseDate within lookback_days (default 45),
+capped at max_documents (default 4). Sorting by CurrentReleaseDate does not
+work: on 14 Dec 2026 old documents such as 2026-May had been revised the same
+day and sorted above 2026-Nov. A full Patch Tuesday document is about 23 MB.
+New CVEs added to documents older than the lookback are missed (known limit).
+"""
+from __future__ import annotations
+
+import re
+
+from ..models import Advisory, Affected, normalise_severity, severity_rank
+from datetime import datetime, timedelta
+
+from .base import FeedAdapter, FeedResult, FetchContext, get_json, require
+
+UPDATES_URL = "https://api.msrc.microsoft.com/cvrf/v3.0/updates"
+GUIDE_URL = "https://msrc.microsoft.com/update-guide/vulnerability/{cve}"
+_TAGS = re.compile(r"<[^>]+>")
+
+
+def _text(html: str) -> str:
+    return re.sub(r"\s+", " ", _TAGS.sub(" ", html or "")).strip()
+
+
+def parse_cvrf(doc: dict, feed_id: str) -> list[Advisory]:
+    require(isinstance(doc, dict) and isinstance(doc.get("ProductTree"), dict), "MSRC CVRF: no ProductTree")
+    names: dict[str, str] = {}
+
+    def collect(node):
+        for fp in node.get("FullProductName") or []:
+            if fp.get("ProductID"):
+                names[str(fp["ProductID"])] = fp.get("Value") or ""
+        for br in node.get("Branch") or []:
+            collect(br)
+            for item in br.get("Items") or []:
+                collect(item)
+
+    collect(doc["ProductTree"])
+    vulns = doc.get("Vulnerability") or []
+    require(isinstance(vulns, list), "MSRC CVRF: Vulnerability is not a list")
+    out = []
+    for v in vulns:
+        cve = v.get("CVE")
+        require(bool(cve), "MSRC CVRF: vulnerability without CVE")
+        title = ((v.get("Title") or {}).get("Value") or "").strip()
+        sev = None
+        exploited = False
+        for t in v.get("Threats") or []:
+            val = ((t.get("Description") or {}).get("Value") or "")
+            if t.get("Type") == 3:
+                cand = normalise_severity(val)
+                if severity_rank(cand) > severity_rank(sev):
+                    sev = cand
+            elif t.get("Type") == 1 and "exploited:yes" in val.replace(" ", "").lower():
+                exploited = True
+        product_ids = set()
+        for ps in v.get("ProductStatuses") or []:
+            if ps.get("Type") == 3:
+                product_ids.update(str(p) for p in ps.get("ProductID") or [])
+        affected = [Affected(kind="product", vendor="Microsoft", name=names[p]) for p in sorted(product_ids) if p in names]
+        desc = ""
+        for n in v.get("Notes") or []:
+            if n.get("Type") == 7 and n.get("Value"):  # product family, e.g. "Microsoft Exchange Server"
+                affected.append(Affected(kind="product", vendor="Microsoft", name=n["Value"]))
+            if n.get("Type") == 2 and not desc:
+                desc = _text(n.get("Value", ""))
+        summary = desc[:600]
+        if exploited:
+            summary = "Microsoft reports this as exploited. " + summary
+        out.append(
+            Advisory(
+                feed=feed_id,
+                advisory_id=cve,
+                title=f"{cve} {title}",
+                summary=summary,
+                url=GUIDE_URL.format(cve=cve),
+                severity=sev,
+                exploited=exploited,
+                cves=[cve],
+                affected=affected,
+            )
+        )
+    return out
+
+
+class Msrc(FeedAdapter):
+    feed_id = "msrc"
+    description = "Microsoft Security Update Guide (CVRF v3.0)"
+
+    def fetch(self, ctx: FetchContext) -> FeedResult:
+        hdr = {"Accept": "application/json"}
+        data = get_json(ctx, ctx.options.get("url", UPDATES_URL), headers=hdr)
+        docs = data.get("value") if isinstance(data, dict) else None
+        require(isinstance(docs, list) and len(docs) > 0, "MSRC updates: 'value' missing or empty")
+        docs = [d for d in docs if d.get("CvrfUrl") and d.get("InitialReleaseDate")]
+        require(len(docs) > 0, "MSRC updates: no entries with CvrfUrl and InitialReleaseDate")
+        since = ctx.now - timedelta(days=int(ctx.options.get("lookback_days", 45)))
+
+        def initial(d):
+            return datetime.fromisoformat(d["InitialReleaseDate"].replace("Z", "+00:00"))
+
+        docs = sorted((d for d in docs if initial(d) >= since), key=initial, reverse=True)
+        require(len(docs) > 0, "MSRC updates: no document released within lookback_days")
+        by_cve: dict[str, Advisory] = {}
+        used = []
+        for d in docs[: int(ctx.options.get("max_documents", 4))]:
+            for adv in parse_cvrf(get_json(ctx, d["CvrfUrl"], headers=hdr), self.feed_id):
+                by_cve.setdefault(adv.advisory_id, adv)  # newest document wins
+            used.append(d.get("ID"))
+        return FeedResult(list(by_cve.values()), len(by_cve), [f"documents {', '.join(map(str, used))}"])

@@ -1,0 +1,788 @@
+{
+ "DocumentTitle": {
+  "Value": "December 2026 Early Security Updates"
+ },
+ "DocumentType": {
+  "Value": "Security Update"
+ },
+ "DocumentPublisher": {
+  "ContactDetails": {
+   "Value": "secure@microsoft.com"
+  },
+  "IssuingAuthority": {
+   "Value": "The Microsoft Security Response Center (MSRC) identifies, monitors, resolves, and responds to security incidents and Microsoft software security vulnerabilities. For more information, see http://www.microsoft.com/security/msrc."
+  },
+  "Type": 0
+ },
+ "DocumentTracking": {
+  "Identification": {
+   "ID": {
+    "Value": "Dec-2026"
+   },
+   "Alias": {
+    "Value": "Dec-2026"
+   }
+  },
+  "Status": 2,
+  "Version": "1.0",
+  "RevisionHistory": [
+   {
+    "Number": "3",
+    "Date": "2026-12-08T08:00:00",
+    "Description": {
+     "Value": "December 2026 Early Security Updates"
+    }
+   }
+  ],
+  "InitialReleaseDate": "2026-12-03T08:00:00",
+  "CurrentReleaseDate": "2026-12-08T08:00:00"
+ },
+ "DocumentNotes": [
+  {
+   "Title": "Release Notes",
+   "Audience": "Public",
+   "Type": 1,
+   "Ordinal": "0",
+   "Value": "<h2 id=\"this-release-consists-of-the-following-5-microsoft-cves\">This release consists of the following 5 Microsoft CVEs:</h2>\n<table>\n<thead>\n<tr>\n<th>Tag</th>\n<th>CVE</th>\n<th>Base Score</th>\n<th>CVSS Vector</th>\n<th>Exploitability</th>\n<th>FAQs?</th>\n<th>Workarounds?</th>\n<th>Mitigations?</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Microsoft Exchange Server</td>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-145693\">CVE-2026-145693</a></td>\n<td>9.3</td>\n<td>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N/E:F/RL:O/RC:C</td>\n<td><strong>Exploitation Detected</strong></td>\n<td><strong>Yes</strong></td>\n<td>No</td>\n<td>No</td>\n</tr>\n<tr>\n<td>Azure Portal</td>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-69515\">CVE-2026-69515</a></td>\n<td>6.8</td>\n<td>CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:H/I:N/A:N/E:U/RL:O/RC:C</td>\n<td>N/A</td>\n<td><strong>Yes</strong></td>\n<td>No</td>\n<td>No</td>\n</tr>\n<tr>\n<td>Microsoft Copilot</td>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-118743\">CVE-2026-118743</a></td>\n<td>9.6</td>\n<td>CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:N/E:U/RL:O/RC:C</td>\n<td>Exploitation More Likely</td>\n<td><strong>Yes</strong></td>\n<td>No</td>\n<td>No</td>\n</tr>\n<tr>\n<td>Azure Center for SAP Solutions</td>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-133300\">CVE-2026-133300</a></td>\n<td>10.0</td>\n<td>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C</td>\n<td>N/A</td>\n<td><strong>Yes</strong></td>\n<td>No</td>\n<td>No</td>\n</tr>\n<tr>\n<td>Azure API Management</td>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-139934\">CVE-2026-139934</a></td>\n<td>9.8</td>\n<td>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:F/RL:O/RC:C</td>\n<td><strong>Exploitation Detected</strong></td>\n<td><strong>Yes</strong></td>\n<td>No</td>\n<td>No</td>\n</tr>\n</tbody>\n</table>\n<h3 id=\"notable-cves\">Notable CVEs</h3>\n<table>\n<thead>\n<tr>\n<th>CVE ID</th>\n<th>Title</th>\n<th>Notable Item</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-145693\">CVE-2026-145693</a></td>\n<td>Microsoft Exchange Server Spoofing Vulnerability</td>\n<td>Exploitation Detected; customer action required.</td>\n</tr>\n<tr>\n<td><a href=\"https://msrc.microsoft.com/update-guide/en-US/vulnerability/CVE-2026-139934\">CVE-2026-139934</a></td>\n<td>Azure API Management Elevation of Privilege Vulnerability</td>\n<td>Exploitation Detected; customer action required.</td>\n</tr>\n</tbody>\n</table>\n"
+  },
+  {
+   "Title": "Legal Disclaimer",
+   "Audience": "Public",
+   "Type": 5,
+   "Ordinal": "1",
+   "Value": "The information provided in the Microsoft Knowledge Base is provided \"as is\" without warranty of any kind. Microsoft disclaims all warranties, either express or implied, including the warranties of merchantability and fitness for a particular purpose. In no event shall Microsoft Corporation or its suppliers be liable for any damages whatsoever including direct, indirect, incidental, consequential, loss of business profits or special damages, even if Microsoft Corporation or its suppliers have been advised of the possibility of such damages. Some states do not allow the exclusion or limitation of liability for consequential or incidental damages so the foregoing limitation may not apply."
+  }
+ ],
+ "ProductTree": {
+  "Branch": [
+   {
+    "Items": [
+     {
+      "Items": [
+       {
+        "ProductID": "16810",
+        "Value": "Azure Portal"
+       },
+       {
+        "ProductID": "23709",
+        "Value": "Azure Center for SAP Solutions"
+       },
+       {
+        "ProductID": "21307",
+        "Value": "Azure API Management (APIM)"
+       }
+      ],
+      "Type": 1,
+      "Name": "Azure"
+     },
+     {
+      "Items": [
+       {
+        "ProductID": "21063",
+        "Value": "Microsoft Copilot"
+       }
+      ],
+      "Type": 1,
+      "Name": "Other"
+     },
+     {
+      "Items": [
+       {
+        "ProductID": "16792",
+        "Value": "Microsoft Exchange Server Subscription Edition RTM"
+       }
+      ],
+      "Type": 1,
+      "Name": "Server Software"
+     }
+    ],
+    "Type": 0,
+    "Name": "Microsoft"
+   }
+  ],
+  "FullProductName": [
+   {
+    "ProductID": "16792",
+    "CPE": "cpe:2.3:a:microsoft:exchange_server_se:*:RTM:*:*:*:*:*:*",
+    "Value": "Microsoft Exchange Server Subscription Edition RTM"
+   },
+   {
+    "ProductID": "16810",
+    "CPE": "cpe:2.3:a:microsoft:azure_portal:*:*:*:*:*:*:*:*",
+    "Value": "Azure Portal"
+   },
+   {
+    "ProductID": "21063",
+    "CPE": "cpe:2.3:a:microsoft:copilot:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft Copilot"
+   },
+   {
+    "ProductID": "21307",
+    "CPE": "cpe:2.3:a:microsoft:azure_api_management:*:*:*:*:*:*:*:*",
+    "Value": "Azure API Management (APIM)"
+   },
+   {
+    "ProductID": "23709",
+    "CPE": "cpe:2.3:a:microsoft:azure_center_for_sap_solutions:-:*:*:*:*:*:*:*",
+    "Value": "Azure Center for SAP Solutions"
+   }
+  ]
+ },
+ "Vulnerability": [
+  {
+   "Title": {
+    "Value": "Microsoft Exchange Server Spoofing Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Improper neutralization of input during web page generation ('cross-site scripting') in Microsoft Exchange Server allows an unauthorized attacker to perform spoofing over a network.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An unauthenticated attacker could send a specially crafted email to an affected Exchange Server mailbox. When a user views the message in Outlook on the web, the attacker could execute script in that user's session and read or send mail as that user.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>How can I mitigate CVE-2026-145693?</strong></p>\n<p>Microsoft recommends using the Exchange Emergency Mitigation (EM) Service on Exchange Server Subscription Edition servers updated to June 2026 or later, and verifying that the mitigation has been applied using the <a href=\"https://aka.ms/ExchangeHealthChecker\">Exchange Health Checker</a>. Customers unable to use the EM Service can apply the mitigation manually using the <a href=\"https://aka.ms/UnifiedEOMT\">Exchange on-premises Mitigation Tool (EOMT)</a>, specifying <code>CVE-2026-42897</code> as described in the <a href=\"https://techcommunity.microsoft.com/blog/exchange/addressing-the-exchange-server-december-2026-vulnerability-cve-2026-145693/4579588\">mitigation instructions</a>. This is the same mitigation previously released for CVE-2026-42897; servers where that mitigation remains applied are already mitigated against CVE-2026-145693.</p>\n<p><strong>Is this mitigation a permanent fix, and are there any limitations?</strong></p>\n<p>This is an emergency mitigation, not a permanent security update. It does not protect OWA sessions accessed through Internet Explorer or Microsoft Edge in Internet Explorer mode because those browsers do not support the Content Security Policy (CSP) protection used by the mitigation.</p>\n"
+    },
+    {
+     "Title": "Microsoft Exchange Server",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Microsoft Exchange Server"
+    },
+    {
+     "Title": "Microsoft",
+     "Type": 8,
+     "Ordinal": "30",
+     "Value": "Microsoft"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "Yes"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-145693",
+   "CWE": [
+    {
+     "ID": "CWE-79",
+     "Value": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "16792"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Spoofing"
+     },
+     "ProductID": [
+      "16792"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "16792"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 9.3,
+     "TemporalScore": 8.6,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N/E:F/RL:O/RC:C",
+     "ProductID": [
+      "16792"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Remediations": [],
+   "Acknowledgments": [
+    {
+     "Name": [
+      {
+       "Value": "Gregory Lesnewich with Proofpoint"
+      }
+     ],
+     "URL": [
+      ""
+     ]
+    }
+   ],
+   "Ordinal": "0",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-12-06T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Microsoft Copilot Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Server-side request forgery in Microsoft Copilot allows an authorized attacker to elevate privileges over a network.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>Why are there no links to an update or instructions with steps that must be taken to protect from this vulnerability?</strong></p>\n<p>This vulnerability has already been fully mitigated by Microsoft. There is no action for users of this service to take. The purpose of this CVE is to provide further transparency.</p>\n<p>Please see <a href=\"https://aka.ms/MSRC-Cloud-CVEs\">Toward greater transparency: Unveiling Cloud Service CVEs</a> for more information.</p>\n"
+    },
+    {
+     "Title": "Microsoft Copilot",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Microsoft Copilot"
+    },
+    {
+     "Title": "Microsoft",
+     "Type": 8,
+     "Ordinal": "30",
+     "Value": "Microsoft"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "No"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-118743",
+   "CWE": [
+    {
+     "ID": "CWE-918",
+     "Value": "Server-Side Request Forgery"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "21063"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "21063"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "21063"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation More Likely"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 9.6,
+     "TemporalScore": 8.3,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:N/E:U/RL:O/RC:C",
+     "ProductID": [
+      "21063"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Remediations": [
+    {
+     "Description": {
+      "Value": "Release Notes"
+     },
+     "URL": "",
+     "ProductID": [
+      "21063"
+     ],
+     "Type": 2,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false,
+     "AffectedFiles": [],
+     "RestartRequired": {},
+     "SubType": "Security Update",
+     "FixedBuild": "1.0.03567.57216"
+    },
+    {
+     "URL": "",
+     "ProductID": [
+      "21063"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false,
+     "AffectedFiles": [],
+     "SubType": "Release Notes"
+    }
+   ],
+   "Acknowledgments": [
+    {
+     "Name": [
+      {
+       "Value": "Ori Agmon with Microsoft"
+      }
+     ],
+     "URL": [
+      ""
+     ]
+    }
+   ],
+   "Ordinal": "1",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-12-08T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Azure Center for SAP Solutions Remote Code Execution Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Incorrect authorization in Azure Center for SAP Solutions allows an unauthorized attacker to execute code over a network.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>Why are there no links to an update or instructions with steps that must be taken to protect from this vulnerability?</strong></p>\n<p>This vulnerability has already been fully mitigated by Microsoft. There is no action for users of this service to take. The purpose of this CVE is to provide further transparency.</p>\n<p>Please see <a href=\"https://aka.ms/MSRC-Cloud-CVEs\">Toward greater transparency: Unveiling Cloud Service CVEs</a> for more information.</p>\n"
+    },
+    {
+     "Title": "Azure Center for SAP Solutions",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Azure Center for SAP Solutions"
+    },
+    {
+     "Title": "Microsoft",
+     "Type": 8,
+     "Ordinal": "30",
+     "Value": "Microsoft"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "No"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-133300",
+   "CWE": [
+    {
+     "ID": "CWE-863",
+     "Value": "Incorrect Authorization"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "23709"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Remote Code Execution"
+     },
+     "ProductID": [
+      "23709"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "23709"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:N/A"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 10.0,
+     "TemporalScore": 8.7,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "23709"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Remediations": [],
+   "Acknowledgments": [
+    {
+     "Name": [
+      {
+       "Value": "<a href=\"https://www.linkedin.com/in/asaf-cohen-4103b75b/\">Asaf Cohen</a> with <a href=\"https://xbreach.ai/\">XBREACH.AI</a>"
+      }
+     ],
+     "URL": [
+      ""
+     ]
+    }
+   ],
+   "Ordinal": "2",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-12-08T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Azure API Management Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Incorrect authorization in Azure API Management allows an unauthorized attacker to elevate privileges over a network.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>What actions should customers take?</strong></p>\n<p>Customers using Azure API Management Classic Developer, Basic, Standard, or Premium should review the Azure Service Health notification sent November 24, 2026 (<strong>Update to &quot;Important security information about Azure API Management Classic tiers&quot;</strong>, Tracking ID <strong>MZK9-GH0</strong>), for exposure criteria and immediate recommended actions.</p>\n<p>For exposed instances, rotate credentials and secrets stored in APIM, and rotate secrets stored in Azure Key Vault that are referenced by APIM. Investigate any unexpected activity on the systems and services these credentials and secrets grant access to.</p>\n<p>Credentials and secrets rotated after the first or second Azure Service Health notifications (Tracking ID: MZK9-GH0) do not need to be rotated again.</p>\n<p>Azure API Management v2 and Consumption tiers are not affected.</p>\n<p><strong>Why is there no downloadable security update?</strong></p>\n<p>Microsoft remediated the platform issue on November 19, 2026, but that remediation does not invalidate previously exposed credentials. The remaining customer actions do not require downloading and installing a security update, so no download package is listed.</p>\n<p><strong>Customer references</strong></p>\n<p>November 24, 2026 notification: Update to &quot;Important security information about Azure API Management Classic tiers&quot;. Tracking ID: MZK9-GH0.</p>\n<p>November 21, 2026 notification: Important security information about Azure API Management Classic tiers. Tracking ID: MZK9-GH0.</p>\n<p><a href=\"https://aka.ms/apimcredrotation\">Rotating credentials in Azure API Management</a></p>\n<p><a href=\"https://learn.microsoft.com/en-us/azure/service-health/impacted-resources-security#viewing-impacted-resources-for-security-advisories-on-the-service-health-portal\">View impacted resources in Azure Service Health</a></p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>How could an attacker exploit this vulnerability?</strong></p>\n<p>An unauthorized attacker could send specially crafted requests over a network to an affected Azure API Management (APIM) instance. Successful exploitation could allow an actor to perform administrative operations, including secrets management, against Azure API Management services.</p>\n"
+    },
+    {
+     "Title": "Azure API Management",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Azure API Management"
+    },
+    {
+     "Title": "Microsoft",
+     "Type": 8,
+     "Ordinal": "30",
+     "Value": "Microsoft"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "Yes"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-139934",
+   "CWE": [
+    {
+     "ID": "CWE-863",
+     "Value": "Incorrect Authorization"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "21307"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "21307"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "21307"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 9.8,
+     "TemporalScore": 9.1,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:F/RL:O/RC:C",
+     "ProductID": [
+      "21307"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Remediations": [],
+   "Acknowledgments": [
+    {
+     "Name": [
+      {
+       "Value": "Raluca Popescu"
+      }
+     ],
+     "URL": [
+      ""
+     ]
+    }
+   ],
+   "Ordinal": "3",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-12-03T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Azure Portal Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Improper input validation in Azure Portal allows an authorized attacker to elevate privileges over a network.</p>\n"
+    },
+    {
+     "Title": "FAQ",
+     "Type": 4,
+     "Ordinal": "10",
+     "Value": "<p><strong>Why are there no links to an update or instructions with steps that must be taken to protect from this vulnerability?</strong></p>\n<p>This vulnerability has already been fully mitigated by Microsoft. There is no action for users of this service to take. The purpose of this CVE is to provide further transparency.</p>\n<p>Please see <a href=\"https://aka.ms/MSRC-Cloud-CVEs\">Toward greater transparency: Unveiling Cloud Service CVEs</a> for more information.</p>\n"
+    },
+    {
+     "Title": "Azure Portal",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Azure Portal"
+    },
+    {
+     "Title": "Microsoft",
+     "Type": 8,
+     "Ordinal": "30",
+     "Value": "Microsoft"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "No"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-69515",
+   "CWE": [
+    {
+     "ID": "CWE-20",
+     "Value": "Improper Input Validation"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "16810"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "16810"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "16810"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:N/A"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 6.8,
+     "TemporalScore": 5.9,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:H/I:N/A:N/E:U/RL:O/RC:C",
+     "ProductID": [
+      "16810"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Remediations": [],
+   "Acknowledgments": [
+    {
+     "Name": [
+      {
+       "Value": "Ron (XBREACH.AI) with <a href=\"https://xbreach.ai/\">XBREACH.AI</a>"
+      }
+     ],
+     "URL": [
+      ""
+     ]
+    }
+   ],
+   "Ordinal": "4",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-12-03T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  }
+ ]
+}

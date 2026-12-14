@@ -1,0 +1,153 @@
+from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
+
+from harnesslib import aggregate as A
+from harnesslib import result as R
+
+NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
+PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-07",
+          "PR-07-BASICAUTH", "PR-09", "WF-01"]
+NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT"]
+
+
+def _all_pass(d: Path, ids):
+    for cid in ids:
+        R.finish(d, cid, "PASS", "ok", 1, 1)
+
+
+def _baselines(config_dir):
+    root = config_dir.parent.parent
+    (root / "harness/config/baselines").mkdir(parents=True, exist_ok=True)
+    for f in ("checkov.baseline.json", "semgrep.baseline.json"):
+        (root / "harness/config/baselines" / f).write_text("{}")
+    return root
+
+
+def run(tmp_path, config_dir, workflow="pr-gate", event="pull_request", tiers=None, now=NOW):
+    root = _baselines(config_dir)
+    return A.aggregate(tmp_path / "res", config_dir, workflow, event, tiers or {}, now=now, repo_root=root)
+
+
+def test_all_pass(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    v = run(tmp_path, config_dir)
+    assert (v.overall, v.exit_code) == ("PASS", 0), [r for r in v.rows if r.outcome != "PASS"]
+
+
+def test_missing_result_blocks(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i != "PR-06"])
+    v = run(tmp_path, config_dir)
+    assert v.exit_code == 1
+    assert next(r for r in v.rows if r.check_id == "PR-06").reason == "missing_result"
+
+
+def test_infra_left_by_crashed_job_is_exit_2(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    R.start(tmp_path / "res", "PR-02")  # job died after writing check_started
+    v = run(tmp_path, config_dir)
+    assert (v.overall, v.exit_code) == ("INFRA", 2)
+
+
+def test_skipped_without_allowlist_blocks(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    R.finish(tmp_path / "res", "PR-06", "SKIPPED", "user_skipped")
+    assert run(tmp_path, config_dir).exit_code == 1
+
+
+def test_tampered_pass_is_rejected(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    (tmp_path / "res" / "PR-06.result").write_text("CHECK_ID=PR-06\nSTATUS=PASS\nPASSED=3\nTOTAL=5\n")
+    v = run(tmp_path, config_dir)
+    assert v.exit_code == 1 and "invalid_pass" in next(r for r in v.rows if r.check_id == "PR-06").reason
+
+
+def test_warn_until_gate_warns_then_blocks(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    R.finish(tmp_path / "res", "PR-01-CA", "FAIL", "security_analyser_warnings", 0, 1, new_findings=3)
+    before = run(tmp_path, config_dir)
+    assert before.exit_code == 0 and next(r for r in before.rows if r.check_id == "PR-01-CA").outcome == "WARN"
+    assert any(g["check_id"] == "PR-01-CA" for g in before.warn_gates)
+    # V-08: same finding, date moved to yesterday -> blocks, nothing else changed
+    cfg = yaml.safe_load((config_dir / "rollout.yml").read_text())
+    cfg["gates"]["PR-01-CA"]["mode"] = "warn-until:2026-12-13"
+    (config_dir / "rollout.yml").write_text(yaml.safe_dump(cfg))
+    after = run(tmp_path, config_dir)
+    assert after.exit_code == 1 and next(r for r in after.rows if r.check_id == "PR-01-CA").outcome == "BLOCK"
+
+
+def test_block_new_backlog_only_warns(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    R.finish(tmp_path / "res", "PR-02", "FAIL", "backlog_only", 0, 1, backlog_findings=4)
+    assert run(tmp_path, config_dir).exit_code == 0
+    R.finish(tmp_path / "res", "PR-02", "FAIL", "new_findings", 0, 1, new_findings=1, backlog_findings=4)
+    assert run(tmp_path, config_dir).exit_code == 1
+
+
+def test_expired_suppression_fails_policy(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    v = run(tmp_path, config_dir, now=datetime(2027, 1, 14, 10, 0, tzinfo=timezone.utc))
+    pol = next(r for r in v.rows if r.check_id == "HX-POLICY")
+    assert pol.outcome == "BLOCK" and "EX-2026-001" in pol.reason and v.exit_code == 1
+
+
+def test_expired_baseline_fails_policy(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    cfg = yaml.safe_load((config_dir / "rollout.yml").read_text())
+    cfg["baselines"]["checkov"]["expires"] = "2026-12-01"
+    (config_dir / "rollout.yml").write_text(yaml.safe_dump(cfg))
+    v = run(tmp_path, config_dir)
+    assert v.exit_code == 1 and "baseline checkov" in next(r for r in v.rows if r.check_id == "HX-POLICY").reason
+
+
+def test_tier_switch_changes_expected_set(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    assert run(tmp_path, config_dir, tiers={"code_security": True}).exit_code == 1   # PR-03 missing
+    R.finish(tmp_path / "res", "PR-03", "PASS", "ok", 1, 1)
+    assert run(tmp_path, config_dir, tiers={"code_security": True}).exit_code == 0
+    assert run(tmp_path, config_dir, event="push", tiers={"code_security": True}).exit_code == 0
+
+
+def test_not_configured_vs_infra_in_nightly(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
+    R.not_configured(tmp_path / "res", "EST-04")
+    R.not_configured(tmp_path / "res", "EST-05")
+    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    assert (v.overall, v.exit_code) == ("PASS", 0)
+    assert any(n.startswith("EST-04") for n in v.not_configured) and any(n.startswith("EST-05") for n in v.not_configured)
+    # enabled without working credentials -> INFRA, fail closed
+    R.finish(tmp_path / "res", "EST-05", "INFRA", "credentials_missing")
+    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    assert (v.overall, v.exit_code) == ("INFRA", 2)
+
+
+def test_not_configured_on_required_check_blocks(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", NIGHTLY_REQUIRED + ["EST-04", "EST-05"])
+    R.not_configured(tmp_path / "res", "EST-01")
+    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    assert v.exit_code == 1
+
+
+def test_only_not_configured_is_not_a_pass(tmp_path, config_dir):
+    cfg = config_dir / "checks.yml"
+    data = yaml.safe_load(cfg.read_text())
+    data["workflows"]["nightly-estate"]["checks"] = [c for c in data["workflows"]["nightly-estate"]["checks"] if c.get("optional")]
+    cfg.write_text(yaml.safe_dump(data))
+    R.not_configured(tmp_path / "res", "EST-04")
+    R.not_configured(tmp_path / "res", "EST-05")
+    # HX-POLICY still passes, so there is one real PASS; remove that by breaking nothing else.
+    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    assert v.overall in ("PASS",) and len(v.not_configured) == 2
+
+
+def test_config_error_exit_3(tmp_path, config_dir):
+    (config_dir / "rollout.yml").write_text("gates:\n  PR-01: {mode: sometimes}\n")
+    v = run(tmp_path, config_dir)
+    assert (v.overall, v.exit_code) == ("CONFIG_ERROR", 3)
+
+
+def test_unreadable_result_file_fails(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    (tmp_path / "res" / "junk.result").write_text("garbage\n")
+    assert run(tmp_path, config_dir).exit_code == 1

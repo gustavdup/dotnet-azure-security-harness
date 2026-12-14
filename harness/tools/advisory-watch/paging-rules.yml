@@ -1,0 +1,23 @@
+# Paging rules for advisory-watch. A match pages when ANY rule below holds.
+# Every other match goes to Teams. Low-confidence matches never page, whatever
+# these rules say (also enforced in code and in the payload schema).
+version: 1
+
+page_when:
+  - name: kev-any-component           # P-6: exploited in the wild, in something we run
+    kev: true
+    confidence: high
+  - name: critical-internet-facing    # P-6: critical advisory, reachable from the internet
+    severity: [critical]
+    internet_facing: true
+    confidence: high
+
+# Confidence when the product is named exactly but a version cannot be compared
+# (manifest version "unknown", or the feed gives no range). "high" lets a KEV
+# entry for FortiOS page while the FortiOS version is still unknown. Set to
+# "low" to page only on confirmed version matches.
+unknown_version_confidence: high
+
+infra:
+  escalate_after_consecutive: 2       # two INFRA runs in a row for one feed -> Teams alert
+  escalation_severity: high

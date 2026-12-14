@@ -1,0 +1,66 @@
+# The shared notify step (PLAN.md 13.1). Checks never talk to a channel directly.
+# Routes each payload page / teams / summary (harness/config/alert-routes.yml), writes delivery
+# records, keeps alert state (Open, Resolved), appends the run to the rolling history and builds
+# the self-contained dashboard. Never used by pull_request jobs (they hold no secrets).
+name: harness-notify
+description: Route results and alerts to Teams and Azure Monitor, record deliveries, update history and dashboard
+inputs:
+  workflow:
+    description: Workflow name as used in harness/config/checks.yml
+    required: true
+  verdict:
+    description: Path to verdict.json (results become payloads); empty to skip
+    default: ""
+  payloads:
+    description: Extra JSONL file of payloads (for example the advisory watch's alerts.jsonl); empty to skip
+    default: ""
+  teams-webhook-url:
+    description: Teams Workflows webhook URL (secret). Empty means job summary only
+    default: ""
+  azure-token:
+    description: Logs Ingestion API token (empty means Azure Monitor is NOT_CONFIGURED)
+    default: ""
+  dcr-endpoint:
+    description: Logs ingestion endpoint of the Direct DCR
+    default: ""
+  dcr-id:
+    description: Immutable id of the DCR (dcr-...)
+    default: ""
+outputs:
+  exit-code:
+    description: 0 delivered or nothing to deliver, 2 a delivery failed for good (INFRA)
+    value: ${{ steps.notify.outputs.code }}
+runs:
+  using: composite
+  steps:
+    - id: notify
+      name: Notify
+      shell: bash
+      env:
+        WF: ${{ inputs.workflow }}
+        VERDICT: ${{ inputs.verdict }}
+        PAYLOADS: ${{ inputs.payloads }}
+        TEAMS_WEBHOOK_URL: ${{ inputs.teams-webhook-url }}
+        AZURE_MONITOR_TOKEN: ${{ inputs.azure-token }}
+        AZURE_MONITOR_DCR_ENDPOINT: ${{ inputs.dcr-endpoint }}
+        AZURE_MONITOR_DCR_ID: ${{ inputs.dcr-id }}
+        EVENT: ${{ github.event_name }}
+      run: |
+        args=(--workflow "$WF" --event "$EVENT" --archive harness-out/archive --state harness-state/notify/state.json)
+        if [ -n "$VERDICT" ]; then args+=(--verdict "$VERDICT"); fi
+        if [ -n "$PAYLOADS" ]; then args+=(--payloads "$PAYLOADS"); fi
+        # Dashboard rows (status per check, warn gates, expiring suppressions) always come from
+        # this run's verdict, even when its rows are not sent as payloads.
+        if [ -f harness-out/archive/verdict.json ]; then args+=(--rows-verdict harness-out/archive/verdict.json); fi
+        set +e
+        python -m harnesslib notify "${args[@]}"
+        echo "code=$?" >> "$GITHUB_OUTPUT"
+    - name: History and dashboard
+      shell: bash
+      env:
+        WF: ${{ inputs.workflow }}
+      run: |
+        python -m harnesslib history --verdict harness-out/archive/verdict.json --archive harness-out/archive \
+          --history "harness-state/history/${WF}.json"
+        python harness/report/build_dashboard.py --results harness-out/results \
+          --history "harness-state/history/*.json" --out harness-out/dashboard/dashboard.html

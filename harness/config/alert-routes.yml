@@ -1,0 +1,79 @@
+# One list of what wakes someone up and what waits for the morning (PLAN.md 13.3, refined
+# 14 Dec 2026). Used by:
+#   - harness/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
+#   - azure-monitoring/ (Azure side): each rule there names its item id below and its action group;
+#   - harness/README.md and azure-monitoring/README.md: the same list, with owner and first step.
+# Changing a route is a reviewed change (CODEOWNERS).
+version: 1
+
+# Wake-up list: routed to ag-harness-page (SMS and voice), at any hour. With the optional
+# escalation Logic App, an alert not Acknowledged or Closed within 15 minutes pages the backup.
+wake_up:
+  - id: W-1
+    name: "Privileged directory role added (Global Admin, Privileged Role Admin, User Admin, Application Admin, ...)"
+    source: "azure-monitoring rule priv-role-added"
+    owner: "[Entra admin]"
+    first_step: "Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident."
+  - id: W-2
+    name: "Credential, secret or certificate added to a service principal or app registration"
+    source: "azure-monitoring rule sp-credential-added"
+    owner: "[Entra admin]"
+    first_step: "Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal."
+  - id: W-3
+    name: "App Service or Function deploy or configuration change by a non-pipeline identity (P-4)"
+    source: "azure-monitoring rule app-change-outside-pipeline"
+    owner: "[Dev lead]"
+    first_step: "Record the app's deployment details before changing anything, then redeploy the approved package and rotate the app's credentials."
+  - id: W-4
+    name: "Diagnostic settings deleted or changed (monitoring being blinded)"
+    source: "azure-monitoring rule diagnostic-settings-changed"
+    owner: "[Security owner]"
+    first_step: "Restore the setting from Bicep, then find who changed it. Treat as an incident until explained."
+  - id: W-5
+    name: "Production down for 5 minutes or more (P-1)"
+    source: "UptimeRobot SMS, or the App Insights availability test fallback"
+    owner: "[On call]"
+    first_step: "Check the last deployment. Roll back if it is recent."
+  - id: W-6
+    name: "KEV match on an internet-facing component (for example the FortiGate) (P-6)"
+    source: "advisory-watch and nightly EST-01, through the notify step (route page)"
+    owner: "[Network owner] for Fortinet, else [Security owner]"
+    first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
+
+# Not wake-up: Teams (and e-mail on ag-harness-notify) in working hours.
+not_wake_up:
+  - { id: N-1, name: "PR gate failure, including a secret in a PR", owner: "PR author, [Security owner] for secrets", first_step: "The author is awake. A secret found in CI is leaked: rotate it the same day, then remove it." }
+  - { id: N-2, name: "Nightly FAIL or INFRA", owner: "Check owner (checks.yml)", first_step: "Read the check's response card in harness/README.md." }
+  - { id: N-3, name: "Exposure URL finding (Swagger, Hangfire) unless combined with an exploit", owner: "[Dev lead]", first_step: "Turn the feature off in app settings, then find the change that enabled it." }
+  - { id: N-4, name: "New user or guest invite", owner: "[Entra admin]", first_step: "Confirm with the inviter the same working day." }
+  - { id: N-5, name: "Role assignment at resource group scope", owner: "[Entra admin]", first_step: "Confirm with the actor; remove if not approved." }
+  - { id: N-6, name: "Key Vault access policy or RBAC change (Sev 1, daytime)", owner: "[Security owner]", first_step: "Confirm with the actor the same day; revert if not approved." }
+  - { id: N-7, name: "Advisory match that is not in KEV", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory. Record affected or not affected." }
+  - { id: N-8, name: "Role assignment at subscription scope, new app registration or consent grant", owner: "[Entra admin]", first_step: "Confirm with the actor the same working day." }
+
+# GitHub side: how the notify step routes each payload.
+#   page     Teams (marked PAGE) plus a HarnessResults_CL row with page=true, which the Azure
+#            alert rule sends to ag-harness-page (with escalation). Without Azure there is no
+#            SMS, no voice and no escalation: a page is a Teams post only.
+#   teams    Teams plus a HarnessResults_CL row.
+#   summary  job summary, run archive and HarnessResults_CL only.
+github:
+  # Only these checks may ever page, and only with page=true (FAIL, high confidence).
+  page_allowed_checks: [advisory-watch, EST-01]
+  # A page is only valid for these advisory sources (KEV = exploited in the wild).
+  page_allowed_sources: [cisa_kev, EST-01]
+  severity_route:
+    critical: teams
+    high: teams
+    medium: teams
+    low: summary
+    info: summary
+  # Workflow-level overrides, applied before severity.
+  workflow_route:
+    pr-gate:
+      pull_request: summary     # the author sees the failed check; no channel post
+      push: teams               # a red verdict on main holds deploys
+  pass_route: summary           # a PASS is summary only, except when it resolves an open alert (teams)
+  infra_route: teams
+  retry:
+    max_attempts: 3             # a failed Teams post is retried on the next runs; after 3 it is INFRA

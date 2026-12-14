@@ -1,0 +1,62 @@
+# advisory-watch configuration. Paths are relative to this file.
+check_id: advisory-watch
+manifest: stack-manifest.yml
+paging_rules: paging-rules.yml
+state_dir: .state            # state.json lives here; persisted by actions/cache in CI
+
+http:
+  timeout_seconds: 30
+  retries: 2                 # network fetches only, with backoff
+
+feeds:
+  cisa_kev:
+    enabled: true
+    options:
+      multiple_products_text_match: true  # see feeds/cisa_kev.py
+  fortinet_psirt:
+    enabled: true
+    options:
+      max_enrich_per_run: 60 # CSAF documents fetched per run for unseen items
+  msrc:
+    enabled: true
+    options:
+      lookback_days: 45      # CVRF documents by InitialReleaseDate
+      max_documents: 4
+  dotnet_announcements:
+    enabled: true
+  dotnet_releases:
+    enabled: true
+    options:
+      severity: high         # releases.json gives no severity
+  abp_github:
+    enabled: true
+    options:
+      repos: [aspnetboilerplate/aspnetboilerplate]
+  github_advisories:
+    enabled: true
+    options:
+      lookback_days: 30
+      max_pages: 10
+  nvd:
+    enabled: false           # optional; polled at most every 2 hours when on
+    options:
+      lookback_days: 7
+      request_delay_seconds: 6
+
+# Sinks and the routes each one takes: page, teams, status.
+# status = one PASS/FAIL/INFRA record per feed per run (too chatty for Teams).
+sinks:
+  - type: stdout
+    routes: [page, teams, status]
+  - type: teams
+    routes: [page, teams]
+    webhook_env: TEAMS_WEBHOOK_URL
+    max_posts_per_run: 20
+  - type: file
+    routes: [page, teams, status]
+    path: out/alerts.jsonl
+  # Stubs, interface only; enabling them is a configuration error for now:
+  # - type: azure_monitor
+  #   routes: [page, teams, status]
+  # - type: uptimerobot_heartbeat
+  #   routes: []

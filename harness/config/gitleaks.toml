@@ -1,0 +1,89 @@
+# Harness Gitleaks configuration: the default rules plus ASP.NET Zero / ABP rules (PLAN.md 3.9).
+# Rules match on key and constant names, not file paths, so they carry over to the real repo.
+# Secrets are never excepted (PLAN.md section 8). A false positive may be allowlisted only by a
+# reviewed change here that cites a suppression id in a comment; the suppression audit checks it.
+
+title = "harness gitleaks rules"
+
+[extend]
+useDefault = true
+
+# ABP-01: hard-coded token signing key. Any non-empty committed value fails.
+[[rules]]
+id = "abp-jwt-security-key"
+description = "ABP-01: non-empty Authentication:JwtBearer:SecurityKey in a committed file"
+regex = '''(?i)"SecurityKey"\s*:\s*"([^"\s]{8,})"'''
+secretGroup = 1
+keywords = ["securitykey"]
+
+# ABP-02: SimpleStringCipher pass phrase from a string literal (must come from Key Vault).
+[[rules]]
+id = "abp-default-pass-phrase"
+description = "ABP-02: DefaultPassPhrase assigned from a string literal"
+regex = '''DefaultPassPhrase\s*(?:=|=>)[^;]*?"([^"{}\s]{8,})"'''
+secretGroup = 1
+keywords = ["defaultpassphrase"]
+
+# ABP-03: the template admin password, anywhere in the tree.
+[[rules]]
+id = "abp-template-admin-password"
+description = "ABP-03: template admin password 123qwe"
+regex = '''"(123qwe)"'''
+secretGroup = 1
+keywords = ["123qwe"]
+[[rules.allowlists]]
+description = "Tests assert that the template password is absent, so they must name it"
+paths = ['''(?i)(^|/)test/[^/]+\.Tests?/''', '''(?i)(^|/)test/[^/]+(SecurityTests|ExposureTests)/''']
+
+# ABP-06: password-like values in JSON settings files.
+[[rules]]
+id = "abp-json-password-value"
+description = "ABP-06: non-empty password or secret value in a JSON settings file"
+path = '''(?i)\.json$'''
+regex = '''(?i)"[a-z0-9_.:-]*(?:password|passwd|pwd|clientsecret|apikey|accountkey)"\s*:\s*"([^"]{6,})"'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "clientsecret", "apikey", "accountkey"]
+[[rules.allowlists]]
+description = "Placeholders and Key Vault references, not values"
+regexTarget = "secret"
+regexes = ['''^\$\{[^}]+\}$''', '''^%[A-Za-z0-9_]+%$''', '''^__[A-Za-z0-9_]+__$''', '''^@Microsoft\.KeyVault\(''', '''^\{[A-Za-z0-9_:.-]+\}$''']
+
+# ABP-06: password in a connection string (P04 was missed by every default rule). The value must
+# sit in the same string as a connection-string key (Server, Data Source, User ID, ...), so C#
+# property assignments such as `Password = input.Password` do not match. Two rules: one for each order.
+[[rules]]
+id = "abp-connection-string-password"
+description = "ABP-06: Password= or Pwd= with a value inside a connection string"
+regex = '''(?i)(?:server|data source|user id|uid|initial catalog|database|addr|address|host)\s*=[^"'\n]*?;\s*(?:password|pwd)\s*=\s*([^;"'`\s]{4,})'''
+secretGroup = 1
+keywords = ["password", "pwd"]
+[[rules.allowlists]]
+description = "Empty values, elided values, environment-variable placeholders and Key Vault references"
+regexTarget = "secret"
+regexes = ['''^\.+$''', '''^\$\{[^}]+\}$''', '''^\$\([^)]+\)$''', '''^\$[A-Za-z_][A-Za-z0-9_]*$''', '''^%[A-Za-z0-9_]+%$''', '''^__[A-Za-z0-9_]+__$''', '''^\{[A-Za-z0-9_:.-]+\}$''', '''^@Microsoft\.KeyVault\(''']
+
+[[rules]]
+id = "abp-connection-string-password-first"
+description = "ABP-06: Password= or Pwd= before the server key in a connection string"
+regex = '''(?i)(?:^|[;"'\s])(?:password|pwd)\s*=\s*([^;"'`\s]{4,})\s*;[^"'\n]*?(?:server|data source|user id|uid|initial catalog|database)\s*='''
+secretGroup = 1
+keywords = ["password", "pwd"]
+[[rules.allowlists]]
+description = "Empty values, elided values, environment-variable placeholders and Key Vault references"
+regexTarget = "secret"
+regexes = ['''^\.+$''', '''^\$\{[^}]+\}$''', '''^\$\([^)]+\)$''', '''^\$[A-Za-z_][A-Za-z0-9_]*$''', '''^%[A-Za-z0-9_]+%$''', '''^__[A-Za-z0-9_]+__$''', '''^\{[A-Za-z0-9_:.-]+\}$''', '''^@Microsoft\.KeyVault\(''']
+
+# ABP-06: storage account keys.
+[[rules]]
+id = "abp-storage-account-key"
+description = "ABP-06: AccountKey= in a storage connection string"
+regex = '''(?i)AccountKey\s*=\s*([A-Za-z0-9+/]{40,}={0,2})'''
+secretGroup = 1
+keywords = ["accountkey"]
+
+# ABP-08: key material by file name. Gitleaks git mode does not report binary files, so the
+# pipeline also runs `harnesslib keyfiles` over the tree (check PR-04-KEYS).
+[[rules]]
+id = "abp-key-container-file"
+description = "ABP-08: key container or publish profile committed (.pfx, .p12, .key, .publishsettings)"
+path = '''(?i)\.(pfx|p12|key|publishsettings)$'''

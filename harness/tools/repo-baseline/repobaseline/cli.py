@@ -1,0 +1,224 @@
+"""Command line for repo-baseline.
+
+    plan --repo owner/name           dry run: print every API call, change nothing
+    plan --repo owner/name --apply   apply the baseline (asks for confirmation)
+    verify    read-only drift report and harness result file
+    generate  write dependabot.yml and CODEOWNERS templates to out/
+    oidc      print the Entra federated-credential subjects
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import config as C
+from . import generate as G
+from . import planner as PL
+from . import verify as V
+from .gh import GhRunner, WriteRefused
+from .payloads import Context
+
+TOOL_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = TOOL_DIR / "baseline.toml"
+DEFAULT_OUT = TOOL_DIR / "out"
+
+
+def offline_context(cfg: dict, owner: str, repo: str) -> Context:
+    return Context(owner, repo, cfg["expected_visibility"], cfg["plan"], cfg["tier"],
+                   cfg["default_branch_fallback"])
+
+
+def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Existing, list[str]]:
+    """Read-only lookups that make --apply exact and idempotent."""
+    problems: list[str] = []
+    base = f"repos/{owner}/{repo}"
+    meta = runner.get(base)
+    if not meta.ok:
+        raise SystemExit(_err(f"cannot read {owner}/{repo} (HTTP {meta.status}). {meta.error}", 2))
+    m = meta.data or {}
+    admin = bool((m.get("permissions") or {}).get("admin"))
+    ctx = Context(owner, repo, m.get("visibility") or "private", cfg["plan"], cfg["tier"],
+                  m.get("default_branch") or cfg["default_branch_fallback"],
+                  owner_is_org=(m.get("owner") or {}).get("type") == "Organization",
+                  resolved=True, admin=admin)
+    if not admin:
+        problems.append("token does not have admin on the repo; every write would fail")
+    if ctx.visibility != cfg["expected_visibility"]:
+        problems.append(f"repo visibility is {ctx.visibility}, config expects {cfg['expected_visibility']}")
+    ex = PL.Existing()
+    r = runner.get(f"{base}/rulesets?includes_parents=false&per_page=100")
+    if r.ok and isinstance(r.data, list):
+        ex.rulesets = {x["name"]: x["id"] for x in r.data if x.get("source_type", "Repository") == "Repository"}
+    elif r.status != 404:
+        problems.append(f"cannot list rulesets (HTTP {r.status})")
+    for name, env in cfg["environments"].items():
+        for login in env["required_reviewers"]:
+            u = runner.get(f"users/{login}")
+            if u.ok:
+                ex.reviewer_ids[login] = u.data["id"]
+            else:
+                problems.append(f"reviewer '{login}' not found (HTTP {u.status})")
+        for slug in env["reviewer_teams"]:
+            if not ctx.owner_is_org:
+                problems.append(f"team reviewer '{slug}' needs an org-owned repo")
+                continue
+            t = runner.get(f"orgs/{owner}/teams/{slug}")
+            if t.ok:
+                ex.team_ids[slug] = t.data["id"]
+            else:
+                problems.append(f"team '{slug}' not found (HTTP {t.status})")
+        p = runner.get(f"{base}/environments/{name}/deployment-branch-policies?per_page=100")
+        if p.ok:
+            ex.branch_policies[name] = {(x["name"], x.get("type", "branch"))
+                                        for x in (p.data or {}).get("branch_policies", [])}
+    return ctx, ex, problems
+
+
+def _err(msg: str, code: int) -> int:
+    print(f"error: {msg}", file=sys.stderr)
+    return code
+
+
+def cmd_plan(args, cfg) -> int:
+    owner, repo = C.parse_repo(args.repo)
+    left = C.placeholders(cfg)
+    if args.apply:
+        return cmd_apply(args, cfg, owner, repo, left)
+    if args.resolve:
+        ctx, existing, problems = resolve(cfg, owner, repo, GhRunner(allow_writes=False))
+    else:
+        ctx, existing, problems = offline_context(cfg, owner, repo), None, []
+    steps = PL.build_plan(cfg, ctx, existing)
+    print(f"# DRY RUN: nothing is changed. Target {ctx.full_name}")
+    print(f"tier={cfg['tier']} plan={cfg['plan']} visibility={ctx.visibility} "
+          f"default_branch={ctx.default_branch} "
+          f"({'read from the repo' if ctx.resolved else 'assumed from config, no network calls'})")
+    for p in problems:
+        print(f"WARNING: {p}")
+    if left:
+        print("WARNING: placeholders still in config, --apply will refuse: " + ", ".join(left))
+    print()
+    print(PL.render_plan(steps, ctx, cfg))
+    print("## OIDC")
+    print(PL.render_oidc(cfg, ctx))
+    writes = sum(1 for s in steps if s.kind == "write")
+    skips = sum(1 for s in steps if s.kind == "skip")
+    print(f"\n{writes} write call(s), {skips} skipped. To apply: plan --apply --repo {ctx.full_name}")
+    return 0
+
+
+def cmd_apply(args, cfg, owner, repo, left) -> int:
+    if left:
+        return _err("config still has placeholders: " + ", ".join(left), 3)
+    full = f"{owner}/{repo}"
+    if not args.yes:
+        if not sys.stdin.isatty():
+            return _err("--apply needs a terminal to confirm, or --yes", 3)
+        typed = input(f"Apply the baseline to {full}? Type the repo name to confirm: ").strip()
+        if typed != full:
+            return _err("confirmation did not match; nothing changed", 3)
+    reader = GhRunner(allow_writes=False)
+    ctx, existing, problems = resolve(cfg, owner, repo, reader)
+    if problems:
+        for p in problems:
+            print(f"error: {p}", file=sys.stderr)
+        return 3
+    steps = PL.build_plan(cfg, ctx, existing)
+    writer = GhRunner(allow_writes=True)
+    for s in steps:
+        if s.kind != "write":
+            print(f"[{s.kind.upper()}] {s.why}: {s.note}")
+            continue
+        print(f"{s.method} {s.path}  ({s.why})")
+        try:
+            r = writer.send(s.method, s.path, s.body)
+        except WriteRefused as exc:  # pragma: no cover - defensive
+            return _err(str(exc), 3)
+        if not r.ok:
+            msg = r.data.get("message") if isinstance(r.data, dict) else r.error
+            print(f"  FAILED HTTP {r.status}: {msg}", file=sys.stderr)
+            print("Stopped. Steps before this one were applied; re-running is safe.", file=sys.stderr)
+            return 1
+        print(f"  ok HTTP {r.status}")
+    print(f"\nApplied. Now run: verify --repo {full}")
+    return 0
+
+
+def cmd_verify(args, cfg) -> int:
+    owner, repo = C.parse_repo(args.repo)
+    check_id = args.check_id or cfg["check_id"]
+    result_file = Path(args.result_file) if args.result_file else DEFAULT_OUT / "results" / f"{check_id}.result"
+    # Fail closed: INFRA is on disk before any API call.
+    V.write_result(result_file, check_id, V.INFRA, "check_started")
+    rows, ctx = V.run_verify(cfg, owner, repo, GhRunner(allow_writes=False))
+    summary = V.summarise(rows)
+    admin_note = ""
+    if ctx is not None:
+        admin_note = ("Token has admin on the repo." if ctx.admin else
+                      "Token does NOT have admin on the repo: admin-only settings report INFRA.")
+    print(V.render_report(rows, summary, f"{owner}/{repo}", ctx, admin_note))
+    V.write_result(result_file, check_id, summary["status"], summary["reason"],
+                   summary["passed"], summary["total"], summary["fails"])
+    print(f"\nresult file: {result_file}")
+    return summary["exit"]
+
+
+def cmd_generate(args, cfg) -> int:
+    out = Path(args.out) if args.out else DEFAULT_OUT
+    for p in G.write_outputs(cfg, out):
+        print(f"wrote {p}")
+    left = [k for k in C.placeholders(cfg) if k.startswith(("codeowners", "dependabot"))]
+    if left:
+        print("WARNING: replace placeholders before copying: " + ", ".join(left))
+    return 0
+
+
+def cmd_oidc(args, cfg) -> int:
+    owner, repo = C.parse_repo(args.repo)
+    print(PL.render_oidc(cfg, offline_context(cfg, owner, repo)))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="repo-baseline", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to baseline.toml")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("plan", help="dry run (default) or --apply")
+    p.add_argument("--repo", required=True, help="owner/name. There is no default.")
+    p.add_argument("--apply", action="store_true", help="make the changes. Without it nothing is changed.")
+    p.add_argument("--yes", action="store_true", help="skip the typed confirmation (with --apply)")
+    p.add_argument("--resolve", action="store_true",
+                   help="dry run with read-only GET lookups (real default branch, ruleset ids, reviewer ids)")
+
+    v = sub.add_parser("verify", help="read-only drift report")
+    v.add_argument("--repo", required=True)
+    v.add_argument("--result-file", help="harness result file (default out/results/<CHECK_ID>.result)")
+    v.add_argument("--check-id", help="override check_id from config")
+
+    g = sub.add_parser("generate", help="write dependabot.yml and CODEOWNERS templates")
+    g.add_argument("--out", help="output folder (default out/)")
+
+    o = sub.add_parser("oidc", help="print federated-credential subjects")
+    o.add_argument("--repo", required=True)
+    for sp in (p, v):
+        sp.add_argument("--tier", choices=C.TIERS, help="override tier from config")
+        sp.add_argument("--plan", dest="gh_plan", choices=C.PLANS, help="override plan from config")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        cfg = C.load_config(args.config)
+        if getattr(args, "tier", None):
+            cfg["tier"] = args.tier
+        if getattr(args, "gh_plan", None):
+            cfg["plan"] = args.gh_plan
+        return {"plan": cmd_plan, "verify": cmd_verify, "generate": cmd_generate,
+                "oidc": cmd_oidc}[args.cmd](args, cfg)
+    except C.ConfigError as exc:
+        return _err(str(exc), 3)

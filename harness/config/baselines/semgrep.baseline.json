@@ -1,0 +1,4 @@
+{
+  "note": "Semgrep backlog fingerprints (harnesslib.scanners.fingerprint). Expiry in rollout.yml baselines.semgrep.",
+  "fingerprints": []
+}

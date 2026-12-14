@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security harness - Workbook (mockup)</title>
+<style>
+:root {
+  color-scheme: light;
+  --portal-bar: #1b1a19; --portal-bar-text: #ffffff;
+  --page: #ffffff; --blade: #ffffff; --step: #ffffff;
+  --text: #323130; --text-2: #605e5c; --text-3: #8a8886;
+  --line: #edebe9; --line-2: #c8c6c4; --hover: #f3f2f1; --select: #edebe9;
+  --accent: #0078d4; --accent-2: #106ebe;
+  --ok: #107c10; --err: #d13438; --warn: #c19c00; --warn-bg: #fff4ce; --info: #0078d4; --unknown: #8a8886;
+  --s1: #0078d4; --s2: #a4262c; --s3: #ca5010; --s4: #8a8886;
+  --heat-0: #f3f2f1;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --portal-bar: #0f0f0f; --page: #1b1a19; --blade: #1b1a19; --step: #252423;
+  --text: #f3f2f1; --text-2: #c8c6c4; --text-3: #a19f9d;
+  --line: #3b3a39; --line-2: #605e5c; --hover: #323130; --select: #3b3a39;
+  --accent: #2899f5; --accent-2: #6cb8f6;
+  --ok: #54b054; --err: #f1707b; --warn: #fce100; --warn-bg: #433519; --info: #2899f5; --unknown: #a19f9d;
+  --s1: #2899f5; --s2: #f1707b; --s3: #f7894a; --s4: #a19f9d; --heat-0: #323130;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text);
+  font: 13px/1.4 "Segoe UI", "Segoe UI Web (West European)", system-ui, -apple-system, sans-serif; }
+/* Portal chrome */
+.topbar { height: 40px; background: var(--portal-bar); color: var(--portal-bar-text); display: flex; align-items: center; padding: 0 16px; gap: 16px; font-size: 14px; }
+.topbar .brand { font-weight: 600; }
+.topbar .search { flex: 0 1 420px; margin: 0 auto; background: #3b3a39; color: #c8c6c4; border-radius: 2px; padding: 4px 10px; font-size: 13px; }
+.mock { background: #fce100; color: #000; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 2px; }
+.blade { padding: 8px 24px 32px; }
+.crumb { font-size: 12px; color: var(--accent); margin: 6px 0 4px; }
+.crumb span { color: var(--text-2); }
+.title { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
+.title svg { flex: none; }
+.title h1 { font-size: 20px; font-weight: 600; margin: 0; }
+.title .kind { color: var(--text-2); font-size: 12px; }
+.cmdbar { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); padding: 6px 0; margin-bottom: 12px; }
+.cmd { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: var(--text); font: inherit; padding: 4px 8px; border-radius: 2px; cursor: pointer; }
+.cmd:hover { background: var(--hover); }
+.cmd svg { color: var(--accent); }
+/* Parameters step */
+.params { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; padding: 4px 0 12px; }
+.param label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.dropdown { min-width: 170px; border: 1px solid var(--line-2); border-radius: 2px; padding: 4px 28px 4px 8px; background: var(--step) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%23605e5c' stroke-width='1.2'/%3E%3C/svg%3E") no-repeat right 8px center; color: var(--text); }
+/* Tabs (links step) */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.tab { background: none; border: 0; font: inherit; color: var(--text); padding: 8px 12px; cursor: pointer; border-bottom: 2px solid transparent; }
+.tab[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
+.tab:hover { background: var(--hover); }
+/* Steps */
+.steps { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px 24px; }
+.step { grid-column: span 12; position: relative; min-width: 0; }
+.w50 { grid-column: span 6; } .w33 { grid-column: span 4; } .w66 { grid-column: span 8; }
+@media (max-width: 960px) { .step { grid-column: span 12 !important; } }
+.step h3 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+.step .desc { color: var(--text-2); font-size: 12px; margin: 0 0 8px; }
+.step .more { position: absolute; right: 0; top: -2px; opacity: 0; background: none; border: 0; color: var(--text-2); cursor: pointer; font-size: 16px; }
+.step:hover .more { opacity: 1; }
+.qinfo { color: var(--text-3); font-size: 11px; margin-top: 4px; }
+/* Tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line); background: var(--step); padding: 10px 12px; border-radius: 2px; }
+.tile .t-title { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.tile .t-big { font-size: 28px; font-weight: 600; margin: 2px 0 0; }
+.tile .t-sub { font-size: 12px; color: var(--text-2); }
+.tile.sel-err { border-left: 4px solid var(--err); } .tile.sel-ok { border-left: 4px solid var(--ok); } .tile.sel-warn { border-left: 4px solid var(--warn); } .tile.sel-info { border-left: 4px solid var(--info); }
+/* Grid */
+table.grid { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--step); }
+table.grid th { text-align: left; font-weight: 600; color: var(--text); padding: 6px 10px; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+table.grid th .sort { color: var(--text-3); font-weight: 400; }
+table.grid td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.grid tr:hover td { background: var(--hover); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.st { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.gridfoot { display: flex; justify-content: space-between; color: var(--text-3); font-size: 11px; padding: 4px 2px; }
+.filterbox { border: 1px solid var(--line-2); border-radius: 2px; padding: 3px 8px; width: 200px; color: var(--text-3); margin-bottom: 6px; background: var(--step); font-size: 12px; }
+/* Heatmap renderer */
+.heat { display: grid; grid-template-columns: repeat(30, minmax(6px, 1fr)); gap: 1px; min-width: 220px; }
+.hc { height: 14px; }
+.hc:hover { outline: 1px solid var(--text); }
+.h-PASS { background: var(--ok); } .h-FAIL { background: var(--err); } .h-INFRA { background: var(--warn); } .h-NOT_CONFIGURED { background: var(--heat-0); }
+.h-WARN { background: var(--s3); }
+/* Bar renderer in cell */
+.cellbar { display: flex; align-items: center; gap: 8px; }
+.cellbar i { display: block; height: 10px; background: var(--accent); min-width: 2px; }
+/* Chart */
+.chart { background: var(--step); }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); margin: 6px 0 0 44px; flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 3px; display: inline-block; }
+.swbox { width: 10px; height: 10px; display: inline-block; }
+.tip { position: fixed; pointer-events: none; z-index: 10; background: var(--step); color: var(--text); border: 1px solid var(--line-2);
+  box-shadow: 0 3px 8px rgba(0,0,0,0.18); padding: 6px 10px; font-size: 12px; display: none; max-width: 300px; }
+.notice { display: flex; gap: 8px; align-items: flex-start; background: var(--warn-bg); padding: 8px 12px; font-size: 12px; margin-bottom: 12px; }
+.panel[hidden] { display: none; }
+.empty { border: 1px dashed var(--line-2); padding: 24px; text-align: center; color: var(--text-2); }
+code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <span class="brand">Microsoft Azure</span>
+  <span class="search">Search resources, services, and docs (G+/)</span>
+  <span class="mock">MOCKUP · SAMPLE DATA</span>
+</div>
+<div class="blade">
+  <div class="crumb">Home &gt; Monitor | Workbooks &gt; <span>Security harness</span></div>
+  <div class="title">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="4" width="22" height="20" rx="2" fill="#0078d4"/><rect x="7" y="14" width="3" height="6" fill="#fff"/><rect x="12" y="10" width="3" height="10" fill="#fff"/><rect x="17" y="12" width="3" height="8" fill="#fff"/></svg>
+    <div><h1>Security harness</h1><div class="kind">Azure Workbook · law-harness (Log Analytics workspace)</div></div>
+  </div>
+  <div class="cmdbar">
+    <button class="cmd"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M11 2l3 3-8 8H3v-3z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Edit</button>
+    <button class="cmd"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Refresh</button>
+    <button class="cmd"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 3h10v10H3zM6 3v4h4V3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Save</button>
+    <button class="cmd"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="4" cy="8" r="2" fill="none" stroke="currentColor"/><circle cx="12" cy="4" r="2" fill="none" stroke="currentColor"/><circle cx="12" cy="12" r="2" fill="none" stroke="currentColor"/><path d="M6 7l4-2M6 9l4 2" stroke="currentColor"/></svg>Share</button>
+    <button class="cmd"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2v8M5 7l3 3 3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>Pin</button>
+    <button class="cmd" id="themeBtn"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor"/><path d="M8 3a5 5 0 0 0 0 10z" fill="currentColor"/></svg>Theme</button>
+  </div>
+
+  <div class="notice"><span aria-hidden="true">⚠</span><div><strong>Mockup with made-up data.</strong> This shows how the Azure Workbook will look once the harness writes to the <code>HarnessResults_CL</code> table. Without Azure, the harness produces the same views as an HTML artefact.</div></div>
+
+  <div class="params">
+    <div class="param"><label>Time range</label><div class="dropdown">Last 30 days</div></div>
+    <div class="param"><label>Repository</label><div class="dropdown">example-owner/example-repo</div></div>
+    <div class="param"><label>Workflow</label><div class="dropdown">All</div></div>
+    <div class="param"><label>Status</label><div class="dropdown">All</div></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" data-p="overview">Overview</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="gates">PR gates</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="adv">Advisories</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="identity">Identity (Azure alerts)</button>
+  </div>
+
+  <!-- OVERVIEW -->
+  <div class="panel" id="p-overview">
+    <div class="steps">
+      <section class="step">
+        <h3>Recent important alerts</h3><p class="desc">Last 7 days, most urgent first. "Sent to" shows the delivery record for each channel. Shows open alerts by default.</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="params" style="padding:0 0 8px">
+          <div class="param"><label for="stateSel">State</label>
+            <select id="stateSel" class="dropdown" style="appearance:none">
+              <option value="Open" selected>Open</option><option value="Acknowledged">Acknowledged</option>
+              <option value="Resolved">Resolved</option><option value="All">All</option></select></div>
+        </div>
+        <table class="grid" id="alertGrid"><thead><tr><th>Severity</th><th>When</th><th>Alert</th><th>Source</th><th>Sent to</th><th>What to do</th><th>State</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step">
+        <h3>Summary</h3><p class="desc">Latest run per workflow. Enabled checks only.</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="tiles" id="tiles"></div>
+      </section>
+      <section class="step w66">
+        <h3>Check results over time</h3><p class="desc">Daily count of check results by status</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="chart"><svg id="areaChart" width="100%" height="220" role="img" aria-label="Stacked bars of check results per day"></svg>
+          <div class="legend" id="areaLegend"></div></div>
+        <div class="qinfo">HarnessResults_CL | summarize count() by bin(TimeGenerated, 1d), Status</div>
+      </section>
+      <section class="step w33">
+        <h3>Heartbeat</h3><p class="desc">Last successful run per workflow</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="hbGrid"><thead><tr><th>Workflow</th><th>Expected</th><th>Last success</th><th>State</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step">
+        <h3>Latest status per check</h3><p class="desc">Disabled checks are listed by name. A skip never counts as a pass.</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="filterbox">🔍 Filter by name...</div>
+        <table class="grid" id="checkGrid"><thead><tr>
+          <th>Check <span class="sort">↕</span></th><th>Workflow <span class="sort">↕</span></th><th>Status <span class="sort">↕</span></th>
+          <th>Last 30 days</th><th class="num">Pass rate</th><th>Detail</th></tr></thead><tbody></tbody></table>
+        <div class="gridfoot"><span id="checkCount"></span><span>Query ran 2026-12-14 09:45</span></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- PR GATES -->
+  <div class="panel" id="p-gates" hidden>
+    <div class="steps">
+      <section class="step w50">
+        <h3>Gates in warn mode</h3><p class="desc">Each flips to blocking on its date, automatically</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="gateGrid"><thead><tr><th>Gate</th><th>Mode</th><th>Flips on</th><th class="num">Days left</th><th class="num">Backlog</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step w50">
+        <h3>Suppressions expiring in 14 days</h3><p class="desc">An expired suppression fails its gate</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="supGrid"><thead><tr><th>Id</th><th>Gate</th><th>Owner</th><th>Expires</th><th class="num">Days</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step">
+        <h3>PR verdicts</h3><p class="desc">Last 10 pull requests</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="prGrid"><thead><tr><th>PR</th><th>Author</th><th>Verdict</th><th>Failed gates</th><th>Finished</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+  </div>
+
+  <!-- ADVISORIES -->
+  <div class="panel" id="p-adv" hidden>
+    <div class="steps">
+      <section class="step w33">
+        <h3>Matches by severity</h3><p class="desc">New matches, high confidence</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="sevGrid"><thead><tr><th>Severity</th><th>Matches</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step w66">
+        <h3>Matches by component</h3><p class="desc">All severities</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="compGrid"><thead><tr><th>Component</th><th>Internet-facing</th><th>Matches</th><th class="num">Critical</th><th class="num">High</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step">
+        <h3>Pages sent</h3><p class="desc">Alerts that paged the on-duty person</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="pageGrid"><thead><tr><th>Time</th><th>Source</th><th>Title</th><th>Acknowledged</th></tr></thead><tbody></tbody></table>
+      </section>
+    </div>
+  </div>
+
+  <!-- IDENTITY -->
+  <div class="panel" id="p-identity" hidden>
+    <div class="steps">
+      <section class="step">
+        <h3>Azure identity and control-plane alerts</h3><p class="desc">Fired by Azure Monitor alert rules on Entra audit logs and the Activity Log (separate from GitHub)</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="idGrid"><thead><tr><th>Rule</th><th>Severity</th><th class="num">Fired (30 d)</th><th>Last fired</th><th>State</th></tr></thead><tbody></tbody></table>
+        <div class="qinfo">AlertsManagementResources | where properties.essentials.alertRule startswith "harness-id-"</div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+// ---------- Sample data (made up) ----------
+const TODAY = new Date('2026-12-14T00:00:00Z');
+const day = d => new Date(TODAY.getTime() - d * 86400000);
+const fmt = d => d.toISOString().slice(0, 10);
+const daysUntil = s => Math.round((new Date(s + 'T00:00:00Z') - TODAY) / 86400000);
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+const checks = [
+  ['PR-SECRETS','Secret scan (Gitleaks)','PR gate'], ['PR-SAST','SAST (Semgrep + CA rules)','PR gate'],
+  ['PR-NUGET','NuGet Audit','PR gate'], ['PR-IAC','IaC (Checkov)','PR gate'], ['PR-SECTESTS','Security tests T01-T04','PR gate'],
+  ['AW-FEEDS','Advisory watch feeds','Advisory watch'],
+  ['EST-KEV','CISA KEV watch','Nightly'], ['EST-DOTNET','.NET runtime currency','Nightly'], ['EST-BASELINE','GitHub settings baseline','Nightly'],
+  ['EST-DEPS','Dependency rescan','Nightly'], ['EST-RUNTIME','Deployed runtime and hash','Nightly'], ['EST-FORTI','FortiGate config diff','Nightly'],
+].map(([id, name, wf]) => ({ id, name, wf }));
+const hist = {};
+for (const c of checks) hist[c.id] = Array.from({ length: 30 }, (_, i) => {
+  if (c.id === 'EST-RUNTIME' || c.id === 'EST-FORTI') return 'NOT_CONFIGURED';
+  const r = rnd(); return r < 0.06 ? 'FAIL' : r < 0.11 ? 'INFRA' : 'PASS';
+});
+hist['EST-DOTNET'][29] = 'FAIL';
+const about = {
+  'PR-SECRETS': 'Looks for keys, passwords and certificates in new commits, including ASP.NET Zero default keys. Blocks the PR.',
+  'PR-SAST': 'Reads the C# code for unsafe patterns, such as SQL built from user input or app services without [AbpAuthorize].',
+  'PR-NUGET': 'Checks every NuGet package against known vulnerabilities. High and critical block the PR.',
+  'PR-IAC': 'Checks the Bicep in infra/ for unsafe Azure settings, such as public storage or old TLS.',
+  'PR-SECTESTS': 'Runs the app\'s own security tests: login required, tenants kept apart, no default keys, no Swagger in production.',
+  'AW-FEEDS': 'Every 4 hours, reads CISA, Fortinet, Microsoft, .NET and GitHub advisories and matches them to your stack list.',
+  'EST-KEV': 'Nightly: is anything you run on the list of vulnerabilities attackers are actively exploiting?',
+  'EST-DOTNET': 'Nightly: is the .NET version you build with behind the latest security patch?',
+  'EST-BASELINE': 'Nightly: have the GitHub repo protections been changed or switched off?',
+  'EST-DEPS': 'Nightly: rescans packages on main, so new vulnerabilities are found even with no code change.',
+  'EST-RUNTIME': 'Nightly: does what is running in Azure match what the pipeline built? Needs Azure access.',
+  'EST-FORTI': 'Nightly: has the FortiGate config changed since yesterday? Needs a config backup source.',
+};
+const detail = { 'EST-DOTNET': 'global.json pins an SDK behind the latest security patch', 'EST-RUNTIME': 'Disabled in estate.yml', 'EST-FORTI': 'Disabled in estate.yml', 'PR-SAST': '0 new, 3 backlog in warn mode' };
+
+// ---------- Helpers ----------
+const $ = id => document.getElementById(id);
+const ICONS = {
+  PASS: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--ok)"/><path d="M4.5 8.2l2.2 2.2 4.8-4.8" fill="none" stroke="#fff" stroke-width="1.6"/></svg>',
+  FAIL: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--err)"/><path d="M5.3 5.3l5.4 5.4M10.7 5.3l-5.4 5.4" stroke="#fff" stroke-width="1.6"/></svg>',
+  INFRA: '<svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 1.5l7 13H1z" fill="var(--warn)"/><path d="M8 6v4" stroke="#000" stroke-width="1.5"/><circle cx="8" cy="12" r="0.9" fill="#000"/></svg>',
+  WARN: '<svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 1.5l7 13H1z" fill="var(--s3)"/><path d="M8 6v4" stroke="#fff" stroke-width="1.5"/><circle cx="8" cy="12" r="0.9" fill="#fff"/></svg>',
+  NOT_CONFIGURED: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="var(--unknown)" stroke-width="1.4"/><path d="M5 8h6" stroke="var(--unknown)" stroke-width="1.4"/></svg>',
+  INFO: '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="var(--info)"/><path d="M8 7v4.5" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="4.8" r="1" fill="#fff"/></svg>',
+};
+const LABEL = { PASS: 'Pass', FAIL: 'Fail', INFRA: 'Infra', WARN: 'Warn', NOT_CONFIGURED: 'Not configured', INFO: 'Info' };
+const st = s => `<span class="st">${ICONS[s]}${LABEL[s]}</span>`;
+const tip = $('tip');
+const showTip = (e, h) => { tip.innerHTML = h; tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - 310) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; };
+const hideTip = () => tip.style.display = 'none';
+const fill = (id, rows) => $(id).querySelector('tbody').innerHTML = rows.join('');
+
+// ---------- Tiles ----------
+const nightly = checks.filter(c => c.wf === 'Nightly'), en = nightly.filter(c => hist[c.id][29] !== 'NOT_CONFIGURED');
+const nPass = en.filter(c => hist[c.id][29] === 'PASS').length;
+$('tiles').innerHTML = [
+  ['sel-err', ICONS.FAIL, 'Nightly verdict', 'Fail', `${nPass} of ${en.length} enabled checks passed`],
+  ['sel-ok', ICONS.PASS, 'PR gate (main)', 'Pass', 'Last run 09:41'],
+  ['sel-ok', ICONS.PASS, 'Advisory watch', 'Pass', '7 of 7 feeds, run 08:17'],
+  ['sel-info', ICONS.INFO, 'New advisories', '27', 'Last 30 days, 3 critical'],
+  ['sel-warn', ICONS.INFRA, 'Pages sent', '2', 'Last 30 days'],
+  ['sel-warn', ICONS.WARN, 'Gates in warn mode', '4', 'Next flip in 14 days'],
+].map(t => `<div class="tile ${t[0]}"><div class="t-title">${t[1]}${t[2]}</div><div class="t-big">${t[3]}</div><div class="t-sub">${t[4]}</div></div>`).join('');
+
+// ---------- Stacked bar chart (workbook time chart style) ----------
+(function chart() {
+  const svg = $('areaChart'), W = svg.clientWidth || 800, H = 220, L = 40, R = 8, T = 10, B = 26;
+  const order = [['PASS','var(--s1)'], ['FAIL','var(--s2)'], ['INFRA','var(--s3)']];
+  const days = Array.from({ length: 30 }, (_, i) => {
+    const o = { date: fmt(day(29 - i)), PASS: 0, FAIL: 0, INFRA: 0 };
+    for (const c of checks) { const s = hist[c.id][i]; if (o[s] !== undefined) o[s]++; }
+    return o; });
+  const max = 12, bw = (W - L - R) / 30, y = v => T + (H - T - B) * (1 - v / max);
+  let g = '';
+  for (const v of [0, 4, 8, 12]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-2)">${v}</text>`;
+  days.forEach((d, i) => {
+    let acc = 0; const x = L + i * bw + 1;
+    for (const [k, col] of order) { if (!d[k]) continue;
+      const y0 = y(acc), y1 = y(acc + d[k]); acc += d[k];
+      g += `<rect x="${x}" y="${y1}" width="${Math.max(bw - 2, 1)}" height="${Math.max(y0 - y1 - 1, 1)}" fill="${col}" data-i="${i}"/>`; }
+    g += `<rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-i="${i}" class="hit"/>`;
+    if (i % 7 === 1) g += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--text-2)">${d.date.slice(5)}</text>`;
+  });
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line-2)"/>`;
+  svg.innerHTML = g;
+  svg.addEventListener('mousemove', e => { const r = e.target.closest('[data-i]'); if (!r) return hideTip(); const d = days[+r.dataset.i];
+    showTip(e, `<strong>${d.date}</strong><br>${ICONS.PASS} Pass ${d.PASS}<br>${ICONS.FAIL} Fail ${d.FAIL}<br>${ICONS.INFRA} Infra ${d.INFRA}`); });
+  svg.addEventListener('mouseleave', hideTip);
+  $('areaLegend').innerHTML = order.map(([k, c]) => `<span><i class="swbox" style="background:${c}"></i>${LABEL[k]}</span>`).join('');
+})();
+
+// ---------- Recent alerts ----------
+// Sent-to entries: [channel, delivery record]
+const alerts = [
+  ['Sev 0', 'FAIL', '2026-12-14 03:58', 'App Service deploy by non-pipeline identity (user account)', 'Azure alert rule (Activity Log)', [['SMS', 'On duty: action group fired 03:58'], ['Teams', 'Logic App run succeeded 03:58'], ['SMS + voice', 'Pending: backup at 04:13 if not acknowledged']], 'Confirm with the person who deployed. If nobody did: stop the app, roll back to the last pipeline build, revoke the account\'s sessions. [On duty]', 'Open'],
+  ['Sev 0', 'FAIL', '2026-12-14 03:41', 'Credential added to service principal sp-deploy-prod', 'Azure alert rule (Entra audit log)', [['SMS', 'Action group fired 03:41'], ['Voice', 'Action group fired 03:41'], ['Teams', 'Logic App run succeeded']], 'Confirm who added it. If unknown: remove the credential, revoke sessions, start incident steps. [On duty]', 'Acknowledged'],
+  ['Sev 1', 'FAIL', '2026-12-14 02:06', '.NET SDK behind latest security patch', 'Nightly: .NET runtime currency', [['Teams', 'HTTP 202 at 02:07']], 'Bump global.json to the latest 10.0 patch and redeploy. [Dev lead]', 'Open'],
+  ['Sev 2', 'WARN', '2026-12-12 09:00', 'Exposure monitor: /swagger served the Swagger UI on production', 'UptimeRobot keyword monitor', [['Teams', 'UptimeRobot integration delivered']], 'Disable Swagger in production and redeploy. Check why test T04 did not block it. [Dev lead]', 'Open'],
+  ['Sev 1', 'FAIL', '2026-12-13 16:02', 'Secret found in PR #41', 'PR gate: secret scan', [['Teams', 'HTTP 202 at 16:03']], 'Treat as leaked: rotate the key in Key Vault, then fix the PR. [Dev lead]', 'Resolved'],
+  ['Sev 2', 'INFRA', '2026-12-11 12:17', 'Fortinet feed unreachable twice in a row', 'Advisory watch', [['Teams', 'Failed: HTTP 429, retried 16:17, HTTP 202']], 'Check the feed URL and runner network. Not urgent unless it persists. [Security owner]', 'Resolved'],
+];
+const STATE_ICON = { Open: st('INFRA').replace('Infra', 'Open'), Acknowledged: st('INFO').replace('Info', 'Acknowledged'), Resolved: st('PASS').replace('Pass', 'Resolved') };
+const CLOCK = '<svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="var(--info)" stroke-width="1.4"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="var(--info)" stroke-width="1.4"/></svg>';
+const sent = list => list.map(([ch, rec]) => `<div><strong>${ch}</strong> <span style="color:var(--text-2)">${rec.startsWith('Failed') ? ICONS.FAIL : rec.startsWith('Pending') ? CLOCK : ICONS.PASS} ${rec}</span></div>`).join('');
+function renderAlerts() {
+  const want = $('stateSel').value;
+  const rows = alerts.filter(a => want === 'All' || a[7] === want);
+  fill('alertGrid', rows.length ? rows.map(r => `<tr><td>${st(r[1]).replace(LABEL[r[1]], r[0])}</td><td>${r[2]}</td><td><strong>${r[3]}</strong></td><td>${r[4]}</td><td style="font-size:12px">${sent(r[5])}</td><td style="color:var(--text-2);max-width:320px">${r[6]}</td><td>${STATE_ICON[r[7]]}</td></tr>`)
+    : [`<tr><td colspan="7" style="color:var(--text-2)">No ${want.toLowerCase()} alerts in the last 7 days.</td></tr>`]);
+}
+$('stateSel').addEventListener('change', renderAlerts);
+renderAlerts();
+
+// ---------- Grids ----------
+fill('hbGrid', [
+  ['PR gate', 'Every PR', '09:41', 'PASS'], ['Advisory watch', 'Every 4 h', '08:17', 'PASS'],
+  ['Nightly estate', '02:00 SAST', '02:06', 'PASS'], ['Azure identity alerts', '5 min', 'Not connected', 'NOT_CONFIGURED'],
+].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${st(r[3])}</td></tr>`));
+
+fill('checkGrid', checks.map(c => {
+  const h = hist[c.id], en = h.filter(s => s !== 'NOT_CONFIGURED'), rate = en.length ? Math.round(en.filter(s => s === 'PASS').length / en.length * 100) : null;
+  return `<tr><td><div>${c.name}</div><div style="color:var(--text-2);font-size:12px;max-width:340px">${about[c.id]}</div></td><td>${c.wf}</td><td>${st(h[29])}</td>
+    <td><div class="heat" data-c="${c.id}">${h.map((s, i) => `<div class="hc h-${s}" data-i="${i}"></div>`).join('')}</div></td>
+    <td class="num">${rate === null ? '-' : `<span class="cellbar" style="justify-content:flex-end">${rate}%<i style="width:${rate * 0.5}px"></i></span>`}</td>
+    <td style="color:var(--text-2)">${detail[c.id] || ''}</td></tr>`; }));
+$('checkCount').textContent = `${checks.length} items`;
+$('checkGrid').addEventListener('mousemove', e => { const h = e.target.closest('.hc'); if (!h) return hideTip();
+  const c = checks.find(x => x.id === h.parentElement.dataset.c), s = hist[c.id][+h.dataset.i];
+  showTip(e, `<strong>${c.name}</strong><br>${fmt(day(29 - +h.dataset.i))}<br>${st(s)}`); });
+$('checkGrid').addEventListener('mouseleave', hideTip);
+
+fill('gateGrid', [['SAST backlog','2026-12-28',3],['IaC backlog','2026-12-28',5],['Medium-severity packages','2027-01-11',4],['ZAP baseline','2027-01-11',9]]
+  .map(g => `<tr><td>${g[0]}</td><td>${st('WARN')}</td><td>${g[1]}</td><td class="num">${daysUntil(g[1])}</td><td class="num">${g[2]}</td></tr>`));
+fill('supGrid', [['SUP-004','PR-IAC','[Dev lead]','2026-12-18'],['SUP-007','PR-SAST','[Security owner]','2026-12-22'],['SUP-009','PR-NUGET','[Dev lead]','2026-12-27']]
+  .map(s => { const d = daysUntil(s[3]); return `<tr><td>${s[0]}</td><td>${s[1]}</td><td>${s[2]}</td><td>${s[3]}</td><td class="num">${d <= 7 ? `<span class="st">${ICONS.INFRA}${d}</span>` : d}</td></tr>`; }));
+fill('prGrid', [[42,'dev-a','PASS','-','2026-12-14 09:41'],[41,'dev-b','FAIL','Secret scan, Security tests','2026-12-13 16:02'],[40,'dev-c','PASS','-','2026-12-13 11:20'],[39,'dev-a','FAIL','NuGet Audit','2026-12-12 15:47'],[38,'dev-b','PASS','-','2026-12-12 10:05']]
+  .map(p => `<tr><td>#${p[0]}</td><td>${p[1]}</td><td>${st(p[2])}</td><td>${p[3]}</td><td>${p[4]}</td></tr>`));
+
+const sevRows = [['Critical','FAIL',3],['High','WARN',7],['Medium','INFRA',12],['Low','INFO',5]];
+fill('sevGrid', sevRows.map(r => `<tr><td>${st(r[1]).replace(LABEL[r[1]], r[0])}</td><td><span class="cellbar"><i style="width:${r[2] * 10}px"></i>${r[2]}</span></td></tr>`));
+fill('compGrid', [['FortiGate VPN','Yes',9,2,4],['.NET runtime','No',6,0,2],['ASP.NET Zero / Abp','Yes',4,0,0],['App Service','Yes',3,1,0],['Azure SQL','No',2,0,0],['Key Vault','No',2,0,0],['GitHub Actions','No',1,0,1]]
+  .map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td><span class="cellbar"><i style="width:${r[2] * 14}px"></i>${r[2]}</span></td><td class="num">${r[3]}</td><td class="num">${r[4]}</td></tr>`));
+fill('pageGrid', [['2026-12-09 03:12','UptimeRobot exposure check','/swagger returned 200 on prod','Yes, 03:20'],['2026-12-03 14:17','Advisory watch (KEV)','FortiOS SSL VPN entry added to KEV','Yes, 14:31']]
+  .map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`));
+fill('idGrid', [
+  ['Privileged directory role added','Sev 0'],['Credential added to service principal','Sev 0'],['New app registration or consent grant','Sev 1'],
+  ['New user or guest','Sev 2'],['Subscription or RG role assignment','Sev 1'],['Key Vault access change','Sev 1'],
+  ['Deploy by non-pipeline identity','Sev 0'],['Diagnostic settings changed','Sev 0'],
+].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="num">-</td><td>-</td><td>${st('NOT_CONFIGURED')}</td></tr>`));
+
+// ---------- Tabs and theme ----------
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
+  document.querySelectorAll('.panel').forEach(p => p.hidden = p.id !== 'p-' + t.dataset.p);
+}));
+$('themeBtn').addEventListener('click', () => {
+  const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+});
+</script>
+</body>
+</html>

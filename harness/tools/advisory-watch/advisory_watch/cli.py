@@ -1,0 +1,74 @@
+"""Command line entry point: python -m advisory_watch [options]."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .http import Http
+from .manifest import ConfigError, load_manifest, load_yaml
+from .rules import parse_rules
+from .runner import EXIT_CONFIG, RunOptions, run
+from .sinks import build_sinks
+
+HERE = Path(__file__).resolve().parent.parent
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(prog="advisory-watch", description=__doc__)
+    ap.add_argument("--config", default=str(HERE / "config.yml"))
+    ap.add_argument("--manifest", default=None, help="defaults to config 'manifest'")
+    ap.add_argument("--rules", default=None, help="defaults to config 'paging_rules'")
+    ap.add_argument("--state-dir", default=None, help="defaults to config 'state_dir'")
+    ap.add_argument("--baseline", action="store_true", help="seed the state from current feeds without alerting")
+    ap.add_argument(
+        "--baseline-if-missing",
+        action="store_true",
+        help="if the state file (or a feed's state) is missing, seed it without alerting and raise one INFRA alert. Use in CI.",
+    )
+    ap.add_argument("--sink", action="append", help="override configured sinks, e.g. --sink stdout (repeatable)")
+    ap.add_argument("--feed", action="append", help="run only these feeds (repeatable)")
+    ap.add_argument("--result-file", default=None, help="write the harness key-value result file here")
+    ap.add_argument("--summary-json", default=None, help="also write the run summary as JSON here")
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    try:
+        cfg_path = Path(args.config)
+        cfg = load_yaml(cfg_path)
+        base = cfg_path.parent
+        manifest = load_manifest(Path(args.manifest) if args.manifest else base / cfg.get("manifest", "stack-manifest.yml"))
+        rules = parse_rules(load_yaml(Path(args.rules) if args.rules else base / cfg.get("paging_rules", "paging-rules.yml")))
+        state_dir = Path(args.state_dir) if args.state_dir else base / cfg.get("state_dir", ".state")
+        sink_cfgs = cfg.get("sinks") or []
+        if args.sink:
+            by_type = {s.get("type"): s for s in sink_cfgs}
+            sink_cfgs = [by_type.get(t, {"type": t}) for t in args.sink]
+        sinks = build_sinks(sink_cfgs)
+        feeds = cfg.get("feeds") or {}
+        if not isinstance(feeds, dict) or not feeds:
+            raise ConfigError("config needs a 'feeds' mapping")
+        if args.feed:
+            unknown = set(args.feed) - set(feeds)
+            if unknown:
+                raise ConfigError(f"unknown --feed {sorted(unknown)}")
+            feeds = {k: {**v, "enabled": True} for k, v in feeds.items() if k in args.feed}
+        opts = RunOptions(
+            check_id=str(cfg.get("check_id", "advisory-watch")),
+            baseline=args.baseline,
+            baseline_if_missing=args.baseline_if_missing,
+            feeds=feeds,
+            result_file=Path(args.result_file) if args.result_file else None,
+        )
+        http_cfg = cfg.get("http") or {}
+        http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)))
+        code, summary = run(manifest, rules, state_dir / "state.json", sinks, http, opts)
+    except ConfigError as exc:
+        print(f"advisory-watch: configuration error: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+    if args.summary_json:
+        Path(args.summary_json).write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")
+    return code

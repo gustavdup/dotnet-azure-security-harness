@@ -1,0 +1,645 @@
+"""Unit tests. No network: gh is never called. Run with:
+
+    python3.12 -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import copy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from repobaseline import config as C  # noqa: E402
+from repobaseline import generate as G  # noqa: E402
+from repobaseline import payloads as P  # noqa: E402
+from repobaseline import planner as PL  # noqa: E402
+from repobaseline import verify as V  # noqa: E402
+from repobaseline.gh import GhRunner, Response, WriteRefused, parse_include_output  # noqa: E402
+
+REPO_CONFIG = Path(__file__).resolve().parent.parent / "baseline.toml"
+
+
+def base_cfg(**over) -> dict:
+    raw = {
+        "tier": "free",
+        "plan": "team",
+        "environments": {
+            "dev": {},
+            "prod": {"deploy_tag_patterns": ["v*"], "required_reviewers": ["alice", "bob"],
+                     "prevent_self_review": True},
+        },
+        "actions": {"patterns_allowed": ["azure/login@*"]},
+        "codeowners": {"owners": ["@org/sec"], "paths": ["/.github/", "/infra/", "/harness/"]},
+    }
+    raw.update(over)
+    return C.parse_config(raw)
+
+
+def ctx(visibility="private", plan="team", tier="free", branch="main") -> P.Context:
+    return P.Context("o", "r", visibility, plan, tier, branch)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_repo_config_file_loads(self):
+        cfg = C.load_config(REPO_CONFIG)
+        self.assertEqual(cfg["tier"], "free")
+        self.assertIn("prod", cfg["environments"])
+
+    def test_defaults_merged(self):
+        cfg = base_cfg()
+        self.assertEqual(cfg["branch_ruleset"]["required_approvals"], 1)
+        self.assertEqual(cfg["environments"]["dev"]["wait_timer"], 0)
+
+    def test_invalid_tier_rejected(self):
+        with self.assertRaises(C.ConfigError):
+            base_cfg(tier="gold")
+
+    def test_prevent_self_review_needs_reviewer(self):
+        with self.assertRaises(C.ConfigError):
+            base_cfg(environments={"prod": {"prevent_self_review": True}})
+
+    def test_too_many_reviewers_rejected(self):
+        with self.assertRaises(C.ConfigError):
+            base_cfg(environments={"prod": {"required_reviewers": [f"u{i}" for i in range(7)]}})
+
+    def test_placeholders_found(self):
+        cfg = C.load_config(REPO_CONFIG)
+        found = C.placeholders(cfg)
+        self.assertIn("environments.prod.required_reviewers[0]", found)
+        self.assertEqual(C.placeholders(base_cfg()), [])
+
+    def test_parse_repo(self):
+        self.assertEqual(C.parse_repo("a/b"), ("a", "b"))
+        for bad in ("", "a", "a/b/c", "a b/c"):
+            with self.assertRaises(C.ConfigError):
+                C.parse_repo(bad)
+
+
+class CapabilityTests(unittest.TestCase):
+    def test_free_private_skips_ghas(self):
+        caps = P.capabilities(ctx())
+        self.assertFalse(caps["secret_protection"].available)
+        self.assertFalse(caps["code_security"].available)
+        self.assertIn("tier=free", caps["secret_protection"].reason)
+
+    def test_ghas_private_enables_ghas(self):
+        caps = P.capabilities(ctx(tier="ghas"))
+        self.assertTrue(caps["secret_protection"].available)
+        self.assertTrue(caps["code_security"].available)
+
+    def test_public_gets_free_features(self):
+        caps = P.capabilities(ctx(visibility="public", plan="free"))
+        self.assertTrue(caps["secret_protection"].available)
+        self.assertTrue(caps["private_vulnerability_reporting"].available)
+        self.assertTrue(caps["rulesets"].available)
+
+    def test_reviewers_need_enterprise_on_private(self):
+        self.assertFalse(P.capabilities(ctx(plan="team"))["environment_reviewers"].available)
+        self.assertTrue(P.capabilities(ctx(plan="enterprise"))["environment_reviewers"].available)
+
+    def test_free_plan_private_no_rulesets(self):
+        self.assertFalse(P.capabilities(ctx(plan="free"))["rulesets"].available)
+
+
+class PayloadTests(unittest.TestCase):
+    def test_branch_ruleset(self):
+        body = P.branch_ruleset_payload(base_cfg())
+        self.assertEqual(body["target"], "branch")
+        self.assertEqual(body["enforcement"], "active")
+        self.assertEqual(body["bypass_actors"], [])
+        self.assertEqual(body["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
+        types = [r["type"] for r in body["rules"]]
+        self.assertEqual(types, ["pull_request", "required_status_checks", "non_fast_forward",
+                                 "deletion", "required_linear_history"])
+        pr = body["rules"][0]["parameters"]
+        self.assertEqual(pr["required_approving_review_count"], 1)
+        self.assertTrue(pr["dismiss_stale_reviews_on_push"])
+        self.assertTrue(pr["require_last_push_approval"])
+        self.assertEqual(pr["allowed_merge_methods"], ["squash", "rebase"])
+        checks = body["rules"][1]["parameters"]["required_status_checks"]
+        self.assertEqual(checks, [{"context": "verdict"}])
+
+    def test_branch_ruleset_options(self):
+        cfg = base_cfg(branch_ruleset={"require_linear_history": False, "require_signed_commits": True,
+                                       "required_status_checks": ["build", "verdict"]})
+        body = P.branch_ruleset_payload(cfg)
+        types = [r["type"] for r in body["rules"]]
+        self.assertNotIn("required_linear_history", types)
+        self.assertIn("required_signatures", types)
+        self.assertIn("merge", body["rules"][0]["parameters"]["allowed_merge_methods"])
+        self.assertEqual(len(body["rules"][1]["parameters"]["required_status_checks"]), 2)
+
+    def test_signed_commits_off_by_default(self):
+        types = [r["type"] for r in P.branch_ruleset_payload(base_cfg())["rules"]]
+        self.assertNotIn("required_signatures", types)
+
+    def test_no_status_checks_omits_rule(self):
+        cfg = base_cfg(branch_ruleset={"required_status_checks": []})
+        types = [r["type"] for r in P.branch_ruleset_payload(cfg)["rules"]]
+        self.assertNotIn("required_status_checks", types)
+
+    def test_tag_ruleset(self):
+        body = P.tag_ruleset_payload(base_cfg())
+        self.assertEqual(body["target"], "tag")
+        self.assertEqual(body["conditions"]["ref_name"]["include"], ["refs/tags/v*"])
+        types = {r["type"] for r in body["rules"]}
+        self.assertEqual(types, {"update", "deletion", "non_fast_forward"})
+        cfg = base_cfg(tag_ruleset={"restrict_creation": True})
+        self.assertIn("creation", {r["type"] for r in P.tag_ruleset_payload(cfg)["rules"]})
+
+    def test_environment_team_plan_omits_reviewers(self):
+        env = base_cfg()["environments"]["prod"]
+        body = P.environment_payload(env, ctx(plan="team"))
+        self.assertNotIn("reviewers", body)
+        self.assertNotIn("wait_timer", body)
+        self.assertEqual(body["deployment_branch_policy"],
+                         {"protected_branches": False, "custom_branch_policies": True})
+
+    def test_environment_enterprise_reviewers(self):
+        env = base_cfg()["environments"]["prod"]
+        body = P.environment_payload(env, ctx(plan="enterprise"), {"alice": 1, "bob": 2})
+        self.assertEqual(body["reviewers"], [{"type": "User", "id": 1}, {"type": "User", "id": 2}])
+        self.assertTrue(body["prevent_self_review"])
+        self.assertEqual(body["wait_timer"], 0)
+
+    def test_environment_unresolved_ids_are_placeholders(self):
+        env = base_cfg()["environments"]["prod"]
+        body = P.environment_payload(env, ctx(plan="enterprise"))
+        self.assertEqual(body["reviewers"][0]["id"], "<id of user alice>")
+
+    def test_environment_any_branch(self):
+        cfg = base_cfg(environments={"dev": {"deploy_from": "any"}})
+        body = P.environment_payload(cfg["environments"]["dev"], ctx())
+        self.assertIsNone(body["deployment_branch_policy"])
+        self.assertEqual(P.deployment_branch_policies(cfg["environments"]["dev"], "main"), [])
+
+    def test_deployment_branch_policies(self):
+        env = base_cfg()["environments"]["prod"]
+        self.assertEqual(P.deployment_branch_policies(env, "trunk"),
+                         [{"name": "trunk", "type": "branch"}, {"name": "v*", "type": "tag"}])
+
+    def test_actions_payloads(self):
+        cfg = base_cfg()
+        self.assertEqual(P.workflow_permissions_payload(cfg),
+                         {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": False})
+        sel = P.selected_actions_payload(cfg)
+        self.assertEqual(sel, {"github_owned_allowed": True, "verified_allowed": True,
+                               "patterns_allowed": ["azure/login@*"]})
+        self.assertEqual(P.actions_permissions_payload(cfg), {"enabled": True, "allowed_actions": "selected"})
+        self.assertIsNone(P.selected_actions_payload(base_cfg(actions={"allowed_actions": "all"})))
+
+    def test_fork_pr_private_vs_public(self):
+        cfg = base_cfg()
+        path, body = P.fork_pr_endpoint_and_payload(cfg, ctx())
+        self.assertTrue(path.endswith("fork-pr-workflows-private-repos"))
+        self.assertFalse(body["run_workflows_from_fork_pull_requests"])
+        self.assertFalse(body["send_secrets_and_variables"])
+        self.assertTrue(body["require_approval_for_fork_pr_workflows"])
+        path, body = P.fork_pr_endpoint_and_payload(cfg, ctx(visibility="public"))
+        self.assertTrue(path.endswith("fork-pr-contributor-approval"))
+        self.assertEqual(body, {"approval_policy": "all_external_contributors"})
+
+    def test_security_and_analysis(self):
+        cfg = base_cfg()
+        self.assertIsNone(P.security_and_analysis_payload(cfg, ctx()))
+        body = P.security_and_analysis_payload(cfg, ctx(tier="ghas"))
+        self.assertEqual(body["security_and_analysis"]["secret_scanning_push_protection"],
+                         {"status": "enabled"})
+        self.assertNotIn("advanced_security", body["security_and_analysis"])
+
+    def test_oidc_subjects(self):
+        subs = P.oidc_subjects(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
+        self.assertEqual([s.subject for s in subs],
+                         ["repo:acme/app:environment:dev", "repo:acme/app:environment:prod"])
+        self.assertEqual(subs[0].audiences, ["api://AzureADTokenExchange"])
+
+
+class PlannerTests(unittest.TestCase):
+    def test_free_tier_skips_and_never_patches_security(self):
+        steps = PL.build_plan(base_cfg(), ctx())
+        writes = [s for s in steps if s.kind == "write"]
+        skips = [s.why for s in steps if s.kind == "skip"]
+        self.assertFalse(any(s.method == "PATCH" and s.path == "repos/o/r" for s in writes))
+        self.assertTrue(any("Secret scanning" in w for w in skips))
+        self.assertTrue(any("Code scanning" in w for w in skips))
+        self.assertTrue(any("required reviewers" in w for w in skips))
+
+    def test_plan_never_deletes_or_gets(self):
+        for c in (ctx(), ctx(tier="ghas", plan="enterprise"), ctx(visibility="public")):
+            for s in PL.build_plan(base_cfg(), c):
+                if s.kind == "write":
+                    self.assertIn(s.method, ("PUT", "POST", "PATCH"))
+
+    def test_ghas_tier_adds_calls(self):
+        steps = PL.build_plan(base_cfg(), ctx(tier="ghas"))
+        paths = [s.path for s in steps if s.kind == "write"]
+        self.assertIn("repos/o/r", paths)
+        self.assertIn("repos/o/r/code-scanning/default-setup", paths)
+
+    def test_advanced_code_scanning_turns_default_off(self):
+        cfg = base_cfg(security={"code_scanning": "advanced"})
+        step = next(s for s in PL.build_plan(cfg, ctx(tier="ghas")) if "code-scanning" in s.path)
+        self.assertEqual(step.body, {"state": "not-configured"})
+
+    def test_idempotent_existing_ruleset_uses_put(self):
+        ex = PL.Existing(rulesets={"baseline-default-branch": 42})
+        steps = PL.build_plan(base_cfg(), ctx(), ex)
+        rs = [s for s in steps if s.kind == "write" and "rulesets" in s.path]
+        self.assertEqual((rs[0].method, rs[0].path), ("PUT", "repos/o/r/rulesets/42"))
+        self.assertEqual((rs[1].method, rs[1].path), ("POST", "repos/o/r/rulesets"))
+
+    def test_idempotent_existing_branch_policy_not_reposted(self):
+        ex = PL.Existing(branch_policies={"prod": {("main", "branch"), ("v*", "tag")},
+                                          "dev": {("main", "branch"), ("feature/*", "branch")}})
+        steps = PL.build_plan(base_cfg(), ctx(), ex)
+        posts = [s for s in steps if s.kind == "write" and s.path.endswith("deployment-branch-policies")]
+        self.assertEqual(posts, [])
+        self.assertTrue(any("extra branch policy 'feature/*'" in s.why for s in steps))
+
+    def test_same_input_same_plan(self):
+        a = PL.build_plan(base_cfg(), ctx())
+        b = PL.build_plan(base_cfg(), ctx())
+        self.assertEqual([(s.method, s.path, s.body) for s in a], [(s.method, s.path, s.body) for s in b])
+
+    def test_gh_command_rendering(self):
+        step = PL.Step("write", "x", "PUT", "repos/o/r/actions/permissions/workflow", {"a": 1})
+        cmd = step.gh_command()
+        self.assertTrue(cmd.startswith("gh api --method PUT repos/o/r/actions/permissions/workflow --input -"))
+
+
+class GhTests(unittest.TestCase):
+    def test_read_only_runner_refuses_writes(self):
+        runner = GhRunner(allow_writes=False)
+        for method in ("PUT", "POST", "PATCH", "DELETE"):
+            with self.assertRaises(WriteRefused):
+                runner.send(method, "repos/o/r", {})
+
+    def test_parse_include_output(self):
+        status, body = parse_include_output('HTTP/2.0 404 Not Found\nA: b\n\n{"message":"x"}')
+        self.assertEqual((status, body), (404, '{"message":"x"}'))
+        self.assertEqual(parse_include_output("HTTP/2.0 204 No Content\r\nA: b\r\n\r\n"), (204, ""))
+        self.assertEqual(parse_include_output("garbage")[0], 0)
+
+
+# ------------------------------------------------------------------ verify
+
+class FakeRunner:
+    """Answers GETs from a dict. Any other call fails the test."""
+
+    def __init__(self, routes: dict[str, Response]):
+        self.routes = routes
+        self.calls: list[str] = []
+
+    def get(self, path):
+        self.calls.append(path)
+        return self.routes.get(path, Response(404, {"message": "Not Found"}))
+
+    def send(self, *a, **k):  # pragma: no cover
+        raise AssertionError("verify must not write")
+
+
+def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, Response]:
+    b = "repos/o/r"
+    c = ctx(visibility=visibility, plan=cfg["plan"], tier=cfg["tier"])
+    branch = P.branch_ruleset_payload(cfg)
+    tag = P.tag_ruleset_payload(cfg)
+    prod = cfg["environments"]["prod"]
+    r = {
+        b: Response(200, {"permissions": {"admin": admin}, "visibility": visibility, "default_branch": "main",
+                          "owner": {"type": "Organization"},
+                          "security_and_analysis": {"secret_scanning": {"status": "enabled"},
+                                                    "secret_scanning_push_protection": {"status": "enabled"},
+                                                    "code_security": {"status": "enabled"}}}),
+        f"{b}/vulnerability-alerts": Response(204),
+        f"{b}/automated-security-fixes": Response(200, {"enabled": True, "paused": False}),
+        f"{b}/code-scanning/default-setup": Response(200, {"state": "configured",
+                                                           "languages": ["csharp", "actions"]}),
+        f"{b}/rulesets?includes_parents=false&per_page=100": Response(200, [
+            {"id": 1, "name": branch["name"], "source_type": "Repository"},
+            {"id": 2, "name": tag["name"], "source_type": "Repository"}]),
+        f"{b}/rulesets/1": Response(200, copy.deepcopy(branch)),
+        f"{b}/rulesets/2": Response(200, copy.deepcopy(tag)),
+        f"{b}/environments?per_page=100": Response(200, {"environments": [
+            {"name": "dev", "deployment_branch_policy": {"protected_branches": False,
+                                                         "custom_branch_policies": True},
+             "protection_rules": []},
+            {"name": "prod", "deployment_branch_policy": {"protected_branches": False,
+                                                          "custom_branch_policies": True},
+             "protection_rules": [
+                 {"type": "required_reviewers", "prevent_self_review": True,
+                  "reviewers": [{"type": "User", "reviewer": {"login": u}} for u in prod["required_reviewers"]]},
+                 {"type": "branch_policy"}]}]}),
+        f"{b}/environments/dev/deployment-branch-policies?per_page=100": Response(200, {
+            "branch_policies": [{"name": "main", "type": "branch"}]}),
+        f"{b}/environments/prod/deployment-branch-policies?per_page=100": Response(200, {
+            "branch_policies": [{"name": "main", "type": "branch"}, {"name": "v*", "type": "tag"}]}),
+        f"{b}/actions/permissions": Response(200, {"enabled": True, "allowed_actions": "selected",
+                                                   "sha_pinning_required": True}),
+        f"{b}/actions/permissions/selected-actions": Response(200, P.selected_actions_payload(cfg)),
+        f"{b}/actions/permissions/workflow": Response(200, P.workflow_permissions_payload(cfg)),
+        f"{b}/actions/oidc/customization/sub": Response(200, {"use_default": True}),
+    }
+    path, body = P.fork_pr_endpoint_and_payload(cfg, c)
+    r[f"{b}/{path}"] = Response(200, body)
+    return r
+
+
+class VerifyTests(unittest.TestCase):
+    def cfg(self, **over):
+        return base_cfg(tier="ghas", plan="enterprise", **over)
+
+    def test_compliant_repo_passes(self):
+        cfg = self.cfg()
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        bad = [r for r in rows if r.status not in (V.PASS, V.SKIPPED)]
+        self.assertEqual(bad, [], bad)
+        skipped = [r.id for r in rows if r.status == V.SKIPPED]
+        self.assertEqual(skipped, ["security.private_vulnerability_reporting"])  # private repo
+        s = V.summarise(rows)
+        self.assertEqual((s["status"], s["exit"]), ("PASS", 0))
+        self.assertEqual(s["passed"], s["total"])
+
+    def test_verify_only_gets(self):
+        cfg = self.cfg()
+        runner = FakeRunner(compliant_routes(cfg))
+        V.run_verify(cfg, "o", "r", runner)
+        self.assertTrue(runner.calls)  # send() would have raised
+
+    def test_drift_fails(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        rs = routes["repos/o/r/rulesets/1"].data
+        rs["rules"] = [r for r in rs["rules"] if r["type"] != "non_fast_forward"]
+        rs["bypass_actors"] = [{"actor_id": 5, "actor_type": "RepositoryRole"}]
+        routes["repos/o/r/actions/permissions/workflow"] = Response(
+            200, {"default_workflow_permissions": "write", "can_approve_pull_request_reviews": True})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        status = {r.id: r.status for r in rows}
+        self.assertEqual(status["ruleset.branch.non_fast_forward"], "FAIL")
+        self.assertEqual(status["ruleset.branch.bypass"], "FAIL")
+        self.assertEqual(status["actions.default_token_permissions"], "FAIL")
+        self.assertEqual(status["actions.can_approve_pull_requests"], "FAIL")
+        self.assertEqual(V.summarise(rows)["exit"], 1)
+
+    def test_status_check_drift(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/rulesets/1"].data["rules"][1]["parameters"]["required_status_checks"] = [
+            {"context": "something-else"}]
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["ruleset.branch.required_status_checks"], "FAIL")
+
+    def test_no_permission_is_infra_not_pass(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg, admin=False)
+        del routes["repos/o/r/vulnerability-alerts"]          # 404 without admin
+        routes["repos/o/r/actions/permissions"] = Response(403, {"message": "nope"})
+        routes["repos/o/r"].data.pop("security_and_analysis")
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        status = {r.id: r.status for r in rows}
+        self.assertEqual(status["security.dependabot_alerts"], "INFRA")
+        self.assertEqual(status["actions.allowed_actions"], "INFRA")
+        self.assertEqual(status["security.secret_scanning"], "INFRA")
+        s = V.summarise(rows)
+        self.assertEqual((s["status"], s["exit"]), ("INFRA", 2))
+
+    def test_plan_upgrade_403_is_fail(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/rulesets?includes_parents=false&per_page=100"] = Response(
+            403, {"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        status = {r.id: r.status for r in rows}
+        self.assertEqual(status["ruleset.branch"], "FAIL")
+        self.assertEqual(status["ruleset.tag"], "FAIL")
+
+    def test_404_with_admin_is_fail(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        del routes["repos/o/r/vulnerability-alerts"]
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["security.dependabot_alerts"], "FAIL")
+
+    def test_unreadable_repo_is_infra(self):
+        rows, ctx_ = V.run_verify(self.cfg(), "o", "r", FakeRunner({}))
+        self.assertIsNone(ctx_)
+        self.assertEqual([r.status for r in rows], ["INFRA"])
+        self.assertEqual(V.summarise(rows)["exit"], 2)
+
+    def test_free_tier_skips_are_not_counted(self):
+        cfg = base_cfg(plan="enterprise")   # tier free, private
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        skipped = [r.id for r in rows if r.status == "SKIPPED"]
+        self.assertIn("security.secret_scanning", skipped)
+        self.assertIn("security.code_scanning", skipped)
+        s = V.summarise(rows)
+        self.assertEqual(s["status"], "PASS")
+        self.assertEqual(s["total"], len(rows) - len(skipped))
+
+    def test_team_plan_skips_env_reviewers(self):
+        cfg = base_cfg(tier="ghas", plan="team")
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        status = {r.id: r.status for r in rows}
+        self.assertEqual(status["env.prod.reviewers"], "SKIPPED")
+        self.assertEqual(status["env.prod.deployment_branches"], "PASS")
+
+    def test_extra_deploy_branch_fails(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/environments/prod/deployment-branch-policies?per_page=100"].data[
+            "branch_policies"].append({"name": "*", "type": "branch"})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["env.prod.deployment_branches"], "FAIL")
+
+    def test_custom_oidc_template_fails(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/actions/oidc/customization/sub"] = Response(
+            200, {"use_default": False, "include_claim_keys": ["repo", "context"]})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["oidc.subject_template"], "FAIL")
+
+    def test_summarise_rules(self):
+        R = V.Row
+        self.assertEqual(V.summarise([])["status"], "INFRA")
+        self.assertEqual(V.summarise([R("a", "SKIPPED", "")])["reason"], "no_checks")
+        self.assertEqual(V.summarise([R("a", "PASS", ""), R("b", "INFRA", "")])["exit"], 2)
+        self.assertEqual(V.summarise([R("a", "FAIL", ""), R("b", "INFRA", "")])["exit"], 1)
+
+    def test_result_file_contract(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r" / "GH-BASELINE.result"
+            V.write_result(p, "GH-BASELINE", "INFRA", "check_started")
+            text = p.read_text()
+            self.assertIn("STATUS=INFRA", text)
+            self.assertIn("REASON=check_started", text)
+            V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=3, total=4)
+            self.assertIn("STATUS=INFRA", p.read_text())   # PASS refused
+            V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=0, total=0)
+            self.assertIn("STATUS=INFRA", p.read_text())
+            V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=4, total=4)
+            self.assertIn("STATUS=PASS", p.read_text())
+            for key in ("CHECK_ID", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS", "RUN_ID", "COMMIT"):
+                self.assertIn(f"{key}=", p.read_text())
+
+
+class GenerateTests(unittest.TestCase):
+    def test_dependabot(self):
+        text = G.dependabot_yml(base_cfg())
+        self.assertIn('package-ecosystem: "nuget"', text)
+        self.assertIn('package-ecosystem: "github-actions"', text)
+        self.assertIn('interval: "weekly"', text)
+        self.assertIn('update-types: ["minor", "patch"]', text)
+        self.assertIn('"Abp.*"', text)
+
+    def test_codeowners_includes_config_path(self):
+        text = G.codeowners(base_cfg())
+        for p in ("/.github/", "/infra/", "/harness/", "/tools/repo-baseline/baseline.toml"):
+            self.assertIn(p, text)
+        self.assertIn("@org/sec", text)
+
+    def test_codeowners_no_duplicate_when_folder_covered(self):
+        cfg = base_cfg(codeowners={"owners": ["@o/s"], "paths": ["/tools/repo-baseline/"]})
+        rules = [ln for ln in G.codeowners(cfg).splitlines() if ln and not ln.startswith("#")]
+        self.assertEqual(rules, ["/tools/repo-baseline/".ljust(40) + " @o/s"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+# ------------------------------------------------------------------ apply path (fake gh, no network)
+
+import io  # noqa: E402
+from contextlib import redirect_stderr, redirect_stdout  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from repobaseline import cli  # noqa: E402
+
+CLEAN_TOML = """
+tier = "ghas"
+plan = "enterprise"
+[environments.dev]
+[environments.prod]
+deploy_tag_patterns = ["v*"]
+required_reviewers = ["alice", "bob"]
+prevent_self_review = true
+[codeowners]
+owners = ["@org/sec"]
+"""
+
+
+class RecordingGh:
+    """Stands in for GhRunner. Records writes; answers GETs like a fresh repo."""
+
+    writes: list = []
+    fail_on: str | None = None
+
+    def __init__(self, allow_writes=False, timeout=60):
+        self.allow_writes = allow_writes
+
+    def get(self, path):
+        if path == "repos/o/r":
+            return Response(200, {"permissions": {"admin": True}, "visibility": "private",
+                                  "default_branch": "main", "owner": {"type": "Organization"}})
+        if path.startswith("users/"):
+            return Response(200, {"id": {"users/alice": 11, "users/bob": 12}[path]})
+        if "rulesets" in path:
+            return Response(200, [{"id": 7, "name": "baseline-default-branch", "source_type": "Repository"}])
+        return Response(404, {"message": "Not Found"})
+
+    def send(self, method, path, body=None):
+        if not self.allow_writes:
+            raise WriteRefused(path)
+        RecordingGh.writes.append((method, path, body))
+        if RecordingGh.fail_on and RecordingGh.fail_on in path:
+            return Response(422, {"message": "boom"})
+        return Response(204)
+
+
+class ApplyTests(unittest.TestCase):
+    def setUp(self):
+        RecordingGh.writes = []
+        RecordingGh.fail_on = None
+        self.tmp = tempfile.TemporaryDirectory()
+        self.clean = Path(self.tmp.name) / "clean.toml"
+        self.clean.write_text(CLEAN_TOML)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, argv, tty=False, typed=""):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "GhRunner", RecordingGh), \
+                mock.patch("sys.stdin.isatty", return_value=tty), \
+                mock.patch("builtins.input", return_value=typed), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dry_run_makes_no_calls(self):
+        code, out, _ = self.run_cli(["--config", str(self.clean), "plan", "--repo", "o/r"])
+        self.assertEqual(code, 0)
+        self.assertEqual(RecordingGh.writes, [])
+        self.assertIn("DRY RUN", out)
+
+    def test_repo_is_required(self):
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            cli.main(["--config", str(self.clean), "plan", "--apply"])
+
+    def test_placeholders_block_apply(self):
+        code, _, err = self.run_cli(["plan", "--repo", "o/r", "--apply", "--yes"])  # real baseline.toml
+        self.assertEqual(code, 3)
+        self.assertIn("placeholders", err)
+        self.assertEqual(RecordingGh.writes, [])
+
+    def test_no_tty_without_yes_refuses(self):
+        code, _, _ = self.run_cli(["--config", str(self.clean), "plan", "--repo", "o/r", "--apply"])
+        self.assertEqual(code, 3)
+        self.assertEqual(RecordingGh.writes, [])
+
+    def test_wrong_confirmation_refuses(self):
+        code, _, _ = self.run_cli(["--config", str(self.clean), "plan", "--repo", "o/r", "--apply"],
+                                  tty=True, typed="o/other")
+        self.assertEqual(code, 3)
+        self.assertEqual(RecordingGh.writes, [])
+
+    def test_apply_order_and_idempotent_ruleset(self):
+        code, _, err = self.run_cli(["--config", str(self.clean), "plan", "--repo", "o/r", "--apply"],
+                                    tty=True, typed="o/r")
+        self.assertEqual(code, 0, err)
+        paths = [p for _, p, _ in RecordingGh.writes]
+        idx = paths.index
+
+        self.assertLess(idx("repos/o/r/vulnerability-alerts"), idx("repos/o/r/automated-security-fixes"))
+        self.assertLess(idx("repos/o/r"), idx("repos/o/r/code-scanning/default-setup"))
+        self.assertLess(idx("repos/o/r/environments/prod"),
+                        idx("repos/o/r/environments/prod/deployment-branch-policies"))
+        self.assertLess(idx("repos/o/r/actions/permissions"),
+                        idx("repos/o/r/actions/permissions/selected-actions"))
+        self.assertIn(("PUT", "repos/o/r/rulesets/7"), [(m, p) for m, p, _ in RecordingGh.writes])
+        prod = next(b for m, p, b in RecordingGh.writes if p == "repos/o/r/environments/prod")
+        self.assertEqual([r["id"] for r in prod["reviewers"]], [11, 12])
+        self.assertFalse(any(m in ("GET", "DELETE") for m, _, _ in RecordingGh.writes))
+
+    def test_failed_write_stops(self):
+        RecordingGh.fail_on = "automated-security-fixes"
+        code, _, err = self.run_cli(["--config", str(self.clean), "plan", "--repo", "o/r", "--apply", "--yes"])
+        self.assertEqual(code, 1)
+        self.assertIn("Stopped", err)
+        self.assertEqual(RecordingGh.writes[-1][1], "repos/o/r/automated-security-fixes")
+        self.assertEqual(len(RecordingGh.writes), 2)
+
+    def test_code_security_switch(self):
+        cfg = base_cfg()
+        sa = P.security_and_analysis_payload(cfg, ctx(tier="ghas"))["security_and_analysis"]
+        self.assertEqual(sa["code_security"], {"status": "enabled"})
+        pub = P.security_and_analysis_payload(cfg, ctx(tier="ghas", visibility="public"))
+        self.assertNotIn("code_security", pub["security_and_analysis"])
+        off = base_cfg(security={"code_scanning": "off"})
+        self.assertNotIn("code_security",
+                         P.security_and_analysis_payload(off, ctx(tier="ghas"))["security_and_analysis"])
