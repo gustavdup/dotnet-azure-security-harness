@@ -81,18 +81,70 @@ DELIVERED = f"""{T} | where RecordType == "delivery"
 ALERT_HISTORY_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade"  # VERIFY link
 WITH_AZURE = ('| extend SentTo = iff(route == "page", strcat(iff(isempty(SentTo), "", strcat(SentTo, "; ")), '
               '"Azure alert: see Alert history"), SentTo)\n'
-              f'| extend AzureAlert = iff(route == "page", "{ALERT_HISTORY_URL}", "")')
+              '| extend AzureAlert = iff(route == "page", "Alert history", ""), '
+              f'link_azure = iff(route == "page", "{ALERT_HISTORY_URL}", "")')
+
+# ---------------------------------------------------------------------------------------------- links
+#
+# Every link is a Grafana data link on a visible column, built from a hidden column named link_*
+# that the query computes from the row (repo, commit, run_id, run_url, url, advisory_id,
+# pending_pr, component_id, workflow). Links open in a new tab. The data source's own "View in
+# Azure Portal" link (it opens the Logs query blade) is removed from every column.
+LINK_PREFIX = "link_"
+GH = 'strcat("https://github.com/", repo'
+# The GitHub Actions run of the row (alert rows carry run_url; every row carries repo and run_id).
+# A run id that is not a number (a replayed or hand-made row) links to the workflow's runs instead.
+RUN_URL = (f'case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @"^[0-9]+$", '
+           f'{GH}, "/actions/runs/", run_id), isnotempty(repo) and isnotempty(workflow), '
+           f'{GH}, "/actions/workflows/", workflow, ".yml"), isnotempty(repo), {GH}, "/actions"), "")')
+COMMIT_URL = f'iff(isnotempty(repo) and isnotempty(commit), {GH}, "/commit/", commit), "")'
+REPO_URL = f'iff(isnotempty(repo), {GH}), "")'
+
+
+def doc_url(anchor: str, path: str = "harness/README.md") -> str:
+    """A file in the repo at the row's commit (main when the row has none), at an anchor."""
+    return f'iff(isnotempty(repo), {GH}, "/blob/", iff(isnotempty(commit), commit, "HEAD"), "/{path}{anchor}"), "")'
+
+
+# Each check's response card is in harness/README.md section 7.
+CHECK_DOC = doc_url("#7-response-cards")
+ROLLOUT_DOC = doc_url("#5-rollout-dates")
+SUPPRESSIONS_FILE = doc_url("", "harness/config/suppressions.yml")
+# An advisory: the row's url, else the GitHub advisory (GHSA) or the NVD entry (CVE).
+ADVISORY_URL = ('case(isnotempty(url), url, advisory_id startswith "GHSA-", strcat("https://github.com/advisories/", advisory_id), '
+                'advisory_id startswith "CVE-", strcat("https://nvd.nist.gov/vuln/detail/", advisory_id), "")')
+WORKFLOW_URL = f'iff(isnotempty(repo) and isnotempty(workflow), {GH}, "/actions/workflows/", workflow, ".yml"), "")'
+# Dependabot pull requests: one update job's (its groups are named after the job id), or all open ones.
+DEPENDABOT_PRS = f'{GH}, "/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot")'
+JOB_PRS = f'iff(isnotempty(repo), strcat({DEPENDABOT_PRS}, "+", component_id), "")'
+# pending_pr reads "#51 (group), open 3 days": the pull request itself.
+PENDING_PR_URL = f'iff(isnotempty(repo) and pending_pr matches regex @"#[0-9]+", {GH}, "/pull/", extract(@"#([0-9]+)", 1, pending_pr)), "")'
+# A pinned component's release page: url when HX-VERSIONS sent one, else derived for actions and PyPI packages.
+# Else harness/versions.yml, where the component is listed.
+RELEASE_URL = ('case(isnotempty(url), url, component_type == "action", strcat("https://github.com/", component_id, "/releases"), '
+               'component_type == "python-requirements", strcat("https://pypi.org/project/", tostring(split(component_id, ":")[1]), "/"), '
+               + doc_url("", "harness/versions.yml") + ')')
+AZURE_RESOURCE = "https://portal.azure.com/#@/resource"
+ACTIVITY_LOG_URL = "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/ActivityLogBlade"  # VERIFY link
+ENTRA_AUDIT_URL = "https://portal.azure.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Audit"  # VERIFY link
+ALERTS_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade"  # VERIFY link
 
 # ---------------------------------------------------------------------------------------------- styling
 
-# Colours for every status word the harness writes. Grafana colour names.
+# Colours for every status word the harness and Azure write, by value (never by threshold: a
+# threshold on text makes every unmapped word the base colour, green). Grafana colour names. A
+# word that is not listed gets no colour.
 STATUS_COLOURS = {
-    "PASS": "green", "OK": "green", "Resolved": "green", "Closed": "green",
-    "FAIL": "red", "BLOCK": "red", "LATE": "red", "Open": "red", "New": "red", "CONFIG_ERROR": "red",
-    "INFRA": "orange", "WARN": "yellow",
-    "BEHIND": "blue", "Acknowledged": "blue",
-    "NOT_CONFIGURED": "text", "NOT_TRACKED": "text",
+    # check results
+    "PASS": "green", "OK": "green", "FAIL": "red", "BLOCK": "red", "LATE": "red", "CONFIG_ERROR": "red",
+    "INFRA": "orange", "WARN": "yellow", "BEHIND": "blue", "NOT_CONFIGURED": "text", "NOT_TRACKED": "text",
+    # alert state: harness alerts (Open, Acknowledged, Resolved) and Azure alerts (New, Acknowledged, Closed)
+    "Open": "red", "New": "red", "Acknowledged": "orange", "Resolved": "green", "Closed": "green",
+    # severity: harness words and Azure Sev0 (most severe) to Sev4
     "critical": "dark-red", "high": "red", "medium": "orange", "low": "blue",
+    "Sev0": "red", "Sev1": "orange", "Sev2": "yellow", "Sev3": "blue", "Sev4": "text",
+    # delivery and escalation outcomes
+    "sent": "green", "failed": "red", "pending": "orange", "skipped": "text", "cancelled": "text",
 }
 STATUS_MAPPINGS = [{"type": "value", "options": {
     k: {"color": c, "index": i} for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
@@ -101,23 +153,34 @@ LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|R
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success")
 
 
-def table_field_config(link_column: str | None = None) -> dict:
+def no_source_links() -> dict:
+    """Override that removes the data source's own links (they open the Logs query blade)."""
+    return {"matcher": {"id": "byRegexp", "options": "/.*/"}, "properties": [{"id": "links", "value": []}]}
+
+
+def data_link(column: str, link_field: str, title: str) -> dict:
+    return {"matcher": {"id": "byName", "options": column}, "properties": [
+        {"id": "links", "value": [{"title": title, "url": "${__data.fields." + link_field + "}", "targetBlank": True}]}]}
+
+
+def table_field_config(links: dict[str, tuple[str, str]] | None = None) -> dict:
+    """links: visible column -> (hidden link_* column, link title)."""
     overrides = [
+        no_source_links(),
         {"matcher": {"id": "byRegexp", "options": STATUS_COLUMNS},
          "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}},
                         {"id": "custom.width", "value": 130}]},
         {"matcher": {"id": "byRegexp", "options": LONG_TEXT},
          "properties": [{"id": "custom.cellOptions", "value": {"type": "auto", "wrapText": True}},
                         {"id": "custom.minWidth", "value": 220}]},
+        {"matcher": {"id": "byRegexp", "options": f"/^{LINK_PREFIX}/"},
+         "properties": [{"id": "custom.hidden", "value": True}]},
     ]
-    if link_column:
-        overrides.append({"matcher": {"id": "byName", "options": link_column}, "properties": [
-            {"id": "links", "value": [{"title": "Alert history", "url": "${__value.raw}", "targetBlank": True}]},
-            {"id": "mappings", "value": [{"type": "special", "options": {
-                "match": "empty", "result": {"text": ""}}}, {"type": "regex", "options": {
-                "pattern": "^https://.*", "result": {"text": "Alert history"}}}]}]})
-    return {"defaults": {"mappings": STATUS_MAPPINGS, "custom": {"align": "auto", "filterable": True, "inspect": True,
-                                                                 "cellOptions": {"type": "auto"}}},
+    for column, (field, title) in (links or {}).items():
+        assert field.startswith(LINK_PREFIX), field
+        overrides.append(data_link(column, field, title))
+    return {"defaults": {"mappings": STATUS_MAPPINGS, "color": {"mode": "fixed", "fixedColor": "transparent"},
+                         "custom": {"align": "auto", "filterable": True, "inspect": True, "cellOptions": {"type": "auto"}}},
             "overrides": overrides}
 
 
@@ -153,8 +216,13 @@ def pos(x: int, y: int, w: int, h: int) -> dict:
     return {"x": x, "y": y, "w": w, "h": h}
 
 
+def panel_links(links: list[tuple[str, str]] | None) -> list[dict]:
+    return [{"title": t, "url": u, "targetBlank": True} for t, u in links or []]
+
+
 def table(title: str, kql: str, grid: dict, description: str = "", dashboard_time: bool = True,
-          link_column: str | None = None, arg: bool = False) -> dict:
+          links: dict[str, tuple[str, str]] | None = None, arg: bool = False,
+          header_links: list[tuple[str, str]] | None = None) -> dict:
     sort = sort_column(kql)
     opts = {"showHeader": True, "cellHeight": "sm", "footer": {"show": False, "reducer": ["sum"], "countRows": False,
                                                                 "enablePagination": True}}
@@ -162,34 +230,36 @@ def table(title: str, kql: str, grid: dict, description: str = "", dashboard_tim
         opts["sortBy"] = [{"displayName": sort, "desc": True}]
     return {"id": next(_ids), "type": "table", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [arg_target(kql) if arg else la_target(kql, dashboard_time)],
-            "fieldConfig": table_field_config(link_column), "options": opts}
+            "fieldConfig": table_field_config(links), "options": opts, "links": panel_links(header_links)}
 
 
-def stat(title: str, kql: str, grid: dict, description: str, warn_at: int = 1, colour: str = "red",
+def stat(title: str, kql: str, grid: dict, description: str, link_title: str, warn_at: int = 1, colour: str = "red",
          unit: str = "none") -> dict:
+    """A tile. The query returns Value and link_value (where a click on the tile goes)."""
     return {"id": next(_ids), "type": "stat", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [la_target(kql)],
             "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": "0", "color": {"mode": "thresholds"},
                                          "thresholds": {"mode": "absolute", "steps": [
                                              {"color": "green", "value": None}, {"color": colour, "value": warn_at}]}},
-                            "overrides": []},
-            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                            "overrides": [no_source_links(), data_link("Value", "link_value", link_title)]},
+            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^Value$/", "values": False},
                         "colorMode": "background", "graphMode": "none", "justifyMode": "center",
                         "textMode": "value", "orientation": "auto"}}
 
 
-def bars(title: str, kql: str, grid: dict, description: str = "", stacked: bool = True) -> dict:
+def bars(title: str, kql: str, grid: dict, description: str = "", stacked: bool = True,
+         header_links: list[tuple[str, str]] | None = None) -> dict:
     return {"id": next(_ids), "type": "timeseries", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [la_target(kql, fmt="time_series")],
             "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 80, "lineWidth": 1,
                                                     "stacking": {"mode": "normal" if stacked else "none", "group": "A"}},
                                          "color": {"mode": "palette-classic"}},
-                            "overrides": [{"matcher": {"id": "byRegexp", "options": f"/{k}/"},
+                            "overrides": [no_source_links()] + [{"matcher": {"id": "byRegexp", "options": f"/{k}/"},
                                            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
                                           for k, c in (("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"),
                                                        ("INFRA", "orange"), ("WARN", "yellow"), ("NOT_CONFIGURED", "gray"))]},
             "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
-                        "tooltip": {"mode": "multi", "sort": "desc"}}}
+                        "tooltip": {"mode": "multi", "sort": "desc"}}, "links": panel_links(header_links)}
 
 
 def text(title: str, md: str, grid: dict) -> dict:
@@ -204,11 +274,12 @@ def row(title: str, y: int, collapsed: bool = False) -> dict:
 
 # ---------------------------------------------------------------------------------------------- tiles
 
-LATEST_CHECK = f"""{T}
+# The newest row in the time range: where a tile links when its own rows do not say.
+LAST_ROW = f"""let newest = {T}
 {F_TIME}
-| where RecordType == "check"
-{F_ALL}
-| summarize arg_max(TimeGenerated, outcome) by workflow, check_id"""
+| where isnotempty(repo)
+{F_REPO}
+| top 1 by TimeGenerated;"""
 
 TILES = [
     stat("Open page alerts", f"""{T}
@@ -217,41 +288,72 @@ TILES = [
 {F_ALL}
 | summarize arg_max(TimeGenerated, state) by dedup_key
 | where state == "Open"
-| summarize Value = count()""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open."),
-    stat("Checks failing", f"""{LATEST_CHECK}
+| summarize Value = count()
+| extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open. "
+         "Click: Azure Monitor alerts.", "Azure Monitor alerts"),
+    stat("Checks failing", f"""{LAST_ROW}
+{T}
+{F_TIME}
+| where RecordType == "check"
+{F_ALL}
+| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id
 | where outcome in ("FAIL", "BLOCK")
-| summarize Value = count()""", pos(4, 0, 4, 4), "Checks whose latest run failed (FAIL or BLOCK)."),
-    stat("Checks INFRA", f"""{LATEST_CHECK}
+| summarize Value = count(), link_value = take_any({RUN_URL})
+| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
+         pos(4, 0, 4, 4), "Checks whose latest run failed (FAIL or BLOCK). Click: the run of a failing check.",
+         "GitHub Actions run"),
+    stat("Checks INFRA", f"""{LAST_ROW}
+{T}
+{F_TIME}
+| where RecordType == "check"
+{F_ALL}
+| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id
 | where outcome == "INFRA"
-| summarize Value = count()""", pos(8, 0, 4, 4), "Checks that could not finish on their latest run. INFRA is never a pass.",
-         colour="orange"),
-    stat("Warn gates due in 14 days", f"""{T}
+| summarize Value = count(), link_value = take_any({RUN_URL})
+| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
+         pos(8, 0, 4, 4), "Checks that could not finish on their latest run. INFRA is never a pass. Click: the run "
+         "of an INFRA check.", "GitHub Actions run", colour="orange"),
+    stat("Warn gates due in 14 days", f"""{LAST_ROW}
+{T}
 {F_TIME}
 | where RecordType == "warn_gate"
 {F_REPO}
 | summarize arg_max(TimeGenerated, flip_date) by check_id
 | extend DaysLeft = datetime_diff('day', todatetime(flip_date), startofday(now()))
 | where DaysLeft between (0 .. 14)
-| summarize Value = count()""", pos(12, 0, 4, 4), "Gates in warn mode that flip to blocking within 14 days.",
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {ROLLOUT_DOC})""", pos(12, 0, 4, 4),
+         "Gates in warn mode that flip to blocking within 14 days. Click: the rollout dates.", "Rollout dates",
          colour="yellow"),
-    stat("Components behind", f"""{T}
+    stat("Components behind", f"""{LAST_ROW}
+{T}
 {F_TIME}
 | where RecordType == "version_component"
 {F_REPO}
 | summarize arg_max(TimeGenerated, status, days_behind) by component_id
 | where status in ("BEHIND", "WARN", "FAIL") and isnotnull(days_behind)
-| summarize Value = count()""", pos(16, 0, 4, 4), "Pinned components with a newer release (HX-VERSIONS).",
-         colour="blue"),
-    stat("Security update waiting", f"""{T}
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(16, 0, 4, 4),
+         "Pinned components with a newer release (HX-VERSIONS). Click: open Dependabot pull requests.",
+         "Dependabot pull requests", colour="blue"),
+    stat("Security update waiting", f"""{LAST_ROW}
+{T}
 {F_TIME}
 | where RecordType == "version_component"
 {F_REPO}
 | summarize arg_max(TimeGenerated, status) by component_id
 | where status == "FAIL"
-| summarize Value = count()""", pos(20, 0, 4, 4), "Pinned components with a security fix not yet applied."),
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(20, 0, 4, 4),
+         "Pinned components with a security fix not yet applied. Click: open Dependabot pull requests.",
+         "Dependabot pull requests"),
 ]
 
 # ---------------------------------------------------------------------------------------------- overview
+
+RUN_LINK = ("link_run", "GitHub Actions run")
+ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc", "Response card"),
+               "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
 
 OVERVIEW = [
     table("Recent important alerts", f"""{T}
@@ -265,10 +367,13 @@ OVERVIEW = [
 | extend Rank = {SEVERITY_RANK}
 | order by Rank asc, TimeGenerated desc
 | project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, ["Sent to"] = SentTo,
-    ["Azure alert"] = AzureAlert, ["What to do"] = summary, State = state, Route = route, Status = status""",
+    ["Azure alert"] = AzureAlert, ["What to do"] = summary, State = state, Route = route, Status = status,
+    link_alert = iff(isnotempty({ADVISORY_URL}), {ADVISORY_URL}, {RUN_URL}), link_run = {RUN_URL}, link_doc = {CHECK_DOC},
+    link_azure""",
           pos(0, 4, 24, 9), "Last 7 days, most urgent first. State: the State variable (default Open). Sent to: the "
-          "latest delivery per channel. Pages go through Azure Monitor: see Alert history.",
-          dashboard_time=False, link_column="Azure alert"),
+          "latest delivery per channel. Pages go through Azure Monitor: see Alert history. Click Alert for the "
+          "advisory or the run, Source for the response card, When for the run.",
+          dashboard_time=False, links=ALERT_LINKS, header_links=[("Azure Monitor alerts", ALERTS_URL)]),
     table("Latest status per check", f"""{T}
 {F_TIME}
 | where RecordType == "check"
@@ -278,9 +383,13 @@ OVERVIEW = [
 {F_STATUS}
 | project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,
     ["Pass rate %"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,
-    ["New findings"] = new_findings, Backlog = backlog_findings, ["Harness version"] = harness_version, ["Last run"] = TimeGenerated
+    ["New findings"] = new_findings, Backlog = backlog_findings, ["Harness version"] = harness_version, ["Last run"] = TimeGenerated,
+    link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_workflow = {WORKFLOW_URL}
 | order by Status asc, Check asc""", pos(0, 13, 24, 10),
-          "Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass."),
+          "Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass. Click Check for its response "
+          "card, Name, Status or Last run for the run (job logs), Workflow for its run history.",
+          links={"Check": ("link_doc", "Response card"), "Name": RUN_LINK, "Status": RUN_LINK, "Last run": RUN_LINK,
+                 "Workflow": ("link_workflow", "Workflow runs")}),
     bars("Check results over time", f"""{T}
 {F_TIME}
 | where RecordType == "check"
@@ -293,14 +402,16 @@ OVERVIEW = [
 | where RecordType == "check"
 {F_ALL}
 | summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")),
-    Overall = take_anyif(overall, isnotempty(overall)) by workflow
+    Overall = take_anyif(overall, isnotempty(overall)), arg_max(TimeGenerated, repo, run_id, run_url) by workflow
 | extend ExpectedHours = iff(workflow == "advisory-watch", 10, 26)
 | extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)
 | extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
 | join kind=leftouter ({T} {F_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow
 | project Workflow = workflow, Overall, ["Last success"] = LastCompleted, ["Hours since"] = HoursSince,
-    ["Expected every (h)"] = ExpectedHours, Freshness, ["Heartbeat outcome"] = outcome""", pos(14, 23, 10, 8),
-          "LATE: no completed run within the expected interval."),
+    ["Expected every (h)"] = ExpectedHours, Freshness, ["Heartbeat outcome"] = outcome,
+    link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL}""", pos(14, 23, 10, 8),
+          "LATE: no completed run within the expected interval. Click Workflow for its run history, Overall for the "
+          "latest run.", links={"Workflow": ("link_workflow", "Workflow runs"), "Overall": RUN_LINK}),
 ]
 
 # ---------------------------------------------------------------------------------------------- PR gates
@@ -314,25 +425,33 @@ GATES = [
 | where todatetime(flip_date) > now()
 | join kind=leftouter ({T} {F_TIME} | where RecordType == "check" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id
 | project Gate = check_id, Mode = mode, ["Flips on"] = flip_date, ["Days left"] = datetime_diff('day', todatetime(flip_date), startofday(now())),
-    Backlog = backlog_findings, Owner = owner
-| order by ["Days left"] asc""", pos(0, 0, 12, 8)),
+    Backlog = backlog_findings, Owner = owner, link_doc = {CHECK_DOC}, link_rollout = {ROLLOUT_DOC}
+| order by ["Days left"] asc""", pos(0, 0, 12, 8), "Click Gate for its response card, Flips on for the rollout dates.",
+          links={"Gate": ("link_doc", "Response card"), "Flips on": ("link_rollout", "Rollout dates")}),
     table("Suppressions expiring in 14 days", f"""{T}
 {F_TIME}
 | where RecordType == "suppression_expiring"
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by suppression_id
 | where todatetime(expires) >= startofday(now())
-| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now()))
-| order by Days asc""", pos(12, 0, 12, 8), "An expired suppression fails its gate."),
+| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now())),
+    link_file = {SUPPRESSIONS_FILE}, link_doc = {CHECK_DOC}
+| order by Days asc""", pos(12, 0, 12, 8), "An expired suppression fails its gate. Click Id for suppressions.yml.",
+          links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
     table("PR verdicts (pr-gate runs)", f"""{T}
 {F_TIME}
 | where RecordType == "check" and workflow == "pr-gate"
 {F_REPO}
 | summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),
-    FailedGates = strcat_array(make_set_if(check_id, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), Commit = take_any(commit) by run_id, repo
+    FailedGates = strcat_array(make_set_if(check_id, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), commit = take_any(commit),
+    run_url = take_anyif(run_url, isnotempty(run_url)), workflow = take_any(workflow) by run_id, repo
 | order by Finished desc
-| project Run = run_id, Repository = repo, Commit = substring(Commit, 0, 7), Verdict, ["Failed gates"] = FailedGates, Finished""",
-          pos(0, 8, 24, 8), "The rows carry the run id and commit; the pull request number and author are not sent."),
+| project Run = run_id, Repository = repo, Commit = substring(commit, 0, 7), Verdict, ["Failed gates"] = FailedGates, Finished,
+    link_run = {RUN_URL}, link_commit = {COMMIT_URL}, link_repo = {REPO_URL}""",
+          pos(0, 8, 24, 8), "The rows carry the run id and commit; the pull request number and author are not sent. "
+          "Click Run or Verdict for the run, Commit for the commit.",
+          links={"Run": RUN_LINK, "Verdict": RUN_LINK, "Commit": ("link_commit", "Commit"),
+                 "Repository": ("link_repo", "Repository")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- Advisories
@@ -350,17 +469,24 @@ ADVISORIES = [
 {F_TIME}
 | where RecordType == "alert" and isnotempty(advisory_id) and status == "FAIL"
 {F_REPO}
-| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == "critical"), High = dcountif(dedup_key, severity == "high")
+| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == "critical"), High = dcountif(dedup_key, severity == "high"),
+    Advisories = strcat_array(make_set(advisory_id, 5), ", "), arg_max(TimeGenerated, url, advisory_id)
     by Component = component_id
-| order by Critical desc, High desc, Matches desc""", pos(8, 0, 16, 8)),
+| order by Critical desc, High desc, Matches desc
+| project Component, Matches, Critical, High, Advisories, link_advisory = {ADVISORY_URL}""", pos(8, 0, 16, 8),
+          "Click Advisories for the newest advisory (GitHub advisory, NVD or the feed's own page).",
+          links={"Advisories": ("link_advisory", "Advisory")}),
     table("Pages sent (alerts that paged the on-duty person)", f"""{T}
 {F_TIME}
 | where RecordType == "alert" and route == "page"
 {F_ALL}
 | join kind=leftouter ({DELIVERED}) on dedup_key
 {WITH_AZURE}
-| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, ["Sent to"] = SentTo, ["Azure alert"] = AzureAlert
-| order by Time desc""", pos(0, 8, 24, 8), link_column="Azure alert"),
+| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, ["Sent to"] = SentTo, ["Azure alert"] = AzureAlert,
+    link_alert = iff(isnotempty({ADVISORY_URL}), {ADVISORY_URL}, {RUN_URL}), link_run = {RUN_URL}, link_doc = {CHECK_DOC}, link_azure
+| order by Time desc""", pos(0, 8, 24, 8),
+          links={"Title": ("link_alert", "Advisory or run"), "Time": RUN_LINK, "Source": ("link_doc", "Response card"),
+                 "Azure alert": ("link_azure", "Azure alert history")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- Identity
@@ -370,7 +496,7 @@ IDENTITY = [
          "the Activity Log (separate from GitHub). Acknowledge a page in **Azure Monitor > Alerts** (Change state) or "
          "the Azure mobile app; the escalation Logic App pages the backup when nobody does. Alert history keeps 30 "
          "days. Delivery of an SMS or voice call to a handset is not confirmed anywhere (VERIFY).", pos(0, 0, 24, 3)),
-    table("Azure identity and control-plane alerts (30 days)", """
+    table("Azure identity and control-plane alerts (30 days)", f"""
 alertsmanagementresources
 | where type =~ "microsoft.alertsmanagement/alerts"
 | extend RuleId = tostring(properties.essentials.alertRule)
@@ -378,12 +504,16 @@ alertsmanagementresources
 | where Rule startswith "harness-"
 | extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),
     Fired = todatetime(properties.essentials.startDateTime)
-| summarize Fired30d = count(), LastFired = max(Fired), Severity = take_any(Severity),
-    StillOpen = countif(State == "New"), Acknowledged = countif(State == "Acknowledged") by Rule
-| extend State = iff(StillOpen > 0, "New", iff(Acknowledged > 0, "Acknowledged", "Closed"))
-| project Rule, Severity, ["Fired (30 d)"] = Fired30d, ["Last fired"] = LastFired, State, ["Not acknowledged"] = StillOpen
-| order by ["Last fired"] desc""", pos(0, 3, 24, 8), "Azure Resource Graph, subscription from the Subscription variable.",
-          arg=True),
+| summarize Fired30d = count(), StillNew = countif(State == "New"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule
+| project Rule, Severity, ["Fired (30 d)"] = Fired30d, ["Last fired"] = Fired, State, ["Still new"] = StillNew,
+    link_rule = strcat("{AZURE_RESOURCE}", RuleId), link_alert = strcat("{AZURE_RESOURCE}", id)
+| order by ["Last fired"] desc""", pos(0, 3, 24, 8), "Azure Resource Graph, subscription from the Subscription "
+          "variable. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: "
+          "alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the "
+          "newest alert (acknowledge or close it there).",
+          arg=True, links={"Rule": ("link_rule", "Alert rule"), "Last fired": ("link_alert", "Newest alert"),
+                           "State": ("link_alert", "Newest alert")},
+          header_links=[("Azure Monitor alerts", ALERTS_URL)]),
     bars("Entra changes on the alert list (AuditLogs)", """AuditLogs
 | where $__timeFilter(TimeGenerated)
 | where OperationName in ("Add member to role", "Add eligible member to role", "Add member to role completed (PIM activation)",
@@ -391,22 +521,30 @@ alertsmanagementresources
     "Consent to application", "Add delegated permission grant", "Add app role assignment to service principal", "Add user", "Invite external user")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
 | summarize Events = count() by bin(TimeGenerated, 1d), OperationName
-| order by TimeGenerated asc""", pos(0, 11, 12, 8), "Needs the Entra export (setup stage B)."),
-    table("Control-plane changes on the alert list (AzureActivity)", """AzureActivity
+| order by TimeGenerated asc""", pos(0, 11, 12, 8), "Needs the Entra export (setup stage B). The panel link opens "
+         "the Entra audit log.", header_links=[("Entra audit log", ENTRA_AUDIT_URL)]),
+    table("Control-plane changes on the alert list (AzureActivity)", f"""AzureActivity
 | where $__timeFilter(TimeGenerated)
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE",
     "MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE", "MICROSOFT.KEYVAULT/VAULTS/WRITE", "MICROSOFT.WEB/SITES/WRITE",
     "MICROSOFT.WEB/SITES/CONFIG/WRITE", "MICROSOFT.WEB/SITES/EXTENSIONS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE",
     "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE", "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE", "MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE")
-| summarize Count = count(), Last = max(TimeGenerated) by Operation = OperationNameValue, Caller
-| order by Last desc""", pos(12, 11, 12, 8), "Needs the Activity Log export (setup stage B)."),
+| summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller
+| project Operation, Caller, Count, Last = TimeGenerated,
+    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/eventlogs"), "")
+| order by Last desc""", pos(12, 11, 12, 8), "Needs the Activity Log export (setup stage B). Click Operation for the "
+          "Activity log of the newest resource it changed.",
+          links={"Operation": ("link_resource", "Activity log of the resource")},
+          header_links=[("Activity log", ACTIVITY_LOG_URL)]),
     table("Escalation steps (escalation Logic App)", f"""{T}
 {F_TIME}
 | where RecordType == "delivery" and channel == "escalation"
-| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key
+| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,
+    link_alert = iff(dedup_key startswith "/subscriptions/", strcat("{AZURE_RESOURCE}", dedup_key), "")
 | order by Time desc""", pos(0, 19, 24, 6),
-          "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled."),
+          "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert "
+          "for the Azure alert.", links={"Alert": ("link_alert", "Azure alert")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- Versions
@@ -426,15 +564,26 @@ VERSIONS = [
     Tracked = countif(RecordType == "version_component" and status != "NOT_TRACKED"),
     ["Security update waiting"] = countif(RecordType == "version_component" and status == "FAIL"),
     ["Update jobs ran"] = countif(RecordType == "update_job" and status in ("PASS", "WARN")),
-    ["Update jobs"] = countif(RecordType == "update_job")""", pos(0, 3, 24, 4)),
+    ["Update jobs"] = countif(RecordType == "update_job"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow)
+| project ["Harness version"], ["Components behind"], Tracked, ["Security update waiting"], ["Update jobs ran"], ["Update jobs"],
+    link_changelog = {doc_url("", "harness/CHANGELOG.md")}, link_prs = iff(isnotempty(repo), {DEPENDABOT_PRS}, ""),
+    link_run = {RUN_URL}""", pos(0, 3, 24, 4),
+          "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran "
+          "for the nightly run.",
+          links={"Harness version": ("link_changelog", "Changelog"), "Components behind": ("link_prs", "Dependabot pull requests"),
+                 "Security update waiting": ("link_prs", "Dependabot pull requests"), "Update jobs ran": RUN_LINK}),
     table("Update jobs (Dependabot must run every week)", f"""{T}
 {F_TIME}
 | where RecordType == "update_job"
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by component_id
 | project ["Update job"] = alert_title, Covers = summary, Schedule = schedule, ["Last run"] = last_run,
-    ["Open PRs"] = open_prs, ["Auto-merge"] = auto_merge, State = status, Note = reason
-| order by ["Update job"] asc""", pos(0, 7, 24, 8)),
+    ["Open PRs"] = open_prs, ["Auto-merge"] = auto_merge, State = status, Note = reason,
+    link_prs = {JOB_PRS}, link_config = {doc_url("", "harness/config/updates.yml")}
+| order by ["Update job"] asc""", pos(0, 7, 24, 8),
+          "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
+          links={"Update job": ("link_prs", "Open Dependabot pull requests"), "Open PRs": ("link_prs", "Open Dependabot pull requests"),
+                 "Auto-merge": ("link_config", "updates.yml")}),
     table("Pinned components (everything the harness runs, from harness/versions.yml)", f"""{T}
 {F_TIME}
 | where RecordType == "version_component"
@@ -442,32 +591,65 @@ VERSIONS = [
 | summarize arg_max(TimeGenerated, *) by component_id
 | where "$show" == "All" or status !in ("PASS", "BEHIND", "NOT_TRACKED")
 | project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, ["Days behind"] = days_behind,
-    ["Updated by"] = updated_by, ["Pending PR"] = pending_pr, State = status, Note = summary
-| order by State asc, Component asc""", pos(0, 15, 24, 10), "Show variable: Needs attention (default) or All."),
+    ["Updated by"] = updated_by, ["Pending PR"] = pending_pr, State = status, Note = summary,
+    link_release = {RELEASE_URL}, link_pr = {PENDING_PR_URL}, link_inventory = {doc_url("", "harness/versions.yml")}
+| order by State asc, Component asc""", pos(0, 15, 24, 10), "Show variable: Needs attention (default) or All. Click "
+          "Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
+          links={"Component": ("link_release", "Releases"), "Latest": ("link_release", "Releases"),
+                 "Pending PR": ("link_pr", "Pull request"), "Pinned": ("link_inventory", "harness/versions.yml")}),
 ]
+
+GLOSSARY = """\
+| Word | Means |
+| --- | --- |
+| **PASS** | The check ran and found nothing that blocks. |
+| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |
+| **INFRA** | The check could not run or finish (a tool, network or permission problem). Never a pass: fix it and re-run. |
+| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date ("Flips on"). |
+| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
+| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |
+| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |
+| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |
+| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |
+| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |
+| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |
+| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
+
+Click a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.
+"""
 
 SECTIONS = [("PR gates", GATES), ("Advisories", ADVISORIES), ("Identity (Azure alerts)", IDENTITY),
             ("Versions and updates", VERSIONS)]
 
 
 def layout() -> list[dict]:
-    """Top panels, then one row per section with its panels placed below it (rows start open)."""
-    panels = [*TILES, *OVERVIEW]
+    """Rows layout: a folded glossary row, the top panels, then one open row per section."""
+    glossary = row("What the words mean", 0, collapsed=True)
+    glossary["panels"] = [text("Glossary", GLOSSARY, pos(0, 1, 24, 13))]
+    panels = [glossary]
+    for p in [*TILES, *OVERVIEW]:
+        panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + 1)))
     y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
     for title, items in SECTIONS:
         panels.append(row(title, y))
         y += 1
         for p in items:
-            p = dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + y))
-            panels.append(p)
+            panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + y)))
         y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
     return panels
 
 
 # ---------------------------------------------------------------------------------------------- variables
 
+# "All" in a multi-value variable is sent as the word all: the data source's $__contains(col, $var)
+# then becomes 1 == 1 (pkg/tsdb/azuremonitor/macros/macros.go). Without it "All" is the list of
+# values in the variable, which drops rows with an empty column and fails when the list is empty.
+ALL = "all"
+
+
 def la_var(name: str, label: str, kql: str) -> dict:
     return {"name": name, "label": label, "type": "query", "datasource": DS, "multi": True, "includeAll": True,
+            "allValue": ALL,
             "refresh": 2, "sort": 1, "current": {"text": ["All"], "value": ["$__all"]}, "options": [],
             "query": {"refId": "A", "datasource": DS, "queryType": "Azure Log Analytics",
                       "azureLogAnalytics": {"query": kql, "resources": ["$workspace"], "resultFormat": "table"}}}
@@ -475,7 +657,7 @@ def la_var(name: str, label: str, kql: str) -> dict:
 
 def custom_var(name: str, label: str, values: list[str], default: str | None, multi: bool = False) -> dict:
     v = {"name": name, "label": label, "type": "custom", "query": ",".join(values), "multi": multi,
-         "includeAll": multi,
+         "includeAll": multi, **({"allValue": ALL} if multi else {}),
          "options": [{"text": x, "value": x, "selected": x == default} for x in values]}
     v["current"] = {"text": ["All"], "value": ["$__all"]} if default is None else {"text": default, "value": default}
     return v
@@ -498,13 +680,21 @@ VARIABLES = [
 ]
 
 
-def build() -> dict:
+# Layout: "rows" (classic collapsible rows) or "tabs" (Grafana dynamic dashboards, schema v2: an
+# Overview tab and one tab per section). Azure Monitor dashboards with Grafana has temporarily
+# disabled dynamic dashboards (the portal shows "The Dynamic Dashboard feature is temporarily
+# disabled ... All tabs and rows will appear as classic rows"), so the default is rows. Switch to
+# tabs here (or --layout tabs) when Azure turns them back on, then redeploy.
+LAYOUT = "rows"
+
+
+def build(layout_kind: str | None = None) -> dict:
     global _ids
     _ids = iter(range(1, 1000))
     panels = layout()
-    for i, p in enumerate(panels, start=1):
+    for i, p in enumerate(all_panels(panels), start=1):
         p["id"] = i
-    return {
+    v1 = {
         "title": "Security harness",
         "uid": UID,
         "description": "GitHub Actions results (HarnessResults_CL) and Azure identity and control-plane alerts. "
@@ -522,6 +712,98 @@ def build() -> dict:
         "templating": {"list": VARIABLES},
         "panels": panels,
     }
+    kind = layout_kind or LAYOUT
+    if kind == "rows":
+        return v1
+    if kind == "tabs":
+        return to_v2_tabs(v1)
+    raise ValueError(f"layout must be rows or tabs, not {kind!r}")
+
+
+def all_panels(panels: list[dict]):
+    for p in panels:
+        yield p
+        yield from all_panels(p.get("panels", []))
+
+
+# ---------------------------------------------------------------------------------------------- schema v2 tabs
+
+def _v2_query(t: dict) -> dict:
+    spec = {k: v for k, v in t.items() if k not in ("refId", "datasource")}
+    return {"kind": "PanelQuery", "spec": {"refId": t.get("refId", "A"), "hidden": False, "query": {
+        "kind": "DataQuery", "group": DS_TYPE, "version": "v0", "datasource": {"name": "${ds}"}, "spec": spec}}}
+
+
+def _v2_panel(p: dict) -> dict:
+    options = p.get("options", {})
+    return {"kind": "Panel", "spec": {
+        "id": p["id"], "title": p.get("title", ""), "description": p.get("description", ""), "links": p.get("links", []),
+        "data": {"kind": "QueryGroup", "spec": {"queries": [_v2_query(t) for t in p.get("targets", [])],
+                                                "transformations": [], "queryOptions": {}}},
+        "vizConfig": {"kind": "VizConfig", "group": p["type"], "version": "", "spec": {
+            "options": options, "fieldConfig": p.get("fieldConfig", {"defaults": {}, "overrides": []})}}}}
+
+
+def _v2_grid(items: list[dict], elements: dict) -> dict:
+    top = min((p["gridPos"]["y"] for p in items), default=0)
+    out = []
+    for p in items:
+        name = f"panel-{p['id']}"
+        elements[name] = _v2_panel(p)
+        g = p["gridPos"]
+        out.append({"kind": "GridLayoutItem", "spec": {"x": g["x"], "y": g["y"] - top, "width": g["w"], "height": g["h"],
+                                                       "element": {"kind": "ElementReference", "name": name}}})
+    return {"kind": "GridLayout", "spec": {"items": out}}
+
+
+def _v2_variable(v: dict) -> dict:
+    common = {"name": v["name"], "label": v.get("label", v["name"]), "hide": "dontHide", "skipUrlSync": False,
+              "current": v.get("current") or {"text": "", "value": ""}, "options": v.get("options", []),
+              "multi": v.get("multi", False), "includeAll": v.get("includeAll", False),
+              **({"allValue": v["allValue"]} if "allValue" in v else {})}
+    if v["type"] == "datasource":
+        return {"kind": "DatasourceVariable", "spec": {**common, "pluginId": v["query"], "refresh": "onDashboardLoad",
+                                                       "regex": "", "allowCustomValue": False}}
+    if v["type"] == "custom":
+        return {"kind": "CustomVariable", "spec": {**common, "query": v["query"], "allowCustomValue": False}}
+    q = dict(v["query"])
+    q.pop("refId", None)
+    q.pop("datasource", None)
+    return {"kind": "QueryVariable", "spec": {
+        **common, "refresh": "onTimeRangeChanged" if v.get("refresh") == 2 else "onDashboardLoad", "regex": "",
+        "sort": "alphabeticalAsc" if v.get("sort") == 1 else "disabled", "allowCustomValue": False,
+        "query": {"kind": "DataQuery", "group": DS_TYPE, "version": "v0", "datasource": {"name": "${ds}"}, "spec": q}}}
+
+
+def to_v2_tabs(v1: dict) -> dict:
+    """The same panels as schema v2 (the bare spec, as Azure stores it): Overview, one tab per section, glossary."""
+    elements: dict = {}
+    top, sections, current = [], [], None
+    for p in v1["panels"]:
+        if p["type"] == "row":
+            if p.get("panels"):                       # the folded glossary row
+                sections.append((p["title"], p["panels"]))
+            else:
+                current = (p["title"], [])
+                sections.append(current)
+        elif current is None:
+            top.append(p)
+        else:
+            current[1].append(p)
+    glossary = [s_ for s_ in sections if s_[1] and s_[1][0]["type"] == "text" and s_[1][0]["title"] == "Glossary"]
+    rest = [s_ for s_ in sections if s_ not in glossary]
+    tabs = [("Overview", top), *rest, *glossary]
+    return {
+        "title": v1["title"], "description": v1["description"], "tags": v1["tags"], "editable": True,
+        "cursorSync": "Crosshair", "preload": False, "liveNow": False, "links": [], "annotations": [],
+        "timeSettings": {"timezone": v1["timezone"], "from": v1["time"]["from"], "to": v1["time"]["to"],
+                         "autoRefresh": "", "autoRefreshIntervals": v1["timepicker"]["refresh_intervals"],
+                         "hideTimepicker": False, "fiscalYearStartMonth": 0},
+        "variables": [_v2_variable(v) for v in v1["templating"]["list"]],
+        "elements": elements,
+        "layout": {"kind": "TabsLayout", "spec": {"tabs": [
+            {"kind": "TabsLayoutTab", "spec": {"title": t, "layout": _v2_grid(items, elements)}} for t, items in tabs]}},
+    }
 
 
 # ---------------------------------------------------------------------------------------------- --queries
@@ -534,22 +816,15 @@ DEFAULTS = [
 ]
 
 
-def _targets(panel: dict):
-    for t in panel.get("targets", []):
-        yield t
-    for p in panel.get("panels", []):
-        yield from _targets(p)
-
-
 def queries(dash: dict | None = None):
     """Every query: (panel title, kind 'la' or 'arg', query with the defaults filled in)."""
-    dash = dash or build()
+    dash = dash or build("rows")
     for v in dash["templating"]["list"]:
         q = v.get("query")
         if isinstance(q, dict) and q.get("azureLogAnalytics"):
             yield f"variable {v['name']}", "la", q["azureLogAnalytics"]["query"]
-    for p in dash["panels"]:
-        for t in _targets(p):
+    for p in all_panels(dash["panels"]):
+        for t in p.get("targets", []):
             if "azureLogAnalytics" in t:
                 q, kind = t["azureLogAnalytics"]["query"], "la"
             else:
@@ -564,6 +839,7 @@ if __name__ == "__main__":
         for title, kind, q in queries():
             print(json.dumps({"panel": title, "kind": kind, "query": q}))
         sys.exit(0)
+    kind = sys.argv[sys.argv.index("--layout") + 1] if "--layout" in sys.argv else LAYOUT
     out = Path(__file__).with_name("dashboard.json")
-    out.write_text(json.dumps(build(), indent=1) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(build(kind), indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out} ({out.stat().st_size} bytes)")

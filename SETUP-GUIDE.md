@@ -743,6 +743,7 @@ Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or
 | Where | Shows |
 | --- | --- |
 | Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, Workflow, Status, State (default Open), Show |
+| Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, new findings and backlog, KEV, GHSA, the check id prefixes |
 | Tiles | Open page alerts, checks failing, checks INFRA, warn gates due in 14 days, components behind, security update waiting |
 | Recent important alerts | Last 7 days, most urgent first, filtered by State. **Sent to**: one entry per channel |
 | Latest status per check | Every check with its colour; then check results over time and the heartbeat per workflow |
@@ -752,12 +753,51 @@ Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or
 | Row: Versions and updates | Harness version and update health, Dependabot update jobs, pinned components |
 
 Click a row title to fold or unfold it. **Subscription** and **Workspace** open on the ones the
-deploy used; pick another workspace to look at another install.
+deploy used; pick another workspace to look at another install. **All** in Repository, Workflow
+and Status means no filter (rows with an empty value are kept).
+
+**Tabs.** The dashboard uses collapsible rows. Azure has temporarily disabled Grafana dynamic
+dashboards (the portal says "The Dynamic Dashboard feature is temporarily disabled" and shows tabs
+as rows). The generator can already write the same panels as tabs (Overview, PR gates,
+Advisories, Identity, Versions and updates, glossary): when Azure turns the feature back on, run
+`python3 harness/azure/grafana/build_dashboard.py --layout tabs` (or set `LAYOUT = "tabs"` in the
+script) and redeploy.
+
+**Links.** A blue cell opens what it names, always in a new tab:
+
+| Click | Opens |
+| --- | --- |
+| A tile | Failing or INFRA: the run of such a check; warn gates: the rollout dates; versions: open Dependabot pull requests; page alerts: Azure Monitor alerts |
+| Run, Name, Status, Last run, When | The GitHub Actions run (job logs). Rows without a run id open the workflow's runs |
+| Check, Gate, Source | The response cards in `harness/README.md` at the commit that ran |
+| Commit, Repository, Workflow | The commit, the repository, the workflow's run history |
+| Alert, Title, Advisories | The advisory (its own URL, GitHub Advisory Database for GHSA ids, NVD for CVE ids), else the run |
+| Update job, Open PRs, Pending PR | The open Dependabot pull requests for that job, or the pull request itself |
+| Component, Latest | The component's releases (GitHub releases, PyPI), else `harness/versions.yml` |
+| Identity: Rule, Last fired, State, Alert | The alert rule, or the newest alert itself in the portal (acknowledge or close it there) |
+| Identity: Operation | The Activity log of the resource that changed |
+
+The data source's own "View in Azure Portal" links (they open the query, not the thing) are
+switched off on every panel.
 
 **Tables.** Each table pages at the bottom and scrolls inside its panel. Click a column header to
 sort; tables with a time column open newest first ("Recent important alerts" stays most urgent
-first). Each column has a filter (the funnel next to its name). Status words are coloured: PASS
-green, FAIL and BLOCK red, INFRA orange, WARN yellow, NOT_CONFIGURED grey. Long text wraps; the
+first). Each column has a filter (the funnel next to its name). Words are coloured by value,
+never by threshold, so a word that is not listed stays uncoloured instead of green:
+
+| Colour | Words |
+| --- | --- |
+| Red | FAIL, BLOCK, LATE, CONFIG_ERROR, Open, New (nobody acknowledged it), Sev0, high, failed |
+| Dark red | critical |
+| Orange | INFRA, Acknowledged, Sev1, medium, pending |
+| Yellow | WARN, Sev2 |
+| Blue | BEHIND, Sev3, low |
+| Green | PASS, OK, Resolved, Closed, sent |
+| Grey | NOT_CONFIGURED, NOT_TRACKED, Sev4, skipped, cancelled |
+
+In "Azure identity and control-plane alerts", **State** is the current state of the newest alert
+of the rule (Azure Resource Graph, so a close in the portal shows at the next refresh) and **Still
+new** counts the rule's alerts nobody acknowledged or closed. Long text wraps; the
 cell menu (Inspect) shows the full value. **Sent to** shows the latest attempt per channel in plain
 words ("Teams: not set up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32", "Teams: failed
 (HTTP 400)"). A row routed to page goes through Azure Monitor: it says "Azure alert: see Alert

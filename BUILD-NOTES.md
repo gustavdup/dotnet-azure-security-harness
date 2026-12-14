@@ -469,3 +469,11 @@ VERIFY (new):
 32. The Workspace variable value from the Azure Monitor data source "Workspaces" query is the
     workspace resource id (the deploy sets the default to it). If it is not, Grafana opens on the
     first workspace in the list; pick the harness one and save.
+33. Portal deep links built by the dashboard: `https://portal.azure.com/#@/resource<id>` for an
+    alert rule, an alert (`.../providers/Microsoft.AlertsManagement/alerts/<guid>`) and
+    `<resource id>/eventlogs` for a resource's Activity log; the Alerts, Activity log and Entra
+    audit blades by `#view/...` name. GitHub and PyPI links were opened (HTTP 200); the portal
+    links were not opened in a signed-in browser.
+34. Tabs: a schema v2 TabsLayout dashboard deployed (tabs-spike), but the portal said "The Dynamic
+    Dashboard feature is temporarily disabled" and showed rows. Grafana there is v13.2.0 and its
+    feature toggle list lacks `dashboardNewLayouts`. Re-check, then use `--layout tabs`.

@@ -106,6 +106,22 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
   </div>
 
   <div class="grid">
+    <button class="row" aria-expanded="false" data-s="glossary"><span class="chev">▾</span>What the words mean <span class="cnt">(1 panel)</span></button>
+    <div class="sec grid w24" id="s-glossary" style="grid-column: span 24" hidden>
+      <div class="panel w24"><h3>Glossary</h3><div class="body"><table><tbody>
+        <tr><td><b>PASS</b></td><td>The check ran and found nothing that blocks.</td></tr>
+        <tr><td><b>FAIL / BLOCK</b></td><td>The check found a problem. In the PR gate, BLOCK stops the merge.</td></tr>
+        <tr><td><b>INFRA</b></td><td>The check could not run or finish. Never a pass: fix it and re-run.</td></tr>
+        <tr><td><b>WARN</b></td><td>A gate in warn mode: reports, does not block yet. Blocks from its date.</td></tr>
+        <tr><td><b>NOT_CONFIGURED</b></td><td>Switched off for this repo. A skipped check never counts as a pass.</td></tr>
+        <tr><td><b>Open / Acknowledged / Resolved</b></td><td>Harness alert states. Azure alerts say New, Acknowledged, Closed.</td></tr>
+        <tr><td><b>Sev0 to Sev4</b></td><td>Azure alert severity; Sev0 is the most urgent.</td></tr>
+        <tr><td><b>page / notify</b></td><td>page: SMS and voice call, any hour. notify: Teams or e-mail.</td></tr>
+        <tr><td><b>New findings / Backlog</b></td><td>Introduced by this change / already there.</td></tr>
+        <tr><td><b>KEV, GHSA, CVE</b></td><td>Known exploited vulnerabilities (CISA); advisory ids.</td></tr>
+        <tr><td><b>Check ids</b></td><td>PR- pull request gate, EST- nightly estate, GH- GitHub settings, HX- harness, AW- advisory watch, WF- workflow hardening.</td></tr>
+      </tbody></table></div></div>
+    </div>
     <!-- Stat tiles -->
     <div class="panel stat w4 bg-red"><h3>Open page alerts</h3><div class="v">1</div></div>
     <div class="panel stat w4 bg-red"><h3>Checks failing</h3><div class="v">1</div></div>

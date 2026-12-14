@@ -94,6 +94,7 @@
     },
     "multi": true,
     "includeAll": true,
+    "allValue": "all",
     "refresh": 2,
     "sort": 1,
     "current": {
@@ -131,6 +132,7 @@
     },
     "multi": true,
     "includeAll": true,
+    "allValue": "all",
     "refresh": 2,
     "sort": 1,
     "current": {
@@ -165,6 +167,7 @@
     "query": "PASS,WARN,BLOCK,FAIL,INFRA,NOT_CONFIGURED",
     "multi": true,
     "includeAll": true,
+    "allValue": "all",
     "options": [
      {
       "text": "PASS",
@@ -269,16 +272,45 @@
  "panels": [
   {
    "id": 1,
+   "type": "row",
+   "title": "What the words mean",
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   },
+   "panels": [
+    {
+     "id": 2,
+     "type": "text",
+     "title": "Glossary",
+     "gridPos": {
+      "x": 0,
+      "y": 1,
+      "w": 24,
+      "h": 13
+     },
+     "options": {
+      "mode": "markdown",
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **INFRA** | The check could not run or finish (a tool, network or permission problem). Never a pass: fix it and re-run. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
    "type": "stat",
    "title": "Open page alerts",
-   "description": "Alerts that paged the on-duty person and are still open.",
+   "description": "Alerts that paged the on-duty person and are still open. Click: Azure Monitor alerts.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -291,7 +323,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state) by dedup_key\n| where state == \"Open\"\n| summarize Value = count()",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state) by dedup_key\n| where state == \"Open\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\"",
       "resources": [
        "$workspace"
       ],
@@ -323,14 +355,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Azure Monitor alerts",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -341,17 +404,17 @@
    }
   },
   {
-   "id": 2,
+   "id": 4,
    "type": "stat",
    "title": "Checks failing",
-   "description": "Checks whose latest run failed (FAIL or BLOCK).",
+   "description": "Checks whose latest run failed (FAIL or BLOCK). Click: the run of a failing check.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 4,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -364,7 +427,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, outcome) by workflow, check_id\n| where outcome in (\"FAIL\", \"BLOCK\")\n| summarize Value = count()",
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id\n| where outcome in (\"FAIL\", \"BLOCK\")\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
@@ -396,14 +459,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -414,17 +508,17 @@
    }
   },
   {
-   "id": 3,
+   "id": 5,
    "type": "stat",
    "title": "Checks INFRA",
-   "description": "Checks that could not finish on their latest run. INFRA is never a pass.",
+   "description": "Checks that could not finish on their latest run. INFRA is never a pass. Click: the run of an INFRA check.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 8,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -437,7 +531,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, outcome) by workflow, check_id\n| where outcome == \"INFRA\"\n| summarize Value = count()",
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id\n| where outcome == \"INFRA\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
@@ -469,14 +563,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -487,17 +612,17 @@
    }
   },
   {
-   "id": 4,
+   "id": 6,
    "type": "stat",
    "title": "Warn gates due in 14 days",
-   "description": "Gates in warn mode that flip to blocking within 14 days.",
+   "description": "Gates in warn mode that flip to blocking within 14 days. Click: the rollout dates.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 12,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -510,7 +635,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, flip_date) by check_id\n| extend DaysLeft = datetime_diff('day', todatetime(flip_date), startofday(now()))\n| where DaysLeft between (0 .. 14)\n| summarize Value = count()",
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, flip_date) by check_id\n| extend DaysLeft = datetime_diff('day', todatetime(flip_date), startofday(now()))\n| where DaysLeft between (0 .. 14)\n| summarize Value = count()\n| extend link_value = toscalar(newest | project iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#5-rollout-dates\"), \"\"))",
       "resources": [
        "$workspace"
       ],
@@ -542,14 +667,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Rollout dates",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -560,17 +716,17 @@
    }
   },
   {
-   "id": 5,
+   "id": 7,
    "type": "stat",
    "title": "Components behind",
-   "description": "Pinned components with a newer release (HX-VERSIONS).",
+   "description": "Pinned components with a newer release (HX-VERSIONS). Click: open Dependabot pull requests.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 16,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -583,7 +739,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status, days_behind) by component_id\n| where status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)\n| summarize Value = count()",
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status, days_behind) by component_id\n| where status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))",
       "resources": [
        "$workspace"
       ],
@@ -615,14 +771,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Dependabot pull requests",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -633,17 +820,17 @@
    }
   },
   {
-   "id": 6,
+   "id": 8,
    "type": "stat",
    "title": "Security update waiting",
-   "description": "Pinned components with a security fix not yet applied.",
+   "description": "Pinned components with a security fix not yet applied. Click: open Dependabot pull requests.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 20,
-    "y": 0,
+    "y": 1,
     "w": 4,
     "h": 4
    },
@@ -656,7 +843,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status) by component_id\n| where status == \"FAIL\"\n| summarize Value = count()",
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status) by component_id\n| where status == \"FAIL\"\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))",
       "resources": [
        "$workspace"
       ],
@@ -688,14 +875,45 @@
       ]
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Dependabot pull requests",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "reduceOptions": {
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "",
+     "fields": "/^Value$/",
      "values": false
     },
     "colorMode": "background",
@@ -706,17 +924,17 @@
    }
   },
   {
-   "id": 7,
+   "id": 9,
    "type": "table",
    "title": "Recent important alerts",
-   "description": "Last 7 days, most urgent first. State: the State variable (default Open). Sent to: the latest delivery per channel. Pages go through Azure Monitor: see Alert history.",
+   "description": "Last 7 days, most urgent first. State: the State variable (default Open). Sent to: the latest delivery per channel. Pages go through Azure Monitor: see Alert history. Click Alert for the advisory or the run, Source for the response card, When for the run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 4,
+    "y": 5,
     "w": 24,
     "h": 9
    },
@@ -729,7 +947,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key\n| where \"$state\" == \"All\" or state == \"$state\"\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| extend Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4)\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, [\"Sent to\"] = SentTo,\n    [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status",
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key\n| where \"$state\" == \"All\" or state == \"$state\"\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| extend Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4)\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, [\"Sent to\"] = SentTo,\n    [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#7-response-cards\"), \"\"),\n    link_azure",
       "resources": [
        "$workspace"
       ],
@@ -753,60 +971,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -824,10 +1042,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -838,6 +1100,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -878,6 +1152,72 @@
      },
      {
       "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Alert"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Advisory or run",
+          "url": "${__data.fields.link_alert}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Source"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "When"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
        "id": "byName",
        "options": "Azure alert"
       },
@@ -886,32 +1226,9 @@
         "id": "links",
         "value": [
          {
-          "title": "Alert history",
-          "url": "${__value.raw}",
+          "title": "Azure alert history",
+          "url": "${__data.fields.link_azure}",
           "targetBlank": true
-         }
-        ]
-       },
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "special",
-          "options": {
-           "match": "empty",
-           "result": {
-            "text": ""
-           }
-          }
-         },
-         {
-          "type": "regex",
-          "options": {
-           "pattern": "^https://.*",
-           "result": {
-            "text": "Alert history"
-           }
-          }
          }
         ]
        }
@@ -930,20 +1247,27 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": [
+    {
+     "title": "Azure Monitor alerts",
+     "url": "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade",
+     "targetBlank": true
+    }
+   ]
   },
   {
-   "id": 8,
+   "id": 10,
    "type": "table",
    "title": "Latest status per check",
-   "description": "Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass.",
+   "description": "Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass. Click Check for its response card, Name, Status or Last run for the run (job logs), Workflow for its run history.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 13,
+    "y": 14,
     "w": 24,
     "h": 10
    },
@@ -956,7 +1280,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by check_id, workflow) on check_id, workflow\n| where $__contains(outcome, $status)\n| project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated\n| order by Status asc, Check asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by check_id, workflow) on check_id, workflow\n| where $__contains(outcome, $status)\n| project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#7-response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\")\n| order by Status asc, Check asc",
       "resources": [
        "$workspace"
       ],
@@ -980,60 +1304,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -1051,10 +1375,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -1065,6 +1433,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -1102,6 +1482,108 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Check"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Status"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last run"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Workflow"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Workflow runs",
+          "url": "${__data.fields.link_workflow}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
      }
     ]
    },
@@ -1122,10 +1604,11 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 9,
+   "id": 11,
    "type": "timeseries",
    "title": "Check results over time",
    "description": "Check results per status per day.",
@@ -1135,7 +1618,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 23,
+    "y": 24,
     "w": 14,
     "h": 8
    },
@@ -1177,6 +1660,18 @@
      {
       "matcher": {
        "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
        "options": "/PASS/"
       },
       "properties": [
@@ -1276,20 +1771,21 @@
      "mode": "multi",
      "sort": "desc"
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 10,
+   "id": 12,
    "type": "table",
    "title": "Heartbeat: last successful run per workflow",
-   "description": "LATE: no completed run within the expected interval.",
+   "description": "LATE: no completed run within the expected interval. Click Workflow for its run history, Overall for the latest run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 14,
-    "y": 23,
+    "y": 24,
     "w": 10,
     "h": 8
    },
@@ -1302,7 +1798,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")),\n    Overall = take_anyif(overall, isnotempty(overall)) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, Overall, [\"Last success\"] = LastCompleted, [\"Hours since\"] = HoursSince,\n    [\"Expected every (h)\"] = ExpectedHours, Freshness, [\"Heartbeat outcome\"] = outcome",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")),\n    Overall = take_anyif(overall, isnotempty(overall)), arg_max(TimeGenerated, repo, run_id, run_url) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, Overall, [\"Last success\"] = LastCompleted, [\"Hours since\"] = HoursSince,\n    [\"Expected every (h)\"] = ExpectedHours, Freshness, [\"Heartbeat outcome\"] = outcome,\n    link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -1326,60 +1822,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -1397,10 +1893,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -1411,6 +1951,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -1446,6 +1998,54 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Workflow"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Workflow runs",
+          "url": "${__data.fields.link_workflow}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Overall"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -1468,33 +2068,34 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 11,
+   "id": 13,
    "type": "row",
    "title": "PR gates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 31,
+    "y": 32,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 12,
+   "id": 14,
    "type": "table",
    "title": "Gates in warn mode (each flips to blocking on its date)",
-   "description": "",
+   "description": "Click Gate for its response card, Flips on for the rollout dates.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 32,
+    "y": 33,
     "w": 12,
     "h": 8
    },
@@ -1507,7 +2108,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id\n| project Gate = check_id, Mode = mode, [\"Flips on\"] = flip_date, [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner\n| order by [\"Days left\"] asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id\n| project Gate = check_id, Mode = mode, [\"Flips on\"] = flip_date, [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner, link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#7-response-cards\"), \"\"), link_rollout = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#5-rollout-dates\"), \"\")\n| order by [\"Days left\"] asc",
       "resources": [
        "$workspace"
       ],
@@ -1531,60 +2132,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -1602,10 +2203,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -1616,6 +2261,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -1653,6 +2310,54 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gate"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Flips on"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Rollout dates",
+          "url": "${__data.fields.link_rollout}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
      }
     ]
    },
@@ -1667,20 +2372,21 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 13,
+   "id": 15,
    "type": "table",
    "title": "Suppressions expiring in 14 days",
-   "description": "An expired suppression fails its gate.",
+   "description": "An expired suppression fails its gate. Click Id for suppressions.yml.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 12,
-    "y": 32,
+    "y": 33,
     "w": 12,
     "h": 8
    },
@@ -1693,7 +2399,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now()))\n| order by Days asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now())),\n    link_file = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/config/suppressions.yml\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#7-response-cards\"), \"\")\n| order by Days asc",
       "resources": [
        "$workspace"
       ],
@@ -1717,60 +2423,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -1788,10 +2494,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -1802,6 +2552,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -1839,6 +2601,54 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Id"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "suppressions.yml",
+          "url": "${__data.fields.link_file}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gate"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
      }
     ]
    },
@@ -1853,20 +2663,21 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 14,
+   "id": 16,
    "type": "table",
    "title": "PR verdicts (pr-gate runs)",
-   "description": "The rows carry the run id and commit; the pull request number and author are not sent.",
+   "description": "The rows carry the run id and commit; the pull request number and author are not sent. Click Run or Verdict for the run, Commit for the commit.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 40,
+    "y": 41,
     "w": 24,
     "h": 8
    },
@@ -1879,7 +2690,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| where $__contains(repo, $repository)\n| summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),\n    FailedGates = strcat_array(make_set_if(check_id, outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")), \", \"), Commit = take_any(commit) by run_id, repo\n| order by Finished desc\n| project Run = run_id, Repository = repo, Commit = substring(Commit, 0, 7), Verdict, [\"Failed gates\"] = FailedGates, Finished",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| where $__contains(repo, $repository)\n| summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),\n    FailedGates = strcat_array(make_set_if(check_id, outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")), \", \"), commit = take_any(commit),\n    run_url = take_anyif(run_url, isnotempty(run_url)), workflow = take_any(workflow) by run_id, repo\n| order by Finished desc\n| project Run = run_id, Repository = repo, Commit = substring(commit, 0, 7), Verdict, [\"Failed gates\"] = FailedGates, Finished,\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\"), link_repo = iff(isnotempty(repo), strcat(\"https://github.com/\", repo), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -1903,60 +2714,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -1974,10 +2785,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -1988,6 +2843,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -2023,6 +2890,90 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Run"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Verdict"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Commit"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Commit",
+          "url": "${__data.fields.link_commit}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Repository"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Repository",
+          "url": "${__data.fields.link_repo}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -2045,23 +2996,24 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 15,
+   "id": 17,
    "type": "row",
    "title": "Advisories",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 48,
+    "y": 49,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 16,
+   "id": 18,
    "type": "table",
    "title": "Matches by severity (new, high confidence)",
    "description": "",
@@ -2071,7 +3023,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 49,
+    "y": 50,
     "w": 8,
     "h": 8
    },
@@ -2108,60 +3060,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -2179,10 +3131,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -2193,6 +3189,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -2230,6 +3238,18 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
      }
     ]
    },
@@ -2244,20 +3264,21 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 17,
+   "id": 19,
    "type": "table",
    "title": "Matches by component (all severities)",
-   "description": "",
+   "description": "Click Advisories for the newest advisory (GitHub advisory, NVD or the feed's own page).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 8,
-    "y": 49,
+    "y": 50,
     "w": 16,
     "h": 8
    },
@@ -2270,7 +3291,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\"\n| where $__contains(repo, $repository)\n| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == \"critical\"), High = dcountif(dedup_key, severity == \"high\")\n    by Component = component_id\n| order by Critical desc, High desc, Matches desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\"\n| where $__contains(repo, $repository)\n| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == \"critical\"), High = dcountif(dedup_key, severity == \"high\"),\n    Advisories = strcat_array(make_set(advisory_id, 5), \", \"), arg_max(TimeGenerated, url, advisory_id)\n    by Component = component_id\n| order by Critical desc, High desc, Matches desc\n| project Component, Matches, Critical, High, Advisories, link_advisory = case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -2294,60 +3315,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -2365,10 +3386,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -2379,6 +3444,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -2414,6 +3491,36 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Advisories"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Advisory",
+          "url": "${__data.fields.link_advisory}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -2430,10 +3537,11 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 18,
+   "id": 20,
    "type": "table",
    "title": "Pages sent (alerts that paged the on-duty person)",
    "description": "",
@@ -2443,7 +3551,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 57,
+    "y": 58,
     "w": 24,
     "h": 8
    },
@@ -2456,7 +3564,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert\n| order by Time desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/README.md#7-response-cards\"), \"\"), link_azure\n| order by Time desc",
       "resources": [
        "$workspace"
       ],
@@ -2480,60 +3588,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -2551,10 +3659,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -2565,6 +3717,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -2600,6 +3764,72 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Title"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Advisory or run",
+          "url": "${__data.fields.link_alert}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Time"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Source"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      },
@@ -2613,32 +3843,9 @@
         "id": "links",
         "value": [
          {
-          "title": "Alert history",
-          "url": "${__value.raw}",
+          "title": "Azure alert history",
+          "url": "${__data.fields.link_azure}",
           "targetBlank": true
-         }
-        ]
-       },
-       {
-        "id": "mappings",
-        "value": [
-         {
-          "type": "special",
-          "options": {
-           "match": "empty",
-           "result": {
-            "text": ""
-           }
-          }
-         },
-         {
-          "type": "regex",
-          "options": {
-           "pattern": "^https://.*",
-           "result": {
-            "text": "Alert history"
-           }
-          }
          }
         ]
        }
@@ -2663,28 +3870,29 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 19,
+   "id": 21,
    "type": "row",
    "title": "Identity (Azure alerts)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 65,
+    "y": 66,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 20,
+   "id": 22,
    "type": "text",
    "title": "About these alerts",
    "gridPos": {
     "x": 0,
-    "y": 66,
+    "y": 67,
     "w": 24,
     "h": 3
    },
@@ -2694,17 +3902,17 @@
    }
   },
   {
-   "id": 21,
+   "id": 23,
    "type": "table",
    "title": "Azure identity and control-plane alerts (30 days)",
-   "description": "Azure Resource Graph, subscription from the Subscription variable.",
+   "description": "Azure Resource Graph, subscription from the Subscription variable. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert (acknowledge or close it there).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 69,
+    "y": 70,
     "w": 24,
     "h": 8
    },
@@ -2720,7 +3928,7 @@
       "$sub"
      ],
      "azureResourceGraph": {
-      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/scheduledqueryrules/([^/]+)$\", 1, RuleId)\n| where Rule startswith \"harness-\"\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| summarize Fired30d = count(), LastFired = max(Fired), Severity = take_any(Severity),\n    StillOpen = countif(State == \"New\"), Acknowledged = countif(State == \"Acknowledged\") by Rule\n| extend State = iff(StillOpen > 0, \"New\", iff(Acknowledged > 0, \"Acknowledged\", \"Closed\"))\n| project Rule, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = LastFired, State, [\"Not acknowledged\"] = StillOpen\n| order by [\"Last fired\"] desc",
+      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/scheduledqueryrules/([^/]+)$\", 1, RuleId)\n| where Rule startswith \"harness-\"\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| summarize Fired30d = count(), StillNew = countif(State == \"New\"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule\n| project Rule, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = Fired, State, [\"Still new\"] = StillNew,\n    link_rule = strcat(\"https://portal.azure.com/#@/resource\", RuleId), link_alert = strcat(\"https://portal.azure.com/#@/resource\", id)\n| order by [\"Last fired\"] desc",
       "resultFormat": "table"
      }
     }
@@ -2739,60 +3947,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -2810,10 +4018,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -2824,6 +4076,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -2861,6 +4125,72 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Rule"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Alert rule",
+          "url": "${__data.fields.link_rule}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last fired"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Newest alert",
+          "url": "${__data.fields.link_alert}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "State"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Newest alert",
+          "url": "${__data.fields.link_alert}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
      }
     ]
    },
@@ -2881,20 +4211,27 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": [
+    {
+     "title": "Azure Monitor alerts",
+     "url": "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade",
+     "targetBlank": true
+    }
+   ]
   },
   {
-   "id": 22,
+   "id": 24,
    "type": "timeseries",
    "title": "Entra changes on the alert list (AuditLogs)",
-   "description": "Needs the Entra export (setup stage B).",
+   "description": "Needs the Entra export (setup stage B). The panel link opens the Entra audit log.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 77,
+    "y": 78,
     "w": 12,
     "h": 8
    },
@@ -2936,6 +4273,18 @@
      {
       "matcher": {
        "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
        "options": "/PASS/"
       },
       "properties": [
@@ -3035,20 +4384,27 @@
      "mode": "multi",
      "sort": "desc"
     }
-   }
+   },
+   "links": [
+    {
+     "title": "Entra audit log",
+     "url": "https://portal.azure.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Audit",
+     "targetBlank": true
+    }
+   ]
   },
   {
-   "id": 23,
+   "id": 25,
    "type": "table",
    "title": "Control-plane changes on the alert list (AzureActivity)",
-   "description": "Needs the Activity Log export (setup stage B).",
+   "description": "Needs the Activity Log export (setup stage B). Click Operation for the Activity log of the newest resource it changed.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 12,
-    "y": 77,
+    "y": 78,
     "w": 12,
     "h": 8
    },
@@ -3061,7 +4417,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "AzureActivity\n| where $__timeFilter(TimeGenerated)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), Last = max(TimeGenerated) by Operation = OperationNameValue, Caller\n| order by Last desc",
+      "query": "AzureActivity\n| where $__timeFilter(TimeGenerated)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller\n| project Operation, Caller, Count, Last = TimeGenerated,\n    link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@/resource\", _ResourceId, \"/eventlogs\"), \"\")\n| order by Last desc",
       "resources": [
        "$workspace"
       ],
@@ -3085,60 +4441,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -3156,10 +4512,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -3170,6 +4570,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -3205,6 +4617,36 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Operation"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Activity log of the resource",
+          "url": "${__data.fields.link_resource}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -3220,21 +4662,34 @@
      ],
      "countRows": false,
      "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Last",
+      "desc": true
+     }
+    ]
+   },
+   "links": [
+    {
+     "title": "Activity log",
+     "url": "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/ActivityLogBlade",
+     "targetBlank": true
     }
-   }
+   ]
   },
   {
-   "id": 24,
+   "id": 26,
    "type": "table",
    "title": "Escalation steps (escalation Logic App)",
-   "description": "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled.",
+   "description": "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert for the Azure alert.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 85,
+    "y": 86,
     "w": 24,
     "h": 6
    },
@@ -3247,7 +4702,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key\n| order by Time desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,\n    link_alert = iff(dedup_key startswith \"/subscriptions/\", strcat(\"https://portal.azure.com/#@/resource\", dedup_key), \"\")\n| order by Time desc",
       "resources": [
        "$workspace"
       ],
@@ -3271,60 +4726,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -3342,10 +4797,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -3356,6 +4855,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -3391,6 +4902,36 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Alert"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Azure alert",
+          "url": "${__data.fields.link_alert}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -3413,28 +4954,29 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 25,
+   "id": 27,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 91,
+    "y": 92,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 26,
+   "id": 28,
    "type": "text",
    "title": "About versions",
    "gridPos": {
     "x": 0,
-    "y": 92,
+    "y": 93,
     "w": 24,
     "h": 3
    },
@@ -3444,17 +4986,17 @@
    }
   },
   {
-   "id": 27,
+   "id": 29,
    "type": "table",
    "title": "Harness version and update health",
-   "description": "",
+   "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 95,
+    "y": 96,
     "w": 24,
     "h": 4
    },
@@ -3467,7 +5009,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType in (\"version_component\", \"update_job\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by RecordType, component_id\n| summarize [\"Harness version\"] = take_any(harness_version),\n    [\"Components behind\"] = countif(RecordType == \"version_component\" and status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)),\n    Tracked = countif(RecordType == \"version_component\" and status != \"NOT_TRACKED\"),\n    [\"Security update waiting\"] = countif(RecordType == \"version_component\" and status == \"FAIL\"),\n    [\"Update jobs ran\"] = countif(RecordType == \"update_job\" and status in (\"PASS\", \"WARN\")),\n    [\"Update jobs\"] = countif(RecordType == \"update_job\")",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType in (\"version_component\", \"update_job\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by RecordType, component_id\n| summarize [\"Harness version\"] = take_any(harness_version),\n    [\"Components behind\"] = countif(RecordType == \"version_component\" and status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)),\n    Tracked = countif(RecordType == \"version_component\" and status != \"NOT_TRACKED\"),\n    [\"Security update waiting\"] = countif(RecordType == \"version_component\" and status == \"FAIL\"),\n    [\"Update jobs ran\"] = countif(RecordType == \"update_job\" and status in (\"PASS\", \"WARN\")),\n    [\"Update jobs\"] = countif(RecordType == \"update_job\"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow)\n| project [\"Harness version\"], [\"Components behind\"], Tracked, [\"Security update waiting\"], [\"Update jobs ran\"], [\"Update jobs\"],\n    link_changelog = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/CHANGELOG.md\"), \"\"), link_prs = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"), \"\"),\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -3491,60 +5033,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -3562,10 +5104,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -3576,6 +5162,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -3611,6 +5209,90 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Harness version"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Changelog",
+          "url": "${__data.fields.link_changelog}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Components behind"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Dependabot pull requests",
+          "url": "${__data.fields.link_prs}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Security update waiting"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Dependabot pull requests",
+          "url": "${__data.fields.link_prs}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Update jobs ran"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -3627,20 +5309,21 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   },
   {
-   "id": 28,
+   "id": 30,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
-   "description": "",
+   "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 99,
+    "y": 100,
     "w": 24,
     "h": 8
    },
@@ -3653,7 +5336,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"update_job\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| project [\"Update job\"] = alert_title, Covers = summary, Schedule = schedule, [\"Last run\"] = last_run,\n    [\"Open PRs\"] = open_prs, [\"Auto-merge\"] = auto_merge, State = status, Note = reason\n| order by [\"Update job\"] asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"update_job\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| project [\"Update job\"] = alert_title, Covers = summary, Schedule = schedule, [\"Last run\"] = last_run,\n    [\"Open PRs\"] = open_prs, [\"Auto-merge\"] = auto_merge, State = status, Note = reason,\n    link_prs = iff(isnotempty(repo), strcat(strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"), \"+\", component_id), \"\"), link_config = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/config/updates.yml\"), \"\")\n| order by [\"Update job\"] asc",
       "resources": [
        "$workspace"
       ],
@@ -3677,60 +5360,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -3748,10 +5431,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -3762,6 +5489,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -3797,6 +5536,72 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Update job"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open Dependabot pull requests",
+          "url": "${__data.fields.link_prs}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Open PRs"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Open Dependabot pull requests",
+          "url": "${__data.fields.link_prs}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Auto-merge"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "updates.yml",
+          "url": "${__data.fields.link_config}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }
@@ -3819,20 +5624,21 @@
       "desc": true
      }
     ]
-   }
+   },
+   "links": []
   },
   {
-   "id": 29,
+   "id": 31,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
-   "description": "Show variable: Needs attention (default) or All.",
+   "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
    },
    "gridPos": {
     "x": 0,
-    "y": 107,
+    "y": 108,
     "w": 24,
     "h": 10
    },
@@ -3845,7 +5651,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"$show\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary\n| order by State asc, Component asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"$show\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary,\n    link_release = case(isnotempty(url), url, component_type == \"action\", strcat(\"https://github.com/\", component_id, \"/releases\"), component_type == \"python-requirements\", strcat(\"https://pypi.org/project/\", tostring(split(component_id, \":\")[1]), \"/\"), iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")), link_pr = iff(isnotempty(repo) and pending_pr matches regex @\"#[0-9]+\", strcat(\"https://github.com/\", repo, \"/pull/\", extract(@\"#([0-9]+)\", 1, pending_pr)), \"\"), link_inventory = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")\n| order by State asc, Component asc",
       "resources": [
        "$workspace"
       ],
@@ -3869,60 +5675,60 @@
          "color": "green",
          "index": 1
         },
-        "Resolved": {
-         "color": "green",
-         "index": 2
-        },
-        "Closed": {
-         "color": "green",
-         "index": 3
-        },
         "FAIL": {
          "color": "red",
-         "index": 4
+         "index": 2
         },
         "BLOCK": {
          "color": "red",
-         "index": 5
+         "index": 3
         },
         "LATE": {
          "color": "red",
-         "index": 6
-        },
-        "Open": {
-         "color": "red",
-         "index": 7
-        },
-        "New": {
-         "color": "red",
-         "index": 8
+         "index": 4
         },
         "CONFIG_ERROR": {
          "color": "red",
-         "index": 9
+         "index": 5
         },
         "INFRA": {
          "color": "orange",
-         "index": 10
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
-         "index": 11
+         "index": 7
         },
         "BEHIND": {
          "color": "blue",
-         "index": 12
-        },
-        "Acknowledged": {
-         "color": "blue",
-         "index": 13
+         "index": 8
         },
         "NOT_CONFIGURED": {
          "color": "text",
-         "index": 14
+         "index": 9
         },
         "NOT_TRACKED": {
          "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
          "index": 15
         },
         "critical": {
@@ -3940,10 +5746,54 @@
         "low": {
          "color": "blue",
          "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
         }
        }
       }
      ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
      "custom": {
       "align": "auto",
       "filterable": true,
@@ -3954,6 +5804,18 @@
      }
     },
     "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
      {
       "matcher": {
        "id": "byRegexp",
@@ -3991,6 +5853,90 @@
         "value": 220
        }
       ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Component"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Releases",
+          "url": "${__data.fields.link_release}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Latest"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Releases",
+          "url": "${__data.fields.link_release}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Pending PR"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Pull request",
+          "url": "${__data.fields.link_pr}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Pinned"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "harness/versions.yml",
+          "url": "${__data.fields.link_inventory}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
      }
     ]
    },
@@ -4005,7 +5951,8 @@
      "countRows": false,
      "enablePagination": true
     }
-   }
+   },
+   "links": []
   }
  ]
 }

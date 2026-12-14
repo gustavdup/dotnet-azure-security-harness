@@ -29,7 +29,9 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existin
 
 // The dashboard's Subscription and Workspace variables open on this deployment's subscription and
 // workspace: dashboard.json carries two markers that are replaced here (it names no workspace).
-var definition = replace(replace(loadTextContent('dashboard.json'),
+// loadJsonContent (limit about 1 MB) rather than loadTextContent (131072 characters); string() writes
+// it back as compact JSON.
+var definition = replace(replace(string(loadJsonContent('dashboard.json')),
   'harness-default-subscription', subscription().subscriptionId),
   'harness-default-workspace', workspace.id)
 

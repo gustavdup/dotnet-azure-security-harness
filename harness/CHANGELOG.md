@@ -23,6 +23,19 @@ history record and dashboard shows it. Add an entry here with every change, newe
   provider, redeploy `harness/azure/main.bicep` (or `setup.sh --only dashboard`), then delete the
   old Workbook "Security harness" in the resource group by hand: a deploy does not remove it.
 - `setup.sh --only dashboard` deploys the dashboard alone (no rule, action group or GitHub change).
+- Links: every link opens the thing it names in a new tab (GitHub run, commit, workflow, response
+  card, advisory, Dependabot pull requests, release page, the Azure alert or alert rule, the
+  resource's Activity log). The data source's own "View in Azure Portal" links, which opened the
+  query, are switched off. Version rows now carry the component's release page in `url`.
+- A folded "What the words mean" row at the top explains the status words, alert states,
+  severities, page and notify, KEV, GHSA and the check id prefixes.
+- Colours are set per word (Sev0 red to Sev4 grey; New red, Acknowledged orange, Closed green); an
+  unlisted word is no longer green. Identity alerts: State is the current state of the newest
+  alert of the rule; "Still new" replaces "Not acknowledged".
+- "All" in Repository, Workflow and Status now means no filter (it was the list of values, which
+  dropped rows with an empty value).
+- `build_dashboard.py --layout tabs` writes the same panels as Grafana tabs (schema v2). The
+  default stays rows while Azure has dynamic dashboards switched off (SETUP-GUIDE 3.1).
 - Team access: Reader on the dashboard and Monitoring Reader on the workspace and subscription
   (was Workbook Reader and Log Analytics Reader). SETUP-GUIDE 3.2.
 

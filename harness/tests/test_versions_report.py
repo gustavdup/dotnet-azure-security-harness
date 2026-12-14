@@ -62,3 +62,17 @@ def test_azure_dashboard_rows():
     kinds = {r["RecordType"] for r in rows}
     assert kinds == {"version_component", "update_job"}
     assert all(r["harness_version"] == "1.0.0" for r in rows)
+
+
+def test_version_rows_carry_the_release_page():
+    from harnesslib import versions as V
+    pin = V.Pin(key="harness-requirements:pyyaml", name="pyyaml", pinned="6.0.3", package="pyyaml")
+    gh = V.Component(id="gitleaks", name="Gitleaks", type="scanner-image", updated_by="docker-scanners",
+                     latest_from={"github_release": "gitleaks/gitleaks"})
+    assert V.release_url(gh, pin) == "https://github.com/gitleaks/gitleaks/releases"
+    py = V.Component(id="harness-requirements", name="Harness engine", type="python-requirements", updated_by="pip-harness",
+                     latest_from="pypi")
+    assert V.release_url(py, pin) == "https://pypi.org/project/pyyaml/"
+    assert V.release_url(V.Component(id="x", name="x", type="tool", updated_by="manual", latest_from="none"), pin) == ""
+    rows = M._versions_rows({"components": [{"id": "gitleaks", "release_url": "https://github.com/gitleaks/gitleaks/releases"}]})
+    assert rows[0]["url"] == "https://github.com/gitleaks/gitleaks/releases"

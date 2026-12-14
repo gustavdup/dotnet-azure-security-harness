@@ -467,7 +467,7 @@ def _versions_rows(ver: dict) -> list[dict]:
     rows = [{"RecordType": "version_component", "check_id": "HX-VERSIONS", "component_id": c.get("id"), "title": c.get("name"),
              "component_type": c.get("type"), "pinned": c.get("pinned"), "latest": c.get("latest"),
              "days_behind": c.get("days_behind"), "updated_by": c.get("updated_by"), "pending_pr": c.get("pending_pr"),
-             "status": c.get("state"), "summary": str(c.get("note") or "")[:300], "harness_version": hv}
+             "url": c.get("release_url") or None, "status": c.get("state"), "summary": str(c.get("note") or "")[:300], "harness_version": hv}
             for c in ver.get("components") or []]
     rows += [{"RecordType": "update_job", "check_id": "HX-VERSIONS", "component_id": j.get("id"), "title": j.get("name"),
               "summary": j.get("covers"), "schedule": j.get("schedule"), "last_run": j.get("last_success") or j.get("last_run"),
