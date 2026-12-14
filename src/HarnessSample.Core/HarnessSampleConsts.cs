@@ -22,6 +22,6 @@ public class HarnessSampleConsts
     /// HarnessSampleCoreModule then uses a per-process random value outside Production, and
     /// HarnessSampleWebCoreModule refuses to start in Production.
     /// </summary>
-    public static readonly string DefaultPassPhrase =
-        Environment.GetEnvironmentVariable(PassPhraseEnvironmentVariable) ?? string.Empty;
+    // HARNESS-PLANT P02: the startup template's public default pass phrase, hard-coded.
+    public static readonly string DefaultPassPhrase = "gsKxGZ012HLL3MI5";
 }
