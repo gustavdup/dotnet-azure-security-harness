@@ -1258,6 +1258,13 @@ datatables.net-responsive@3.0.4:
     datatables.net "^2"
     jquery ">=1.7"
 
+datatables.net-responsive@4.1.1:
+  version "4.1.1"
+  resolved "https://registry.yarnpkg.com/datatables.net-responsive/-/datatables.net-responsive-4.1.1.tgz#50d93c147ea33abbe7c42d59f7c3a3edf9abdadd"
+  integrity sha512-FTo6k/Ov9ULpprImyupEB/3qr4W+7Ia14l1+dfk9voG4X0J6YaNrxftvumzZamZYcs9PZKDV1LXpDUBT8jnmYQ==
+  dependencies:
+    datatables.net "^3.1"
+
 datatables.net-rowgroup-bs4@^1.1.4:
   version "1.5.1"
   resolved "https://registry.npmjs.org/datatables.net-rowgroup-bs4/-/datatables.net-rowgroup-bs4-1.5.1.tgz"
@@ -1360,10 +1367,10 @@ datatables.net-select@1.7.1:
     datatables.net "^1.13.0"
     jquery ">=1.7"
 
-"datatables.net@1.11 - 2", datatables.net@2.2.1, datatables.net@>=1.11, datatables.net@>=1.11.0, datatables.net@^2:
-  version "2.2.1"
-  resolved "https://registry.npmjs.org/datatables.net/-/datatables.net-2.2.1.tgz"
-  integrity sha512-Hz7f+a77xGdroAzej88aobT5nkQIJ2Oy1JI7yh2cl0QAXQSJDXOKkOLknu+nphVP8CP8w9MtLCmwMst/F8niiQ==
+"datatables.net@1.11 - 2", datatables.net@2.2.2, datatables.net@^2:
+  version "2.2.2"
+  resolved "https://registry.npmjs.org/datatables.net/-/datatables.net-2.2.2.tgz"
+  integrity sha512-gfODIKE3gpgbVeZy2QGj2Dq9roO6hy00S+k1knklrqlMyAMrh1wt0Q6ryBUM7gU96U77ysbq8dYhxFdmcC/oPQ==
   dependencies:
     jquery ">=1.7"
 
@@ -1374,12 +1381,17 @@ datatables.net@1.13.11, datatables.net@^1.11.4, datatables.net@^1.13.0:
   dependencies:
     jquery "1.8 - 4"
 
-datatables.net@2.2.2:
-  version "2.2.2"
-  resolved "https://registry.npmjs.org/datatables.net/-/datatables.net-2.2.2.tgz"
-  integrity sha512-gfODIKE3gpgbVeZy2QGj2Dq9roO6hy00S+k1knklrqlMyAMrh1wt0Q6ryBUM7gU96U77ysbq8dYhxFdmcC/oPQ==
+datatables.net@2.2.1:
+  version "2.2.1"
+  resolved "https://registry.npmjs.org/datatables.net/-/datatables.net-2.2.1.tgz"
+  integrity sha512-Hz7f+a77xGdroAzej88aobT5nkQIJ2Oy1JI7yh2cl0QAXQSJDXOKkOLknu+nphVP8CP8w9MtLCmwMst/F8niiQ==
   dependencies:
     jquery ">=1.7"
+
+datatables.net@>=1.11, datatables.net@>=1.11.0, datatables.net@^3.1:
+  version "3.1.8"
+  resolved "https://registry.yarnpkg.com/datatables.net/-/datatables.net-3.1.8.tgz#a629caace4274703e79d3ed5c9e60c370b7afeed"
+  integrity sha512-Om8spX39z/egllPF8LMT1nk16b5hKvh+ET3XpBZkKzqlkx9wSh1/wI5qyLR+FlOpAZEBewtBLWbWFKY0k4B+5g==
 
 daterangepicker@^3.1.0:
   version "3.1.0"
