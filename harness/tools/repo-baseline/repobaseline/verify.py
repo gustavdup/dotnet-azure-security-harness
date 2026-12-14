@@ -28,11 +28,45 @@ class Row:
 
 # ---------------------------------------------------------------- helpers
 
-def classify(resp, admin: bool) -> tuple[str, str]:
+# Fine-grained token permission each endpoint needs (repository permissions, read). Named in
+# every INFRA row caused by a 401 or 403, so the fix is obvious. # VERIFY the Environments,
+# Actions and Issues entries against GitHub's per-endpoint permission tables.
+PERMISSIONS = [
+    ("/code-scanning/", "Code scanning alerts: read"),
+    ("/secret-scanning/", "Secret scanning alerts: read"),
+    ("/dependabot/", "Dependabot alerts: read"),
+    ("/actions/variables", "Variables: read"),
+    ("/actions/oidc/", "Actions: read"),
+    ("/environments", "Environments: read"),
+    ("/labels", "Issues: read"),
+    ("/vulnerability-alerts", "Administration: read"),
+    ("/automated-security-fixes", "Administration: read"),
+    ("/private-vulnerability-reporting", "Administration: read"),
+    ("/rulesets", "Administration: read"),
+    ("/actions/permissions", "Administration: read"),
+]
+
+
+def permission_for(path: str) -> str:
+    for part, perm in PERMISSIONS:
+        if part in path:
+            return perm
+    return "Administration: read" if path.count("/") == 2 and path.startswith("repos/") else "Metadata: read"
+
+
+def token_permission_message(msg: str) -> bool:
+    """GitHub's wording when the token, not the repo, is the problem."""
+    m = msg.lower()
+    return "resource not accessible by" in m or "personal access token" in m or "must have admin rights" in m
+
+
+def classify(resp, admin: bool, path: str = "") -> tuple[str, str]:
     """Return ("ok" | "absent" | "infra", reason) for a GET response.
 
     404 means "switched off" only when we know we are admin. Without admin,
     GitHub returns 404 for settings it hides, so we cannot tell and say INFRA.
+    401 and 403 are INFRA (the token cannot read it), naming the fine-grained
+    permission the endpoint needs, unless GitHub says the plan lacks the feature.
 
     VERIFY: "admin" comes from permissions.admin on GET /repos/{o}/{r}. A GitHub
     App installation token (the estate-reader App) may not report admin=true
@@ -52,12 +86,24 @@ def classify(resp, admin: bool) -> tuple[str, str]:
             # state, not an unreadable one: the baseline cannot hold, so FAIL.
             return "absent", f"HTTP 403: not available on this account's plan ({msg}). " \
                              "Check 'plan' in baseline.toml"
-        return "infra", f"HTTP {s}: token lacks permission to read this setting. {msg}".strip()
+        perm = permission_for(path or getattr(resp, "path", "") or "")
+        return "infra", (f"HTTP {s}: the token cannot read this; give it the fine-grained permission "
+                         f"'{perm}' (BASELINE_TOKEN, SETUP-GUIDE.md 1.2). {msg}").strip()
     if s == 404:
         if admin:
             return "absent", "HTTP 404"
         return "infra", "HTTP 404 without admin rights: cannot tell 'off' from 'hidden'"
     return "infra", f"HTTP {s}"
+
+
+def code_scanning_off(resp) -> bool:
+    """403 from the code scanning API that clearly says the feature is off (not a token problem)."""
+    msg = (resp.data or {}).get("message", "") if isinstance(resp.data, dict) else ""
+    m = msg.lower()
+    if token_permission_message(msg):
+        return False
+    return ("not enabled" in m or "must be enabled" in m or "advanced security" in m
+            or "code security must be" in m or "no analysis found" in m)
 
 
 def _infra_rows(ids: list[str], reason: str) -> list[Row]:
@@ -116,7 +162,7 @@ def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str
     rows.append(Row(f"{prefix}.conditions", PASS if want_inc == have_inc else FAIL,
                     f"include={have_inc}" + ("" if want_inc == have_inc else f" (want {want_inc})")))
     if "bypass_actors" not in d:
-        rows.append(Row(f"{prefix}.bypass", INFRA, "bypass_actors not returned (needs admin)"))
+        rows.append(Row(f"{prefix}.bypass", INFRA, "bypass_actors not returned: the token needs 'Administration: read' (repo admin)"))
     else:
         n = len(d["bypass_actors"] or [])
         rows.append(Row(f"{prefix}.bypass", PASS if n == 0 else FAIL,
@@ -155,7 +201,7 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     want_am = cfg["repo"]["allow_auto_merge"]
     have_am = m.get("allow_auto_merge")
     if have_am is None:
-        rows.append(Row("repo.allow_auto_merge", INFRA, "allow_auto_merge not returned: needs push or admin access"))
+        rows.append(Row("repo.allow_auto_merge", INFRA, "allow_auto_merge not returned: the token needs 'Administration: read' (or push access)"))
     else:
         rows.append(Row("repo.allow_auto_merge", PASS if have_am is want_am else FAIL,
                         f"allow_auto_merge={have_am}" + ("" if have_am is want_am else f" (want {want_am})")))
@@ -218,8 +264,8 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         if not cap.available:
             rows.append(Row(rid, SKIPPED, cap.reason))
         elif sa is None:
-            rows.append(Row(rid, INFRA, "security_and_analysis not returned: needs repo admin "
-                                        "or security manager"))
+            rows.append(Row(rid, INFRA, "security_and_analysis not returned: the token needs the fine-grained "
+                                        "permission 'Administration: read' (or the user repo admin or security manager)"))
         else:
             st = (sa.get(key) or {}).get("status")
             rows.append(Row(rid, PASS if st == "enabled" else FAIL, f"status={st}"))
@@ -231,8 +277,8 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         if not cap.available:
             rows.append(Row(rid, SKIPPED, cap.reason))
         elif sa is None:
-            rows.append(Row(rid, INFRA, "security_and_analysis not returned: needs repo admin "
-                                        "or security manager"))
+            rows.append(Row(rid, INFRA, "security_and_analysis not returned: the token needs the fine-grained "
+                                        "permission 'Administration: read' (or the user repo admin or security manager)"))
         else:
             st = (sa.get("code_security") or {}).get("status")
             rows.append(Row(rid, PASS if st == "enabled" else FAIL, f"status={st}"))
@@ -265,9 +311,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                         rows.append(Row(rid, PASS if good else FAIL,
                                         f"advanced setup: default setup state={state}, "
                                         f"CodeQL workflow {'found' if has else 'not found'}"))
-            elif r.status == 403 and admin:
-                rows.append(Row(rid, FAIL, "HTTP 403 as admin: code scanning is not enabled "
-                                           "for this repo (Code Security off?) # VERIFY"))
+            elif r.status == 403 and code_scanning_off(r):
+                msg = (r.data or {}).get("message", "") if isinstance(r.data, dict) else ""
+                rows.append(Row(rid, FAIL, f"code scanning is not enabled for this repo: {msg}"))
             else:
                 rows.append(Row(rid, FAIL if k == "absent" else INFRA, w))
 

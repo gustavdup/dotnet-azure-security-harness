@@ -400,7 +400,8 @@ class FakeRunner:
 
     def get(self, path):
         self.calls.append(path)
-        return self.routes.get(path, Response(404, {"message": "Not Found"}))
+        r = self.routes.get(path, Response(404, {"message": "Not Found"}))
+        return Response(r.status, r.data, r.error, path)
 
     def send(self, *a, **k):  # pragma: no cover
         raise AssertionError("verify must not write")
@@ -622,6 +623,47 @@ class VerifyTests(unittest.TestCase):
             200, {"use_default": False, "include_claim_keys": ["repo", "context"]})
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual({r.id: r.status for r in rows}["oidc.subject_template"], "FAIL")
+
+    def test_code_scanning_403_from_token_is_infra_naming_permission(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/code-scanning/default-setup"] = Response(
+            403, {"message": "Resource not accessible by personal access token"})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        row = {r.id: r for r in rows}["security.code_scanning"]
+        self.assertEqual(row.status, "INFRA")
+        self.assertIn("Code scanning alerts: read", row.detail)
+
+    def test_code_scanning_403_feature_off_is_fail(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/code-scanning/default-setup"] = Response(
+            403, {"message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings."})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["security.code_scanning"], "FAIL")
+
+    def test_every_token_403_names_a_permission(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        denied = Response(403, {"message": "Resource not accessible by personal access token"})
+        for path in list(routes):
+            if path != "repos/o/r":
+                routes[path] = denied
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        infra = [r for r in rows if r.status == "INFRA"]
+        self.assertTrue(infra)
+        for r in infra:
+            self.assertRegex(r.detail, r"'[A-Z][A-Za-z ]+: read'", r.id)
+        self.assertFalse([r for r in rows if r.status == "FAIL" and "403" in r.detail])
+        d = {r.id: r.detail for r in rows}
+        self.assertIn("Variables: read", next(v for k, v in d.items() if k.startswith("variables.")))
+        self.assertIn("Administration: read", d["security.dependabot_alerts"])
+
+    def test_permission_for(self):
+        self.assertEqual(V.permission_for("repos/o/r/actions/variables/X"), "Variables: read")
+        self.assertEqual(V.permission_for("repos/o/r/secret-scanning/alerts"), "Secret scanning alerts: read")
+        self.assertEqual(V.permission_for("repos/o/r/dependabot/alerts"), "Dependabot alerts: read")
+        self.assertEqual(V.permission_for("repos/o/r/rulesets/7"), "Administration: read")
 
     def test_summarise_rules(self):
         R = V.Row

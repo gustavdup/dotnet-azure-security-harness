@@ -284,3 +284,15 @@ Every label `.github/dependabot.yml` puts on its pull requests must exist, or De
 `.github/dependabot.yml` (read from the repo checkout) plus `[labels]` in `baseline.toml`, which
 sets colours and descriptions. `plan` lists the missing ones, `--apply` creates only those
 (idempotent), and `verify` reports FAIL for each missing label.
+
+## Token permissions
+
+`verify` reads settings only. With a fine-grained token (the nightly's `BASELINE_TOKEN`) give it
+these repository permissions, all **Read**: Administration, Metadata, Variables, Environments,
+Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts.
+
+A 401 or 403 caused by the token ("Resource not accessible by personal access token") is INFRA,
+never FAIL, and the row names the permission the endpoint needs (`verify.PERMISSIONS`). FAIL comes
+only from an answer that says the feature is off: a 404 as admin, a plan that lacks the feature
+("upgrade to GitHub ..."), or the code scanning API saying code scanning is not enabled. # VERIFY
+the Environments, Actions and Issues entries against GitHub's per-endpoint permission tables.

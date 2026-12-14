@@ -80,10 +80,10 @@ ask() {  # ask KEY "question" default [validator-regex] [help]
   [ -n "${5:-}" ] && printf '   %s\n' "$5" > "$TTY"
   while :; do
     printf '%s [%s]: ' "$q" "$def" > "$TTY"
-    IFS= read -r ans < "$TTY" || ans=""
+    IFS= read -r ans < "$TTY" || die "no answer (end of input); use --config FILE --yes to run without a terminal"
     [ -z "$ans" ] && ans="$def"
     [ "$ans" = "-" ] && ans=""
-    if [ -n "$re" ] && ! printf '%s' "$ans" | grep -Eq "$re"; then printf '   not valid, try again\n' > "$TTY"; continue; fi
+    if [ -n "$re" ] && ! printf '%s\n' "$ans" | grep -Eq "$re"; then printf '   not valid, try again\n' > "$TTY"; continue; fi
     put "$key" "$ans"; return
   done
 }

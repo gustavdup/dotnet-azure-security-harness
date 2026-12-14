@@ -142,7 +142,12 @@ The two tokens (optional but recommended): GitHub > your avatar > Settings > Dev
 Fine-grained tokens > Generate. Resource owner: the org. Repository access: only this repo.
 Expiry: 90 days.
 
-- `BASELINE_TOKEN`: Repository permissions > Administration: **Read**, Metadata: Read.
+- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`): Repository permissions, all **Read**:
+  Administration, Metadata, Variables, Environments, Actions (OIDC subject template), Issues
+  (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. A missing permission
+  makes the rows that need it INFRA, and the row names the permission to add (for example
+  `give it the fine-grained permission 'Code scanning alerts: read'`). It is never reported as
+  the feature being off.
 - `ESTATE_READER_TOKEN`: Dependabot alerts: **Read**, Code scanning alerts: Read, Secret
   scanning alerts: Read, Metadata: Read.
 
