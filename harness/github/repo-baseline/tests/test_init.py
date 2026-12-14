@@ -1,0 +1,188 @@
+"""repo-baseline init: answers, owner checks (read only), the files it writes."""
+
+import io
+import sys
+import tempfile
+import tomllib
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from repobaseline import cli  # noqa: E402
+from repobaseline import config as C  # noqa: E402
+from repobaseline import init as I  # noqa: E402
+from repobaseline.gh import Response  # noqa: E402
+
+TEMPLATE = Path(__file__).resolve().parent.parent / "baseline.toml"
+
+
+class Fake:
+    """Answers GETs from a dict; anything else fails the test."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def get(self, path):
+        self.calls.append(path)
+        r = self.routes.get(path, Response(404, {"message": "Not Found"}))
+        return Response(r.status, r.data, r.error, path)
+
+    def send(self, *a, **k):  # pragma: no cover
+        raise AssertionError("init must not write to GitHub")
+
+
+def org_routes(team_push=True, members=3, user_perm="write"):
+    return {
+        "repos/acme/app": Response(200, {"visibility": "private", "owner": {"type": "Organization"}}),
+        "orgs/acme/teams/sec": Response(200, {"id": 7}),
+        "orgs/acme/teams/sec/repos/acme/app": Response(200, {"permissions": {"push": team_push}}),
+        "orgs/acme/teams/sec/members?per_page=100": Response(200, [{"login": f"m{i}"} for i in range(members)]),
+        "users/lead": Response(200, {"id": 1}),
+        "repos/acme/app/collaborators/lead/permission": Response(200, {"permission": user_perm}),
+        "users/rel1": Response(200, {"id": 2}),
+        "repos/acme/app/collaborators/rel1/permission": Response(200, {"permission": "admin"}),
+        "users/rel2": Response(200, {"id": 3}),
+        "repos/acme/app/collaborators/rel2/permission": Response(200, {"permission": "maintain"}),
+    }
+
+
+def answers(**over):
+    d = {"dev_lead": "lead", "security_owner": "@acme/sec", "required_approvals": 1,
+         "prod_reviewers": ["rel1", "@rel2"], "plan": "enterprise"}
+    d.update(over)
+    return I.from_mapping(d)
+
+
+class AnswerTests(unittest.TestCase):
+    def test_owners_are_normalised(self):
+        a = answers()
+        self.assertEqual((a.dev_lead, a.security_owner, a.network), ("@lead", "@acme/sec", "@acme/sec"))
+        self.assertEqual(a.prod_reviewers, ["@rel1", "@rel2"])
+
+    def test_bad_values_are_refused(self):
+        for over, msg in (({"dev_lead": "not a login"}, "not a GitHub login"),
+                          ({"required_approvals": 0}, "only allowed with test_repo"),
+                          ({"required_approvals": 7}, "from 0 to 6"),
+                          ({"prod_reviewers": ["solo"]}, "single prod reviewer"),
+                          ({"tier": "gold"}, "tier"),
+                          ({"surprise": 1}, "unknown keys")):
+            with self.subTest(over=over), self.assertRaisesRegex(I.InitError, msg):
+                answers(**over)
+
+    def test_a_test_repo_may_have_zero_approvals_and_one_reviewer(self):
+        a = answers(required_approvals=0, prod_reviewers=["lead"], prevent_self_review=False, test_repo=True)
+        self.assertEqual(a.required_approvals, 0)
+
+
+class OwnerCheckTests(unittest.TestCase):
+    def test_all_present_with_write_access(self):
+        errors, warnings, vis = I.check_owners(Fake(org_routes()), "acme", "app", answers())
+        self.assertEqual(errors, [])
+        self.assertEqual(vis, "private")
+        self.assertTrue(any("@lead is one person" in w for w in warnings))
+
+    def test_missing_user_team_without_write_and_read_only_user_fail(self):
+        routes = org_routes(team_push=False, user_perm="read")
+        errors, _, _ = I.check_owners(Fake(routes), "acme", "app", answers())
+        self.assertTrue(any("@acme/sec: the team has no write access" in e for e in errors))
+        self.assertTrue(any("@lead: needs write access" in e for e in errors))
+        del routes["users/rel1"]
+        errors, _, _ = I.check_owners(Fake(routes), "acme", "app", answers())
+        self.assertTrue(any("@rel1: user not found" in e for e in errors))
+
+    def test_small_team_and_non_enterprise_prod_reviewers_warn(self):
+        _, warnings, _ = I.check_owners(Fake(org_routes(members=1)), "acme", "app", answers(plan="team"))
+        self.assertTrue(any("fewer than two members" in w for w in warnings))
+        self.assertTrue(any("need GitHub Enterprise" in w for w in warnings))
+
+    def test_team_of_another_org_is_refused(self):
+        errors, _, _ = I.check_owners(Fake(org_routes()), "acme", "app", answers(security_owner="@other/sec"))
+        self.assertTrue(any("must belong to the org" in e for e in errors))
+
+
+class WriteTests(unittest.TestCase):
+    def test_writes_baseline_owners_codeowners_and_roles(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / ".harness").mkdir()
+            (root / ".harness" / "rollout.yml").write_text('PR-01: { owner: "[Dev lead]" }\nPR-04: { owner: "[Security owner]" }\n')
+            (root / ".github").mkdir()
+            (root / ".github" / "CODEOWNERS").write_text("/src/ @someone\n")
+            a = answers()
+            I.write_all(root, ".harness", TEMPLATE.read_text(), a, "private")
+            cfg = C.load_config(root / ".harness" / "baseline.toml")
+            br, prod = cfg["branch_ruleset"], cfg["environments"]["prod"]
+            self.assertEqual((br["required_approvals"], br["require_code_owner_review"], br["require_last_push_approval"]),
+                             (1, True, True))
+            self.assertEqual((prod["required_reviewers"], prod["reviewer_teams"], prod["prevent_self_review"]),
+                             (["rel1", "rel2"], [], True))
+            self.assertEqual(cfg["codeowners"]["owners"], ["@acme/sec", "@lead"])
+            self.assertEqual(cfg["config_path_in_repo"], ".harness/baseline.toml")
+            self.assertEqual(cfg["expected_visibility"], "private")
+            self.assertNotIn("TEST REPO", (root / ".harness" / "baseline.toml").read_text())
+            co = (root / ".github" / "CODEOWNERS").read_text()
+            self.assertTrue(co.startswith("/src/ @someone\n"))
+            self.assertIn("/.harness/suppressions.yml", co)
+            self.assertIn("@acme/sec @lead", co)
+            self.assertIn('owner: "@lead"', (root / ".harness" / "rollout.yml").read_text())
+            owners = (root / ".harness" / "owners.yml").read_text()
+            self.assertIn('"[Security owner]": "@acme/sec"', owners)
+            # Re-run replaces the block, keeps the lines outside it.
+            I.write_all(root, ".harness", TEMPLATE.read_text(), answers(dev_lead="rel1"), "private")
+            co2 = (root / ".github" / "CODEOWNERS").read_text()
+            self.assertEqual(co2.count(I.BEGIN), 1)
+            self.assertIn("/src/ @someone", co2)
+            self.assertNotIn("@lead", co2)
+
+    def test_test_repo_values_are_marked(self):
+        a = answers(required_approvals=0, prod_reviewers=["lead"], prevent_self_review=False, test_repo=True)
+        text = I.baseline_text(TEMPLATE.read_text(), a, "public", ".harness")
+        self.assertIn("required_approvals = 0  # TEST REPO", text)
+        self.assertIn('expected_visibility = "public"  # TEST REPO', text)
+        tomllib.loads(text)
+
+
+class CliTests(unittest.TestCase):
+    def test_answers_file_with_yes_writes_and_plans_without_writing_to_github(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            ans = root / "answers.toml"
+            ans.write_text('dev_lead = "lead"\nsecurity_owner = "@acme/sec"\nprod_reviewers = ["rel1", "rel2"]\n'
+                           'plan = "enterprise"\n')
+            fake = Fake(org_routes())
+            orig_runner, orig_plan = cli.GhRunner, cli.cmd_plan
+            seen = {}
+            cli.GhRunner = lambda allow_writes=False: fake
+            cli.cmd_plan = lambda args, cfg: seen.update(apply=args.apply, cfg=cfg) or 0
+            try:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli.main(["init", "--repo", "acme/app", "--config", str(ans), "--yes", "--repo-root", d])
+            finally:
+                cli.GhRunner, cli.cmd_plan = orig_runner, orig_plan
+            self.assertEqual(code, 0, err.getvalue())
+            self.assertFalse(seen["apply"])
+            self.assertEqual(seen["cfg"]["codeowners"]["owners"], ["@acme/sec", "@lead"])
+            self.assertTrue((root / ".harness" / "owners.yml").is_file())
+
+    def test_yes_without_answers_is_refused(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = cli.main(["init", "--repo", "acme/app", "--yes"])
+        self.assertEqual(code, 3)
+        self.assertIn("--yes needs --config", err.getvalue())
+
+    def test_lookup_errors_write_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            routes = org_routes(user_perm="read")
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                code, written = I.run("acme", "app", Path(d), ".harness", TEMPLATE, Fake(routes), answers(), True)
+            self.assertEqual((code, written), (3, None))
+            self.assertFalse((Path(d) / ".harness").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

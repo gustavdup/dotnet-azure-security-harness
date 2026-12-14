@@ -35,6 +35,57 @@ Actions with OIDC.
   launcher uses `python3.12`.
 - `gh` CLI, logged in. Repo admin to apply. For verify, see "Permissions" below.
 
+## Setting up owners and reviewers: `init`
+
+Nobody's name is hard-coded in the harness. `init` asks who owns what in this repo and writes it:
+
+```sh
+# Interactive: run from the product repo checkout
+path/to/repo-baseline init --repo owner/name
+
+# Scripted: the same answers from a file, no questions
+path/to/repo-baseline init --repo owner/name --config answers.toml --yes
+# ...and apply the settings straight after (still a typed confirmation unless --yes)
+path/to/repo-baseline init --repo owner/name --config answers.toml --yes --apply
+```
+
+It asks for the dev lead and the security owner (a user `@login` or an org team `@org/team`), the
+network owner (default: the security owner), the number of required approvals, code owner review,
+approval of the most recent push, the prod deploy reviewers (on a private repo GitHub honours them
+only on Enterprise), prevent self-review, tier and plan. An answers file uses the same names:
+
+```toml
+dev_lead = "@octo-org/dev-leads"
+security_owner = "@octo-org/security"
+required_approvals = 1
+require_code_owner_review = true
+require_last_push_approval = true
+prod_reviewers = ["@octo-org/release-approvers"]
+prevent_self_review = true
+tier = "free"
+plan = "team"
+# test_repo = true   # a one-person test repo: allows 0 approvals, marks the values "# TEST REPO"
+```
+
+Before writing anything it checks, read only, that every user and team exists and has write
+access to the repo (a review without write access does not count), and warns about a one-person
+owner with code owner review on, a team with fewer than two members, and prod reviewers on a
+private repo without Enterprise. It refuses 0 approvals outside a test repo and prevent
+self-review with a single prod reviewer (that person could never deploy their own change).
+
+It writes, in the product repo (`--repo-root`, default the current folder; `--settings-dir`,
+default `.harness`):
+
+| File | What |
+|---|---|
+| `.harness/baseline.toml` | the shipped baseline with these values (comments kept) |
+| `.harness/owners.yml` | role to owner: `[Dev lead]`, `[Security owner]`, `[Network owner]`; the harness shows these in the owner column of every check |
+| `.github/CODEOWNERS` | one marked block for `.github/` and `.harness/` (re-running replaces the block; other lines are kept) |
+| `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
+
+Then it prints the plan (a dry run with read-only lookups), or applies it with `--apply`.
+Review and commit the files in a pull request.
+
 ## Usage
 
 ```sh

@@ -7,6 +7,21 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.3.0 (14 Dec 2026)
+
+**Owners and reviewers are set up by `repo-baseline init`, not hard-coded.**
+
+- New `repo-baseline init --repo owner/name` (interactive) and `init --config answers.toml --yes`
+  (scripted, `--apply` to apply straight after). Asks for the dev lead and security owner (user or
+  org team), network owner, required approvals, code owner review, last-push approval, prod
+  reviewers (Enterprise note for private repos) and prevent self-review; checks read only that every
+  user and team exists with write access; writes `.harness/baseline.toml`, `.harness/owners.yml`, a
+  marked block in `.github/CODEOWNERS`, and replaces the role placeholders in `.harness/rollout.yml`
+  and `.harness/alert-routes.yml` when present; then prints the plan. Refuses 0 approvals outside a
+  test repo, and prevent self-review with a single prod reviewer.
+- `owners.yml` (in the config folder): the verdict, report, PR comment and warn-gate list show the
+  real owner in place of `[Dev lead]`, `[Security owner]` and `[Network owner]`.
+
 ## 2.2.0 (14 Dec 2026)
 
 **The fix-it summary is on the `verdict` check itself; optional nightly checks that are off are
