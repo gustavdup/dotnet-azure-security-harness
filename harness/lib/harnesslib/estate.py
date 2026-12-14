@@ -165,7 +165,7 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
     """az(args) -> parsed JSON (raises on failure). Compares each app's runtime setting with the
     expected one and its package-hash tag with the hash in the newest GitHub deployment record."""
     if not cfg.get("enabled"):
-        return not_configured("deployed_runtime.enabled is false in harness/config/estate.yml")
+        return not_configured("deployed_runtime.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
     apps = cfg.get("apps") or []
     if not creds_present:
         return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
@@ -248,7 +248,7 @@ def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_p
     FAIL on an unapproved change in a watched section. INFRA when a backup is missing, old or
     much smaller: shown red on the first night (EST-04)."""
     if not cfg.get("enabled"):
-        return not_configured("fortigate_diff.enabled is false in harness/config/estate.yml")
+        return not_configured("fortigate_diff.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
     if not creds_present or not cfg.get("storage_account"):
         return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login or storage_account")
     try:

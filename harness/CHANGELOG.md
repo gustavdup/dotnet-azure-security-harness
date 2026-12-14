@@ -7,6 +7,80 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.1.0 (15 Dec 2026)
+
+**Review fixes: no way around a check from the product repo.** An independent review of 3.0.0
+found ways for a pull request to pass checks it should fail. Each one was reproduced on a
+product-shaped repo against 3.0.0 and is blocked here. Some results change, so this is a minor
+release with upgrade steps.
+
+### Changed checks
+- **Scanner-native suppressions no longer count.** gitleaks runs with `--ignore-gitleaks-allow`
+  and never reads a `.gitleaksignore`. semgrep runs with `--disable-nosem`, and skips `harness/`
+  only in the harness repo itself. A Checkov `checkov:skip` comment is a finding unless a PR-07
+  entry in suppressions.yml covers it (`CHECK_ID` or `CHECK_ID:resource`).
+- **New check HX-SUPPRESS** (policy job, always blocks). It fails on scanner ignore files
+  (`.gitleaksignore`, `.semgrepignore`, `.checkov.yaml` and similar) anywhere in the repo, and on
+  NuGet Audit switched off or narrowed in MSBuild or `.rsp` files.
+- **NuGet Audit cannot be switched off per project.** Restore and build force it on with global
+  properties. `dotnet list package --vulnerable --include-transitive` is a second source for
+  PR-01 and PR-01-MED. If that listing is missing, the result is INFRA, not a pass.
+- **PR-04, PR-04-KEYS and HX-SUPPRESS always block.** warn-until and the default mode no longer
+  soften them.
+- **Suppressions** need `severity` and `created`. They are accepted only for checks the harness
+  applies them to: PR-01, PR-01-MED, PR-03, PR-07 and EST-07. PR-01 entries need
+  `nuget_advisory_url`. The templates ship `suppressions: []`.
+- **Results come only from the job that owns them.** `checks.yml` names a job for each check.
+  The verdict checks each job's artifact against a digest that job published, and refuses a
+  result for a check from any other job (HX-RESULTS). Record steps that run after the app's own
+  code take nothing from `$GITHUB_ENV`.
+- **WF-01** requires exactly one job named `verdict`: the caller's, shaped like the template.
+  The product's own and third-party reusable workflows are now allowed. Only calls that look
+  like the harness must be the approved release.
+- **Workspace mode, the `harness-image` input and central mode** are decided by
+  `job.workflow_repository`, never by files in the checkout. A release pins the image on a
+  plain line, so the input has no effect there.
+- **app.yml `infra_dir: none`** (a repo without Bicep) shows PR-07 and PR-07-BASICAUTH as not
+  configured, with the reason. It is refused while any `.bicep` file exists. `.slnx` solutions
+  are supported. The build uses the app's `global.json` SDK.
+- **Re-run failed jobs** keeps the PR comment and notify working. The run archive name no longer
+  carries the attempt number.
+
+### Settings and setup
+- repo-baseline binds the required check `verdict` to GitHub Actions (`integration_id` 15368),
+  and verify reports a check bound to any other source.
+- `init` adds `OWNER/dotnet-security-harness/.github/workflows/*@*` to
+  `actions.patterns_allowed`. The CODEOWNERS paths are `.github/` and `.harness/`.
+- `harness/azure/setup.sh` names the federated credential `github-<owner>-<repo>-<environment>`,
+  so repos sharing an identity no longer overwrite each other.
+- The npm job is in the dependabot and updates templates. HX-VERSIONS does not count an app job
+  as missed when the repo has no manifest for it.
+- EST-04 approved changes live in `<settings>/fortigate-approved-changes`.
+- `vulnerability-alerts: read` stays. It is a documented job-token scope that actionlint 1.7.12
+  does not know yet, so actionlint ignores it.
+
+### Upgrading from 3.0.0
+1. Pin the callers to the v3.1.0 commit SHA (Dependabot proposes it). Compare your `verdict`
+   job in `.github/workflows/pr-gate.yml` with `harness/templates/caller/pr-gate.yml`. Any
+   difference fails WF-01, so copy the template's job. Rename or remove any other job named
+   `verdict`.
+2. Delete `.gitleaksignore`, `.semgrepignore` and `.checkov.yaml`, and any `NuGetAudit`,
+   `NoWarn NU19xx` or `WarningsNotAsErrors NU19xx` settings in project files. Move real
+   exceptions to `.harness/suppressions.yml`. `gitleaks:allow` and `nosemgrep` comments no longer
+   do anything; fix those findings.
+3. For each `checkov:skip` comment, add a PR-07 entry
+   (`finding: CKV_AZURE_xx:<resource>`) or fix the resource.
+4. Add `severity` and `created` to every suppression. Remove entries for PR-02, PR-05 and other
+   checks that never applied them; use a dated baseline for a PR-02 backlog.
+5. Re-run `repo-baseline init` from the v3.1.0 release checkout, then `plan --apply`. This binds
+   the ruleset's `verdict` to GitHub Actions and allows the harness workflows. If you do not use
+   `init`, add `status_checks_integration_id = 15368` and the patterns_allowed line yourself.
+6. Optional: add the npm job to both `.github/dependabot.yml` and `.harness/updates.yml` (WF-01
+   checks that they agree). A repo with no infrastructure code can set `infra_dir: none`.
+7. Azure: a re-run of `setup.sh` (stage E1) creates the new per-repo credential. The old
+   `github-<environment>` credential stays until you delete it
+   (`az identity federated-credential delete`).
+
 ## 3.0.0 (14 Dec 2026)
 
 **The central harness.** This repo is now `dotnet-security-harness`. Product repos call its

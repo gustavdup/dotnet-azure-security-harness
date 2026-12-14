@@ -69,12 +69,12 @@ reasons:
   "PR-06:no_trx_files": { what: "The build or tests did not produce results.", fix: "Open the {job} log: usually the build failed, so the tests never ran." }
   "PR-06-SEC:no_trx_files": { what: "The security tests did not produce results.", fix: "Open the {job} log: usually the security test project did not build." }
   "PR-06:no_tests_ran": { what: "No tests ran.", fix: "Check the test projects build and contain tests. Skip is not pass." }
-  "PR-06-SEC:no_security_tests_found": { what: "No security test project matched app.yml security_test_projects.", fix: "Name the project *.SecurityTests or add your pattern to security_test_projects in harness/config/app.yml (harness/github/pr-gate/PR-06-SEC-security-tests/README.md)." }
+  "PR-06-SEC:no_security_tests_found": { what: "No security test project matched app.yml security_test_projects.", fix: "Name the project *.SecurityTests or add your pattern to security_test_projects in .harness/app.yml (harness/config/app.yml in the harness repo) (harness/github/pr-gate/PR-06-SEC-security-tests/README.md)." }
   "PR-06-SEC:test_project_missing": { what: "A security test project produced no results.", fix: "Open the {job} log: the project probably did not build." }
   "PR-06:tests_skipped": { what: "Tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-06-SEC:tests_skipped": { what: "Security tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-02:semgrep_rule_error": { what: "Semgrep could not load a rule.", fix: "Open the {job} log; fix the rule in harness/github/pr-gate/PR-02-semgrep/rules or PR-05-abp-guard/rules, or re-run." }
-  "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow harness/config/updates.yml (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
+  "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
 
 checks:
   PR-01: { what: "A package has a known High or Critical vulnerability, or the build failed.", fix: "Upgrade the package to the fixed version, or add a dated suppression (harness/README.md#suppressions)." }

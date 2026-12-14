@@ -208,7 +208,9 @@ def load_config(path: str | Path) -> dict:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"config file is not valid TOML: {p}: {exc}") from exc
     rel = ((raw.get("labels") or {}).get("dependabot_file") or DEFAULTS["labels"]["dependabot_file"])
-    found = find_up(rel, Path.cwd()) or find_up(rel, p.resolve().parent)
+    # The repo the config belongs to first (.harness/baseline.toml -> that repo's .github/), so a
+    # run from the harness checkout does not read the harness repo's own dependabot.yml.
+    found = find_up(rel, p.resolve().parent) or find_up(rel, Path.cwd())
     return parse_config(raw, found.read_text(encoding="utf-8") if found else None)
 
 

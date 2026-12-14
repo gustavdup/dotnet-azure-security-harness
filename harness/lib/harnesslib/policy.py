@@ -1,6 +1,7 @@
 """Gate policy: rollout modes, suppressions, dated baselines and the check registry.
 
-Rollout modes (harness/config/rollout.yml), per gate:
+Rollout modes (<settings>/rollout.yml: .harness/rollout.yml, or harness/config/rollout.yml in the
+harness repo), per gate:
 
 - `block`                 a FAIL blocks.
 - `block-new`             a FAIL with NEW_FINDINGS > 0 blocks. A FAIL that is backlog only

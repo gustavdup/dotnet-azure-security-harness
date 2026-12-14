@@ -19,7 +19,7 @@ dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
   eol_warn_days: 60
 
 # EST-06 (default-branch restore with NuGet Audit in all mode) restores the solution in
-# harness/config/app.yml.
+# .harness/app.yml.
 
 github_alerts:                        # EST-07
   max_age_days_high: 7                # an open High or Critical Dependabot alert older than this fails
@@ -30,7 +30,7 @@ advisory_watch_heartbeat:             # AW-HEARTBEAT
   workflow_file: advisory-watch.yml
   max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
 
-versions:                             # HX-VERSIONS (harness/versions.yml, harness/config/updates.yml)
+versions:                             # HX-VERSIONS (harness/versions.yml, .harness/updates.yml)
   # max_days_since_update_run: 8      # an update job with no successful Dependabot run for longer fails.
   #                                   # Unset: from the updates.yml schedule (daily 2, weekly 8, monthly 32)
   behind_warn_days: 60                # days since the first newer release; more warns

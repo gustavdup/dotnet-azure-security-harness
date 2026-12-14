@@ -283,7 +283,7 @@ def cmd_test_projects(a):
 
 
 def cmd_app_env(a):
-    """APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON, APP_INFRA_DIR lines for $GITHUB_ENV (harness/config/app.yml)."""
+    """APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON, APP_INFRA_DIR lines for $GITHUB_ENV (.harness/app.yml; harness/config/app.yml in the harness repo)."""
     print("\n".join(appcfg.env_lines(_app())))
     return 0
 
@@ -551,7 +551,7 @@ def cmd_automerge(a):
         on = updates.any_enabled(cfg)
         print(f"enabled={'true' if on else 'false'}")
         print(("auto-merge is on for: " + ", ".join(f"{j.id} ({j.auto_merge})" for j in cfg.jobs if j.auto_merge != "off"))
-              if on else "auto-merge is off for every update job (harness/config/updates.yml): nothing to do", file=sys.stderr)
+              if on else "auto-merge is off for every update job (.harness/updates.yml; harness/config/updates.yml in the harness repo): nothing to do", file=sys.stderr)
         return 0
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     req = updates.required_checks(gh_get, repo, a.base) if repo and a.base else None
@@ -835,7 +835,7 @@ def main(argv=None) -> int:
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("dependency-review-allow", help="GHSA ids of active PR-03 suppressions, comma-separated"); s.set_defaults(fn=cmd_dependency_review_allow)
-    s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from harness/config/app.yml"); s.set_defaults(fn=cmd_app_env)
+    s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from .harness/app.yml (harness/config/app.yml in the harness repo)"); s.set_defaults(fn=cmd_app_env)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")
     s.set_defaults(fn=cmd_image_pins)
     s = sub.add_parser("semgrep-rules", help="exit 3 with a configuration error unless updates.yml semgrep_rules is usable")
