@@ -1,0 +1,105 @@
+# Fix hints for the pull request comment (harnesslib pr-comment, harness/README.md section 2).
+#
+# The comment lists every check that blocks, warns or could not run, with what is wrong, where,
+# and how to fix it. The fix text comes from this file. Lookup order for each finding:
+#
+#   1. dependabot:  only on Dependabot pull requests; keys as below (rule, CHECK:reason, CHECK)
+#   2. rules:       the finding's rule id (Gitleaks, Semgrep, Checkov, analyser code, NuGet code)
+#   3. tests:       the test name (Class.Method or Method), longest matching prefix
+#   4. reasons:     CHECK:reason (the REASON in the result file)
+#   5. checks:      one fallback per check id
+#
+# A key ending in * matches by prefix (for example harness-abp-*). An entry is either a string
+# (the fix) or {what, fix}: `what` replaces the plain-language "what is wrong" text.
+# Placeholders: {package} {version} {severity} {advisory} (a link), {job} (a link to the job log).
+#
+# Your own tests need no entry: the comment shows the test name, its assertion message and the
+# file and line. Add a `tests:` entry only for an extra hint. See harness/SECURITY-TESTS.md.
+# Never put a secret value here; this text is posted on pull requests.
+version: 1
+
+rules:
+  # Gitleaks (PR-04): the harness rules in harness/config/gitleaks.toml, then the defaults.
+  abp-jwt-security-key: "Rotate the JWT signing key. Leave Authentication:JwtBearer:SecurityKey empty in committed files; set it from Key Vault or an app setting."
+  abp-default-pass-phrase: "Rotate the pass phrase. Read DefaultPassPhrase from configuration (Key Vault), not a constant in code."
+  abp-template-admin-password: "Remove the template admin password from the seed code; read it from configuration, and change it on every environment that used it."
+  abp-json-password-value: "Rotate the password and move it out of appsettings*.json into Key Vault or a GitHub secret."
+  abp-connection-string-password: "Rotate the database password. Keep the connection string without a password in the repo; use managed identity or Key Vault."
+  abp-connection-string-password-first: "Rotate the database password. Keep the connection string without a password in the repo; use managed identity or Key Vault."
+  abp-storage-account-key: "Rotate the storage account key in Azure, then use managed identity or a Key Vault reference."
+  abp-key-container-file: "Remove the key file from the repo and rotate the key or certificate it holds. Store it in Key Vault."
+  pkcs12-file: "Remove the key file from the repo and rotate the key or certificate it holds. Store it in Key Vault."
+  "*-api-key": "Revoke the key at the provider, issue a new one and keep it in a GitHub secret or Key Vault."
+  generic-api-key: "Treat it as leaked: revoke it at the source, then keep the new value in Key Vault or a GitHub secret."
+
+  # Semgrep (PR-02, PR-05)
+  "harness-abp-*": "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt with a reason."
+  harness-efcore-raw-sql-concatenation: "Use FromSqlInterpolated or parameters (SqlParameter) instead of building SQL text from strings."
+  csharp-sqli: "Pass user input as a parameter (SqlParameter, FromSqlInterpolated), never by building the SQL string."
+
+  # .NET security analysers (PR-01-CA)
+  CA2100: "Pass input as command parameters; do not build CommandText from strings."
+  CA3001: "Pass input as command parameters; do not build SQL from request data."
+  CA5391: "Add [ValidateAntiForgeryToken] (or AutoValidateAntiforgeryToken globally) and send the token from the form."
+  CA5395: "Add [HttpGet] or [HttpPost] to the action method."
+
+  # Checkov (PR-07), including the harness checks in harness/config/checkov
+  CKV_AZURE_44: "Set minimumTlsVersion: 'TLS1_2' on the storage account."
+  HX_AZURE_1: "Set allowBlobPublicAccess: false on the storage account."
+
+  # NuGet Audit (PR-01, PR-01-MED)
+  NU1904: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md section 3)."
+  NU1903: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md section 3)."
+  NU1902: "Upgrade {package} before the gate starts blocking, or add a dated suppression (harness/README.md section 3)."
+
+tests:
+  # The example security tests (PR-06-SEC). Your own tests show their assertion message.
+  T01_: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
+  T02_: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
+  T03_: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
+  T04_ProductionExposureTests.T04_production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
+  T04_: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
+
+reasons:
+  "PR-01:nuget_audit_high_or_critical": "Upgrade the package to the fixed version in the advisory, regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md section 3)."
+  "PR-01:build_failed": { what: "The build failed.", fix: "Open the {job} log, find the first error and fix it." }
+  "PR-01:nuget_audit_source_NU1900": { what: "NuGet Audit could not read its vulnerability source.", fix: "Re-run the job. If it repeats, see SETUP-GUIDE.md section 7." }
+  "PR-01-CA:build_failed_before_analysis": { what: "The build failed before the analysers ran.", fix: "Fix the build first (see PR-01), then the analysers run." }
+  "PR-03:dependency_review_failed": { what: "Dependency review found a dependency change it does not allow (a known High or Critical vulnerability, or a licence).", fix: "Open the {job} log for the package and advisory. Upgrade to a fixed version or drop the change." }
+  "PR-06:no_trx_files": { what: "The build or tests did not produce results.", fix: "Open the {job} log: usually the build failed, so the tests never ran." }
+  "PR-06-SEC:no_trx_files": { what: "The security tests did not produce results.", fix: "Open the {job} log: usually the security test project did not build." }
+  "PR-06:no_tests_ran": { what: "No tests ran.", fix: "Check the test projects build and contain tests. Skip is not pass." }
+  "PR-06-SEC:no_security_tests_found": { what: "No security test project matched guard.yml security_test_projects.", fix: "Name the project *.SecurityTests or add your pattern to harness/config/guard.yml (harness/SECURITY-TESTS.md)." }
+  "PR-06-SEC:test_project_missing": { what: "A security test project produced no results.", fix: "Open the {job} log: the project probably did not build." }
+  "PR-06:tests_skipped": { what: "Tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
+  "PR-06-SEC:tests_skipped": { what: "Security tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
+  "PR-02:semgrep_rule_error": { what: "Semgrep could not load a rule.", fix: "Open the {job} log; fix the rule in harness/config/semgrep or re-run." }
+
+checks:
+  PR-01: { what: "A package has a known High or Critical vulnerability, or the build failed.", fix: "Upgrade the package to the fixed version, or add a dated suppression (harness/README.md section 3)." }
+  PR-01-CA: { what: "A .NET security analyser flagged this code.", fix: "Read the rule message and fix the code." }
+  PR-01-MED: { what: "A package has a known Moderate vulnerability.", fix: "Upgrade the package, or add a dated suppression." }
+  PR-02: { what: "Semgrep found a security issue in the changed code.", fix: "Read the rule and fix the code at that line." }
+  PR-03: { what: "Dependency review rejected a dependency change.", fix: "Open the {job} log for the package and advisory." }
+  PR-04: { what: "A secret is committed.", fix: "Treat it as leaked: rotate it at the source today, then remove it and use Key Vault or a GitHub secret. Secrets cannot be suppressed." }
+  PR-04-KEYS: { what: "A key or certificate file is committed.", fix: "Remove the file and rotate the key it holds. Store keys in Key Vault." }
+  PR-05: { what: "An application service method has no authorisation attribute.", fix: "Add [AbpAuthorize(...)], or allowlist it with a reason." }
+  PR-06: { what: "A unit test failed.", fix: "See the test's message; fix the code or the test." }
+  PR-06-SEC: { what: "A security test failed. This is a real finding, not a flaky test.", fix: "See the test's message; fix the code or the test." }
+  PR-07: { what: "Checkov found a problem in infra/.", fix: "Fix the Bicep in infra/ at that line." }
+  PR-07-BASICAUTH: { what: "A web app allows basic-auth publishing.", fix: "Add basicPublishingCredentialsPolicies scm and ftp with allow: false (azure-monitoring/snippets/disable-basic-auth.bicep)." }
+  PR-09: { what: "The .NET SDK in global.json is behind a security release or out of support.", fix: "Raise global.json to the newest SDK in the same feature band." }
+  WF-01: { what: "A workflow is less hardened than the harness requires.", fix: "Pin actions to a full SHA, set permissions per job, persist-credentials: false, timeout-minutes, no secrets on pull request jobs." }
+  HX-POLICY: { what: "A suppression, baseline or skip allowlist entry expired or is invalid.", fix: "Fix the underlying finding, or renew the entry with a reviewed change." }
+  HX-RESULTS: { what: "A result file could not be read.", fix: "Re-run the workflow. If it repeats, open the verdict job log." }
+
+dependabot:
+  NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md section 3)." }
+  NU1903: { what: "This update brings in a package with a known High vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md section 3)." }
+  NU1902: { what: "This update brings in a package with a known Moderate vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version, or add a dated suppression before the gate starts blocking." }
+  "PR-01:nuget_audit_high_or_critical": "Wait for a fixed version of the update, or add a dated suppression (harness/README.md section 3)."
+  "PR-01-MED:nuget_audit_moderate": "Wait for a fixed version, or add a dated suppression before the gate starts blocking."
+  "PR-03:dependency_review_failed": { what: "Dependency review rejects this update (a known High or Critical vulnerability, or a licence).", fix: "Open the {job} log for the package and advisory. Wait for a fixed version or close this update." }
+  "PR-06:no_trx_files": { what: "The build or tests did not produce results: this update probably breaks the build.", fix: "Open the {job} log and find the first compile error. Fix the code for the new version, or close this update." }
+  PR-06: { what: "A unit test fails with this update.", fix: "See the test's message; adapt the code to the new version, or close this update." }
+  PR-06-SEC: { what: "A security test fails with this update.", fix: "See the test's message; adapt the code to the new version, or close this update." }

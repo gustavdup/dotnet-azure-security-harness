@@ -9,7 +9,8 @@ Every check writes one small KEY=VALUE file. It is the only thing the aggregator
   STATUS=NOT_RUN REASON=not_configured (see BUILD-NOTES, deviations).
 
 Findings sidecar (display only). A check may also write `<findings dir>/<CHECK_ID>.json`: a JSON
-list of `{"file", "line", "message"}` (file and line may be null). It is kept outside the results
+list of `{"file", "line", "message"}` (file and line may be null), plus optional keys for the pull
+request comment (EXTRA_KEYS: rule id, test name, a redacted assertion, package and advisory). It is kept outside the results
 folder and never decides an outcome. The scan jobs use it for file and line annotations, and the
 verdict report lists it under each check that did not pass. A missing or unreadable sidecar is
 simply ignored.
@@ -196,6 +197,37 @@ def read_dir(results_dir: Path) -> tuple[dict[str, Result], list[str]]:
 # --------------------------------------------------------------------------- findings sidecar
 
 MAX_FINDINGS = 200
+# Optional finding keys kept in the sidecar, for the pull request comment (prcomment.py).
+EXTRA_KEYS = ("rule", "test", "assertion", "package", "version", "advisory", "severity")
+
+# Secret-looking values in free text (a test's assertion message). Shouldly quotes the value it
+# compared, so a failing "no default pass phrase" test prints the pass phrase itself.
+_KEYWORD_VALUE = re.compile(
+    r"(?i)\b(pass(?:word|phrase|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|security[_-]?key|"
+    r"signing[_-]?key|client[_-]?secret|connection[_-]?string|sig|key)(\s*[:=]\s*|\s+(?:is|was|of)\s+)(\"[^\"]*\"|'[^']*'|[^\s;,]+)")
+_QUOTED = re.compile(r"(\"|')([^\s\"']{6,})\1")
+_LONG_TOKEN = re.compile(r"(?<![\w/.-])[A-Za-z0-9+/_=-]{16,}(?![\w/.-])")
+REDACTED = "[redacted]"
+
+
+def _secretish(token: str, quoted: bool = True) -> bool:
+    """A value with letters and digits (a key, a password, a pass phrase), or a long opaque one.
+    Unquoted, only 16+ characters with letters and digits, or 40+: identifiers stay readable."""
+    has_alpha = any(c.isalpha() for c in token)
+    has_digit = any(c.isdigit() for c in token)
+    if quoted:
+        return (has_alpha and has_digit) or len(token) >= 20
+    return (has_alpha and has_digit) or len(token) >= 40
+
+
+def redact(text: str) -> str:
+    """Mask values that may be secrets in free text: anything after a password, secret, key or
+    token word; quoted values with letters and digits (or 20+ characters); long opaque tokens."""
+    text = str(text or "")
+    text = _KEYWORD_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
+    text = _QUOTED.sub(lambda m: f"{m.group(1)}{REDACTED}{m.group(1)}" if _secretish(m.group(2)) else m.group(0), text)
+    return _LONG_TOKEN.sub(lambda m: REDACTED if _secretish(m.group(0), quoted=False) and not m.group(0).startswith("GHSA-")
+                           else m.group(0), text)
 
 
 def findings_path(findings_dir: Path, check_id: str) -> Path:
@@ -215,8 +247,13 @@ def write_findings(findings_dir: Path, check_id: str, findings: list[dict]) -> P
             line = int(line) if line not in (None, "") else None
         except (TypeError, ValueError):
             line = None
-        clean.append({"file": str(f["file"]) if f.get("file") else None, "line": line,
-                      "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]})
+        item = {"file": str(f["file"]) if f.get("file") else None, "line": line,
+                "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]}
+        for k in EXTRA_KEYS:
+            if f.get(k) not in (None, ""):
+                v = _SAFE.sub(" ", str(f[k]))[:300]
+                item[k] = redact(v) if k == "assertion" else v
+        clean.append(item)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(clean, indent=1), encoding="utf-8")
     return path
