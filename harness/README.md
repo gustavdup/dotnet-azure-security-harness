@@ -51,6 +51,34 @@ GitHub shows at most 10 errors and 10 warnings per step (the harness caps a job 
 summary and the verdict summary hold the full list. Annotations name the rule, the file
 and the test. They never quote the matched code or a test's assertion message.
 
+**The pull request comment.** After the verdict, the `PR comment (fix-it summary)` job posts one
+comment on the pull request and edits it on every push (it finds its own comment by the hidden
+marker `<!-- harness-verdict -->`). It starts with the verdict, then a table of the blocking
+checks: what is wrong in plain language, where (file and line, at most 10 per check, then "+N
+more"), and how to fix it. Each check links to its job log. Then the checks that could not run
+(INFRA), and, collapsed, the warn-only checks with the date they start blocking and the checks
+that passed. It never decides anything: `verdict` does.
+
+- Fix text comes from `harness/config/fix-hints.yml`, by rule id, test name, reason or check id.
+  Add a hint there (a reviewed change, like any harness config).
+- Failed tests (PR-06, PR-06-SEC) show the test name, the first 300 characters of the assertion
+  message and the file and line from the stack trace. No hint is needed for your own tests:
+  write the assertion message as the fix instruction (`harness/SECURITY-TESTS.md`).
+- No secret values: Gitleaks findings show the rule and file:line only. Values in assertion
+  messages that look like secrets (after `password`, `key`, `secret`, `token`; quoted values
+  with letters and digits; long opaque strings) are replaced with `[redacted]`.
+- Dependabot pull requests get the comment too, in update wording ("this update brings in a
+  package with a known High vulnerability ..."). GitHub gives Dependabot runs a read-only token;
+  the job's own `permissions` raise it to `pull-requests: write`.
+- Pull requests from forks get a read-only token, so the same text goes to the job summary
+  instead. The job does not fail. The same happens when the token cannot write for any reason.
+- The job needs `actions: read` for the job log links (without it the links point to the run)
+  and `pull-requests: write` for the comment. It reads no secrets. It checks out the pull
+  request's `harness/` folder like the other jobs; the token is passed to the one posting step
+  only. A pull request from a branch in this repo is written by someone who can already comment.
+- No AI is involved. Anyone with Copilot can also use GitHub's built-in "Explain error" on a
+  failed job.
+
 Only `verdict` is required. It reads the result files, not the job colours, so it also fails on a
 missing result, a skipped test or a crashed job.
 
@@ -304,12 +332,13 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/config/estate.yml` | Nightly settings and optional modules |
 | `harness/config/guard.yml` | Solution, security test project patterns (PR-06-SEC), T01 allowlist path, key file types |
 | `harness/config/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
+| `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id |
 | `harness/VERSION`, `harness/CHANGELOG.md` | The harness version (semver) and what changed in each version |
 | `harness/versions.yml` | Inventory of every component the harness runs, how it is pinned and what updates it |
 | `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
 | `harness/config/gitleaks.toml`, `semgrep/`, `checkov/` | Custom scanner rules |
 | `harness/config/baselines/` | Dated backlog baselines (Checkov, Semgrep) |
-| `harness/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report |
+| `harness/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
 | `harness/SECURITY-TESTS.md` | The security tests T01 to T04, and how to add your own |
 | `harness/report/build_dashboard.py` | Offline dashboard |
 | `harness/azure/` | Table, DCR, Workbook and harness alert rules (Bicep) |
@@ -327,7 +356,7 @@ cd harness && python -m pytest -q
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.0.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (today 1.1.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team

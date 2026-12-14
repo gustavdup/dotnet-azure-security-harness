@@ -354,6 +354,14 @@ def cmd_job_status(a):
     return js.exit_code
 
 
+def cmd_pr_comment(a):
+    """The fix-it pull request comment (prcomment.py). Never decides the verdict."""
+    from . import prcomment
+    code, _, _ = prcomment.run(Path(a.verdict), CONFIG / "fix-hints.yml", a.pr, a.author, a.head_repo,
+                               out=Path(a.out) if a.out else None)
+    return code
+
+
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
     v = A.aggregate(Path(a.results), CONFIG, a.workflow, a.event, tiers, repo_root=REPO,
@@ -525,6 +533,10 @@ def main(argv=None) -> int:
     s.add_argument("--config-only", action="store_true"); s.add_argument("--author", default="")
     s.add_argument("--ecosystem", default=""); s.add_argument("--directory", default=""); s.add_argument("--update-type", default="")
     s.add_argument("--base", default=""); s.set_defaults(fn=cmd_automerge)
+    s = sub.add_parser("pr-comment", help="post or update the fix-it comment on a pull request (job summary on forks)")
+    s.add_argument("--verdict", required=True); s.add_argument("--pr", type=int, required=True)
+    s.add_argument("--author", default=""); s.add_argument("--head-repo", default="")
+    s.add_argument("--out", help="also write the rendered comment here"); s.set_defaults(fn=cmd_pr_comment)
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
     s.add_argument("--findings", help="findings sidecar folder (display only)")
