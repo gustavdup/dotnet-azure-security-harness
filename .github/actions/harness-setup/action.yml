@@ -2,6 +2,10 @@
 # scanner image pins and where the app lives (harness/config/app.yml). Needs a checkout first (local actions are read from the workspace).
 name: harness-setup
 description: Python 3.12, harness dependencies installed with --require-hashes, and the scanner image pins
+inputs:
+  app:
+    description: "'false' for a job that reads no app file (for example a sparse checkout of harness/ only)"
+    default: "true"
 runs:
   using: composite
   steps:
@@ -26,6 +30,7 @@ runs:
         echo "$pins"
         echo "$pins" >> "$GITHUB_ENV"
     - name: Where the app lives (harness/config/app.yml)
+      if: inputs.app != 'false'
       shell: bash
       run: |
         # APP_ROOT, APP_SOLUTION (relative to APP_ROOT), APP_GLOBAL_JSON, APP_INFRA_DIR.
