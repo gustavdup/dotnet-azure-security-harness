@@ -409,6 +409,19 @@ class FakeRunner:
         raise AssertionError("verify must not write")
 
 
+class GraphqlFakeRunner(FakeRunner):
+    """FakeRunner that also answers read-only GraphQL queries."""
+
+    def __init__(self, routes, graphql_response):
+        super().__init__(routes)
+        self.graphql_response = graphql_response
+        self.queries: list[str] = []
+
+    def graphql(self, query):
+        self.queries.append(query)
+        return self.graphql_response
+
+
 def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, Response]:
     b = "repos/o/r"
     c = ctx(visibility=visibility, plan=cfg["plan"], tier=cfg["tier"])
@@ -494,6 +507,27 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(status["actions.default_token_permissions"], "FAIL")
         self.assertEqual(status["actions.can_approve_pull_requests"], "FAIL")
         self.assertEqual(V.summarise(rows)["exit"], 1)
+
+    def test_allow_auto_merge_falls_back_to_graphql(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data.pop("allow_auto_merge")
+        want = cfg["repo"]["allow_auto_merge"]
+        ok = GraphqlFakeRunner(routes, Response(200, {"data": {"repository": {"autoMergeAllowed": want}}}))
+        rows, _ = V.run_verify(cfg, "o", "r", ok)
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.PASS)
+        self.assertIn("autoMergeAllowed", ok.queries[0])
+        wrong = GraphqlFakeRunner(routes, Response(200, {"data": {"repository": {"autoMergeAllowed": not want}}}))
+        rows, _ = V.run_verify(cfg, "o", "r", wrong)
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.FAIL)
+        denied = GraphqlFakeRunner(routes, Response(403, {"message": "Resource not accessible"}))
+        rows, _ = V.run_verify(cfg, "o", "r", denied)
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
+
+    def test_graphql_refuses_mutations(self):
+        from repobaseline.gh import GhRunner, WriteRefused
+        with self.assertRaises(WriteRefused):
+            GhRunner(allow_writes=True).graphql("mutation { x }")
 
     def test_allow_auto_merge(self):
         cfg = self.cfg()
