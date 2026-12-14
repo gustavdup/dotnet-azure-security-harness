@@ -25,3 +25,8 @@ harness/azure/results/main.parameters.json
 harness/azure/alerts/main.parameters.json
 # Local repo-baseline output
 harness/github/repo-baseline/out/
+
+# Python caches (a local Checkov or pytest run writes them next to the code)
+__pycache__/
+*.pyc
+.pytest_cache/
