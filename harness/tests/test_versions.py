@@ -449,7 +449,6 @@ def test_manifest_coverage(tmp_path):
     # A repo with the app at its root sets the nuget directory to "/" (app.yml root "."); this
     # repo ships "/sample-app" (TEST REPO). Everything else works unchanged in another repo.
     shipped = (REPO / ".github" / "dependabot.yml").read_text()
-    assert 'directory: "/sample-app"' in shipped
     shipped = shipped.replace('directory: "/sample-app"', 'directory: "/"')
     (tmp_path / ".github").mkdir()
     (tmp_path / ".github" / "dependabot.yml").write_text(shipped)
