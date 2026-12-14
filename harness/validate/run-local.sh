@@ -13,12 +13,12 @@ set -uo pipefail
 
 REPO=$(cd "$1" && pwd); OUT=$(mkdir -p "$2" && cd "$2" && pwd); BASE=${3:-}
 PY=${PYTHON:-python3.12}
-GITLEAKS_IMAGE=zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-SEMGREP_IMAGE=semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
-CHECKOV_IMAGE=bridgecrew/checkov:3.4.15@sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc
 DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 
 export PYTHONPATH="$REPO/harness" HARNESS_REPO_ROOT="$REPO" HARNESS_RESULTS_DIR="$OUT/results" HARNESS_FINDINGS_DIR="$OUT/findings"
+# Scanner images: the same pins as the workflows, from harness/images/<tool>/Dockerfile.
+pins=$(cd "$REPO" && "$PY" -m harnesslib image-pins) || { echo "scanner image pins unreadable" >&2; exit 3; }
+eval "$(printf '%s\n' "$pins" | sed -n 's/^\([A-Z_]*_IMAGE\)=\(.*\)$/\1="\2"/p')"
 rm -rf "$OUT/results" "$OUT/findings"; mkdir -p "$OUT/results" "$OUT/archive" "$OUT/tools"
 h() { (cd "$REPO" && "$PY" -m harnesslib "$@"); }
 

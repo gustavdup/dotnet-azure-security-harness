@@ -1,0 +1,59 @@
+# Update settings (harness/README.md section "Versions and updates"). Owned by CODEOWNERS:
+# changing a value here is a reviewed change.
+#
+# jobs: one entry per Dependabot update job in .github/dependabot.yml, matched on ecosystem and
+# directories. HX-VERSIONS fails when the two files disagree.
+#
+#   auto_merge: off | patch | patch-and-minor      default off for every job
+#     off              every update pull request waits for a person
+#     patch            semver-patch updates merge on their own once `verdict` passes
+#     patch-and-minor  semver-patch and semver-minor updates merge on their own once `verdict` passes
+#   Never auto-merged, whatever this file says (enforced in harnesslib/updates.py, tested):
+#     - a semver-major update, or one whose update type Dependabot cannot tell;
+#     - the docker ecosystem (scanner images): a new scanner can change what the gate finds.
+#       auto_merge other than off on a docker job is a configuration error;
+#     - a pull request not opened by Dependabot.
+#   Auto-merge also needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) and `verdict` as a
+#   required check on main. The workflow checks the required check and refuses without it.
+#   The 7-day cooldown in dependabot.yml means a release is a week old before its pull request
+#   opens. Quote "off": YAML reads a bare off as false (the loader accepts both).
+#
+# semgrep_rules: live | vendored
+#   live      the pr-gate fetches p/csharp and p/secrets from the Semgrep registry each run (default)
+#   vendored  a snapshot in the repo with a monthly update pull request. NOT YET IMPLEMENTED:
+#             choosing it stops the Semgrep job with a configuration error (PR-02 and PR-05 INFRA).
+version: 1
+
+semgrep_rules: live
+
+jobs:
+  nuget:
+    name: NuGet (app)
+    covers: App packages (every project from the solution root)
+    ecosystem: nuget
+    directories: ["/"]
+    auto_merge: "off"
+  github-actions:
+    name: GitHub Actions
+    covers: Workflow actions and the two composite actions
+    ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    auto_merge: "off"
+  pip-harness:
+    name: pip (harness)
+    covers: Harness engine (harness/requirements.txt)
+    ecosystem: pip
+    directories: ["/harness"]
+    auto_merge: "off"
+  pip-tools:
+    name: pip (tools)
+    covers: Advisory watch (repo-baseline has no dependencies)
+    ecosystem: pip
+    directories: ["/harness/tools/advisory-watch"]
+    auto_merge: "off"
+  docker-scanners:
+    name: Docker (scanners)
+    covers: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI images
+    ecosystem: docker
+    directories: ["/harness/images/*"]
+    auto_merge: "off"          # must stay off: any other value is a configuration error

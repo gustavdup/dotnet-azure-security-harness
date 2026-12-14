@@ -27,6 +27,9 @@ DEFAULTS: dict = {
     "default_branch_fallback": "main",
     "config_path_in_repo": "tools/repo-baseline/baseline.toml",
     "check_id": "GH-BASELINE",
+    "repo": {
+        "allow_auto_merge": False,
+    },
     "security": {
         "dependabot_alerts": True,
         "dependabot_security_updates": True,
@@ -139,6 +142,8 @@ def validate(cfg: dict) -> None:
         errors.append(f"plan must be one of {PLANS}")
     if cfg["expected_visibility"] not in VISIBILITIES:
         errors.append(f"expected_visibility must be one of {VISIBILITIES}")
+    if not isinstance(cfg["repo"]["allow_auto_merge"], bool):
+        errors.append("repo.allow_auto_merge must be true or false")
     sec = cfg["security"]
     if sec["code_scanning"] not in ("default", "advanced", "off"):
         errors.append("security.code_scanning must be default, advanced or off")

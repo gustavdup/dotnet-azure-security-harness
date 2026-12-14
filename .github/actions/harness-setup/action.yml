@@ -1,7 +1,7 @@
-# Shared setup for harness jobs: Python 3.12 and the hash-pinned harness dependencies.
-# Needs a checkout first (local actions are read from the workspace).
+# Shared setup for harness jobs: Python 3.12, the hash-pinned harness dependencies and the
+# scanner image pins. Needs a checkout first (local actions are read from the workspace).
 name: harness-setup
-description: Python 3.12 plus harness dependencies installed with --require-hashes
+description: Python 3.12, harness dependencies installed with --require-hashes, and the scanner image pins
 runs:
   using: composite
   steps:
@@ -18,3 +18,10 @@ runs:
           echo "HARNESS_REPO_ROOT=${GITHUB_WORKSPACE}"
           echo "HARNESS_RESULTS_DIR=${GITHUB_WORKSPACE}/harness-out/results"
         } >> "$GITHUB_ENV"
+    - name: Scanner image pins (harness/images/<tool>/Dockerfile)
+      shell: bash
+      run: |
+        # One env var per image (GITLEAKS_IMAGE, SEMGREP_IMAGE, ...). Fails on a pin without a digest.
+        pins=$(python -m harnesslib image-pins) || exit 3
+        echo "$pins"
+        echo "$pins" >> "$GITHUB_ENV"

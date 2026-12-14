@@ -64,6 +64,12 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     base = ctx.base
     steps: list[Step] = []
 
+    # 0. Repo merge settings -------------------------------------------------
+    am = cfg["repo"]["allow_auto_merge"]
+    steps.append(Step("write", f"Allow auto-merge {'on' if am else 'off'} (harness/config/updates.yml auto_merge)",
+                      "PATCH", base, {"allow_auto_merge": am},
+                      note="On only when an update job in updates.yml has auto_merge other than off."))
+
     # 1. Security features ---------------------------------------------------
     if sec["dependabot_alerts"]:
         steps.append(Step("write", "Dependabot alerts on", "PUT", f"{base}/vulnerability-alerts"))

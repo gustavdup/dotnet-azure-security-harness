@@ -11,7 +11,8 @@ Setting it all up step by step is in `SETUP-GUIDE.md`. This page is for running 
 | `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/tools/advisory-watch/stack-manifest.yml` | No |
-| `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
+| `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
+| `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
 | `azure-monitoring/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
@@ -267,6 +268,13 @@ change file. Confirm with the network owner; revert if not approved.
 **unknown-deployment** (EST-05, optional). The deployed runtime or package hash does not match
 the last approved deployment. Treat like W-3.
 
+**versions-behind** (HX-VERSIONS). Read the row in the report or on the dashboard's "Versions and
+updates" page. A missed update job: open Insights > Dependency graph > Dependabot, read the job
+log and fix the cause (often a moved file or a bad `dependabot.yml`). A waiting security fix: merge
+the Dependabot pull request, or bump the pin by hand (for a scanner image, change the one line in
+`harness/images/<tool>/Dockerfile`). Inventory drift: list the new action, runner or image in
+`harness/versions.yml`. A token expiring: rotate it before the date (SETUP-GUIDE 1.2).
+
 ## 8. Dashboards
 
 - **With Azure:** the Workbook "Security harness" (deployed by `harness/azure/main.bicep`) shows
@@ -278,6 +286,8 @@ the last approved deployment. Treat like W-3.
 - **Never** publish it with GitHub Pages: on the Team plan a Pages site from a private repo is
   public.
 
+Both show the harness version (`harness/VERSION`) and a "Versions and updates" page (section 10).
+
 ## 9. Files
 
 | Path | What |
@@ -288,6 +298,10 @@ the last approved deployment. Treat like W-3.
 | `harness/config/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `harness/config/estate.yml` | Nightly settings and optional modules |
 | `harness/config/guard.yml` | Solution, security test project patterns (PR-06-SEC), T01 allowlist path, key file types |
+| `harness/config/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
+| `harness/VERSION`, `harness/CHANGELOG.md` | The harness version (semver) and what changed in each version |
+| `harness/versions.yml` | Inventory of every component the harness runs, how it is pinned and what updates it |
+| `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
 | `harness/config/gitleaks.toml`, `semgrep/`, `checkov/` | Custom scanner rules |
 | `harness/config/baselines/` | Dated backlog baselines (Checkov, Semgrep) |
 | `harness/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report |
@@ -305,3 +319,70 @@ python3.12 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r harness/requirements.txt -r harness/requirements-dev.txt
 cd harness && python -m pytest -q
 ```
+
+## 10. Versions and updates
+
+**The harness version.** `harness/VERSION` holds one semver value (today 1.0.0). Every job
+summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
+raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
+check or option, major when a team must change something to keep the harness working. The team
+owns the harness: there is no upstream copy to compare with.
+
+**What is pinned, and what updates it.** `harness/versions.yml` lists every component the harness
+runs: actions, scanner images, Python packages (the engine and the advisory watch), the .NET SDK,
+the runner image, the Bicep CLI, the Semgrep rule packs and the Bicep API versions. For anything
+Dependabot updates, the file names where the pin lives instead of repeating it, so it never goes
+stale. A test (`harness/tests/test_versions.py`) and HX-VERSIONS fail when a workflow uses an
+action, runner or image that is not listed.
+
+| Update job (`.github/dependabot.yml`) | Covers |
+| --- | --- |
+| `nuget` | App packages |
+| `github-actions` | Workflow actions and the two composite actions (SHA pins) |
+| `pip-harness` | `harness/requirements.txt` |
+| `pip-tools` | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) |
+| `docker-scanners` | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI |
+
+Every job runs weekly on Monday at 06:00 SAST with a 7-day cooldown: a release must be a week old
+before Dependabot opens a pull request. Security updates ignore the cooldown. Not covered by
+Dependabot, so the nightly check watches them: the .NET SDK in `global.json` (also EST-02), the
+Bicep CLI, and the runner label. The Semgrep rule packs and Bicep API versions are listed with a
+reason and shown as NOT_TRACKED.
+
+**Scanner images.** Each image is one line in `harness/images/<tool>/Dockerfile`
+(`FROM image:tag@sha256:digest`). `harness-setup` exports `GITLEAKS_IMAGE`, `SEMGREP_IMAGE`,
+`CHECKOV_IMAGE` and the rest from those files, and stops the job if a pin has no digest. To bump an
+image by hand, change that one line. No workflow pins an image itself.
+
+**HX-VERSIONS (nightly).** Rollout mode `block-new`:
+
+| Finding | Result |
+| --- | --- |
+| An update job with no successful Dependabot run in 8 days | FAIL (the nightly turns red) |
+| A newer release fixes a GitHub advisory that affects the pinned version (.NET: a newer security release) | FAIL |
+| A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree | FAIL |
+| `ESTATE_READER_TOKEN` or `BASELINE_TOKEN` rejected by GitHub | FAIL |
+| More than 60 days behind the first newer release; a Dependabot pull request open more than 14 days; a reader token expiring within 14 days | WARN |
+| A lookup failed (GitHub, PyPI, .NET metadata) or a Dependabot run title could not be read | INFRA, never PASS |
+
+Dependabot runs are read from `GET /repos/{owner}/{repo}/actions/runs?event=dynamic`. Their titles
+(`pip in /harness - Update #123`) are not a documented format: a title the check cannot read makes
+that job INFRA, not PASS. Release notes are not read for "security": only GitHub advisories count.
+A component with no advisory source (the Bicep CLI) shows "not detectable". The limits live in
+`harness/config/estate.yml` under `versions:`.
+
+**Auto-merge (optional, off).** `harness/config/updates.yml` sets `auto_merge` per update job:
+`off` (default), `patch`, or `patch-and-minor`. With every job `off`, the `dependabot-auto-merge`
+workflow reads the file and does nothing else. When a job allows the update type, the workflow
+runs `gh pr merge --auto --squash`: GitHub merges once `verdict` and the approvals the ruleset asks
+for are in. Never auto-merged, enforced in `harnesslib/updates.py` and tested: semver-major
+updates, unknown update types, the docker ecosystem (scanner images), pull requests not opened by
+Dependabot, and any `main` where `verdict` is not a required check. Turning it on also needs the
+repo setting "Allow auto-merge" and `allow_auto_merge = true` in
+`harness/tools/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
+applies: with one required approval, someone must still approve each pull request.
+
+**Semgrep rule packs.** `semgrep_rules: live` (default) fetches `p/csharp` and `p/secrets` from the
+Semgrep registry on every run, so rules can change without a pull request. `vendored` (a snapshot
+in the repo with a monthly update pull request) is not implemented yet: choosing it stops the
+Semgrep job with a configuration error, and PR-02 and PR-05 report INFRA.

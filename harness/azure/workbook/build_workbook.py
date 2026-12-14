@@ -31,6 +31,8 @@ def query(title: str, kql: str, viz: str = "table", size: int = 0, width: str = 
 STATUS_FORMAT = {"gridSettings": {"formatters": [{"columnMatch": "outcome|status|Freshness", "formatter": 18, "formatOptions": {
     "thresholdsOptions": "icons", "thresholdsGrid": [
         {"operator": "==", "thresholdValue": "PASS", "representation": "success", "text": "{0}"},
+        {"operator": "==", "thresholdValue": "BEHIND", "representation": "info", "text": "{0}"},
+        {"operator": "==", "thresholdValue": "NOT_TRACKED", "representation": "unknown", "text": "{0}"},
         {"operator": "==", "thresholdValue": "WARN", "representation": "2", "text": "{0}"},
         {"operator": "==", "thresholdValue": "NOT_CONFIGURED", "representation": "unknown", "text": "{0}"},
         {"operator": "==", "thresholdValue": "OK", "representation": "success", "text": "{0}"},
@@ -45,6 +47,14 @@ STATE_PARAM = {
         "defaultValue": "value::1", "value": ["Open"]}],
         "style": "pills", "queryType": 0, "resourceType": "microsoft.operationalinsights/workspaces"}}
 
+SHOW_PARAM = {
+    "type": 9, "content": {"version": "KqlParameterItem/1.0", "parameters": [{
+        "id": "b8a1c6f0-0000-4000-8000-000000000002", "version": "KqlParameterItem/1.0", "name": "Show", "label": "Show",
+        "type": 2, "isRequired": True, "typeSettings": {"showDefault": False},
+        "jsonData": json.dumps([{"value": "Needs attention", "selected": True}, {"value": "All"}]),
+        "value": "Needs attention"}],
+        "style": "pills", "queryType": 0, "resourceType": "microsoft.operationalinsights/workspaces"}}
+
 ITEMS = [
     text("# Security harness\nGitHub Actions results (`HarnessResults_CL`) and Azure control-plane events in one view. "
          "Statuses: PASS, WARN (warn mode, flips on a date), BLOCK/FAIL, INFRA (could not finish, never a pass), NOT_CONFIGURED. "
@@ -53,7 +63,7 @@ ITEMS = [
 {T}
 | where RecordType == "check"
 | summarize arg_max(TimeGenerated, *) by check_id, workflow
-| project check_id, workflow, outcome, reason, mode, owner, new_findings, backlog_findings, TimeGenerated
+| project check_id, workflow, outcome, reason, mode, owner, new_findings, backlog_findings, harness_version, TimeGenerated
 | order by outcome asc, check_id asc""", extra=STATUS_FORMAT),
     query("Status over time (checks per outcome per day)", f"""
 {T}
@@ -102,6 +112,39 @@ ITEMS = [
 | join kind=leftouter ({T} | where RecordType == "delivery" | summarize Delivered = make_list(strcat(format_datetime(TimeGenerated, 'yyyy-MM-dd HH:mm'), " ", channel, ": ", outcome, iff(retry_count > 0, strcat(" retry ", tostring(retry_count)), ""))) by dedup_key) on dedup_key
 | project TimeGenerated, state, route, status, severity, check_id, title, Delivered
 | order by TimeGenerated desc"""),
+    text("## Versions and updates\nFrom the nightly check HX-VERSIONS: the harness version, every Dependabot update job "
+         "(a missed weekly run is a failure, not silence) and every pinned component in `harness/versions.yml`. "
+         "BEHIND: a newer release exists. NOT_TRACKED: no lookup source. Auto-merge is set per update job in "
+         "`harness/config/updates.yml` and is off unless switched on."),
+    query("Harness version and update health", f"""
+{T}
+| where RecordType in ("version_component", "update_job")
+| summarize arg_max(TimeGenerated, *) by RecordType, component_id
+| summarize HarnessVersion = take_any(harness_version),
+    ComponentsBehind = countif(RecordType == "version_component" and status in ("BEHIND", "WARN", "FAIL") and isnotnull(days_behind)),
+    Tracked = countif(RecordType == "version_component" and status != "NOT_TRACKED"),
+    SecurityUpdateWaiting = countif(RecordType == "version_component" and status == "FAIL"),
+    UpdateJobsRan = countif(RecordType == "update_job" and status in ("PASS", "WARN")),
+    UpdateJobs = countif(RecordType == "update_job")""", viz="tiles", extra={"tileSettings": {
+        "titleContent": {"columnMatch": "HarnessVersion", "formatter": 1},
+        "leftContent": {"columnMatch": "SecurityUpdateWaiting", "formatter": 12},
+        "showBorder": True}}),
+    query("Update jobs", f"""
+{T}
+| where RecordType == "update_job"
+| summarize arg_max(TimeGenerated, *) by component_id
+| project ["Update job"] = title, Covers = summary, Schedule = schedule, ["Last successful run"] = last_run,
+    ["Open PRs"] = open_prs, ["Auto-merge"] = auto_merge, status, Note = reason
+| order by ["Update job"] asc""", extra=STATUS_FORMAT),
+    SHOW_PARAM,
+    query("Pinned components", f"""
+{T}
+| where RecordType == "version_component"
+| summarize arg_max(TimeGenerated, *) by component_id
+| where "{{Show}}" == "All" or status !in ("PASS", "BEHIND", "NOT_TRACKED")
+| project Component = title, Type = component_type, Pinned = pinned, Latest = latest, ["Days behind"] = days_behind,
+    ["Updated by"] = updated_by, ["Pending PR"] = pending_pr, status, Note = summary
+| order by status asc, Component asc""", extra=STATUS_FORMAT),
     text("## Azure control-plane events (azure-monitoring)\nThe near-real-time alert rules in `azure-monitoring/` run on these tables. "
          "What an action group actually sent is in **Azure Monitor > Alerts > Alert history**, not in this workspace. "
          "The alert history shows the action group fired; delivery of an SMS to a handset is not confirmed (VERIFY). "

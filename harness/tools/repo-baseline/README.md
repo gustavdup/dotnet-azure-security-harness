@@ -78,7 +78,7 @@ Re-running `--apply` is safe and converges on the same state:
 
 | Setting | How |
 |---|---|
-| Dependabot, private vulnerability reporting, environments, Actions settings | `PUT` or `PATCH`, which set the value whatever it was |
+| Allow auto-merge, Dependabot, private vulnerability reporting, environments, Actions settings | `PUT` or `PATCH`, which set the value whatever it was |
 | Rulesets | Listed first and matched by name. Existing: `PUT /rulesets/{id}`. Missing: `POST` |
 | Deployment branch policies | Listed first. Only missing ones are created |
 | Secret scanning, push protection, CodeQL default setup | `PATCH` with the desired state |
@@ -133,6 +133,7 @@ can be overridden or blocked at org level:
 
 | Setting | Repo admin can set it | Org admin involvement | Plan dependency (private repo) |
 |---|---|---|---|
+| Allow auto-merge (`[repo] allow_auto_merge`, matches `harness/config/updates.yml`) | Yes | None | Free plan: public repos only (VERIFY) |
 | Dependabot alerts, security updates | Yes | Org can enforce through a code security configuration | Any plan |
 | Secret Protection, Code Security | Yes, once licensed | Purchase and licence seats: org owner or billing manager. Org security configurations can override | Paid add-ons (GHAS products) |
 | Branch and tag rulesets | Yes (repo rulesets) | Org rulesets also apply on top; they need org admin and are not managed here | Pro, Team or Enterprise |

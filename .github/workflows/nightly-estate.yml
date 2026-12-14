@@ -9,14 +9,19 @@
 #   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
 #   GH-BASELINE   repo-baseline verify (settings drift)
 #   AW-HEARTBEAT  the advisory watch succeeded in the last 10 hours
+#   HX-VERSIONS   versions and updates: every Dependabot job ran in 8 days, no security fix
+#                 waiting, pins compared with the latest releases (harness/versions.yml),
+#                 reader token expiry
 #
 # Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
 # pipeline) is NOT here: it runs Azure-native from azure-monitoring/, so GitHub never holds a
 # directory-read identity.
 #
-# Tokens: the job token cannot read every repo setting or Dependabot alerts (VERIFY). Without
-# the optional BASELINE_TOKEN and ESTATE_READER_TOKEN secrets those checks report INFRA, which
-# is expected and is shown as such, never as PASS.
+# Tokens: the job token cannot read every repo setting. For Dependabot alerts the job asks for
+# `vulnerability-alerts: read` (VERIFY that GitHub honours it for the job token; the repo must
+# have Dependabot alerts on). Without a token that can read them, EST-07 and GH-BASELINE report
+# INFRA, which is expected and is shown as such, never as PASS. The optional BASELINE_TOKEN and
+# ESTATE_READER_TOKEN secrets fill the gaps; HX-VERSIONS warns 14 days before either expires.
 name: nightly-estate
 
 on:
@@ -37,8 +42,10 @@ jobs:
     environment: harness-main
     permissions:
       contents: read
-      actions: read            # AW-HEARTBEAT reads workflow runs
+      actions: read            # AW-HEARTBEAT and HX-VERSIONS read workflow runs (Dependabot "dynamic" runs too)
+      pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age
       security-events: read    # EST-07 code scanning alerts (Tier 1)
+      vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; ESTATE_READER_TOKEN is the fallback)
       deployments: read        # EST-05 deployment records
       id-token: write          # azure/login with OIDC, only when the Azure variables are set
     env:
@@ -52,9 +59,11 @@ jobs:
       AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
       MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
+      # The schedule always runs main. A manual run checks out the ref it was started on, so a
+      # harness change can be tried on its branch before merge. The workflow file itself comes
+      # from that ref anyway, so pinning the checkout to main added no protection.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
           persist-credentials: false
       - uses: ./.github/actions/harness-setup
       - name: Restore the advisory watch state (read only, for EST-01)
@@ -148,6 +157,14 @@ jobs:
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib estate AW-HEARTBEAT
+      - name: HX-VERSIONS versions and updates
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          # Only to read each token's expiry header; never used for anything else here.
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+        run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json
       - name: EST-04 FortiGate diff (optional)
         if: always()
         run: python -m harnesslib estate EST-04
