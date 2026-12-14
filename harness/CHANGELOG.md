@@ -7,6 +7,19 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 1.6.0 (14 Dec 2026)
+
+- **New check HX-SELFTEST: the harness tests itself.** A `selftest` job in `pr-gate` runs the
+  harness's own test suites (`harness/tests`, the advisory watch, repo-baseline) with the
+  hash-pinned dev requirements on every pull request and push. It feeds `verdict` like any other
+  check, so a change that breaks the harness's code, config or paths blocks the merge. It runs
+  every time, not only when `harness/` changes: a skipped check is never a pass. Nothing to
+  set up; `verdict` stays the only required check.
+- `harnesslib parse-junit`: reads pytest JUnit XML with the PR-06 rules (a missing suite, a
+  skipped test or zero tests is a FAIL).
+- New test: no hard-coded GitHub owner/repo, subscription id or resource group in harness code,
+  config, workflows or the generated dashboard. Links are built from the repo the harness runs in.
+
 ## 1.5.0 (14 Dec 2026)
 
 - **Checks that do not run because a paid feature is off are now listed.** Before, a check that

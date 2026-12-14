@@ -398,6 +398,62 @@ jobs:
         if: always()
         run: python -m harnesslib job-status --job "PR-09, WF-01" --check PR-09 --check WF-01
 
+  # ------------------------------------------------------------------ HX-SELFTEST
+  # The harness's own tests: harness/tests, the advisory watch and repo-baseline (pytest, the
+  # hash-pinned dev requirements). Runs on every pull request and push, not only when harness/ or
+  # .github/ changed: a skipped check is never a pass, and the run takes about a minute. A broken
+  # harness turns the verdict red. No secrets, no network beyond the package index.
+  selftest:
+    name: Harness self-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - name: Start results
+        run: python -m harnesslib start HX-SELFTEST
+      - name: Test dependencies (hash-pinned)
+        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
+      - name: Harness, advisory watch and repo-baseline tests
+        run: |
+          set +e
+          out="$PWD/harness-out/selftest"
+          mkdir -p "$out"
+          # Run as a developer does locally: none of the harness job variables in the tests' env.
+          clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR)
+          pt=(python -m pytest -q -p no:cacheprovider)
+          (cd harness && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
+          (cd harness/tools/advisory-watch && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
+          (cd harness/tools/repo-baseline && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
+          true   # the job-status step decides; HX-SELFTEST reads the JUnit files
+      - name: Record HX-SELFTEST
+        if: always()
+        run: |
+          python -m harnesslib parse-junit --check HX-SELFTEST --glob 'harness-out/selftest/*.xml' \
+            --expect harness --expect advisory-watch --expect repo-baseline
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-results-selftest
+          path: harness-out/results/
+          retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-selftest
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for HX-SELFTEST)
+        if: always()
+        run: python -m harnesslib job-status --job "HX-SELFTEST" --check HX-SELFTEST
+
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
     name: Dependency review (needs Code Security, skipped when off)
@@ -453,7 +509,7 @@ jobs:
     if: always()
     # always(): runs when a scan job failed, was skipped or was cancelled. It reads result files
     # only, never the needs' conclusions, so a red scan job cannot skip or pass the verdict.
-    needs: [secrets, semgrep, build-test, security-tests, iac, policy, dependency-review]
+    needs: [secrets, semgrep, build-test, security-tests, iac, policy, selftest, dependency-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
