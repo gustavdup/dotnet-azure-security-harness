@@ -36,7 +36,8 @@ permissions: {}
 env:
   # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
   # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
-  # The harness-image input is only for this repo's integration test; WF-01 fails a product repo
+  # The release replaces this line with the plain pinned image (harness/bin/pin-image.sh). On main the
+  # harness-image input is only for this repo's integration test; WF-01 fails a product repo
   # that sets it.
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
@@ -72,8 +73,18 @@ jobs:
         name: Harness (pinned image, or this repo's harness/)
         env:
           GH_TOKEN: ${{ github.token }}
+          # true only when this reusable workflow's own repo is the calling repo (the harness repo).
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
         run: |
           set -euo pipefail
+          # This repo's own harness/ (no image) only in the harness repo itself: the repo of this
+          # reusable workflow (job.workflow_repository) must be the calling repo.
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own integration test"; exit 3
+          fi
           if [ -n "$HARNESS_IMAGE" ]; then
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
               # A private harness package: the job token needs packages: read and the package
@@ -85,12 +96,14 @@ jobs:
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
             docker rm "$cid" >/dev/null
             home="$RUNNER_TEMP/harness"
-          else
+          elif [ "$central" = 1 ]; then
             home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
           fi
           test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
-          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; } >> "$GITHUB_ENV"
-          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - id: cfg
         run: python -m harnesslib automerge --config-only >> "$GITHUB_OUTPUT"
 

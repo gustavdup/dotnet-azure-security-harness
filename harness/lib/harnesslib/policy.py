@@ -328,6 +328,7 @@ class CheckDef:
     page_on_fail: bool = False
     severity: str = "high"
     turn_on: str = ""  # optional checks: how to switch it on (shown in "Not running in this repo")
+    job: str = ""  # pr-gate: the only job whose results artifact may carry this check
 
 
 @dataclass
@@ -356,6 +357,10 @@ class Registry:
                 if c.requires and c.requires != "central" and not tiers.get(c.requires, False)
                 and (not c.events or event in c.events)]
 
+    def owners(self, workflow: str) -> dict[str, str]:
+        """check id -> the job that owns its result (checks.yml `job`), for one workflow."""
+        return {c.id: c.job for c in self.workflows.get(workflow, []) if c.job}
+
     def find(self, check_id: str) -> CheckDef | None:
         for checks in self.workflows.values():
             for c in checks:
@@ -379,7 +384,7 @@ def load_registry(path: Path) -> Registry:
                 card=str(c.get("card", "")), requires=str(c.get("requires", "")),
                 events=tuple(c.get("events") or ()), optional=bool(c.get("optional", False)),
                 page_on_fail=bool(c.get("page_on_fail", False)), severity=str(c.get("severity", "high")),
-                turn_on=str(c.get("turn_on", "")),
+                turn_on=str(c.get("turn_on", "")), job=str(c.get("job", "")),
             ))
         ids = [c.id for c in checks]
         if len(ids) != len(set(ids)):

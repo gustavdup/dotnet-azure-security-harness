@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import harness_version
 from . import policy as P
-from .result import Result, read_dir, read_findings
+from .result import FINDINGS_ARTIFACT, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 POLICY_CHECK = "HX-POLICY"
@@ -128,6 +128,7 @@ def aggregate(
     repo_root: Path | None = None,
     findings_dir: Path | None = None,
     central_dir: Path | None = None,
+    digests: dict[str, str] | None = None,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
@@ -156,8 +157,19 @@ def aggregate(
     v.policy_errors = sup.errors + baseline_errors + stale_skips
     v.expiring_soon = sup.expiring_soon
 
-    results, read_errors = read_dir(results_dir)
+    owners = registry.owners(workflow)
+    owned = owned_layout(results_dir) and bool(owners)
+    if owned:
+        # The verdict job's layout: one folder per job artifact, each check only from its own job.
+        results, read_errors = read_owned(results_dir, owners, digests)
+    else:
+        results, read_errors = read_dir(results_dir)
     v.errors.extend(read_errors)
+
+    def findings_for(cid: str):
+        if owned and findings_dir and owners.get(cid):
+            return read_findings(Path(findings_dir) / f"{FINDINGS_ARTIFACT}{owners[cid]}", cid)
+        return read_findings(findings_dir, cid)
     if results:
         any_r = next(iter(results.values()))
         v.run_id, v.commit = any_r.run_id, any_r.commit
@@ -176,7 +188,7 @@ def aggregate(
         )
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
         if outcome != "PASS" and r is not None:
-            row.findings = read_findings(findings_dir, c.id)[:MAX_REPORT_FINDINGS]
+            row.findings = findings_for(c.id)[:MAX_REPORT_FINDINGS]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")

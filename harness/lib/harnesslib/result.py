@@ -194,6 +194,69 @@ def read_dir(results_dir: Path) -> tuple[dict[str, Result], list[str]]:
     return out, errors
 
 
+RESULTS_ARTIFACT = "harness-results-"
+FINDINGS_ARTIFACT = "harness-findings-"
+
+
+def results_digest(results_dir: Path) -> str:
+    """sha256 over the result files of one job (names and bytes, sorted). The job publishes it as a
+    job output; the verdict recomputes it from the downloaded artifact, so an artifact uploaded
+    under that job's name by anything else does not match."""
+    import hashlib
+    h = hashlib.sha256()
+    for p in sorted(Path(results_dir).glob("*.result")):
+        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def owned_layout(results_dir: Path) -> bool:
+    """True when results_dir holds one folder per job artifact (harness-results-<job>/)."""
+    d = Path(results_dir)
+    return d.is_dir() and any(p.is_dir() and p.name.startswith(RESULTS_ARTIFACT) for p in d.iterdir())
+
+
+def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str] | None = None
+               ) -> tuple[dict[str, Result], list[str]]:
+    """Results from per-job artifact folders. A check is accepted only from the artifact of the job
+    that owns it (checks.yml `job`); anywhere else it is an error (fail closed), so code that one
+    job runs cannot write another job's result. With digests (job -> sha256 from the job outputs),
+    a folder whose content does not match its job's digest is an error too."""
+    out: dict[str, Result] = {}
+    errors: list[str] = []
+    for p in sorted(Path(results_dir).rglob("*.result")):
+        rel = p.relative_to(results_dir)
+        if len(rel.parts) != 2 or not rel.parts[0].startswith(RESULTS_ARTIFACT):
+            errors.append(f"result file outside a job artifact: {rel}")
+            continue
+    for d in sorted(x for x in Path(results_dir).iterdir() if x.is_dir() and x.name.startswith(RESULTS_ARTIFACT)):
+        job = d.name[len(RESULTS_ARTIFACT):]
+        if digests is not None:
+            want = digests.get(job, "")
+            got = results_digest(d)
+            if want != got:
+                errors.append(f"results of job {job} do not match the digest that job published "
+                              f"({'none' if not want else want[:12]} != {got[:12]})")
+                continue
+        for p in sorted(d.glob("*.result")):
+            try:
+                r = read(p)
+            except (ContractError, OSError, UnicodeDecodeError) as exc:
+                errors.append(str(exc))
+                continue
+            owner = owners.get(r.check_id)
+            if owner is None:
+                errors.append(f"unexpected result {r.check_id} in the artifact of job {job}")
+                continue
+            if owner != job:
+                errors.append(f"result for {r.check_id} came from job {job}; only job {owner} may report it")
+                continue
+            if r.check_id in out:
+                errors.append(f"duplicate result for {r.check_id} ({p})")
+                continue
+            out[r.check_id] = r
+    return out, errors
+
+
 # --------------------------------------------------------------------------- findings sidecar
 
 MAX_FINDINGS = 200

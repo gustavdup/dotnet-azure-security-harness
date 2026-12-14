@@ -11,6 +11,9 @@ TIERS = ("free", "ghas")
 PLANS = ("free", "pro", "team", "enterprise")
 VISIBILITIES = ("private", "public", "internal")
 PLACEHOLDER = "CHANGE-ME"
+# The GitHub Actions app: required checks are bound to it, so a status named "verdict" from another
+# app, or posted through the commit status API by any token with statuses: write, does not count.
+GITHUB_ACTIONS_APP_ID = 15368
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -56,6 +59,7 @@ DEFAULTS: dict = {
         "require_code_owner_review": True,
         "require_conversation_resolution": True,
         "required_status_checks": ["verdict"],
+        "status_checks_integration_id": GITHUB_ACTIONS_APP_ID,
         "strict_status_checks": True,
         "block_force_push": True,
         "block_deletion": True,
@@ -233,6 +237,9 @@ def validate(cfg: dict) -> None:
         errors.append("branch_ruleset.required_approvals must be an integer from 0 to 10")
     if not all(isinstance(c, str) and c for c in br["required_status_checks"]):
         errors.append("branch_ruleset.required_status_checks must be non-empty strings")
+    iid = br["status_checks_integration_id"]
+    if isinstance(iid, bool) or not isinstance(iid, int) or iid < 0:
+        errors.append("branch_ruleset.status_checks_integration_id must be a GitHub App id (0 for any source)")
     if not cfg["tag_ruleset"]["patterns"]:
         errors.append("tag_ruleset.patterns must not be empty")
     for name, env in cfg["environments"].items():

@@ -12,7 +12,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "HARNESS_PROBE", "TEAMS_WEBHOOK_URL",
-              "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID", "AZURE_MONITOR_TOKEN", "GITHUB_STEP_SUMMARY"):
+              "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID", "AZURE_MONITOR_TOKEN", "GITHUB_STEP_SUMMARY",
+              "HARNESS_CENTRAL"):
         monkeypatch.delenv(k, raising=False)
 
 

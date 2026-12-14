@@ -162,7 +162,11 @@ def branch_ruleset_rules(cfg: dict) -> list[dict]:
             "parameters": {
                 "strict_required_status_checks_policy": br["strict_status_checks"],
                 "do_not_enforce_on_create": False,
-                "required_status_checks": [{"context": c} for c in br["required_status_checks"]],
+                # Bound to GitHub Actions: a status of the same name from any other app or a
+                # commit-status API call does not satisfy the rule.
+                "required_status_checks": [{"context": c, "integration_id": br["status_checks_integration_id"]}
+                                           if br["status_checks_integration_id"] else {"context": c}
+                                           for c in br["required_status_checks"]],
             },
         })
     if br["block_force_push"]:

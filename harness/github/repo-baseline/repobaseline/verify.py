@@ -129,6 +129,11 @@ def compare_rule(expected: dict, actual: dict | None) -> list[str]:
             have_set = {c.get("context") for c in have}
             if want_set != have_set:
                 diffs.append(f"status checks {sorted(have_set)} (want {sorted(want_set)})")
+            have_src = {c.get("context"): c.get("integration_id") for c in have}
+            for c in want:
+                if c.get("integration_id") and c["context"] in have_src and have_src[c["context"]] != c["integration_id"]:
+                    diffs.append(f"status check {c['context']} source {have_src[c['context']] or 'any app'} "
+                                 f"(want app {c['integration_id']}, GitHub Actions)")
         elif key == "allowed_merge_methods":
             if set(have) != set(want):
                 diffs.append(f"allowed_merge_methods {sorted(have)} (want {sorted(want)})")
