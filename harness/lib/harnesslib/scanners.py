@@ -81,8 +81,31 @@ _NU_SEVERITY = {"NU1901": "Low", "NU1902": "Moderate", "NU1903": "High", "NU1904
 _BUILD_FAILED = re.compile(r"Build FAILED|error (?:CS|MSB|NETSDK|NU)\d+", re.I)
 
 
-def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str) -> dict[str, Outcome]:
-    """PR-01 (build + NuGet High/Critical), PR-01-MED (Moderate) and PR-01-CA (security analysers)."""
+_SEV_CODE = {"critical": "NU1904", "high": "NU1903", "moderate": "NU1902", "low": "NU1901"}
+
+
+def vulnerable_packages(report: dict) -> dict[tuple, str]:
+    """(package, version, advisory url) -> NuGet code, from `dotnet list package --vulnerable
+    --include-transitive --format json`. That listing ignores NoWarn, NuGetAudit=false and
+    NuGetAuditSuppress in project files, so a project cannot hide an advisory from PR-01 there."""
+    out: dict[tuple, str] = {}
+    for proj in report.get("projects") or []:
+        for fw in proj.get("frameworks") or []:
+            for pkg in (fw.get("topLevelPackages") or []) + (fw.get("transitivePackages") or []):
+                for v in pkg.get("vulnerabilities") or []:
+                    code = _SEV_CODE.get(str(v.get("severity", "")).lower())
+                    if code:
+                        out[(str(pkg.get("id")), str(pkg.get("resolvedVersion")), str(v.get("advisoryurl")))] = code
+    return out
+
+
+def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dict | None = None,
+                     suppressed_urls: set | frozenset = frozenset()) -> dict[str, Outcome]:
+    """PR-01 (build + NuGet High/Critical), PR-01-MED (Moderate) and PR-01-CA (security analysers).
+
+    vulnerable: the parsed `dotnet list package --vulnerable` report. Its advisories count too,
+    except those with an active suppression (suppressed_urls: nuget_advisory_url values), so an
+    advisory hidden from the restore log by a project setting still fails PR-01."""
     advisories: dict[tuple, str] = {}
     infra_codes = set()
     for m in _NU.finditer(text):
@@ -93,6 +116,10 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str) -> dict[str, Ou
         p = _PKG.search(m.group("msg"))
         if p:
             advisories[(p.group("pkg"), p.group("ver"), p.group("url"))] = code
+    if vulnerable is not None:
+        for key, code in vulnerable_packages(vulnerable).items():
+            if key[2] not in suppressed_urls:
+                advisories.setdefault(key, code)
     high = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c in ("NU1903", "NU1904")})
     med = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c == "NU1902"})
     by_item = {f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}": (k, c) for k, c in advisories.items()}

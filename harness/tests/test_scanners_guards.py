@@ -324,3 +324,59 @@ def test_pr_gate_runs_scanners_with_their_own_suppressions_switched_off():
     assert "--disable-nosem" in wf
     assert "--exclude harness" not in wf and "harnesslib semgrep-excludes" in wf
     assert "harnesslib suppression-audit" in wf and "--check HX-SUPPRESS" in wf
+
+
+# ---------------------------------------------------------------- NuGet Audit cannot be switched off per project (3.1.0)
+
+VULN_LIST = {"version": 1, "projects": [
+    {"path": "/w/src/Web/Web.csproj", "frameworks": [{"framework": "net10.0",
+     "topLevelPackages": [{"id": "Newtonsoft.Json", "resolvedVersion": "12.0.1",
+                           "vulnerabilities": [{"severity": "High", "advisoryurl": "https://github.com/advisories/GHSA-5crp-9r3c-p9vr"}]}],
+     "transitivePackages": [{"id": "Old.Lib", "resolvedVersion": "1.0.0",
+                             "vulnerabilities": [{"severity": "Moderate", "advisoryurl": "https://github.com/advisories/GHSA-mmmm-mmmm-mmmm"}]}]}]},
+    {"path": "/w/test/T.csproj"}]}
+
+
+def test_vulnerable_listing_fails_pr01_even_when_the_restore_log_is_silent():
+    """A project with NoWarn NU1903 or NuGetAudit=false prints nothing in the restore log; the
+    independent `dotnet list package --vulnerable` report still fails PR-01 and PR-01-MED."""
+    out = S.parse_dotnet_log("Build succeeded.\n    0 Error(s)\n", 0, r"^CA(2100|3001)$", VULN_LIST)
+    assert out["PR-01"].status == "FAIL" and "Newtonsoft.Json 12.0.1 GHSA-5crp-9r3c-p9vr" in out["PR-01"].detail
+    assert out["PR-01-MED"].status == "FAIL" and "Old.Lib" in out["PR-01-MED"].detail
+    # Only an active suppressions.yml entry (its nuget_advisory_url) takes an advisory out.
+    sup = {"https://github.com/advisories/GHSA-5crp-9r3c-p9vr", "https://github.com/advisories/GHSA-mmmm-mmmm-mmmm"}
+    out = S.parse_dotnet_log("Build succeeded.\n    0 Error(s)\n", 0, r"^CA(2100|3001)$", VULN_LIST, sup)
+    assert out["PR-01"].status == "PASS" and out["PR-01-MED"].status == "PASS"
+    assert S.parse_dotnet_log("Build succeeded.\n", 0, r"^CA\d+$", {"version": 1, "projects": []})["PR-01"].status == "PASS"
+
+
+def test_nuget_audit_switched_off_in_project_files_fails_the_audit():
+    url = "https://github.com/advisories/GHSA-5crp-9r3c-p9vr"
+    bad = {
+        "a/A.csproj": "<Project><PropertyGroup>\n<NuGetAudit>false</NuGetAudit>\n</PropertyGroup></Project>",
+        "b/B.csproj": "<Project><PropertyGroup><NoWarn>$(NoWarn);NU1903</NoWarn></PropertyGroup></Project>",
+        "c/C.csproj": '<Project><ItemGroup><PackageReference Include="X" Version="1" NoWarn="NU1904" /></ItemGroup></Project>',
+        "d/D.csproj": '<Project TreatAsLocalProperty="NuGetAudit"></Project>',
+        "Directory.Build.targets": "<Project><PropertyGroup><WarningsNotAsErrors>NU1903</WarningsNotAsErrors></PropertyGroup></Project>",
+        "Directory.Build.rsp": "-p:NuGetAudit=false\n",
+        "e/E.csproj": "<Project><PropertyGroup><NuGetAuditMode>direct</NuGetAuditMode><NuGetAuditLevel>high</NuGetAuditLevel></PropertyGroup></Project>",
+        "f/F.csproj": f'<Project><ItemGroup><NuGetAuditSuppress Include="{url}" /></ItemGroup></Project>',
+    }
+    problems = G.nuget_audit_problems(bad, set())
+    for path in bad:
+        assert any(p.startswith(path + ":") for p in problems), path
+    assert "a/A.csproj:2 sets NuGetAudit to false" in problems
+    # A NuGetAuditSuppress for an advisory with an active suppressions.yml entry is fine.
+    assert not any(p.startswith("f/F.csproj") for p in G.nuget_audit_problems(bad, {url}))
+    ok = {"Web.csproj": "<Project><PropertyGroup><NoWarn>CS1591</NoWarn><NuGetAudit>true</NuGetAudit></PropertyGroup></Project>"}
+    assert G.nuget_audit_problems(ok, set()) == []
+
+
+def test_pr_gate_restore_forces_nuget_audit_and_lists_vulnerable_packages():
+    wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-gate.yml").read_text()
+    for flag in ("-noAutoResponse", "-p:NuGetAudit=true", "-p:NuGetAuditMode=all", "-p:NuGetAuditLevel=low", "-p:NoWarn=",
+                 "-p:WarningsNotAsErrors="):
+        assert flag in wf, flag
+    assert "package --vulnerable --include-transitive --format json" in wf and "--vulnerable harness-out/vulnerable.json" in wf
+    # The app's own SDK pin, with the 10.0.x fallback when the pin cannot be installed (PR-09's finding).
+    assert "global-json-file: ${{ steps.sdk.outputs.file }}" in wf and "continue-on-error: true" in wf

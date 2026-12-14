@@ -185,15 +185,28 @@ jobs:
         if: always()
         with:
           dotnet-version: "10.0.x"
+      - name: The app's global.json SDK (when it has one)
+        if: always()
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - # The pinned SDK; an out-of-date pin is EST-02's finding and must not stop the rescan.
+        if: always() && steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
       - name: EST-06 dependency rescan of main
         if: always()
         run: |
           python -m harnesslib start EST-06
           python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
           set +e
-          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props") 2>&1 | tee harness-out/restore.log
+          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors=) 2>&1 | tee harness-out/restore.log
           code=${PIPESTATUS[0]}
-          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --only PR-01 --rename PR-01=EST-06
+          (cd "$APP_ROOT" && dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json) > harness-out/vulnerable.json 2>/dev/null
+          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json \
+            --only PR-01 --rename PR-01=EST-06
       - name: EST-07 GitHub security alerts
         if: always()
         env:
