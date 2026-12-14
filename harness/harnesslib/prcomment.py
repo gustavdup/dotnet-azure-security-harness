@@ -46,6 +46,7 @@ CHECK_JOB = {
     "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
     "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
     "PR-03": "Dependency review (needs Code Security, skipped when off)",
+    "HX-SELFTEST": "Harness self-test",
     "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")

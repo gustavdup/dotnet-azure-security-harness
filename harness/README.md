@@ -8,7 +8,7 @@ Setting it all up step by step is in `SETUP-GUIDE.md`. This page is for running 
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST). Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/tools/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
@@ -350,12 +350,15 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/validate/run-local.sh` | Run the PR gate locally with Docker |
 | `harness/tests/` | Unit tests (`pytest`) |
 
-Run the unit tests locally:
+Run the unit tests locally (the `selftest` job in `pr-gate` runs the same three suites on every
+pull request and push as check HX-SELFTEST, so a broken harness blocks the verdict):
 
 ```sh
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r harness/requirements.txt -r harness/requirements-dev.txt
-cd harness && python -m pytest -q
+(cd harness && python -m pytest -q)
+(cd harness/tools/advisory-watch && python -m pytest -q)
+(cd harness/tools/repo-baseline && python -m pytest -q tests)
 ```
 
 ## 10. Versions and updates

@@ -121,7 +121,7 @@ collect() {
   ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 16 a month for 12 rules), 10, or 15 (about USD 6)" "15" '^(5|10|15)$' \
       "Each rule costs about USD 1.50/month at 5 minutes, USD 0.50 at 15. 15 means an alert can arrive up to 15 minutes later."
   ask EMAILS "Alert e-mail addresses, comma separated (all three action groups)" "" '^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$'
-  ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 27:821234567)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
+  ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 27:XXXXXXXXX for 0XX XXX XXXX)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
       "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number."
   ask PAGE_VOICE "On-call voice numbers (same format)" "$(get PAGE_SMS)" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$'
   ask BACKUP_SMS "Backup SMS numbers (paged by the escalation only)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$'

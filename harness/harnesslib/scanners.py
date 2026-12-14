@@ -227,6 +227,48 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
     return Outcome("PASS", "ok", passed, total)
 
 
+def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> Outcome:
+    """HX-SELFTEST: the harness's own test suites (pytest --junitxml). Same rules as parse_trx.
+
+    One JUnit XML file per suite. A suite in `expected_suites` (the file stem) with no file is a
+    FAIL, so a suite that did not run can never pass. Skipped tests count in TOTAL, not in PASSED.
+    Findings name the suite and the test; never the assertion message."""
+    by_stem = {p.stem: p for p in paths}
+    missing = [s for s in (expected_suites or []) if s not in by_stem]
+    total = passed = 0
+    failed: list[str] = []
+    skipped: list[str] = []
+    findings: list[dict] = []
+    for p in paths:
+        try:
+            root = ET.parse(p).getroot()
+        except (ET.ParseError, OSError) as exc:
+            return Outcome("INFRA", "junit_unreadable", detail=f"{p.name}: {exc}")
+        for tc in root.iter("testcase"):
+            total += 1
+            name = f"{p.stem}: {tc.get('classname', '?')}.{tc.get('name', '?')}"
+            if tc.find("failure") is not None or tc.find("error") is not None:
+                failed.append(name)
+                findings.append({"file": None, "line": None, "test": name, "message": f"test failed: {name}"})
+            elif tc.find("skipped") is not None:
+                skipped.append(name)
+                findings.append({"file": None, "line": None, "test": name, "message": f"test not run, skip is not pass: {name}"})
+            else:
+                passed += 1
+    if missing:
+        return Outcome("FAIL", "test_suite_missing", passed, max(total, 1), new_findings=len(missing),
+                       detail="no results for " + ", ".join(missing))
+    if total == 0:
+        return Outcome("FAIL", "no_tests_ran", 0, 0)
+    if failed:
+        return Outcome("FAIL", "tests_failed", passed, total, new_findings=len(failed) + len(skipped),
+                       detail=_short(failed, 20), findings=findings)
+    if skipped:
+        return Outcome("FAIL", "tests_skipped", passed, total, new_findings=len(skipped),
+                       detail="skip is not pass: " + _short(skipped, 20), findings=findings)
+    return Outcome("PASS", "ok", passed, total)
+
+
 # --------------------------------------------------------------------------- test projects
 
 DEFAULT_SECURITY_TEST_PATTERNS = ("*.SecurityTests", "*.ProductionExposureTests")
