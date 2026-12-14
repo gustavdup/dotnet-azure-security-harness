@@ -128,8 +128,8 @@ Secrets go on the `harness-main` environment, so a pull request job can never re
 
 | Name | Kind | Where | Value | Needed for |
 | --- | --- | --- | --- | --- |
-| `HARNESS_CODE_SECURITY` | Variable | Settings > Secrets and variables > Actions > Variables | `true` or unset | Tier 1 (1.5) |
-| `HARNESS_SECRET_PROTECTION` | Variable | same | `true` or unset | Tier 1 (1.5) |
+| `HARNESS_CODE_SECURITY` | Variable | Set by repo-baseline (1.3, 1.5) | `true` or `false` | Tier 1 (1.5) |
+| `HARNESS_SECRET_PROTECTION` | Variable | same | `true` or `false` | Tier 1 (1.5) |
 | `TEAMS_WEBHOOK_URL` | Secret | Environments > harness-main > Environment secrets | Teams Workflows URL (1.10) | Teams posts |
 | `HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the nightly | Nightly heartbeat (1.11) |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
@@ -176,8 +176,9 @@ the nightly workflow, not to the checks.
    ```
 2. Read the plan. It lists every API call: the `main` ruleset with `verdict` as the required check
    and code-owner review, Dependabot alerts and security updates, Actions permissions (read-only
-   token, SHA pinning, allowed actions), environments `dev`, `prod` and `harness-main`, and
-   Tier 1 settings if you pass `--tier ghas`. Before `--apply`, replace the `CHANGE-ME` values in
+   token, SHA pinning, allowed actions), environments `dev`, `prod` and `harness-main`, the tier
+   variables `HARNESS_SECRET_PROTECTION` and `HARNESS_CODE_SECURITY` (1.5), and Tier 1 settings
+   when `tier = "ghas"` (or `--tier ghas`). Before `--apply`, replace the `CHANGE-ME` values in
    `harness/tools/repo-baseline/baseline.toml` (prod reviewers, code owners).
 3. Apply:
    ```sh
@@ -202,7 +203,8 @@ admin bypass.
 
 **Where:** the repo. **Who:** repo admin.
 
-1. `.github/dependabot.yml` is already copied in. Five update jobs: NuGet at the solution root,
+1. `.github/dependabot.yml` is already copied in. Six update jobs: NuGet at the solution root,
+   npm for the MVC app's JavaScript packages (`src/HarnessSample.Web.Mvc`; set your app's folder),
    GitHub Actions (workflows and the two local actions), pip for `harness/`, pip for the advisory
    watch, and docker for the scanner images in `harness/images/*/Dockerfile`. Each runs weekly on
    Monday at 06:00 SAST, with a 7-day cooldown (a release must be a week old). Each has a matching
@@ -220,7 +222,7 @@ admin bypass.
       auto-merge without it.
    Leave "Allow auto-merge" off while every job is off.
 
-**Check:** after merge, Insights > Dependency graph > Dependabot shows five update jobs with
+**Check:** after merge, Insights > Dependency graph > Dependabot shows six update jobs with
 "Last checked" times. Security tab > Dependabot shows any open alerts. The next nightly's
 HX-VERSIONS row lists each update job with its last successful run.
 
@@ -230,14 +232,18 @@ run the fire drill (5.1) on the pull request.
 
 ### 1.5 Tier switches
 
-**Where:** Settings > Secrets and variables > Actions > Variables. **Who:** repo admin, after the
-org owner has bought the add-on.
+**Where:** `harness/tools/repo-baseline/baseline.toml`, then repo-baseline (1.3). **Who:** repo
+admin, after the org owner has bought the add-on.
 
-| Bought | Set |
+repo-baseline sets the two variables `HARNESS_CODE_SECURITY` and `HARNESS_SECRET_PROTECTION`
+from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
+
+| Bought | Set in baseline.toml, then re-run 1.3 with `--apply` |
 | --- | --- |
-| Neither | Leave both unset |
-| Code Security | `HARNESS_CODE_SECURITY` = `true`, and re-run 1.3 with `--tier ghas` |
-| Secret Protection | `HARNESS_SECRET_PROTECTION` = `true`, and re-run 1.3 with `--tier ghas` |
+| Neither (private repo) | `tier = "free"`: both variables `false` |
+| Code Security and Secret Protection | `tier = "ghas"`: both `true` |
+| Only one of them | `tier = "ghas"`, and under `[harness_variables]` set the other to `false` |
+| Nothing, but the repo is public | `tier = "free"` is enough: with "auto", both are `true`, because these features are free on public repos |
 
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
 `Dependency review (Code Security)` jobs run instead of showing as skipped.
@@ -881,7 +887,7 @@ Part 1, GitHub
 - [ ] Environment `harness-main` created, deployment branch `main` only
 - [ ] Secrets set on `harness-main` (Teams, heartbeats, optional tokens)
 - [ ] repo-baseline `plan` reviewed, `--apply` run, `verify` all ok
-- [ ] Dependabot alerts and updates on; `dependabot.yml` merged; five update jobs ran
+- [ ] Dependabot alerts and updates on; `dependabot.yml` merged; six update jobs ran
 - [ ] Auto-merge left off in `updates.yml` (or, if chosen: "Allow auto-merge" on and in baseline.toml)
 - [ ] Reader token expiry dates noted; GitHub App considered for the team
 - [ ] Tier variables set to match what was bought

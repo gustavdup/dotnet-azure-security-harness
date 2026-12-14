@@ -35,8 +35,8 @@ GitHub alerts, GH-BASELINE repo settings, AW-HEARTBEAT, optional EST-04 and EST-
   what updates it. A test and HX-VERSIONS fail when a workflow uses something not listed.
 - Scanner images moved into one-line Dockerfiles under `harness/images/<tool>/`; the workflows
   read the pin from there.
-- Dependabot: docker (scanner images) and pip for the advisory watch added; a 7-day cooldown on
-  every update job.
+- Dependabot: docker (scanner images), pip for the advisory watch and npm for the MVC app's
+  JavaScript packages added; a 7-day cooldown on every update job.
 - Nightly check HX-VERSIONS: every Dependabot job ran in 8 days, pins against the latest
   releases, waiting security fixes, old update pull requests, reader token expiry.
 - EST-07 asks for `vulnerability-alerts: read` on the job token; `ESTATE_READER_TOKEN` stays
@@ -44,6 +44,8 @@ GitHub alerts, GH-BASELINE repo settings, AW-HEARTBEAT, optional EST-04 and EST-
 - `harness/config/updates.yml`: optional auto-merge per update job (off by default; never for
   major updates or scanner images) and the Semgrep rule source (`live`; `vendored` not yet
   implemented). Workflow `dependabot-auto-merge`. repo-baseline checks "Allow auto-merge".
+- repo-baseline sets and verifies the tier variables `HARNESS_SECRET_PROTECTION` and
+  `HARNESS_CODE_SECURITY` from `tier` (on for a public repo, where the features are free).
 - Dashboard and Workbook: a "Versions and updates" page.
 
 **Notify and dashboards.** Teams, Azure Monitor (`HarnessResults_CL`), heartbeat, the Workbook and

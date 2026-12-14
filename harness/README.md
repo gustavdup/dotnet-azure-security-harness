@@ -123,6 +123,11 @@ Two repository variables (Settings > Secrets and variables > Actions > Variables
 
 Unset or anything other than `true` means off. Gitleaks and Semgrep CE run in both tiers.
 
+Do not set these by hand. repo-baseline sets them from `tier` in `baseline.toml`
+(`[harness_variables]`, default "auto"): `ghas` turns both on, `free` turns both off, and on a
+public repo both are on, because secret scanning, push protection, CodeQL and dependency review
+are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
+
 ## 5. Rollout dates
 
 `harness/config/rollout.yml` sets each gate's mode:
@@ -338,6 +343,7 @@ action, runner or image that is not listed.
 | Update job (`.github/dependabot.yml`) | Covers |
 | --- | --- |
 | `nuget` | App packages |
+| `npm-web` | The MVC app's JavaScript packages (`src/HarnessSample.Web.Mvc`, `yarn.lock`). No pr-gate check covers them yet |
 | `github-actions` | Workflow actions and the two composite actions (SHA pins) |
 | `pip-harness` | `harness/requirements.txt` |
 | `pip-tools` | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) |

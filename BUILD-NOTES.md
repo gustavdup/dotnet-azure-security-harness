@@ -224,8 +224,14 @@ Branch `versioning`. What was added:
   line each). `harness-setup` exports `<TOOL>_IMAGE` from them through `harnesslib image-pins`,
   which refuses a pin without a digest. `run-local.sh` reads the same files. actionlint and the
   Azure CLI image (used by hand for validation) are pinned there too, so Dependabot tracks them.
-- `dependabot.yml`: docker (`directories: ["/harness/images/*"]`) and pip for
-  `harness/tools/advisory-watch` added; `cooldown: default-days: 7` on every entry.
+- `dependabot.yml`: docker (`directories: ["/harness/images/*"]`), pip for
+  `harness/tools/advisory-watch` and npm for `/src/HarnessSample.Web.Mvc` added;
+  `cooldown: default-days: 7` on every entry.
+- repo-baseline manages the harness tier variables (`[harness_variables]`, default "auto"):
+  `plan` prints the calls, `--apply` sets them, `verify` fails on drift and is INFRA when it
+  cannot read them. "auto" is on with `tier = "ghas"` and on any public repo (secret scanning,
+  push protection, CodeQL and dependency review are free there). The nightly no longer passes
+  `--tier` from `HARNESS_CODE_SECURITY` to verify: that would hide the drift it now checks.
 - HX-VERSIONS in the nightly (`harnesslib/versions.py`, rollout `block-new`): see
   `harness/README.md` section 10. The nightly job gets `pull-requests: read` (open Dependabot
   pull requests) and `vulnerability-alerts: read` (EST-07).
@@ -263,6 +269,10 @@ Deviations, with reasons:
 7. **The auto-merge workflow checks that `verdict` is a required check** on the base branch
    (rulesets and classic protection) before `gh pr merge --auto`. Without one, auto-merge would
    merge at once.
+9. **Gap: JavaScript packages have no gate check.** `src/HarnessSample.Web.Mvc/yarn.lock` had 41
+   open Dependabot alerts (2 critical, 19 high) on 14 Dec 2026. NuGet Audit (PR-01, EST-06)
+   reads NuGet only. Dependabot (npm job, alerts) and EST-07 see them; no pr-gate check does. A
+   gate check for JS packages is a separate task.
 8. **The unit tests are not run by the pr-gate.** The inventory test (`test_versions.py`) runs
    locally; HX-VERSIONS runs the same coverage check every night.
 

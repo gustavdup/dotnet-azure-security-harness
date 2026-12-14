@@ -191,7 +191,8 @@ def _ok_runs():
     return [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1), "updated_at": _iso(1),
              "display_title": t} for t in (
         "nuget in /. - Update #1", "github_actions in /., /.github/actions/* - Update #2", "pip in /harness - Update #3",
-        "pip in /harness/tools/advisory-watch - Update #4", "docker in /harness/images/* - Update #5")]
+        "pip in /harness/tools/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
+        "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6")]
 
 
 def _dotnet(monkeypatch, newer_security=False):

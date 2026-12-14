@@ -25,9 +25,16 @@ DEPENDABOT_LOGIN = "dependabot[bot]"
 REQUIRED_CHECK = "verdict"
 
 
+# Dependabot's internal package manager names (run titles, branch names, fetch-metadata) that
+# differ from the dependabot.yml package-ecosystem value.
+ECOSYSTEM_ALIASES = {"npm-and-yarn": "npm", "go-modules": "gomod", "git-submodules": "gitsubmodule"}
+
+
 def norm_ecosystem(e: str) -> str:
-    """dependabot.yml says github-actions; run titles and fetch-metadata say github_actions."""
-    return str(e or "").strip().lower().replace("_", "-")
+    """dependabot.yml says github-actions and npm; run titles and fetch-metadata say
+    github_actions and npm_and_yarn."""
+    e = str(e or "").strip().lower().replace("_", "-")
+    return ECOSYSTEM_ALIASES.get(e, e)
 
 
 def norm_dir(d: str) -> str:

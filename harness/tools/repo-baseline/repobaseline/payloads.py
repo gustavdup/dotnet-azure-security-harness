@@ -326,3 +326,22 @@ def oidc_subjects(cfg: dict, ctx: Context) -> list[FederatedCredential]:
             audiences=[cfg["oidc"]["audience"]],
         ))
     return out
+
+
+# ---------------------------------------------------------------- harness tier variables
+
+HARNESS_VARIABLES = {"secret_protection": "HARNESS_SECRET_PROTECTION", "code_security": "HARNESS_CODE_SECURITY"}
+
+
+def harness_variables(cfg: dict, ctx: Context) -> dict[str, str]:
+    """{variable name: "true" | "false"} for the repo variables the harness workflows read.
+
+    "auto" follows the capability: on with tier = "ghas", and on any public repo, where secret
+    scanning, push protection, CodeQL and dependency review are free without the paid tier."""
+    caps = capabilities(ctx)
+    out = {}
+    for key, name in HARNESS_VARIABLES.items():
+        v = cfg["harness_variables"][key]
+        on = caps[key].available if v == "auto" else bool(v)
+        out[name] = "true" if on else "false"
+    return out

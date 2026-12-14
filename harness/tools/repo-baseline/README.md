@@ -133,6 +133,7 @@ can be overridden or blocked at org level:
 
 | Setting | Repo admin can set it | Org admin involvement | Plan dependency (private repo) |
 |---|---|---|---|
+| Harness repo variables `HARNESS_SECRET_PROTECTION`, `HARNESS_CODE_SECURITY` (`[harness_variables]`, "auto" follows the tier, and is on for a public repo) | Yes | An org variable of the same name is overridden by the repo variable | Any |
 | Allow auto-merge (`[repo] allow_auto_merge`, matches `harness/config/updates.yml`) | Yes | None | Free plan: public repos only (VERIFY) |
 | Dependabot alerts, security updates | Yes | Org can enforce through a code security configuration | Any plan |
 | Secret Protection, Code Security | Yes, once licensed | Purchase and licence seats: org owner or billing manager. Org security configurations can override | Paid add-ons (GHAS products) |
