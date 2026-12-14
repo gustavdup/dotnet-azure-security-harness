@@ -1,0 +1,64 @@
+# integration: the harness as a product repo gets it. Builds the harness image from this commit,
+# pushes it as ghcr.io/<owner>/<repo>:ci-<commit>, then runs pr-gate through workflow_call with
+# that image (harness-image input), exactly the path a product repo's caller takes: image pull,
+# extract, settings from the calling repo, WF-01 in product mode (this repo is the approved
+# source, so its own local calls pass). HX-SELFTEST and HX-ACTIONLINT are not expected there; the
+# direct pr-gate run covers them. Its verdict shows as "pr-gate (workflow_call) / verdict".
+name: integration
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Harness image from this commit
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write          # push the ci-<commit> image
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GITHUB_REPOSITORY" > harness/SOURCE
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t "$image:ci-$SHA" harness
+          docker push -q "$image:ci-$SHA"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
+          echo "ref=$image:ci-$SHA@${ref#*@}" >> "$GITHUB_OUTPUT"
+          echo "Harness image for this run: \`$image:ci-$SHA@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    name: pr-gate (workflow_call)
+    needs: [build]
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/pr-gate.yml
+    with:
+      harness-image: ${{ needs.build.outputs.ref }}
+      settings-dir: .harness
+      pr-comment: false        # the direct pr-gate run owns the sticky comment

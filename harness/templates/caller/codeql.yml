@@ -1,0 +1,21 @@
+# Security harness: CodeQL for C# (Tier 1, runs only when HARNESS_CODE_SECURITY is true), run by
+# the central harness at a pinned release. Copy to .github/workflows/codeql.yml.
+name: codeql
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 1 * * 1"
+
+permissions: {}
+
+jobs:
+  harness:
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: OWNER/dotnet-security-harness/.github/workflows/codeql.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z

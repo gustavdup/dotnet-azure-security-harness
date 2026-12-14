@@ -11,7 +11,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST). Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
@@ -541,3 +541,83 @@ for those parts (expected, never PASS).
 Semgrep registry on every run, so rules can change without a pull request. `vendored` (a snapshot
 in the repo with a monthly update pull request) is not implemented yet: choosing it stops the
 Semgrep job with a configuration error, and PR-02 and PR-05 report INFRA.
+
+<a id="central-harness"></a>
+## 11. Central harness: product repos call it
+
+The harness lives in one repo (this one). A product repo keeps only short caller workflows, a
+settings folder and its own security tests; the harness code runs from a released, versioned
+container image. Nothing assumes the harness and the app share a repo.
+
+| Where | What |
+|---|---|
+| this repo | the reusable workflows (`.github/workflows/*.yml`, `on: workflow_call`), the harness code (`harness/`), the image (`harness/Dockerfile`), the release workflow, the caller and settings templates (`harness/templates/`) |
+| product repo `.github/workflows/` | five callers from `harness/templates/caller/`, each pinned to a release commit SHA with its `# vX.Y.Z` comment |
+| product repo `.harness/` | `app.yml`, `rollout.yml`, `suppressions.yml`, `estate.yml`, `updates.yml`, `alert-routes.yml`, `stack-manifest.yml`, `guard.yml` (allowlists only), `owners.yml` and `baseline.toml` (from `repo-baseline init`), `baselines/`, optional `semgrep-rules/` |
+| product repo tests | its own security test projects (PR-06-SEC), found by `app.yml` `security_test_projects` |
+
+**How a job gets the harness.** Each reusable workflow carries `HARNESS_IMAGE`, the harness image
+pinned by digest. A job pulls it, copies `/harness` out of it into `$RUNNER_TEMP/harness`
+(`HARNESS_HOME`) and runs from there on the runner (the scanner containers need the runner's
+paths, so the jobs do not run inside the image). Settings are read from the calling repo
+(`HARNESS_SETTINGS_DIR`, input `settings-dir`, default `.harness`), with the harness defaults as a
+fallback. `checks.yml`, `fix-hints.yml`, the guard patterns, the scanner rules and the image pins
+come from the harness only: a product repo cannot switch a check off with its own copy. On this
+repo's `main` the image pin is empty and the jobs use this repo's own `harness/` folder.
+
+**What WF-01 adds in a product repo.** Every reusable workflow the product repo calls must be
+this harness (the source written into the image at release), pinned to a full commit SHA, and
+one of them must be `pr-gate.yml`. A branch, a tag or another repo fails WF-01. HX-VERSIONS
+compares the pinned release with the latest release. Every dashboard row carries the harness
+version and source, for example `3.0.0 (OWNER/dotnet-security-harness)`; anything else (for
+example `workspace`) is not the central harness.
+
+**Required check name.** In a product repo the verdict job runs inside the caller job, so the
+check is named `harness / verdict` (caller job id `harness`, as in the templates). It is still
+the only required status check: `repo-baseline init` writes it into `baseline.toml`.
+
+**Private harness repo.** A caller's `GITHUB_TOKEN` cannot read another private repo, which is why
+the code comes as an image. For private use: in this repo, Settings, Actions, General, Access,
+allow access from repositories in the organisation (so callers can use the reusable workflows);
+in the harness package settings on GitHub Packages, Manage Actions access, add each product repo
+with Read (the callers grant `packages: read`). While this repo is public the package can be
+public and neither step is needed.
+
+### Installing in a product repo
+
+1. Pick a release: `gh release view vX.Y.Z -R OWNER/dotnet-security-harness` shows the tag and
+   image digest; `git ls-remote https://github.com/OWNER/dotnet-security-harness vX.Y.Z` gives the
+   commit SHA to pin.
+2. Copy `harness/templates/caller/*.yml` to `.github/workflows/`, replace `OWNER` and
+   `CHANGE-ME-40-char-commit-sha` with that SHA, keep the `# vX.Y.Z` comment.
+3. Copy `harness/templates/settings/` to `.harness/` and `harness/templates/dependabot/dependabot.yml`
+   to `.github/dependabot.yml`; set `.harness/app.yml` (where the solution, global.json, infra and
+   test projects are) and the dates in `.harness/rollout.yml`.
+4. Add your security test projects (see `examples/security-tests/` for models).
+5. Run `repo-baseline init --repo OWNER/PRODUCT` from the product checkout (it writes
+   `.harness/baseline.toml`, `.harness/owners.yml` and the CODEOWNERS block), commit everything in
+   a pull request, then `repo-baseline plan --repo OWNER/PRODUCT --apply --config .harness/baseline.toml`.
+6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
+   variables, the `harness-main` environment). The Azure federated credential subject is the
+   product repo's own (`repo-baseline oidc --repo OWNER/PRODUCT`).
+
+<a id="changing-the-harness"></a>
+### Changing the harness
+
+A change to the harness is a pull request to this repo, reviewed by the security owner, then a
+release. Product repos get it through their Dependabot `github-actions` job, which bumps the
+pinned SHA and the version comment in the callers; that bump is an ordinary pull request in the
+product repo, gated by its own `harness / verdict`.
+
+<a id="releasing-the-harness"></a>
+### Releasing the harness
+
+1. Merge the change with `harness/VERSION` and a `harness/CHANGELOG.md` entry.
+2. Run the `release` workflow on `main` with that version. It builds `harness/Dockerfile` (the
+   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:<version>`,
+   checks the image (extract, `harnesslib --help`) and prints the digest.
+3. On a branch `release/vX.Y.Z` cut from that `main` commit, set `HARNESS_IMAGE` in the five
+   reusable workflows to `ghcr.io/...:<version>@sha256:<digest>` (`harness/bin/pin-image.sh`),
+   commit, tag that commit `vX.Y.Z` and create the GitHub release with the digest in its notes.
+   This step is done by a person with a token that may change workflow files: a workflow's own
+   `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.

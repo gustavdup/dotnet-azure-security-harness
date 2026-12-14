@@ -20,8 +20,37 @@ on:
         description: "Seed the state from the current feeds without alerting (first run, or after a manifest change)"
         type: boolean
         default: false
+  # A product repo calls this from its own .github/workflows/advisory-watch.yml (harness/templates/caller/).
+  workflow_call:
+    inputs:
+      harness-image:
+        description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
+        type: string
+        default: ""
+      settings-dir:
+        description: The settings folder in the calling repo (stack-manifest.yml, alert-routes.yml, ...)
+        type: string
+        default: .harness
+      baseline:
+        description: "Seed the state from the current feeds without alerting"
+        type: boolean
+        default: false
+    secrets:
+      TEAMS_WEBHOOK_URL:
+        required: false
+      ADVISORY_WATCH_HEARTBEAT_URL:
+        required: false
 
 permissions: {}
+
+env:
+  # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
+  # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
+  # The harness-image input is only for this repo's integration test; WF-01 fails a product repo
+  # that sets it.
+  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
 
 concurrency:
   group: advisory-watch
@@ -43,7 +72,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/harness-setup
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
+        # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
+        # product repo always calls a release, WF-01). Then the job setup from that tree.
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              # A private harness package: the job token needs packages: read and the package
+              # must grant this repo access (harness/README.md#central-harness).
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+              docker pull -q "$HARNESS_IMAGE" >/dev/null
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          else
+            home="$GITHUB_WORKSPACE/harness"
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - name: Restore watch state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -87,7 +143,9 @@ jobs:
                 --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
                 --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")
           if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
-          cd harness/github/advisory-watch
+          # The product's stack manifest (<settings>/stack-manifest.yml), else the harness example.
+          args+=(--manifest "$(python -m harnesslib path stack-manifest.yml)")
+          cd "$HARNESS_HOME/github/advisory-watch"
           set +e
           python -m advisory_watch "${args[@]}"
           echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"
@@ -115,14 +173,10 @@ jobs:
           echo "::add-mask::$t"
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
       - id: notify
-        uses: ./.github/actions/notify
-        with:
-          workflow: advisory-watch
-          payloads: harness-out/archive/advisory-watch-alerts.jsonl
-          teams-webhook-url: ${{ env.TEAMS_WEBHOOK_URL }}
-          azure-token: ${{ env.AZURE_MONITOR_TOKEN }}
-          dcr-endpoint: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
-          dcr-id: ${{ vars.AZURE_MONITOR_DCR_ID }}
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+        run: bash "$HARNESS_HOME/bin/notify.sh" advisory-watch "" "harness-out/archive/advisory-watch-alerts.jsonl"
       - name: Heartbeat (only when the run completed)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
@@ -163,7 +217,7 @@ jobs:
           echo "**Dashboard and run archive:** [harness-run-advisory-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
       - name: Result
         env:
-          NOTIFY: ${{ steps.notify.outputs.exit-code }}
+          NOTIFY: ${{ steps.notify.outputs.code }}
         run: |
           # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
           # stays green. It is red only on INFRA (feed down, delivery failed) or a configuration error.

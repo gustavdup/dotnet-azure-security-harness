@@ -92,6 +92,7 @@ checks:
   PR-09: { what: "The .NET SDK in global.json is behind a security release or out of support.", fix: "Raise global.json to the newest SDK in the same feature band." }
   WF-01: { what: "A workflow is less hardened than the harness requires.", fix: "Pin actions to a full SHA, set permissions per job, persist-credentials: false, timeout-minutes, no secrets on pull request jobs." }
   HX-SELFTEST: { what: "The harness's own tests failed: this change breaks the gate's code, config or paths.", fix: "Open the {job} log for the failing test. Run the three suites locally (commands in harness/README.md) and fix the change." }
+  HX-ACTIONLINT: { what: "actionlint found a problem in a workflow or a caller template.", fix: "Open the {job} log; the actionlint step prints file, line and rule. Fix the workflow and push." }
   HX-POLICY: { what: "A suppression, baseline or skip allowlist entry expired or is invalid.", fix: "Fix the underlying finding, or renew the entry with a reviewed change." }
   HX-RESULTS: { what: "A result file could not be read.", fix: "Re-run the workflow. If it repeats, open the verdict job log." }
 

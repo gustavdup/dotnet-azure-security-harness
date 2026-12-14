@@ -1,0 +1,152 @@
+# stack-manifest.yml: what the team runs that Dependabot cannot see.
+# Example values. Fill in real versions and owners before switching the watch on
+# (harness/docs/SETUP-GUIDE.md section 1.7). Owners are placeholders.
+#
+# Fields per component:
+#   id               lower-case, hyphens; part of every dedup key, so do not rename casually
+#   name             human label
+#   vendor, product  the main vendor and product name
+#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
+#   internet_facing  true or false; drives the critical-internet-facing paging rule
+#   owner            who acts on an alert
+#   match:
+#     vendors           vendor names as feeds spell them (defaults to vendor)
+#     products          exact product names as feeds spell them (defaults to product)
+#     product_patterns  case-insensitive regexes for product names (MSRC, Fortinet CSAF, KEV)
+#     cpe               "vendor:product" pairs, CPE style (NVD)
+#     packages          {ecosystem, name} for the GitHub Advisory Database
+#     github_repos      owner/name for repo advisories and releases
+#     dotnet_channel    .NET release channel for dotnet feeds
+#     keywords          free-text words; a keyword-only hit is always low confidence
+schema_version: 1
+
+components:
+  - id: dotnet-runtime
+    name: .NET 10 runtime and ASP.NET Core shared framework (App Service and Functions isolated)
+    vendor: Microsoft
+    product: .NET
+    version: unknown        # set to the patch App Service reports, e.g. "10.0.16"; nightly EST-02 checks it
+    internet_facing: true
+    owner: "<dev-lead>"
+    match:
+      vendors: [Microsoft]
+      products: [".NET", ".NET Core", "ASP.NET Core"]
+      product_patterns: ['^\.NET 10\.0\b', '^ASP\.NET Core 10\.0\b']
+      cpe: ["microsoft:.net", "microsoft:asp.net_core"]
+      dotnet_channel: "10.0"
+      # Runtime packs are per RID. App Service OS (Windows or Linux) is not
+      # confirmed, so both are listed. # VERIFY the OS and trim the other.
+      packages:
+        - {ecosystem: nuget, name: Microsoft.NETCore.App.Runtime.win-x64}
+        - {ecosystem: nuget, name: Microsoft.AspNetCore.App.Runtime.win-x64}
+        - {ecosystem: nuget, name: Microsoft.NETCore.App.Runtime.linux-x64}
+        - {ecosystem: nuget, name: Microsoft.AspNetCore.App.Runtime.linux-x64}
+      keywords: ["ASP.NET Core", ".NET 10"]
+
+  - id: abp-framework
+    name: ASP.NET Zero on ASP.NET Boilerplate (Abp.* packages)
+    vendor: Volosoft
+    product: ASP.NET Boilerplate
+    version: unknown        # e.g. "10.5.2"; the sample app uses ABP 10.5
+    internet_facing: true
+    owner: "<dev-lead>"
+    match:
+      vendors: [Volosoft, aspnetboilerplate]
+      products: [ASP.NET Boilerplate, ASP.NET Zero, aspnetboilerplate]
+      github_repos: [aspnetboilerplate/aspnetboilerplate]
+      packages:
+        - {ecosystem: nuget, name: Abp}
+        - {ecosystem: nuget, name: Abp.AspNetCore}
+        - {ecosystem: nuget, name: Abp.ZeroCore}
+        - {ecosystem: nuget, name: Abp.ZeroCore.EntityFrameworkCore}
+        - {ecosystem: nuget, name: Abp.EntityFrameworkCore}
+      keywords: ["ASP.NET Boilerplate", "aspnetboilerplate", "ASP.NET Zero", "AspNetZero"]
+
+  - id: azure-functions
+    name: Azure Functions host (isolated worker, code deploy)
+    vendor: Microsoft
+    product: Azure Functions
+    version: unknown        # FUNCTIONS_EXTENSION_VERSION, e.g. "~4"
+    internet_facing: true   # set false if every function is behind private endpoints
+    owner: "<dev-lead>"
+    match:
+      product_patterns: ['^Azure Functions\b']
+      keywords: ["Azure Functions"]
+
+  - id: app-service
+    name: Azure App Service (code deploy)
+    vendor: Microsoft
+    product: Azure App Service
+    version: unknown        # platform-managed
+    internet_facing: true
+    owner: "<dev-lead>"
+    match:
+      product_patterns: ['^Azure App Service\b', '^Azure Web Apps\b']
+      keywords: ["Azure App Service", "Kudu"]
+
+  - id: azure-sql
+    name: Azure SQL Database
+    vendor: Microsoft
+    product: Azure SQL Database
+    version: unknown        # platform-managed
+    internet_facing: false  # set true if public network access is enabled
+    owner: "<dev-lead>"
+    match:
+      product_patterns: ['^Azure SQL\b']
+      keywords: ["Azure SQL"]
+
+  - id: key-vault
+    name: Azure Key Vault
+    vendor: Microsoft
+    product: Azure Key Vault
+    version: unknown        # platform-managed
+    internet_facing: false  # set true if the vault allows public network access
+    owner: "<security-owner>"
+    match:
+      product_patterns: ['^Azure Key Vault\b']
+      keywords: ["Key Vault"]
+
+  - id: entra-id
+    name: Microsoft Entra ID (tenant and app registrations)
+    vendor: Microsoft
+    product: Microsoft Entra ID
+    version: unknown        # platform-managed
+    internet_facing: true
+    owner: "<security-owner>"
+    match:
+      products: [Microsoft Entra ID, Azure Active Directory]
+      product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
+      keywords: ["Entra ID", "Azure AD", "Azure Active Directory"]
+
+  - id: fortigate-vpn
+    name: FortiGate firewall and SSL VPN (FortiOS)
+    vendor: Fortinet
+    product: FortiOS
+    version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
+    internet_facing: true
+    owner: "<network-owner>"
+    match:
+      vendors: [Fortinet]
+      products: [FortiOS]
+      product_patterns: ['\bFortiOS\b']   # also catches KEV "FortiOS and FortiProxy"
+      cpe: ["fortinet:fortios"]
+      # "SSL-VPN" alone matched SonicWall entries in the smoke run, so it is not a keyword.
+      keywords: ["FortiOS", "FortiGate"]
+
+  - id: github-actions
+    name: GitHub Actions (hosted runners, workflows)
+    vendor: GitHub
+    product: GitHub Actions
+    version: unknown
+    internet_facing: false
+    owner: "<dev-lead>"
+    match:
+      vendors: [GitHub]
+      products: [GitHub Actions, Actions Runner]
+      product_patterns: ['^GitHub Actions\b']
+      github_repos: [actions/runner]
+      packages:
+        - {ecosystem: actions, name: actions/checkout}
+        - {ecosystem: actions, name: actions/setup-python}
+        - {ecosystem: actions, name: actions/cache}
+      keywords: ["GitHub Actions"]

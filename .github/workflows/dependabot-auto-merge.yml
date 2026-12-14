@@ -19,8 +19,28 @@ name: dependabot-auto-merge
 on:
   pull_request:
     branches: [main]
+  # A product repo calls this from its own .github/workflows/dependabot-auto-merge.yml.
+  workflow_call:
+    inputs:
+      harness-image:
+        description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
+        type: string
+        default: ""
+      settings-dir:
+        description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
+        type: string
+        default: .harness
 
 permissions: {}
+
+env:
+  # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
+  # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
+  # The harness-image input is only for this repo's integration test; WF-01 fails a product repo
+  # that sets it.
+  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
 
 concurrency:
   group: dependabot-auto-merge-${{ github.event.pull_request.number }}
@@ -41,7 +61,36 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/harness-setup
+      - &setup-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - &harness
+        # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
+        # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
+        # product repo always calls a release, WF-01). Then the job setup from that tree.
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              # A private harness package: the job token needs packages: read and the package
+              # must grant this repo access (harness/README.md#central-harness).
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+              docker pull -q "$HARNESS_IMAGE" >/dev/null
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          else
+            home="$GITHUB_WORKSPACE/harness"
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - id: cfg
         run: python -m harnesslib automerge --config-only >> "$GITHUB_OUTPUT"
 
@@ -59,7 +108,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/harness-setup
+      - *setup-python
+      - *harness
       - id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         with:

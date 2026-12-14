@@ -30,3 +30,4 @@ harness/github/repo-baseline/out/
 __pycache__/
 *.pyc
 .pytest_cache/
+harness/SOURCE

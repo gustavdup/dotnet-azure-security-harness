@@ -7,6 +7,36 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.5.0 (14 Dec 2026)
+
+**Reusable workflows, the harness image and the release workflow: product repos can call the
+harness** (harness/README.md#central-harness).
+
+- pr-gate, nightly-estate, advisory-watch, codeql and dependabot-auto-merge also run as
+  `on: workflow_call` (input `settings-dir`, default `.harness`; named secrets). This repo keeps its
+  own triggers, so its `verdict` is unchanged.
+- Each job gets the harness from `HARNESS_IMAGE` (pinned by digest at release): pull, copy
+  `/harness` out to `$RUNNER_TEMP/harness`, run on the runner. Empty pin (this repo's `main`): this
+  repo's own `harness/`. The two composite actions are gone (a reusable workflow cannot use a local
+  action of another repo); their work is `harness/bin/setup-job.sh` and `harness/bin/notify.sh`.
+  Scanner containers mount the harness at `/harness`. A product repo's extra Semgrep rules:
+  `<settings>/semgrep-rules/`. Baseline files come from `rollout.yml` (`harnesslib path`).
+- `harness/Dockerfile` (FROM scratch: the tree only, with `SOURCE`), `.github/workflows/release.yml`
+  (build, push `ghcr.io/<owner>/<repo>:<version>`, check, print digest) and
+  `harness/bin/pin-image.sh` for the release branch.
+- WF-01 in a product repo's run: every reusable workflow called must be the harness source written
+  into the image, pinned to a commit SHA; one must be `pr-gate.yml`; `harness-image` may not be set.
+- HX-VERSIONS in a product repo's run: `config/versions.product.yml` (the pinned harness release vs
+  the latest release, and the app SDK).
+- Dashboard rows and the PR comment show the harness version with its source, for example
+  `2.5.0 (workspace)` or `3.0.0 (owner/dotnet-security-harness)`.
+- HX-SELFTEST runs only in this repo (`requires: central`); new HX-ACTIONLINT (actionlint on the
+  workflows and the caller templates, central only).
+- New `integration` workflow: builds the image from the pull request, then runs pr-gate through
+  `workflow_call` with it (the product repo path), without the sticky comment (`pr-comment: false`).
+- `harness/templates/`: the five caller workflows, the `.harness/` settings folder and a product
+  `dependabot.yml`.
+
 ## 2.4.0 (14 Dec 2026)
 
 **Harness code, product repo and product settings are three separate roots** (preparation for the

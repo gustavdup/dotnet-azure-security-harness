@@ -425,7 +425,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
 
 
 CHECKOV_CUSTOM_DIR = "harness/github/pr-gate/PR-07-checkov/custom-checks"
-CHECKOV_CUSTOM_DIR_IN_HOME = CHECKOV_CUSTOM_DIR.removeprefix("harness/")
+CHECKOV_CUSTOM_DIR_IN_HOME = CHECKOV_CUSTOM_DIR.removeprefix("harness/")  # under HARNESS_HOME; /harness/... in the scanner container
 CHECKOV_CANARY = "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
 
 

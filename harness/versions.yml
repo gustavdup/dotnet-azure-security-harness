@@ -82,7 +82,7 @@ components:
   - { id: repo-baseline, name: repo-baseline tool, type: python-tool, pinned: "standard library only", updated_by: manual,
       latest_from: none, reason: "No third-party packages, so nothing to pin or update; Dependabot has no file to read" }
   - { id: python, name: Python (actions/setup-python), type: runtime, pinned: "3.12", updated_by: manual, latest_from: none,
-      reason: "Minor version pin in .github/actions/harness-setup; setup-python installs the newest 3.12 patch each run" }
+      reason: "Minor version pin in the reusable workflows (setup-python step); setup-python installs the newest 3.12 patch each run" }
 
   # ---------------------------------------------------------------- .NET, runner, tools
   - { id: dotnet-sdk, name: .NET SDK (global.json), type: runtime, pinned_in: "app:global_json", updated_by: manual,

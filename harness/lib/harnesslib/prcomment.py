@@ -48,6 +48,7 @@ CHECK_JOB = {
     "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
     "PR-03": "Dependency review (needs Code Security, skipped when off)",
     "HX-SELFTEST": "Harness self-test",
+    "HX-ACTIONLINT": "Harness self-test",
     "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
@@ -288,7 +289,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     }.get(overall, esc(overall or "unknown"))
     lines += [f"### Security harness: {head}", ""]
     commit = str(verdict.get("commit") or "")[:12]
-    meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)}"]
+    meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
     links = [f"[run summary]({ctx.run_url})" if ctx.run_url else "", f"[how to read this]({ctx.readme_url})"]
     lines += [", ".join(m for m in meta if m) + ". " + " · ".join(x for x in links if x), ""]
     if ctx.dependabot and (block or infra):

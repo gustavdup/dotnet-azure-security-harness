@@ -34,8 +34,37 @@ on:
   schedule:
     - cron: "0 0 * * *"
   workflow_dispatch:
+  # A product repo calls this from its own .github/workflows/nightly-estate.yml (harness/templates/caller/).
+  workflow_call:
+    inputs:
+      harness-image:
+        description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
+        type: string
+        default: ""
+      settings-dir:
+        description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
+        type: string
+        default: .harness
+    secrets:
+      TEAMS_WEBHOOK_URL:
+        required: false
+      HEARTBEAT_URL:
+        required: false
+      BASELINE_TOKEN:
+        required: false
+      ESTATE_READER_TOKEN:
+        required: false
 
 permissions: {}
+
+env:
+  # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
+  # repo's own harness/ folder. The release sets it (harness/README.md#releasing-the-harness).
+  # The harness-image input is only for this repo's integration test; WF-01 fails a product repo
+  # that sets it.
+  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
 
 concurrency:
   group: nightly-estate
@@ -70,7 +99,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/harness-setup
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
+        # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
+        # product repo always calls a release, WF-01). Then the job setup from that tree.
+        name: Harness (pinned image, or this repo's harness/)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              # A private harness package: the job token needs packages: read and the package
+              # must grant this repo access (harness/README.md#central-harness).
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+              docker pull -q "$HARNESS_IMAGE" >/dev/null
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          else
+            home="$GITHUB_WORKSPACE/harness"
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - name: Restore the advisory watch state (read only, for EST-01)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -170,7 +226,7 @@ jobs:
               if [ -n "$t" ]; then GH_TOKEN="$t"; break; fi
             done
             export GH_TOKEN
-            python harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
+            python "$HARNESS_HOME/github/repo-baseline/repo-baseline" --config "$(python -m harnesslib path baseline.toml)" \
               verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
               --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
           fi
@@ -219,14 +275,10 @@ jobs:
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
       - id: notify
         if: always()
-        uses: ./.github/actions/notify
-        with:
-          workflow: nightly-estate
-          verdict: harness-out/archive/verdict.json
-          teams-webhook-url: ${{ env.TEAMS_WEBHOOK_URL }}
-          azure-token: ${{ env.AZURE_MONITOR_TOKEN }}
-          dcr-endpoint: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
-          dcr-id: ${{ vars.AZURE_MONITOR_DCR_ID }}
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+        run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" ""
       - name: Heartbeat (only when the run completed, whatever the verdict)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
@@ -262,7 +314,7 @@ jobs:
       - name: Result
         if: always()
         env:
-          NOTIFY: ${{ steps.notify.outputs.exit-code }}
+          NOTIFY: ${{ steps.notify.outputs.code }}
         run: |
           echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
           if [ "${VERDICT_EXIT:-3}" != "0" ]; then exit "${VERDICT_EXIT:-3}"; fi

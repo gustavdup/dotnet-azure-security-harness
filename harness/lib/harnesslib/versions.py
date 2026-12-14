@@ -164,7 +164,7 @@ def scan_usage(repo: Path) -> Usage:
             continue
         for scope in [doc] + [j for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)]:
             for k, v in (scope.get("env") or {}).items() if isinstance(scope.get("env"), dict) else []:
-                if str(k).endswith("_IMAGE") and "@sha256:" in str(v):
+                if str(k).endswith("_IMAGE") and k != "HARNESS_IMAGE" and "@sha256:" in str(v):
                     u.images_defined_in_workflows.setdefault(str(k), rel)
         for job in (doc.get("jobs") or {}).values():
             if isinstance(job, dict):
@@ -192,7 +192,8 @@ def coverage(repo: Path, comps: list[Component]) -> list[str]:
     for p in sorted(listed_images):
         if not (Path(repo) / p).is_file():
             problems.append(f"harness/versions.yml lists {p}, which does not exist")
-    known_vars = {d.upper().replace("-", "_") + "_IMAGE" for d in image_dirs}
+    # HARNESS_IMAGE is the harness itself (pinned by digest at release), not a scanner image.
+    known_vars = {d.upper().replace("-", "_") + "_IMAGE" for d in image_dirs} | {"HARNESS_IMAGE"}
     for var, f in sorted(u.image_vars.items()):
         if var not in known_vars:
             problems.append(f"{f}: ${var} has no harness/images/<tool>/Dockerfile (scanner images are pinned there)")
@@ -781,21 +782,30 @@ def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, 
 
 
 def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None,
-                updates_path: Path | None = None) -> tuple[Outcome, Report]:
+                updates_path: Path | None = None, harness_source: str = "", home: Path | None = None) -> tuple[Outcome, Report]:
+    """harness_source set: a product repo's run. The inventory is the product's own pins
+    (config/versions.product.yml: the harness release in its callers, the app SDK), and the
+    harness's own inventory and workflow coverage are left to the harness repo's nightly."""
     repo = Path(repo)
     rep = Report(harness_version=harness_version(), generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        comps = load_inventory(repo / "harness" / "versions.yml")
+        if harness_source:
+            comps = load_inventory(Path(home or repo / "harness") / "config" / "versions.product.yml")
+            for c in comps:
+                if c.id == "@harness":
+                    c.id, c.latest_from = harness_source, {"github_release": harness_source}
+        else:
+            comps = load_inventory(repo / "harness" / "versions.yml")
         upd = U.load_updates(updates_path or repo / "harness" / "config" / "updates.yml")
         entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
     except PolicyError as exc:
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep
-    rep.inventory = (coverage(repo, comps) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
+    rep.inventory = (([] if harness_source else coverage(repo, comps)) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
                      + U.manifest_coverage(repo, repo / ".github" / "dependabot.yml"))
     job_ids = {j.id for j in upd.jobs}
     for c in comps:
         if c.updated_by != "manual" and c.updated_by not in job_ids:
-            rep.inventory.append(f"harness/versions.yml: {c.id} updated_by {c.updated_by} is not a job in updates.yml or manual")
+            rep.inventory.append(f"{'versions.product.yml' if harness_source else 'harness/versions.yml'}: {c.id} updated_by {c.updated_by} is not a job in updates.yml or manual")
 
     since = now - timedelta(days=_run_limit(cfg, upd))
     runs, runs_error = None, ""
