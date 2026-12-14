@@ -306,6 +306,11 @@ class Registry:
             out.append(c)
         return out
 
+    def off_by_tier(self, workflow: str, event: str, tiers: dict[str, bool]) -> list[CheckDef]:
+        """Checks this workflow would run for this event, but whose paid tier is off in this repo."""
+        return [c for c in self.workflows.get(workflow, [])
+                if c.requires and not tiers.get(c.requires, False) and (not c.events or event in c.events)]
+
     def find(self, check_id: str) -> CheckDef | None:
         for checks in self.workflows.values():
             for c in checks:

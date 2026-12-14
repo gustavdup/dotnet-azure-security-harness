@@ -400,7 +400,7 @@ jobs:
 
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
-    name: Dependency review (Code Security)
+    name: Dependency review (needs Code Security, skipped when off)
     if: vars.HARNESS_CODE_SECURITY == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
