@@ -893,9 +893,13 @@ Do this on a test repo first (the sample repo is ideal), then once on the real r
 1. Open a pull request from `planted` to `main` (do not merge it).
 2. Or, to see one plant at a time: `git switch -c drill/p06 main && git cherry-pick <P06 commit>`
    (commit ids are in `sample-app/PLANTS.md`), push, open a pull request.
-3. The `planted` branch still has the app at the repo root (before `sample-app/`). Until it is
-   rebuilt on the new layout, apply its changes under `sample-app/` instead:
-   `git diff <planted base>..planted -- . ':!harness' ':!.github' | git apply --directory=sample-app`.
+3. The `planted` branch still has the app at the repo root (before `sample-app/`), so a pull
+   request from it does not test this layout. Until the branch is rebuilt on `sample-app/`, run
+   the drill locally instead: in a throwaway clone, replace `sample-app/` with the planted app tree
+   (`git rm -rq sample-app && mkdir sample-app && git archive planted src test infra build docker
+   HarnessSample.sln Directory.Build.props global.json NuGet.Config | tar -x -C sample-app`),
+   commit it locally and run `harness/validate/run-local.sh . <out dir> HEAD~1`. Never push that
+   commit.
 
 Expected result per plant (each one alone on top of `main`):
 
