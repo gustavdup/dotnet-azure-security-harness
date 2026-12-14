@@ -75,3 +75,36 @@ suppressions:
     approved_by: gustavdup  # TEST REPO
     created: 2026-12-14
     expires: 2027-01-13
+  # decode-uri-component 0.2.2 in the sample app's MVC yarn.lock: already on main, surfaced by the moved lock file.
+  # TEST REPO: sample app only, same terms as EX-2026-005.
+  - id: EX-2026-006
+    check: PR-03
+    finding: GHSA-qr28-fpjm-wq7f
+    severity: high
+    reason: Sample application only; lock file moved, not changed; the sample app leaves this repository in the central-repo step.
+    owner: "[Dev lead]"
+    approved_by: gustavdup  # TEST REPO
+    created: 2026-12-14
+    expires: 2027-01-13
+  # minimatch in the sample app's MVC yarn.lock: already on main, surfaced by the moved lock file.
+  # TEST REPO: sample app only, same terms as EX-2026-005.
+  - id: EX-2026-007
+    check: PR-03
+    finding: GHSA-7r86-cg39-jmmj
+    severity: high
+    reason: Sample application only; lock file moved, not changed; the sample app leaves this repository in the central-repo step.
+    owner: "[Dev lead]"
+    approved_by: gustavdup  # TEST REPO
+    created: 2026-12-14
+    expires: 2027-01-13
+  # glob in the sample app's MVC yarn.lock: already on main, surfaced by the moved lock file.
+  # TEST REPO: sample app only, same terms as EX-2026-005.
+  - id: EX-2026-008
+    check: PR-03
+    finding: GHSA-5j98-mcp5-4vw2
+    severity: high
+    reason: Sample application only; lock file moved, not changed; the sample app leaves this repository in the central-repo step.
+    owner: "[Dev lead]"
+    approved_by: gustavdup  # TEST REPO
+    created: 2026-12-14
+    expires: 2027-01-13

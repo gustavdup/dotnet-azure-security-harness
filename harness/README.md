@@ -130,7 +130,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 2. Add an entry:
 
    ```yaml
-   - id: EX-2026-006              # next free number
+   - id: EX-2026-009              # next free number
      check: PR-01                 # the check id from the verdict table
      finding: GHSA-xxxx-xxxx-xxxx # the advisory, rule id or fingerprint
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 only
