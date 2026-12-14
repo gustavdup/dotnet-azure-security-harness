@@ -20,7 +20,7 @@ git -C "$REPO" log --reverse --format='%H %s' main..planted | grep ' Plant P' | 
   git -C "$dir" -c user.name=proof -c user.email=proof@example.invalid cherry-pick "$sha" > "$dir.cherry-pick.txt" 2>&1 \
     || { echo "$id cherry-pick failed" | tee -a "$OUT/summary.txt"; continue; }
   docker run --rm -v "$dir":/src -v harness-nuget:/root/.nuget/packages -w /src \
-    -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "$SDK_IMAGE" \
+    -e CI=true -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "$SDK_IMAGE" \
     sh -c "dotnet build HarnessSample.sln -v q > /dev/null 2>&1; \
            dotnet test test/HarnessSample.SecurityTests --no-build; \
            dotnet test test/HarnessSample.ProductionExposureTests --no-build" > "$dir.tests.txt" 2>&1 < /dev/null

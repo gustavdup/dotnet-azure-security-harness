@@ -26,7 +26,7 @@ git -C "$OUT/scan" log --oneline > "$OUT/commits.txt"
 
 echo "== xUnit (build and test) =="
 docker run --rm -v "$OUT/build":/src -v harness-nuget:/root/.nuget/packages -w /src \
-  -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "$SDK_IMAGE" \
+  -e CI=true -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "$SDK_IMAGE" \
   sh -c "dotnet --version && dotnet build HarnessSample.sln -v q 2>&1 | grep -E 'warning NU19|error|Build succeeded' | sed 's/ \[.*//' | sort -u; \
          dotnet test HarnessSample.sln --no-build --logger 'trx;LogFilePrefix=tests' --results-directory /src/TestResults" \
   > "$OUT/xunit.txt" 2>&1
