@@ -161,7 +161,7 @@ def aggregate(
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
         if gate.in_warn_mode(today):
-            v.warn_gates.append({"check_id": c.id, "mode": gate.mode_text, "flip_date": gate.flip_date().isoformat(),
+            v.warn_gates.append({"check_id": c.id, "mode": gate.mode_text, "flip_date": gate.flip_date().isoformat() if gate.flip_date() else "",
                                  "days_left": gate.days_left(today), "owner": gate.owner or c.owner})
 
     # The harness's own policy check.

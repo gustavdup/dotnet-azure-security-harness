@@ -257,6 +257,8 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
 def _block_date(r: dict, warn_gates: list) -> str:
     for g in warn_gates:
         if g.get("check_id") == r["check_id"]:
+            if not g.get("flip_date"):
+                return "always warns (never blocks)"
             return f"blocks from {g.get('flip_date')} ({g.get('days_left')} days)"
     m = re.search(r"\d{4}-\d{2}-\d{2}", str(r.get("mode", "")))
     return f"blocks from {m.group(0)}" if m else "warn only"

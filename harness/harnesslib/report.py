@@ -40,7 +40,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     lines += _findings_md(v.rows)
     if v.warn_gates:
         lines += ["**Gates in warn mode** (they block on the date shown, 00:00 SAST):", ""]
-        lines += [f"- {g['check_id']}: {g['mode']}, {g['days_left']} days left, owner {g['owner']}" for g in v.warn_gates] + [""]
+        lines += [f"- {g['check_id']}: {g['mode']}" + (f", {g['days_left']} days left" if g.get('days_left') is not None else "") + f", owner {g['owner']}" for g in v.warn_gates] + [""]
     if v.expiring_soon:
         lines += ["**Suppressions expiring within 14 days:**", ""]
         lines += [f"- {s['id']} ({s['check']} {s['finding']}) expires {s['expires']} ({s['days_left']} days), owner {s['owner']}"

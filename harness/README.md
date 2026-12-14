@@ -166,6 +166,7 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 - `block-new`: a new finding blocks; findings in the dated baseline warn until
   `backlog_blocks_from`, then block too.
 - `warn-until:YYYY-MM-DD`: warns before the date, blocks from 00:00 SAST on the date.
+- `warn`: always warns, never blocks. Needs a `note` saying why. Not allowed for PR-04 or PR-04-KEYS (secrets must be able to block). Every run, the PR comment and the dashboard list it as "always warns", so it stays visible.
 
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
 the Workbook show every gate still in warn mode with the days left.
