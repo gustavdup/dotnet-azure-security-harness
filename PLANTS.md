@@ -5,8 +5,10 @@ Every value below is fake, generated for this repository, and not a valid creden
 The `planted` branch is `main` plus one commit per plant, in order P01 to P12. Each commit touches
 only its own plant, so it can be reverted from `planted` or cherry-picked onto `main` on its own.
 File and line refer to the file on the `planted` branch. In code, each plant carries a
-`HARNESS-PLANT Pxx` comment; the `.pfx` file in P03 is binary, so its label is the config comment
-next to its password.
+`HARNESS-PLANT Pxx` comment, with two exceptions: the `.pfx` file in P03 is binary, so its label
+is the config comment next to its password; and `global.json` (P11) has no comment, because
+strict JSON readers such as `jq` and `setup-dotnet` reject comments there, so its label is this
+table and the commit message.
 
 Expected result: **FAIL** on `planted` means the named gate must report the plant. **PASS** on
 `main` means the same gate is clean there. `PROOF-RUN.md` records what each tool actually did.
@@ -23,8 +25,8 @@ Expected result: **FAIL** on `planted` means the named gate must report the plan
 | P08 | `src/HarnessSample.EntityFrameworkCore/EntityFrameworkCore/Repositories/UserReportRepository.cs:29` | Request input (`surname`) concatenated into `DbCommand.CommandText`, reached from `UserReportAppService.CountBySurnameAsync` | SAST | FAIL | PASS | `8ad6b3a1e08973f2f95d59e810dcfd277a13c96d` |
 | P09 | `infra/main.bicep:29-30` | Storage account `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | IaC | FAIL | PASS | `02edf84e073d7be0b2b69a0f27ae585c1555047e` |
 | P10 | `src/HarnessSample.EntityFrameworkCore/EntityFrameworkCore/Seed/Host/HostRoleAndUserCreator.cs:85` | Host admin seeded with the template password `123qwe` | ABP guard (T03c) | FAIL | PASS | `628052b5476bfd50c795266e5522945bc26d4365` |
-| P11 | `global.json:4` | SDK pinned to `8.0.100`: .NET 8 is out of support (end of life 2026-11-10) and 8.0.100 is its first, unpatched SDK. `rollForward: latestMajor` keeps the build working | runtime currency | FAIL | PASS | `8196eb5c6199466f3df70bb8b77f6af781eaa429` |
-| P12 | `src/HarnessSample.Web.Host/Startup/Startup.cs:84` | `IsSwaggerEnabled` returns `true`: Swagger document and UI served in Production | exposure (T04) | FAIL | PASS | `ceedcc90c710db9455c98553b73dcf55410f0ba2` |
+| P11 | `global.json:3` | SDK pinned to `8.0.100`: .NET 8 is out of support (end of life 2026-11-10) and 8.0.100 is its first, unpatched SDK. `rollForward: latestMajor` keeps the build working | runtime currency | FAIL | PASS | `4cee0ee074e85e2bcf55543a90517a487ee9e5f4` |
+| P12 | `src/HarnessSample.Web.Host/Startup/Startup.cs:84` | `IsSwaggerEnabled` returns `true`: Swagger document and UI served in Production | exposure (T04) | FAIL | PASS | `7ca78b203e2f6182cf351ad4ab4b8112f3d8ec95` |
 
 ## Notes for the harness
 
