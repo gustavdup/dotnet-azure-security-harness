@@ -360,7 +360,31 @@ def cmd_checkov_canary(a):
     return 3 if problems else 0
 
 
+def cmd_iac_scope(a):
+    """Print the folder Checkov scans, or "none". For app.yml infra_dir: none, record PR-07 and
+    PR-07-BASICAUTH as NOT_CONFIGURED with the reason, unless the repo holds a .bicep file anywhere
+    (then PR-07 FAILs: infra_dir: none would hide that code from the scan)."""
+    app = _app()
+    if app.infra_dir:
+        print(app.infra_dir)
+        return 0
+    bicep = sorted(f for f in _tracked_files() if f.lower().endswith(".bicep"))
+    if bicep:
+        detail = (f"app.yml says infra_dir: none, but the repo holds {len(bicep)} .bicep file(s), e.g. "
+                  f"{', '.join(bicep[:5])}: set infra_dir to their folder")
+        for cid in ("PR-07", "PR-07-BASICAUTH"):
+            result.finish(RESULTS, cid, "FAIL", "infra_none_but_bicep_present", total=len(bicep), new_findings=len(bicep),
+                          detail=detail)
+    else:
+        for cid in ("PR-07", "PR-07-BASICAUTH"):
+            result.not_configured(RESULTS, cid, "app.yml infra_dir: none (this repo has no Bicep infrastructure code)")
+    print("none")
+    return 0
+
+
 def cmd_bicep_guard(a):
+    if not _app().infra_dir:
+        return 0                       # recorded by iac-scope
     return _with_start("PR-07-BASICAUTH", lambda: guards.bicep_basic_auth(guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep")))
 
 
@@ -466,7 +490,10 @@ def cmd_estate(a):
             work = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "fortigate"
             work.mkdir(parents=True, exist_ok=True)
             src = estate.AzBlobSource(az, fc.get("storage_account", ""), fc.get("container", ""), fc.get("prefix", ""), work)
-            approved = estate.approved_change_keys(REPO / fc.get("approved_changes_dir", "harness/github/nightly-estate/EST-04-fortigate-diff/approved-changes"), _today())
+            # Approved FortiGate changes live with the settings (CODEOWNERS-reviewed), not in the harness.
+            rel = fc.get("approved_changes_dir") or ""
+            approved_dir = (REPO / rel) if rel else paths.settings_dir() / "fortigate-approved-changes"
+            approved = estate.approved_change_keys(approved_dir, _today())
             return estate.fortigate_diff(fc, src, now, approved, _azure_creds())
     else:
         print(f"unknown estate check {a.check}", file=sys.stderr)
@@ -794,6 +821,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
     s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
+    s = sub.add_parser("iac-scope", help="the folder Checkov scans, or none (records PR-07 for app.yml infra_dir: none)")
+    s.set_defaults(fn=cmd_iac_scope)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)

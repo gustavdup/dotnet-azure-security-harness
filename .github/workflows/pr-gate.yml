@@ -563,7 +563,11 @@ jobs:
         run: |
           python -m harnesslib start PR-07
           python -m harnesslib start PR-07-BASICAUTH
+      - name: What to scan (app.yml infra_dir; none records PR-07 as not configured)
+        id: scope
+        run: echo "dir=$(python -m harnesslib iac-scope)" >> "$GITHUB_OUTPUT"
       - name: Checkov (with the dated baseline and the harness custom checks)
+        if: steps.scope.outputs.dir != 'none'
         env:
           CUSTOM: /harness/github/pr-gate/PR-07-checkov/custom-checks
           CANARY: /harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep
@@ -579,7 +583,7 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
       - name: Record PR-07
-        if: always()
+        if: always() && steps.scope.outputs.dir != 'none'
         run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()

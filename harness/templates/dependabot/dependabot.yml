@@ -25,6 +25,36 @@ updates:
         update-types: [major]
         patterns: ["*"]
     labels: [dependencies, nuget]
+  # npm: every package.json (with its lock file) in the repo, wherever it lives ("**/*" is the
+  # documented globstar form). A repo without package.json needs no change: Dependabot finds
+  # nothing to update and HX-VERSIONS does not count it as a missed job.
+  - package-ecosystem: npm
+    directories:
+      - "**/*"
+    exclude-paths:
+      - "**/node_modules/**"
+      - "**/wwwroot/lib/**"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      npm-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+    labels: [dependencies, npm]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

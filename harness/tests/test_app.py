@@ -163,3 +163,41 @@ def test_dependency_review_allow_takes_only_active_pr03_ghsas(tmp_path, monkeypa
     monkeypatch.setattr(M, "_today", lambda: __import__("datetime").date(2026, 12, 15))
     M.cmd_dependency_review_allow(None)
     assert capsys.readouterr().out.strip() == "GHSA-aaaa-bbbb-cccc"
+
+
+def test_an_slnx_solution_is_found_without_app_yml(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "App.slnx").write_text("<Solution />")
+    assert A.load(root).solution == "App.slnx"
+    (root / "Other.sln").write_text("")
+    with pytest.raises(PolicyError, match="2 .sln/.slnx files"):
+        A.load(root)
+
+
+def test_infra_none_reports_not_configured_unless_bicep_exists(tmp_path, monkeypatch, capsys):
+    """A repo without infrastructure code: PR-07 and PR-07-BASICAUTH show as not configured, with the
+    reason, instead of failing on a missing folder. Refused while any .bicep file is tracked."""
+    import subprocess
+    from harnesslib import policy as P
+    from harnesslib import result as R
+    root = _repo(tmp_path, ".", {"version": 1, "infra_dir": "none"})
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    res = tmp_path / "res"
+    for k, v in {"REPO": root, "SETTINGS": root / "harness" / "config", "CENTRAL": root / "harness" / "config",
+                 "RESULTS": res}.items():
+        monkeypatch.setattr(M, k, v)
+    assert A.load(root).infra_dir == "" and "APP_INFRA_DIR=none" in A.env_lines(A.load(root))
+    M.cmd_iac_scope(None)
+    assert capsys.readouterr().out.strip().endswith("none")
+    for cid in ("PR-07", "PR-07-BASICAUTH"):
+        r = R.read(res / f"{cid}.result")
+        assert r.not_configured and "infra_dir: none" in r.detail
+    reg = P.load_registry(REPO / "harness" / "config" / "checks.yml")
+    assert all(c.optional for c in reg.workflows["pr-gate"] if c.id in ("PR-07", "PR-07-BASICAUTH"))
+    (root / "main.bicep").write_text("param x string\n")
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    M.cmd_iac_scope(None)
+    r = R.read(res / "PR-07.result")
+    assert r.status == "FAIL" and r.reason == "infra_none_but_bicep_present" and "main.bicep" in r.detail

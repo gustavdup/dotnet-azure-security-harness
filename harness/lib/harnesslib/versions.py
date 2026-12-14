@@ -683,7 +683,9 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
 
 
 def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
-              prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str]) -> list[dict]:
+              prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str],
+              present: set[str] | None = None) -> list[dict]:
+    """present: the app ecosystems with a manifest in the repo (None: unknown, treat all as present)."""
     parsed, unparsed = [], 0
     for r in runs or []:
         p = parse_run_title(r.get("display_title") or r.get("name") or "")
@@ -725,6 +727,11 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             if not ok:
                 row.update(state="NOT_TRACKED", note="app version updates off (team setting, updates.yml); "
                                                      "security updates and alerts still on")
+        elif j.kind == "app" and present is not None and j.ecosystem not in present:
+            # An app job for an ecosystem the repo does not use (the npm job in a repo with no
+            # package.json): Dependabot has nothing to update, so no run is expected.
+            if not ok:
+                row.update(state="NOT_TRACKED", note=f"no {j.ecosystem} manifest in this repo (nothing to update)")
         elif runs is None:
             row.update(state="INFRA", note=runs_error)
         elif not ok:
@@ -825,7 +832,9 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
             closed = []  # ages then count from each pull request's own opening: never older than true
         for p in prs:
             p["_waiting_since"] = waiting_since(p, closed)
-    rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd))
+    present = {eco for eco, _ in U.find_manifests(repo)}
+    rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd),
+                         present)
 
     usage = scan_usage(repo)
     cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd)}

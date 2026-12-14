@@ -276,6 +276,11 @@ stage_c() {  # $1 = escalation yes|no
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)"
 }
 
+fic_name() {  # federated credential name for repo $1 (owner/name) and environment $2
+  local n; n="github-$(printf '%s-%s' "${1/\//-}" "$2" | tr -c 'A-Za-z0-9_-' '-')"
+  printf '%s' "${n:0:120}"
+}
+
 stage_e1() {
   step "E1 managed identity and federated credential"
   az identity create $(S) -g "$RG" -n "$ID_NAME" -l "$LOC" -o none
@@ -283,7 +288,11 @@ stage_e1() {
   PRINCIPAL_ID="$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query principalId -o tsv)"
   local subject; subject="$(oidc_subject)" || die "could not read the OIDC subject for $REPO (gh signed in?)"
   say "   subject: $subject"
-  az identity federated-credential create $(S) -g "$RG" --identity-name "$ID_NAME" --name "github-$ENVN" \
+  # One credential per repo and environment: several product repos can share the identity, and a
+  # second repo must not overwrite the first one's credential (names allow letters, digits, - and _).
+  local fic; fic="$(fic_name "$REPO" "$ENVN")"
+  say "   credential: $fic"
+  az identity federated-credential create $(S) -g "$RG" --identity-name "$ID_NAME" --name "$fic" \
     --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
 }
 
