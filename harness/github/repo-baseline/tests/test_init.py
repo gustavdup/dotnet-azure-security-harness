@@ -201,3 +201,25 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoadConfigTests(unittest.TestCase):
+    def test_dependabot_labels_come_from_the_configs_own_repo_not_the_working_folder(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            app, other = Path(d) / "app", Path(d) / "harness-clone"
+            for root, label in ((app, "app-label"), (other, "harness-label")):
+                (root / ".github").mkdir(parents=True)
+                (root / ".github" / "dependabot.yml").write_text(
+                    f"version: 2\nupdates:\n  - package-ecosystem: nuget\n    directory: /\n    labels: [{label}]\n")
+            (app / ".harness").mkdir()
+            (app / ".harness" / "baseline.toml").write_text(TEMPLATE.read_text())
+            here = os.getcwd()
+            os.chdir(other)
+            try:
+                cfg = C.load_config(app / ".harness" / "baseline.toml")
+            finally:
+                os.chdir(here)
+            names = [x["name"] for x in cfg["labels"]["required"]]
+            self.assertIn("app-label", names)
+            self.assertNotIn("harness-label", names)

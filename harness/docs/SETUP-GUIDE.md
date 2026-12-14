@@ -7,7 +7,8 @@ Anything marked **VERIFY** has not been proven end to end. It was built and chec
 (lint, unit tests, scanners on copies of the sample app), but not run against a real GitHub
 repository, Azure tenant, Teams channel or phone. Run the fire drill in part 5 to prove it.
 
-Examples use the sample repository `gustavdup/dotnet-security-harness`. Replace it with yours.
+Examples use the harness repository `OWNER/dotnet-security-harness` and a product repository
+`OWNER/APP`. Replace them with yours.
 
 ---
 
@@ -72,50 +73,94 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 
 ## 1. GitHub
 
-### 1.1 Copy the folders in
+A product repo does not copy the harness code. It keeps five short caller workflows, a settings
+folder `.harness/` and its own security tests; the harness runs from a released, versioned image
+(`harness/README.md#central-harness`). The examples below use release `v3.1.0`, the harness repo
+`OWNER/dotnet-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
+them with yours.
+
+### 1.1 Copy the callers and settings in
 
 **Where:** your machine. **Who:** any developer, reviewed by the dev lead.
 
-1. Clone the app repo and create a branch:
+1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   git clone https://github.com/gustavdup/dotnet-security-harness.git && cd dotnet-security-harness
-   git switch -c harness/setup
+   gh release view v3.1.0 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
+   git clone --branch v3.1.0 https://github.com/OWNER/dotnet-security-harness
+   git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
+   SHA=$(git -C dotnet-security-harness rev-parse HEAD)         # the release commit to pin
    ```
-2. Copy from `harness-staging/` into the repo root:
+   Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
+   tag or any other source, and a harness commit without a pinned image refuses to run.
+2. Copy the caller workflows into `.github/workflows/` and pin them. Replace `OWNER` with the
+   harness owner, `CHANGE-ME-40-char-commit-sha` with `$SHA`, and `vX.Y.Z` with the tag:
    ```sh
-   STAGING="/path/to/harness-staging"
-   rsync -a --exclude __pycache__ --exclude .pytest_cache "$STAGING/.github/" .github/
-   rsync -a --exclude __pycache__ --exclude .pytest_cache --exclude report/dashboard-mockup.html "$STAGING/harness/" harness/
+   HARNESS_OWNER=OWNER                                          # the owner of the harness repo
+   T=dotnet-security-harness/harness/templates
+   mkdir -p APP/.github/workflows
+   for f in "$T"/caller/*.yml; do
+     sed -e "s|OWNER/dotnet-security-harness|$HARNESS_OWNER/dotnet-security-harness|" \
+         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.1.0|" \
+         "$f" > "APP/.github/workflows/$(basename "$f")"
+   done
    ```
-   `harness/azure/alerts/` is deployed from your machine (part 2). You can keep it in the repo too,
-   for review; Actions never runs it.
-   If your solution, `global.json` and `infra/` are not at the repo root, set `root` (and any
-   other path) in `harness/config/app.yml`, and the NuGet `directory` in `.github/dependabot.yml`
-   and `harness/config/updates.yml` to that folder.
-3. Replace `@CHANGE-ME-org/...` in `.github/CODEOWNERS` with your real teams. Each team needs at
-   least two people.
-4. Run the unit tests:
+   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.1.0`.
+   Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
+   `verdict` job in `pr-gate.yml` as it is: WF-01 requires exactly one job named `verdict`,
+   shaped like the template's.
+3. Copy the settings folder and the Dependabot file:
    ```sh
-   python3.12 -m venv .venv && . .venv/bin/activate
-   pip install --require-hashes -r harness/requirements.txt -r harness/requirements-dev.txt
-   (cd harness && python -m pytest -q)
+   cp -R "$T/settings" APP/.harness
+   cp "$T/dependabot/dependabot.yml" APP/.github/dependabot.yml
    ```
-5. Optional: run the PR gate locally with Docker (about 10 minutes):
-   ```sh
-   git add -A && git commit -m "Add security harness"
-   EVENT=push harness/validate/run-local.sh . /tmp/harness-out
-   ```
+   Do not copy `harness/config/checks.yml` or `fix-hints.yml`: they come with the release, and a
+   copy in `.harness/` is ignored.
+4. Edit `.harness/app.yml`. If the solution, `global.json` and `infra/` are at the repo root, the
+   defaults fit. Otherwise set `root` (and any other path) to the right folder, and the NuGet
+   folder (`directory` in `.github/dependabot.yml`, `directories` in `.harness/updates.yml`) to
+   the same folder. The solution may be a `.sln` or a `.slnx`; with more than one in `root`, set
+   `solution`. The .NET SDK is the one your `global.json` pins.
+5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
-**Check:** pytest reports no failures. The local run ends with `verdict exit code 0` on a clean
-`main` (PR-07-BASICAUTH and PR-01-CA show WARN on the sample app; that is expected).
+**Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
+`codeql.yml` and `dependabot-auto-merge.yml`, each with the 40-character SHA and `# v3.1.0`;
+`grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
-Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and yours)", as
-check PR-06-SEC. The four example tests (`examples/security-tests/`) were written for the sample app. Use them as models and write your own
-before you rely on that job: see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`. To add a security test, put it in
-any test project whose name ends in `.SecurityTests`, or add your own name pattern to
-`security_test_projects` in `harness/config/app.yml`.
+**No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
+PR-07 (Checkov) and PR-07-BASICAUTH then show as NOT_CONFIGURED with that reason, and the
+verdict does not count them. With `none` and a `.bicep` file anywhere in the repo, both checks
+fail instead (`infra_none_but_bicep_present`): set `infra_dir` to the folder that holds the Bicep.
 
-Do not merge yet. Finish 1.2 to 1.6 first, then open the pull request (1.9).
+**No unit test project.** PR-06 runs every test project in the solution that is not a security
+test project. With none, PR-06 fails with `no_unit_tests_found` ("the solution has no other test
+projects"); it is not optional and cannot be suppressed. Add a small xUnit project to the
+solution (the better fix). Until then, the dev lead and security owner can set
+`PR-06: { mode: warn, owner: "[Dev lead]", note: "no unit test project yet" }` in
+`.harness/rollout.yml`: PR-06 then warns instead of blocking, and every run, the PR comment and
+the dashboard list it as "always warns".
+
+**Security tests.** Security tests (T01 to T04 and yours) run in their own job, "Security tests
+(T01-T04 and yours)", as check PR-06-SEC. A test project counts when its name ends in
+`.SecurityTests` (or `.ProductionExposureTests`), or matches a pattern you add to
+`security_test_projects` in `.harness/app.yml`. With none, PR-06-SEC fails with
+`no_security_tests_found`. The four example tests in the harness repo (`examples/security-tests/`)
+were written for the first sample app: use them as models and write your own before you rely on
+that job (see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md` in the harness repo).
+
+**Default branch not `main`.** The templates assume `main`. With another default branch (for
+example `master` or `develop`):
+
+| What | Change |
+| --- | --- |
+| `.github/workflows/pr-gate.yml` | `branches: [main]` under both `pull_request` and `push`, to your branch. The `notify` job runs on that push |
+| `.github/workflows/codeql.yml` | `branches: [main]` under both `pull_request` and `push` |
+| `.github/workflows/dependabot-auto-merge.yml` | `branches: [main]` under `pull_request` |
+| `nightly-estate.yml`, `advisory-watch.yml` | Nothing: scheduled runs always use the default branch |
+| The branch ruleset | Nothing: it targets `~DEFAULT_BRANCH` |
+| The `harness-main` environment | Nothing when repo-baseline applies it (1.3): `plan --apply` reads the real default branch and allows only that branch. By hand (1.2), add your branch instead of `main` |
+
+WF-01 checks the `uses:` pins and the `verdict` job, not the triggers, so these edits do not
+fail it.
 
 ### 1.2 Variables and secrets
 
@@ -125,10 +170,12 @@ First create the environment the scheduled and main-only jobs use. repo-baseline
 it for you; to do it by hand first:
 
 1. Settings > Environments > **New environment** > name `harness-main` > Configure.
-2. **Deployment branches and tags** > Selected branches and tags > Add rule > `main`.
+2. **Deployment branches and tags** > Selected branches and tags > Add rule > your default
+   branch (`main`).
 3. Leave "Required reviewers" off (scheduled runs would wait for a person).
 
-Secrets go on the `harness-main` environment, so a pull request job can never read them.
+Secrets go on the `harness-main` environment, so a pull request job can never read them. The
+harness jobs that need them (notify, the nightly, the watch) run in that environment.
 
 | Name | Kind | Where | Value | Needed for |
 | --- | --- | --- | --- | --- |
@@ -169,90 +216,111 @@ date: generate a new token with the same permissions and replace the secret.
 it stops working when that person leaves or loses access, and it acts as them. A GitHub App owned
 by the org, installed on this repo only, with the same read permissions, has no personal owner.
 Its installation tokens last one hour and are created per run (for example with
-`actions/create-github-app-token`, which you would add to `harness/versions.yml`). The harness
-ships with the token secrets because they are quicker to set up; moving to an App is a change to
-the nightly workflow, not to the checks.
+`actions/create-github-app-token`). The harness ships with the token secrets because they are
+quicker to set up; moving to an App is a change to the harness's nightly workflow (a harness
+release), not to the checks.
 
-**Check:** Settings > Environments > harness-main shows the secrets you set and the `main` rule.
+**Check:** Settings > Environments > harness-main shows the secrets you set and the default
+branch rule.
 
 ### 1.3 Repo settings with repo-baseline
 
-**Where:** your machine. **Who:** repo admin (the tool uses your `gh` sign-in).
+**Where:** your machine, in the app checkout. **Who:** repo admin (the tool uses your `gh` sign-in).
 
-1. Dry run, changes nothing:
+repo-baseline runs from the harness release you cloned in 1.1. Run it from the app checkout, so
+it reads the app's `.github/dependabot.yml` for the labels:
+
+```sh
+cd APP
+RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
+```
+
+1. Set up the owners and reviewers (asks for the dev lead, security owner, approvals and prod
+   reviewers, and checks each user or team has write access):
    ```sh
-   python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-     plan --repo gustavdup/dotnet-security-harness --resolve
+   python3.12 $RB init --repo OWNER/APP
    ```
-2. Read the plan. It lists every API call: the `main` ruleset with `verdict` as the required check
-   and code-owner review, Dependabot alerts and security updates, Actions permissions (read-only
-   token, SHA pinning, allowed actions), environments `dev`, `prod` and `harness-main`, the tier
-   variables `HARNESS_SECRET_PROTECTION` and `HARNESS_CODE_SECURITY` (1.5), the labels Dependabot
-   puts on its pull requests (every label used in `.github/dependabot.yml`, plus `[labels]` in
-   `baseline.toml`; without them Dependabot says "labels could not be found"), and Tier 1 settings
-   when `tier = "ghas"` (or `--tier ghas`). Before `--apply`, replace the `CHANGE-ME` values in
-   `harness/github/repo-baseline/baseline.toml` (prod reviewers, code owners).
-3. Apply:
+   It writes `.harness/baseline.toml`, `.harness/owners.yml` and a marked block in
+   `.github/CODEOWNERS`, fills the role placeholders in `.harness/rollout.yml` and
+   `.harness/alert-routes.yml`, and adds the harness workflows
+   (`OWNER/dotnet-security-harness/.github/workflows/*@*`) to the allowed actions. It reads the
+   harness source from the clone's `origin` remote; pass `--harness-source OWNER/REPO` when the
+   clone has no such remote. Run every repo-baseline command from the app checkout: the tool
+   looks for `.github/dependabot.yml` from the current folder first, so run from the harness
+   clone it would plan the harness repo's Dependabot labels instead of the app's. For a scripted
+   run: `init --repo OWNER/APP --config answers.toml --yes` (here `--config` is the
+   answers file). Commit the files it wrote.
+2. Dry run, changes nothing (`--config` goes before the subcommand):
    ```sh
-   python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-     plan --repo gustavdup/dotnet-security-harness --apply
+   python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve
+   ```
+3. Read the plan. It lists every API call: the default branch ruleset (`~DEFAULT_BRANCH`) with
+   `verdict` as the required check, bound to the GitHub Actions app (`integration_id` 15368), and
+   code-owner review; Dependabot alerts and security updates; Actions permissions (read-only
+   token, SHA pinning, allowed actions including the harness workflows); environments `dev`,
+   `prod` and `harness-main`; the tier variables `HARNESS_SECRET_PROTECTION` and
+   `HARNESS_CODE_SECURITY` (1.5); the labels Dependabot puts on its pull requests (every label
+   used in `.github/dependabot.yml`, plus `[labels]` in `baseline.toml`; without them Dependabot
+   says "labels could not be found"); and Tier 1 settings when `tier = "ghas"` (or `--tier ghas`).
+4. Apply:
+   ```sh
+   python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
    ```
    Type the repo name when asked.
 
 **Check:**
 ```sh
-python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-  verify --repo gustavdup/dotnet-security-harness
+python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
 ```
 Every row should say `ok`. Rows that say "could not read" need an admin token (that is what
 `BASELINE_TOKEN` gives the nightly).
 
-The ruleset requires `verdict` from the moment it is applied. Until the harness workflows are on
-`main`, no pull request can merge. Either apply after 1.9 is merged, or merge 1.9 first with an
-admin bypass.
+The ruleset requires `verdict` from the moment it is applied. Until the caller workflows are on
+the default branch, no pull request can merge. Either apply after 1.9 is merged, or merge 1.9
+first with an admin bypass.
 
 ### 1.4 Dependabot
 
 **Where:** the repo. **Who:** repo admin.
 
-1. `.github/dependabot.yml` is already copied in. Six update jobs: NuGet at the solution root,
-   npm for every `package.json` in the repo (`**/*` with exclude-paths, so there is no folder to
-   set; HX-VERSIONS fails when a manifest is covered by no entry), GitHub Actions (workflows and
-   the two local actions), pip for `harness/`, pip for the advisory watch, and docker for the
-   scanner images in `harness/images/*/Dockerfile`. Each has a matching entry in
-   `harness/config/updates.yml`. Harness updates (Actions, pip, scanner images) arrive weekly as
-   grouped pull requests. App version updates (NuGet, npm) are off by default; app security
-   updates arrive at once, grouped. See `harness/README.md#versions-and-updates`, "Who updates what".
+1. `.github/dependabot.yml` is already copied in (1.1). Three update jobs: NuGet at the solution
+   folder, npm for every `package.json` in the repo (`**/*` with exclude-paths, so there is no
+   folder to set; a repo with no `package.json` needs no change), and GitHub Actions, which bumps
+   the harness release SHA and its `# vX.Y.Z` comment in the callers. Each has a matching entry in
+   `.harness/updates.yml`; WF-01 fails when the two disagree. App version updates (NuGet, npm)
+   are off by default; app security updates arrive at once, grouped. See
+   `harness/README.md#versions-and-updates`, "Who updates what". The harness's own components
+   (its Python packages, scanner images and actions) are updated in the harness repo and reach
+   you with a release.
 2. repo-baseline (1.3) switched on Dependabot alerts and security updates. **Dependabot alerts
    must be on**: EST-07 reads them. Check Settings > Code security > Dependabot alerts.
 3. Auto-merge is **off** for every update job. Leave it off unless the team decides otherwise.
    To switch it on for an update job:
-   1. Set `auto_merge: patch` or `patch-and-minor` for that job in `harness/config/updates.yml`.
-      Majors and the docker job (scanner images) are never auto-merged, whatever you set.
+   1. Set `auto_merge: patch` or `patch-and-minor` for that job in `.harness/updates.yml`.
+      Majors are never auto-merged, whatever you set.
    2. Settings > General > Pull Requests > tick **Allow auto-merge**, and set
-      `allow_auto_merge = true` under `[repo]` in `harness/github/repo-baseline/baseline.toml`, so
-      GH-BASELINE does not report drift.
-   3. Make sure `verdict` is a required check on `main` (1.8). The workflow refuses to turn on
-      auto-merge without it.
+      `allow_auto_merge = true` under `[repo]` in `.harness/baseline.toml`, so GH-BASELINE does
+      not report drift.
+   3. Make sure `verdict` is a required check on the default branch (1.8). The workflow refuses
+      to turn on auto-merge without it.
    Leave "Allow auto-merge" off while every job is off.
 
-**Check:** after merge, Insights > Dependency graph > Dependabot shows six update jobs with
+**Check:** after merge, Insights > Dependency graph > Dependabot shows the update jobs with
 "Last checked" times. Security tab > Dependabot shows any open alerts. The next nightly's
 HX-VERSIONS row lists each update job with its last successful run.
 
-Scanner images: Dependabot opens a pull request when a new image tag is out. To bump one by hand,
-change the one line in `harness/images/<tool>/Dockerfile` (`FROM image:tag@sha256:digest`), and
-run the fire drill (5.1) on the pull request.
+A harness upgrade is the Dependabot pull request that bumps the SHA in the callers. Read the
+harness `CHANGELOG.md` for that release, then let `verdict` gate it like any other change.
 
 ### 1.5 Tier switches
 
-**Where:** `harness/github/repo-baseline/baseline.toml`, then repo-baseline (1.3). **Who:** repo
-admin, after the org owner has bought the add-on.
+**Where:** `.harness/baseline.toml`, then repo-baseline (1.3). **Who:** repo admin, after the org
+owner has bought the add-on.
 
 repo-baseline sets the two variables `HARNESS_CODE_SECURITY` and `HARNESS_SECRET_PROTECTION`
 from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
 
-| Bought | Set in baseline.toml, then re-run 1.3 with `--apply` |
+| Bought | Set in `.harness/baseline.toml`, then re-run 1.3 step 4 |
 | --- | --- |
 | Neither (private repo) | `tier = "free"`: both variables `false` |
 | Code Security and Secret Protection | `tier = "ghas"`: both `true` |
@@ -264,23 +332,26 @@ from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
 
 ### 1.6 Rollout dates
 
-**Where:** `harness/config/rollout.yml`. **Who:** dev lead and security owner agree.
+**Where:** `.harness/rollout.yml`. **Who:** dev lead and security owner agree.
 
-1. Run the local gate (1.1 step 5) on your real `main` and count the findings per gate.
+1. Open the pull request (1.9) and read the counts per gate in the verdict summary. The first
+   run on an existing app usually finds a backlog.
 2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
-3. Gates with no backlog: `block`.
+3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
+   file says.
 
 **Check:** the verdict summary shows "Gates in warn mode" with the dates and days left.
 
 ### 1.7 Seed the advisory watch
 
-**Where:** GitHub > Actions. **Who:** repo admin. **When:** right after the harness is on `main`.
+**Where:** GitHub > Actions. **Who:** repo admin. **When:** right after the callers are on the
+default branch.
 
 Without seeding, the first run sees every existing advisory as new. `--baseline-if-missing`
 protects you (it seeds and raises one INFRA alert instead of flooding), but a clean seed is
 quieter.
 
-1. Actions > advisory-watch > **Run workflow** > branch `main` > tick "Seed the state" > Run.
+1. Actions > advisory-watch > **Run workflow** > the default branch > tick "Seed the state" > Run.
 2. Wait for it to finish (about 2 minutes).
 
 **Check:** the run summary says the state was seeded with no alerts sent. The next scheduled run
@@ -290,28 +361,34 @@ quieter.
 
 repo-baseline (1.3) does this. To check or do it by hand:
 
-**Where:** Settings > Rules > Rulesets > the `main` ruleset > "Require status checks to pass".
-**Who:** repo admin.
+**Where:** Settings > Rules > Rulesets > the `baseline-default-branch` ruleset >
+"Require status checks to pass". **Who:** repo admin.
 
-1. Add `verdict` (from GitHub Actions). Only `verdict`. The individual jobs are its inputs.
+1. Add `verdict`, with source **GitHub Actions**. Only `verdict`. The individual jobs are its
+   inputs. Bound to GitHub Actions, a `verdict` status from another app or the commit status API
+   does not satisfy it.
 2. Tick "Require branches to be up to date before merging".
 
-Each scan job also shows its own result in the pull request's checks list. A job is red when one
-of its checks would block the verdict, or could not finish. It stays green, with a warning, when
-the check's gate is still in warn mode. Findings show as annotations on the files. These job
-results help the author see what failed. Do not make them required: `verdict` applies the same
-rules and also fails on missing results, skipped tests and INFRA.
+`verdict` is the small job in your `pr-gate.yml` caller. It passes only when the harness verdict
+passed; the full fix-it summary is on the `harness / verdict` check. Each scan job also shows its
+own result in the pull request's checks list. A job is red when one of its checks would block the
+verdict, or could not finish. It stays green, with a warning, when the check's gate is still in
+warn mode. Findings show as annotations on the files. These job results help the author see what
+failed. Do not make them required: `verdict` applies the same rules and also fails on missing
+results, skipped tests and INFRA.
 
 **Check:** open any pull request. The merge box lists `verdict` as required.
 
 ### 1.9 Open the pull request
 
-1. Push the branch and open a pull request to `main`.
+1. Push the branch and open a pull request to the default branch.
 2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
-   **verdict** summary for the full list.
-3. Fix or suppress anything that blocks. Merge.
+   `harness / verdict` summary for the full list.
+3. Fix or suppress anything that blocks (only `.harness/suppressions.yml` entries count; see
+   `harness/README.md#suppressions`), or set the rollout dates (1.6). Merge.
 
-**Check:** the push to `main` runs `pr-gate` again, and the `notify` job runs (on `main` only).
+**Check:** the push to the default branch runs `pr-gate` again, and the `notify` job runs (on
+that push only).
 
 ### 1.10 Teams Workflows webhook
 
@@ -575,10 +652,14 @@ CLIENT_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --q
 PRINCIPAL_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --query principalId -o tsv)
 SUBJECT=$(harness/github/repo-baseline/repo-baseline oidc --repo $REPO --environment harness-main --subject-only)
 echo "$SUBJECT"
+FIC=$(printf 'github-%s-harness-main' "${REPO/\//-}" | tr -c 'A-Za-z0-9_-' '-' | cut -c1-120)   # as setup.sh names it
 az identity federated-credential create --subscription $SUB -g $RG --identity-name id-harness-github \
-  --name github-harness-main --issuer https://token.actions.githubusercontent.com \
+  --name "$FIC" --issuer https://token.actions.githubusercontent.com \
   --subject "$SUBJECT" --audiences api://AzureADTokenExchange
 ```
+
+One credential per product repo and environment: each repo that sends results gets its own, named
+after the repo, on the same identity.
 
 **The subject must be exactly what GitHub puts in the token.** GitHub now issues **immutable
 subjects** for many repos: `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`,
@@ -593,8 +674,8 @@ gh api repos/$REPO/actions/oidc/customization/sub
 # subject = <sub_claim_prefix>:environment:harness-main
 ```
 
-The subject names the `harness-main` environment, and that environment only allows `main`
-(1.2, 2.10). A pull request job has a different subject (`...:pull_request`), so Azure refuses
+The subject names the `harness-main` environment, and that environment only allows the default
+branch (1.2, 2.10). A pull request job has a different subject (`...:pull_request`), so Azure refuses
 its token. The PR jobs in `pr-gate.yml` also never request a token.
 
 **Check:** `az identity federated-credential list --subscription $SUB -g $RG --identity-name id-harness-github -o table`
@@ -675,7 +756,7 @@ Subscription > Access control (IAM) > Role assignments shows it with **Monitorin
 
 **Who:** repo admin.
 
-The `harness-main` environment, limited to `main`, is created in 1.2 (or by repo-baseline, 1.3).
+The `harness-main` environment, limited to the default branch, is created in 1.2 (or by repo-baseline, 1.3).
 Then set the five variables (Settings > Secrets and variables > Actions > Variables, or):
 
 ```sh
@@ -691,7 +772,7 @@ changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again
 
 ### 2.11 Confirm rows arrive
 
-1. Actions > nightly-estate > Run workflow (on `main`; the environment refuses other branches).
+1. Actions > nightly-estate > Run workflow (on the default branch; the environment refuses other branches).
 2. Wait 5 to 10 minutes after it finishes (the first rows into a new table can take longer).
 3. Workspace > Logs:
    ```kusto
@@ -885,55 +966,72 @@ there is nothing more to connect. Part 5 tests every path.
 
 ## 5. How to test (fire drill)
 
-Do this on a test repo first (the sample repo is ideal), then once on the real repo.
+Do this on a test repo first (a throwaway copy of your app is ideal), then once on the real repo.
+Every plant goes on a throwaway branch and into a pull request that you close without merging.
+Never use a real secret or a real password: make values up.
 
-### 5.1 Pull request from `planted`
+### 5.1 Plant findings in a pull request
 
-**Where:** GitHub. **Who:** any developer.
+**Where:** GitHub and your machine. **Who:** any developer.
 
-1. Open a pull request from `planted` to `main` (do not merge it).
-2. Or, to see one plant at a time: `git switch -c drill/p06 main && git cherry-pick <P06 commit>`
-   (commit ids are in the sample app's `PLANTS.md`), push, open a pull request.
+1. Start from the default branch with the harness installed and `verdict` green.
+2. For each plant below, create a branch (`git switch -c drill/pr-04`), make the change, push,
+   and open a pull request. One plant per pull request shows each gate on its own; one pull
+   request with every plant shows them all at once.
+3. Read the `harness / verdict` summary and the pull request comment. Close the pull request and
+   delete the branch.
 
-Expected result per plant (each one alone on top of `main`):
+Expected result per plant (each one alone on top of the default branch):
 
-| Plant | What | Gate that must block | Result |
-| --- | --- | --- | --- |
-| P01 | JWT security key in appsettings | PR-04 (Gitleaks `abp-jwt-security-key`), PR-06-SEC (T03a) | BLOCK |
-| P02 | Template pass phrase | PR-04 (`abp-default-pass-phrase`), PR-06-SEC (T03b; also T04, the host refuses to start) | BLOCK |
-| P03 | Committed `.pfx` and its password | PR-04-KEYS (the `.pfx`), PR-04 (the password) | BLOCK |
-| P04 | SQL connection string with a password | PR-04 (`abp-connection-string-password`) | BLOCK |
-| P05 | `System.Data.SqlClient` 4.8.5 | PR-01 (NU1903, GHSA-98g6-xh36-x2p7) | BLOCK |
-| P06 | App service without `[AbpAuthorize]` | PR-05 (Semgrep ABP rule), PR-06-SEC (T01) | BLOCK |
-| P07 | Tenant filter disabled | PR-06-SEC (T02) | BLOCK |
-| P08 | SQL by string concatenation | PR-02 (Semgrep `csharp-sqli`); PR-01-CA shows CA2100 as WARN | BLOCK |
-| P09 | Storage TLS 1.0 and public blob access | PR-07 (CKV_AZURE_44, HX_AZURE_1) | BLOCK |
-| P10 | Admin seeded with `123qwe` | PR-04 (`abp-template-admin-password`), PR-06-SEC (T03c) | BLOCK |
-| P11 | `global.json` pins SDK 8.0.100 | PR-09 (blocks because the PR changes `global.json`) | BLOCK |
-| P12 | Swagger on in Production | PR-06-SEC (T04) | BLOCK |
+| Plant | What to change | Check that must block |
+| --- | --- | --- |
+| Test secret | Add a SQL connection string (`Server=...;User Id=...;Password=...`) with a made-up password of 12 or more characters to an `appsettings*.json` file | PR-04 (Gitleaks) |
+| Key file | Commit any file named `drill.pfx` | PR-04-KEYS |
+| Vulnerable package | Add a package version with a known High advisory, for example `System.Data.SqlClient` 4.8.5 (GHSA-98g6-xh36-x2p7), then `dotnet restore --force-evaluate` so the lock file follows | PR-01 (NU1903) |
+| SQL by string concatenation | `new SqlCommand("SELECT * FROM Users WHERE Id = " + id)` in app code | PR-02 (Semgrep) |
+| Failing unit test | `Assert.True(false);` in a unit test | PR-06 |
+| Skipped test | `[Fact(Skip = "drill")]` on a unit test | PR-06 (skip is not pass) |
+| Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
+| Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
+| Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.1.0` | WF-01 (a tag is not a commit SHA) |
+| Second `verdict` job | Add another job named `verdict` to any workflow | WF-01 |
 
-Proven locally on 14 Dec 2026 with `harness/validate/run-local.sh` against copies of `main` and
-the full `planted` branch: every gate above reported its plant.
+A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is
+the rollout working. PR-04, PR-04-KEYS and HX-SUPPRESS always block.
 
-In the pull request's checks list, these jobs turn red on the full set of plants: "Secrets
-(Gitleaks, key files)", "Semgrep CE and ABP guard", "Build, NuGet Audit, analysers and tests",
-"Security tests (T01-T04 and yours)", "Checkov and Bicep guard (infra/)" and "SDK currency and
-workflow hardening". `verdict` fails. Each failed security test is listed by name under
-PR-06-SEC in the verdict summary, and as an annotation on the security tests job. See
-`harness/github/pr-gate/PR-06-SEC-security-tests/README.md` for what each test checks.
+**Scanner-native suppressions must not work.** Only entries in `.harness/suppressions.yml` (for
+PR-01, PR-01-MED, PR-03, PR-07 and EST-07, with `severity` and `created`) can except a finding.
+Try each of these on top of the matching plant above; each must still block:
 
-What a pass on `main` looks like: `verdict` green; PASS for PR-01, PR-01-MED, PR-02, PR-04,
-PR-04-KEYS, PR-05, PR-06 (5 of 5 unit tests), PR-06-SEC (13 of 13 security tests), PR-07, PR-09,
-WF-01 and HX-POLICY; WARN for PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH
-(until 28 Dec 2026, or until 2.13 is done). Every job is green; the build job and the Checkov job
-carry warning annotations for the two WARN checks.
+| Try | Expected |
+| --- | --- |
+| A `gitleaks:allow` comment on the secret's line | PR-04 still fails (Gitleaks runs with the comment ignored) |
+| A `.gitleaksignore` file with the finding | HX-SUPPRESS fails; PR-04 still fails |
+| A `// nosemgrep` comment on the SQL line | PR-02 still fails |
+| A `.semgrepignore` file listing the file | HX-SUPPRESS fails |
+| A `checkov:skip=CKV_AZURE_44` comment in the Bicep | PR-07 still fails (a skip counts as a finding unless an active PR-07 entry covers it) |
+| A `.checkov.yaml` with `skip-check` | HX-SUPPRESS fails |
+| `<NuGetAudit>false</NuGetAudit>`, or `NU1903` in `<NoWarn>`, in a project or `Directory.Build.props` | HX-SUPPRESS fails; PR-01 still fails (the gate forces NuGet Audit on) |
+| A `.harness/suppressions.yml` entry for PR-04 | Refused as a configuration error (HX-POLICY); PR-04 still fails |
+| `PR-04: { mode: warn, ... }` in `.harness/rollout.yml` | The verdict fails with a configuration error (`CONFIG_ERROR`, "mode warn is not allowed for secrets checks") |
 
-**If it differs:** a gate shows PASS on a plant: the gate is broken, stop and investigate before
-relying on it. A gate shows INFRA: re-run once; if it repeats, see part 7.
+In the pull request's checks list, the job that owns each failing check turns red (for example
+"Secrets (Gitleaks, key files)" for PR-04, "SDK currency and workflow hardening" for PR-09, WF-01
+and HX-SUPPRESS), and `verdict` fails. Each failed test is listed by name under PR-06 or
+PR-06-SEC in the verdict summary, and as an annotation on its job.
+
+What a pass on the default branch looks like: `verdict` green, every job green; checks still in
+warn mode show WARN with their dates; checks that do not apply show NOT_CONFIGURED with the
+reason (for example PR-07 with `infra_dir: none`).
+
+**If it differs:** a gate shows PASS on a plant, or a scanner-native suppression hides a
+finding: the gate is broken, stop and investigate before relying on it. A gate shows INFRA:
+re-run once; if it repeats, see part 7.
 
 ### 5.2 Run the nightly and the watch by hand
 
-Actions > nightly-estate > **Run workflow** (branch `main`). Then the same for advisory-watch.
+Actions > nightly-estate > **Run workflow** (the default branch). Then the same for advisory-watch.
 
 **Expected:** both finish in under 15 minutes. The nightly summary lists EST-04 and EST-05 under
 "Not configured". Without the optional tokens, EST-07 and parts of GH-BASELINE show INFRA. The
@@ -941,8 +1039,9 @@ watch shows PASS (or matches, sent to Teams).
 
 ### 5.3 Feed outage, expect INFRA
 
-**Where:** your machine (the `harness-main` environment only allows `main`, so a drill branch
-cannot run the scheduled jobs). **Who:** any developer.
+**Where:** your machine, in the harness clone from 1.1 (the `harness-main` environment only
+allows the default branch, so a drill branch cannot run the scheduled jobs). **Who:** any
+developer.
 
 1. Make a copy of the watch config with a broken KEV URL:
    ```sh
@@ -961,16 +1060,22 @@ cannot run the scheduled jobs). **Who:** any developer.
 `STATUS=INFRA REASON=feed_infra`. It is never PASS. (Proven locally on 14 Dec 2026.) In Actions
 the same result goes through the aggregator, so the run turns red and Teams gets an INFRA post.
 
-To see it end to end in Actions (VERIFY): on a test repo, merge the broken URL to `main`, run
-the watch by hand, then revert.
+To see it end to end in Actions (VERIFY): in a test copy of the harness, merge the broken URL to
+its default branch, run the watch by hand, then revert.
 
 ### 5.4 Expired suppression
 
-1. On a branch, set `expires: 2026-12-01` on EX-2026-001 in `harness/config/suppressions.yml`.
+1. On a branch with the vulnerable package plant from 5.1, add an entry for it to
+   `.harness/suppressions.yml`, shaped like the example in `harness/README.md#suppressions`:
+   every field, `check: PR-01`, the advisory as `finding` and its `nuget_advisory_url`,
+   `severity: high`, and `created` and `expires` at most 30 days apart, both in the past (for
+   example `created: 2026-11-01`, `expires: 2026-11-30`).
 2. Open a pull request.
 
-**Expected:** `verdict` fails with HX-POLICY BLOCK "expired", and PR-01 fails because the
-AutoMapper advisory is no longer suppressed. Close the pull request.
+**Expected:** `verdict` fails with HX-POLICY BLOCK "expired", and PR-01 still fails because the
+expired entry no longer covers the advisory. Move both dates so that `expires` is in the future
+(still at most 30 days after `created`): PR-01 passes and the summary lists the suppression.
+Close the pull request.
 
 ### 5.5 Test Teams card
 
@@ -1034,7 +1139,7 @@ High and 7 days for Critical. Secrets are never suppressed.
 
 ### 6.2 Change rollout dates
 
-Edit `harness/config/rollout.yml`, pull request, dev lead and security owner approve. One
+Edit `.harness/rollout.yml`, pull request, dev lead and security owner approve. One
 extension per gate.
 
 ### 6.3 Add a component to the watch
@@ -1051,7 +1156,7 @@ extension per gate.
    the parameters from 2.6: `pageSmsReceivers` / `pageVoiceReceivers` and the backup arrays).
 2. Script: it applies the change. By hand: re-run the 2.6 deploy command.
 3. Test with the action group **Test** button (5.6).
-4. Update the owner names in `harness/config/alert-routes.yml` if the role holder changed.
+4. Update the owner names in `.harness/alert-routes.yml` if the role holder changed.
 
 Without Azure: change the UptimeRobot SMS contact.
 
@@ -1130,7 +1235,7 @@ compile error or a failed locked restore does. The security tests job builds on 
 NuGet Audit off, so a red build job never hides the security tests.
 
 FAIL "no_security_tests_found": no test project in the solution has a name that matches
-`security_test_projects` in `harness/config/app.yml` (default `*.SecurityTests` and
+`security_test_projects` in `.harness/app.yml` (default `*.SecurityTests` and
 `*.ProductionExposureTests`). Rename your security test project or add its pattern there. This
 is never a pass. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
@@ -1158,16 +1263,17 @@ the workflow > Enable. AW-HEARTBEAT and the UptimeRobot heartbeat tell you when 
 ## Appendix A. Checklist
 
 Part 1, GitHub
-- [ ] Folders copied, CODEOWNERS teams filled in, pytest passes
-- [ ] Environment `harness-main` created, deployment branch `main` only
+- [ ] Callers copied and pinned to a release SHA with its `# vX.Y.Z` comment; `.harness/` and `dependabot.yml` copied; `app.yml` set
+- [ ] `repo-baseline init` run; `baseline.toml`, `owners.yml` and the CODEOWNERS block committed
+- [ ] Environment `harness-main` created, deployment branch the default branch only
 - [ ] Secrets set on `harness-main` (Teams, heartbeats, optional tokens)
 - [ ] repo-baseline `plan` reviewed, `--apply` run, `verify` all ok
-- [ ] Dependabot alerts and updates on; `dependabot.yml` merged; six update jobs ran
+- [ ] Dependabot alerts and updates on; `dependabot.yml` merged; the update jobs ran
 - [ ] Auto-merge left off in `updates.yml` (or, if chosen: "Allow auto-merge" on and in baseline.toml)
 - [ ] Reader token expiry dates noted; GitHub App considered for the team
 - [ ] Tier variables set to match what was bought
 - [ ] Rollout dates set from the real backlog counts
-- [ ] Harness pull request merged, `verdict` green on `main`
+- [ ] Harness pull request merged, `verdict` green on the default branch
 - [ ] `verdict` is the only required check
 - [ ] advisory-watch seeded by hand
 - [ ] Teams Workflows webhook created by the channel owner
@@ -1192,7 +1298,7 @@ Part 3, Dashboard
 - [ ] Offline dashboard downloaded and opened once
 
 Part 5, Fire drill
-- [ ] Every plant blocked by its gate; `main` passes
+- [ ] Every plant blocked by its gate; scanner-native suppressions refused; the default branch passes
 - [ ] Nightly and watch run by hand
 - [ ] Feed outage gives INFRA
 - [ ] Expired suppression fails the verdict

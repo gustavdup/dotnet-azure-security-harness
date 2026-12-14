@@ -4,7 +4,7 @@ Every workflow reports through this module. Checks never talk to a channel direc
 
 - Payloads follow the contract in harness/github/advisory-watch/alert-payload.schema.json
   (schema 1.0) and are validated with that tool's own validator before any send.
-- Each payload is routed page / teams / summary by harness/config/alert-routes.yml.
+- Each payload is routed page / teams / summary by <settings>/alert-routes.yml.
 - Alert state: Open when a FAIL or INFRA alert is first sent, Resolved automatically when the
   same check reports PASS again. Acknowledged is set by a person (Azure portal or mobile app on
   the Azure side); the GitHub side does not set it yet (later item).

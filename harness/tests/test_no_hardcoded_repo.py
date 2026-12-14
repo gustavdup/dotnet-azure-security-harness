@@ -7,7 +7,9 @@ harness in another repo must therefore contain no owner/repo, subscription id or
 of the repo it was built in.
 
 Scanned: code, config, workflows and the generated dashboard under `.github/` and `harness/`.
-Exempt: Markdown docs, test fixtures, and lines marked `# TEST REPO` (sample-repo test values).
+The owner/repo checks also scan Markdown there and the top-level README.md: docs use OWNER/REPO
+placeholders. Exempt: test fixtures, and lines marked `# TEST REPO` (sample-repo test values).
+Subscription ids and resource groups are checked in code and config only (docs name examples).
 
 Alert contacts are always asked for at setup (harness/azure/setup.sh writes them to the ignored
 setup.env), never shipped: no phone number (countrycode:number or +digits) and no e-mail address
@@ -35,7 +37,8 @@ ALLOWED_GITHUB_OWNERS = {
     "rhysd", "semgrep", "returntocorp", "bridgecrewio", "azure", "microsoft", "advisory-database",
     "o", "org", "owner", "example-owner", "OWNER", "example",
 }
-GITHUB_URL = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
+# docs.github.com/<lang>/... is GitHub's documentation, not a repo.
+GITHUB_URL = re.compile(r"(?<!docs\.)github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 
 
 def _owner(o: str, r: str) -> str:
@@ -72,6 +75,31 @@ def _lines():
             yield f"{p.relative_to(ROOT)}:{n}", line
 
 
+MD_EXTRA = ("README.md",)  # top-level Markdown outside SCAN_DIRS
+
+
+def _md_lines():
+    """Markdown under SCAN_DIRS plus the top-level README, with the same exemptions as _lines()."""
+    files = [ROOT / f for f in MD_EXTRA if (ROOT / f).is_file()]
+    for d in SCAN_DIRS:
+        files += [p for p in sorted((ROOT / d).rglob("*.md"))
+                  if p.is_file() and not SKIP_PARTS & set(p.relative_to(ROOT).parts)]
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if "# TEST REPO" in line:
+                continue
+            yield f"{p.relative_to(ROOT)}:{n}", line
+
+
+def _owner_repo_lines():
+    yield from _lines()
+    yield from _md_lines()
+
+
 def _this_repo() -> tuple[str, str] | None:
     """owner, repo of the checkout: GITHUB_REPOSITORY in CI, else the origin remote."""
     slug = os.environ.get("GITHUB_REPOSITORY", "")
@@ -88,7 +116,7 @@ def _this_repo() -> tuple[str, str] | None:
 
 
 def test_no_github_owner_repo_urls():
-    bad = [f"{where}: github.com/{o}/{r}" for where, line in _lines()
+    bad = [f"{where}: github.com/{o}/{r}" for where, line in _owner_repo_lines()
            for o, r in GITHUB_URL.findall(line) if _owner(o, r) not in ALLOWED_GITHUB_OWNERS]
     assert not bad, "hard-coded GitHub repo URL (build it from GITHUB_SERVER_URL/GITHUB_REPOSITORY):\n" + "\n".join(bad)
 
@@ -100,7 +128,7 @@ def test_no_reference_to_the_repo_it_runs_in():
     owner, repo = me
     slug = re.compile(re.escape(f"{owner}/{repo}"), re.I)
     word = re.compile(r"(?<![A-Za-z0-9_.-])@?" + re.escape(owner) + r"(?![A-Za-z0-9_-])", re.I)
-    bad = [where for where, line in _lines() if slug.search(line) or word.search(line)]
+    bad = [where for where, line in _owner_repo_lines() if slug.search(line) or word.search(line)]
     assert not bad, f"the owner or repo of this checkout is hard-coded (mark sample-repo test values # TEST REPO):\n" + "\n".join(bad)
 
 
@@ -152,6 +180,10 @@ def test_the_scan_sees_the_files_that_matter():
     for must in (".github/workflows/pr-gate.yml", "harness/config/checks.yml", "harness/lib/harnesslib/prcomment.py",
                  "harness/azure/grafana/dashboard.json", "harness/azure/results/main.bicep"):
         assert must in seen, must
+    md = {w.split(":", 1)[0] for w, _ in _md_lines()}
+    for must in ("README.md", "harness/README.md", "harness/docs/SETUP-GUIDE.md", "harness/CHANGELOG.md",
+                 "harness/github/repo-baseline/VERIFY-SAMPLE.md"):
+        assert must in md, must
 
 
 def test_the_patterns_catch_what_they_should():
@@ -159,6 +191,7 @@ def test_the_patterns_catch_what_they_should():
     assert GITHUB_URL.findall(f"see https://github.com/{o}/{r}/blob/main/x") == [(o, r)]
     assert _owner(*GITHUB_URL.findall(f"https://api.github.com/repos/{o}/{r}/pulls")[0]) == o
     assert _owner(*GITHUB_URL.findall("https://api.github.com/repos/dotnet/core")[0]) in ALLOWED_GITHUB_OWNERS
+    assert not GITHUB_URL.findall("https://docs.github.com/en/code-security/x")
     guid = "1234abcd-" + "12ab-34cd-56ef-" + "1234567890ab"
     assert SUBSCRIPTION.search(f"/subscriptions/{guid}/resourceGroups/x")
     assert SUBSCRIPTION.search(f'"subscription": "{guid}"') and SUBSCRIPTION.search(f"subscriptionId: '{guid}'")

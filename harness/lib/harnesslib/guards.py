@@ -288,7 +288,7 @@ def read_tree(root: Path, pattern: str) -> dict[str, str]:
 
 
 def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
-    """WF-01 also fails when .github/dependabot.yml does not follow harness/config/updates.yml
+    """WF-01 also fails when .github/dependabot.yml does not follow <settings>/updates.yml
     (jobs, schedule, groups): Dependabot reads only dependabot.yml, so the team changes the schedule
     in updates.yml and the gate says what to copy across."""
     if not problems:

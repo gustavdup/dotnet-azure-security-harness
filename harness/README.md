@@ -19,7 +19,8 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
-change it, change `max_hours_since_success` in `harness/config/estate.yml` and the UptimeRobot
+change it, change `max_hours_since_success` in `.harness/estate.yml` (`harness/config/estate.yml`
+in the harness repo) and the UptimeRobot
 heartbeat interval to match. Today the heartbeat limit is 10 hours: two missed runs plus slack.
 
 The watch covers the outside world (new advisories). The nightly covers your own estate (what you
@@ -189,7 +190,7 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 
 ## 5. Rollout dates
 
-`harness/config/rollout.yml` sets each gate's mode:
+`.harness/rollout.yml` (`harness/config/rollout.yml` in the harness repo) sets each gate's mode:
 
 - `block`: a finding blocks.
 - `block-new`: a new finding blocks; findings in the dated baseline warn until
@@ -217,7 +218,8 @@ Current dates (set 14 Dec 2026; suggestions until the backlog is sized on the re
 
 ## 6. Alert owners and routes
 
-The single list is `harness/config/alert-routes.yml`. This table is a copy for reading; the
+The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml` in the harness
+repo). This table is a copy for reading; the
 file wins if they differ.
 
 ### Wake-up list (ag-harness-page: SMS and voice, any hour)
@@ -312,7 +314,7 @@ in their own job "Security tests (T01-T04 and yours)". A security test failing i
 not a flaky test: T01 (anonymous endpoints), T02 (tenant filter), T03 (ABP defaults), T04
 (production exposure). Skipped tests also fail: skip is not pass. To add a security test, put it
 in any test project whose name ends in `.SecurityTests`, or add your pattern to
-`security_test_projects` in `harness/config/app.yml`. If no project matches, PR-06-SEC fails
+`security_test_projects` in `.harness/app.yml`. If no project matches, PR-06-SEC fails
 with `no_security_tests_found`. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
 **iac-finding** (PR-07, PR-07-BASICAUTH). Fix the Bicep in `infra/`. For PR-07-BASICAUTH add
@@ -324,7 +326,8 @@ blocks only when the pull request changes `global.json`; otherwise it warns.
 
 **gate-drift** (WF-01, GH-BASELINE). Someone weakened a workflow or a repo setting. WF-01: fix
 the workflow (permissions, SHA pins, `persist-credentials: false`, timeouts, no secrets on PR
-jobs). GH-BASELINE: run `repo-baseline plan`, review, then `--apply`.
+jobs). GH-BASELINE: from the product checkout, run
+`repo-baseline --config .harness/baseline.toml plan --repo OWNER/APP`, review, then add `--apply`.
 
 **advisory-match** (advisory-watch, EST-01). See W-6 or N-7 above.
 
@@ -365,17 +368,21 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 
 ## 9. Files
 
+The `.harness/` files are the product repo's settings (start from `harness/templates/settings/`).
+In the harness repo the defaults are `harness/config/<file>.yml`, and its own fixture settings are
+in `.harness/`. Files marked "harness only" come with the release and cannot be overridden.
+
 | Path | What |
 | --- | --- |
-| `harness/config/checks.yml` | Which checks each workflow must report, owners, response cards |
-| `harness/config/rollout.yml` | Gate modes and dates |
-| `harness/config/suppressions.yml` | Time-limited exceptions |
-| `harness/config/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
-| `harness/config/estate.yml` | Nightly settings and optional modules |
-| `harness/config/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder, test project globs and security test patterns (PR-06-SEC), T01 allowlist path. Defaults to the repo root |
-| `harness/config/guard.yml` | Key file types, analyser rule pattern, extra anonymous methods |
-| `harness/config/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
-| `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id |
+| `harness/config/checks.yml` | Which checks each workflow must report, owners, response cards (harness only) |
+| `.harness/rollout.yml` | Gate modes and dates |
+| `.harness/suppressions.yml` | Time-limited exceptions |
+| `.harness/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
+| `.harness/estate.yml` | Nightly settings and optional modules |
+| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), T01 allowlist path. Defaults to the repo root |
+| `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
+| `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
+| `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id (harness only) |
 | `harness/VERSION`, `harness/CHANGELOG.md` | The harness version (semver) and what changed in each version |
 | `harness/versions.yml` | Inventory of every component the harness runs, how it is pinned and what updates it |
 | `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
@@ -404,7 +411,7 @@ pip install --require-hashes -r harness/requirements.txt -r harness/requirements
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.4.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (for example 3.1.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
@@ -417,7 +424,8 @@ Dependabot updates, the file names where the pin lives instead of repeating it, 
 stale. A test (`harness/tests/test_versions.py`) and HX-VERSIONS fail when a workflow uses an
 action, runner or image that is not listed.
 
-**Who updates what.** Two kinds of update job (`kind` in `harness/config/updates.yml`):
+**Who updates what.** Two kinds of update job (`kind` in `.harness/updates.yml`, `harness/config/updates.yml`
+in the harness repo):
 
 | Update job (`.github/dependabot.yml`) | Kind | Covers | Version updates | Security updates |
 | --- | --- | --- | --- | --- |
@@ -474,7 +482,7 @@ one per package. `open-pull-requests-limit: 5` caps version update pull requests
 an app job while its version updates are off); GitHub caps open security update pull requests at 10
 per repo, whatever the file says.
 
-**The schedule (one place).** `schedule` in `harness/config/updates.yml` sets how often version
+**The schedule (one place).** `schedule` in `.harness/updates.yml` sets how often version
 updates arrive: `interval` daily, weekly (default, with `day`) or monthly, plus `time`,
 `timezone`, `cooldown_days` (7) and `open_pull_requests_limit` (5). Dependabot only reads
 `.github/dependabot.yml`, so every entry there repeats these values. The two files are checked, not
@@ -518,9 +526,9 @@ Dependabot runs are read from `GET /repos/{owner}/{repo}/actions/runs?event=dyna
 (`pip in /harness - Update #123`) are not a documented format: a title the check cannot read makes
 that job INFRA, not PASS. Release notes are not read for "security": only GitHub advisories count.
 A component with no advisory source (the Bicep CLI) shows "not detectable". The limits live in
-`harness/config/estate.yml` under `versions:`.
+`.harness/estate.yml` under `versions:`.
 
-**Auto-merge (optional, off).** `harness/config/updates.yml` sets `auto_merge` per update job:
+**Auto-merge (optional, off).** `.harness/updates.yml` sets `auto_merge` per update job:
 `off` (default), `patch`, or `patch-and-minor`. With every job `off`, the `dependabot-auto-merge`
 workflow reads the file and does nothing else. When a job allows the update type, the workflow
 runs `gh pr merge --auto --squash`: GitHub merges once `verdict` and the approvals the ruleset asks
@@ -532,7 +540,7 @@ highest update type: one major or unknown update keeps the whole group waiting, 
 `<job>-major` group is never taken. An app job's `<job>-security` group is never taken either; a
 harness job's security group of patch or minor fixes follows the job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
-`harness/github/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
+`.harness/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
 applies: with one required approval, someone must still approve each pull request.
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
@@ -589,7 +597,7 @@ own reusable workflows and pinned third-party ones are not affected. Exactly one
 `verdict` (job id or `name:`), the caller's, and it must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `3.0.0 (OWNER/dotnet-security-harness)`; anything else (for
+version and source, for example `3.1.0 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -627,21 +635,44 @@ public and neither step is needed.
 
 ### Installing in a product repo
 
-1. Pick a release: `gh release view vX.Y.Z -R OWNER/dotnet-security-harness` shows the tag and
-   image digest; `git ls-remote https://github.com/OWNER/dotnet-security-harness vX.Y.Z` gives the
-   commit SHA to pin.
-2. Copy `harness/templates/caller/*.yml` to `.github/workflows/`, replace `OWNER` and
-   `CHANGE-ME-40-char-commit-sha` with that SHA, keep the `# vX.Y.Z` comment.
+The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
+The examples use release v3.1.0, the harness at `OWNER/dotnet-security-harness` and the product
+repo `OWNER/APP`, cloned side by side.
+
+1. Pick a release and clone the harness at its tag:
+   ```sh
+   gh release view v3.1.0 -R OWNER/dotnet-security-harness        # the image digest is in the notes
+   git clone --branch v3.1.0 https://github.com/OWNER/dotnet-security-harness
+   git -C dotnet-security-harness rev-parse HEAD                    # the commit SHA to pin
+   ```
+2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
+   replace `OWNER` and `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
+   tag, for example `@<40-char sha> # v3.1.0`. Dependabot then bumps both.
 3. Copy `harness/templates/settings/` to `.harness/` and `harness/templates/dependabot/dependabot.yml`
-   to `.github/dependabot.yml`; set `.harness/app.yml` (where the solution, global.json, infra and
-   test projects are) and the dates in `.harness/rollout.yml`.
+   to `.github/dependabot.yml`. Set `.harness/app.yml` (where the solution, `global.json`, infra
+   and test projects are; `infra_dir: none` when the repo has no Bicep) and the dates in
+   `.harness/rollout.yml`.
 4. Add your security test projects (see `examples/security-tests/` for models).
-5. Run `repo-baseline init --repo OWNER/PRODUCT` from the product checkout (it writes
-   `.harness/baseline.toml`, `.harness/owners.yml` and the CODEOWNERS block), commit everything in
-   a pull request, then `repo-baseline plan --repo OWNER/PRODUCT --apply --config .harness/baseline.toml`.
+5. From the product checkout, run `repo-baseline init` from the release tree you cloned. It reads
+   the harness source from the clone's `origin` remote (or `--harness-source OWNER/REPO`), writes
+   `.harness/baseline.toml`, `.harness/owners.yml` and the CODEOWNERS block, and adds
+   `OWNER/dotnet-security-harness/.github/workflows/*@*` to the allowed actions:
+   ```sh
+   cd APP
+   python3.12 ../dotnet-security-harness/harness/github/repo-baseline/repo-baseline init --repo OWNER/APP
+   ```
+   Commit everything in a pull request. Then review and apply the repo settings (`--config` goes
+   before the subcommand):
+   ```sh
+   RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
+   python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP
+   python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply
+   python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
+   ```
 6. Secrets and variables in the product repo as in the setup guide (`BASELINE_TOKEN`, the Azure
-   variables, the `harness-main` environment). The Azure federated credential subject is the
-   product repo's own (`repo-baseline oidc --repo OWNER/PRODUCT`).
+   variables, the `harness-main` environment). The Azure federated credential is the product
+   repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>`, and
+   `repo-baseline oidc --repo OWNER/APP` prints its subject.
 
 <a id="changing-the-harness"></a>
 ### Changing the harness
@@ -654,12 +685,15 @@ product repo, gated by its own `verdict`.
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
 
-1. Merge the change with `harness/VERSION` and a `harness/CHANGELOG.md` entry.
-2. Run the `release` workflow on `main` with that version. It builds `harness/Dockerfile` (the
-   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:<version>`,
+The example releases 3.1.0.
+
+1. Merge the change with `harness/VERSION` (`3.1.0`) and a `harness/CHANGELOG.md` entry.
+2. Run the `release` workflow on `main` with that version (`3.1.0`). It builds `harness/Dockerfile` (the
+   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.0`,
    checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/vX.Y.Z` cut from that `main` commit, set `HARNESS_IMAGE` in the five
-   reusable workflows to `ghcr.io/...:<version>@sha256:<digest>` (`harness/bin/pin-image.sh`),
-   commit, tag that commit `vX.Y.Z` and create the GitHub release with the digest in its notes.
+3. On a branch `release/v3.1.0` cut from that `main` commit, set `HARNESS_IMAGE` in the four
+   reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
+   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.0@sha256:<digest>`
+   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.0` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.

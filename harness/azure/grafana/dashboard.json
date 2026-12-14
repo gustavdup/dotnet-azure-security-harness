@@ -2446,7 +2446,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now())),\n    link_file = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/config/suppressions.yml\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Days asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now())),\n    link_file = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/.harness/suppressions.yml\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Days asc",
       "resources": [
        "$workspace"
       ],

@@ -1,4 +1,5 @@
-"""Where the application lives: harness/config/app.yml, the one place that says so.
+"""Where the application lives: .harness/app.yml (harness/config/app.yml in the harness repo),
+the one place that says so.
 
 Every path in app.yml is relative to `root`, and `root` is relative to the repo root. The default
 for everything is the repo root, so a repo whose solution, global.json and infra/ sit at the top
@@ -12,6 +13,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .policy import PolicyError, load_yaml
+
+# How messages name the file: a product repo keeps it in its settings folder.
+APP_YML = ".harness/app.yml (harness/config/app.yml in the harness repo)"
 
 DEFAULTS = {
     "root": ".",
@@ -51,7 +55,7 @@ def _clean(key: str, value) -> str:
     v = str(value if value is not None else "").strip().replace("\\", "/")
     p = PurePosixPath(v) if v else PurePosixPath(".")
     if p.is_absolute() or ".." in p.parts:
-        raise PolicyError(f"harness/config/app.yml: {key} must be a path inside the repo, not {v!r}")
+        raise PolicyError(f"{APP_YML}: {key} must be a path inside the repo, not {v!r}")
     return str(p)
 
 
@@ -76,29 +80,29 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
         raw = load_yaml(f) or {}
         unknown = set(raw) - set(DEFAULTS) - {"version"}
         if unknown:
-            raise PolicyError(f"harness/config/app.yml: unknown keys {sorted(unknown)}")
+            raise PolicyError(f"{APP_YML}: unknown keys {sorted(unknown)}")
         data.update({k: v for k, v in raw.items() if v is not None and k != "version"})
     root = _clean("root", data["root"])
     if not (repo / root).is_dir():
-        raise PolicyError(f"harness/config/app.yml: root {root!r} is not a folder in the repo")
+        raise PolicyError(f"{APP_YML}: root {root!r} is not a folder in the repo")
     sln = str(data["solution"] or "")
     if not sln:
         found = sorted(p.name for p in (repo / root).iterdir() if p.is_file() and p.suffix.lower() in (".sln", ".slnx"))
         if len(found) != 1:
-            raise PolicyError(f"app.yml (.harness/ in a product repo, harness/config in the harness repo): set solution; "
+            raise PolicyError(f"{APP_YML}: set solution; "
                               f"{root!r} holds {len(found)} .sln/.slnx files")
         sln = found[0]
     sln = _join(root, _clean("solution", sln))
     if not (repo / sln).is_file():
-        raise PolicyError(f"harness/config/app.yml: solution {sln!r} not found")
+        raise PolicyError(f"{APP_YML}: solution {sln!r} not found")
     nuget = _clean("nuget_config", data["nuget_config"]) if data["nuget_config"] else ""
     if nuget and not (repo / root / nuget).is_file():
-        raise PolicyError(f"harness/config/app.yml: nuget_config {_join(root, nuget)!r} not found")
+        raise PolicyError(f"{APP_YML}: nuget_config {_join(root, nuget)!r} not found")
     allow = _clean("anonymous_allowlist_file", data["anonymous_allowlist_file"]) if data["anonymous_allowlist_file"] else ""
     globs = data["test_globs"]
     pats = data["security_test_projects"]
     if not isinstance(globs, list) or not globs or not isinstance(pats, list) or not pats:
-        raise PolicyError("harness/config/app.yml: test_globs and security_test_projects must be non-empty lists")
+        raise PolicyError(f"{APP_YML}: test_globs and security_test_projects must be non-empty lists")
     return App(root=root, solution=sln,
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),

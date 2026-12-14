@@ -1,4 +1,5 @@
-"""Update settings (harness/config/updates.yml): Dependabot auto-merge and the Semgrep rule source.
+"""Update settings (.harness/updates.yml; harness/config/updates.yml in the harness repo):
+Dependabot auto-merge and the Semgrep rule source.
 
 Auto-merge is an option, never a default. The decision is made here, in code with tests, and
 not in workflow expressions:
@@ -243,7 +244,7 @@ def config_drift(cfg: UpdatesConfig, entries: list[tuple[str, list[str]]]) -> li
     for eco, dirs in entries:
         hits = [j for j in cfg.jobs if j.ecosystem == eco and sorted(j.directories) == sorted(dirs)]
         if not hits:
-            problems.append(f"dependabot.yml entry {eco} {', '.join(dirs)} has no job in harness/config/updates.yml")
+            problems.append(f"dependabot.yml entry {eco} {', '.join(dirs)} has no job in .harness/updates.yml (harness/config/updates.yml in the harness repo)")
     for j in cfg.jobs:
         if not any(eco == j.ecosystem and sorted(dirs) == sorted(j.directories) for eco, dirs in entries):
             problems.append(f"updates.yml job {j.id} ({j.ecosystem} {', '.join(j.directories)}) is not in .github/dependabot.yml")
@@ -273,7 +274,7 @@ def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
     app_version_updates, and open-pull-requests-limit is 0 while app version updates are off."""
     data = load_yaml(dependabot_yml)
     s = cfg.schedule
-    fix = ("every entry in .github/dependabot.yml repeats the `schedule` in harness/config/updates.yml; "
+    fix = ("every entry in .github/dependabot.yml repeats the `schedule` in .harness/updates.yml (harness/config/updates.yml in the harness repo); "
            "edit dependabot.yml to match (or change updates.yml if the team meant the new value)")
     problems = []
     for u in data.get("updates") or []:
@@ -558,6 +559,6 @@ def any_enabled(cfg: UpdatesConfig) -> bool:
 def semgrep_rules_error(cfg: UpdatesConfig) -> str:
     """'' when the configured rule source is usable, else the configuration error to show."""
     if cfg.semgrep_rules == "vendored":
-        return ("harness/config/updates.yml semgrep_rules: vendored is not implemented yet. "
+        return (".harness/updates.yml (harness/config/updates.yml in the harness repo) semgrep_rules: vendored is not implemented yet. "
                 "Set it back to live (the pr-gate fetches p/csharp and p/secrets each run). See harness/README.md.")
     return ""

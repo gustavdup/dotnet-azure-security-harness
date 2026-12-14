@@ -8,16 +8,16 @@ with the baseline applied. So `repo.visibility` and most other rows report FAIL,
 they should. These runs show what the report looks like and how INFRA is
 classified. They are not a verdict on the repos.
 
-## Run 1: `gustavdup/adaptive-model-budget` (token has admin)
+## Run 1: `OWNER/APP` (token has admin)
 
-`./repo-baseline verify --repo gustavdup/adaptive-model-budget`, exit code 1.
+`./repo-baseline verify --repo OWNER/APP`, exit code 1.
 
 The token is the repo owner's, so every setting was readable and **no row
 returned INFRA**. Because the repo is public, the GHAS rows (secret scanning, push
 protection, code scanning) and private vulnerability reporting were checked rather
 than skipped: GitHub provides them free on public repos.
 
-Drift report for `gustavdup/adaptive-model-budget`
+Drift report for `OWNER/APP`
 
 Repo: visibility=public, default branch=main, owner is a user account. Token has admin on the repo.
 
@@ -60,9 +60,9 @@ RUN_ID=local-<timestamp>
 COMMIT=none
 ```
 
-## Run 2: `octocat/Hello-World` (token has read access only)
+## Run 2: `OTHER-OWNER/PUBLIC-REPO`, a public repo of another owner (token has read access only)
 
-`./repo-baseline verify --repo octocat/Hello-World`, exit code 1. Added to show
+`./repo-baseline verify --repo OTHER-OWNER/PUBLIC-REPO`, exit code 1. Added to show
 INFRA classification, because run 1 had none.
 
 Rows that returned **INFRA because of permissions** (11):
@@ -84,7 +84,7 @@ If the nightly estate check ever gets this picture, the fix is the token
 (GitHub App `estate-reader` needs Administration: read, plus Secret scanning
 alerts, Code scanning alerts and Dependabot alerts: read. # VERIFY the exact permission names), not the repo.
 
-Drift report for `octocat/Hello-World`
+Drift report for `OTHER-OWNER/PUBLIC-REPO`
 
 Repo: visibility=public, default branch=master, owner is a user account. Token does NOT have admin on the repo: admin-only settings report INFRA.
 

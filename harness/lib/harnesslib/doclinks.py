@@ -17,7 +17,10 @@ LINKS: dict[str, tuple[str, str]] = {
     "suppressions-guide": (README, "suppressions"),
     "rollout-dates": (README, "rollout-dates"),
     "response-cards": (README, "response-cards"),
-    "suppressions-file": ("harness/config/suppressions.yml", ""),
+    # Settings files: the product repo's own copy in its settings folder (default .harness). The
+    # harness repo has .harness/suppressions.yml too, so the link also resolves here. updates.yml
+    # stays on the harness default: the harness repo has no .harness/updates.yml to link to.
+    "suppressions-file": (".harness/suppressions.yml", ""),
     "updates-file": ("harness/config/updates.yml", ""),
     "versions-file": ("harness/versions.yml", ""),
     "changelog": ("harness/CHANGELOG.md", ""),
