@@ -7,6 +7,45 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.0.0 (14 Dec 2026)
+
+**The central harness.** This repo is now `dotnet-security-harness`. Product repos call its
+reusable workflows at a pinned release, and the harness code comes as an image pinned by digest
+(harness/README.md#central-harness). No check changed its rules; what changed is how a repo gets
+the harness.
+
+### Upgrading
+
+From a repo that holds its own copy of the harness (2.x, `harness/` and the workflows copied in):
+
+1. Pick the release: `gh release view v3.0.0 -R OWNER/dotnet-security-harness`, and the commit SHA
+   of the tag (`git ls-remote https://github.com/OWNER/dotnet-security-harness v3.0.0`).
+2. Replace `.github/workflows/{pr-gate,nightly-estate,advisory-watch,codeql,dependabot-auto-merge}.yml`
+   with `harness/templates/caller/*.yml` from that release, with `OWNER` and the SHA filled in and
+   the `# v3.0.0` comment kept. Delete `.github/actions/harness-setup` and `.github/actions/notify`.
+3. Move your settings to `.harness/`: `app.yml`, `rollout.yml`, `suppressions.yml`, `estate.yml`,
+   `alert-routes.yml`, `updates.yml`, `stack-manifest.yml`, `owners.yml`, `baseline.toml`, your
+   baselines (`.harness/baselines/*.json`, paths in `rollout.yml`) and, if you have them, extra
+   Semgrep rules (`.harness/semgrep-rules/`) and the guard allowlists (`.harness/guard.yml`, only
+   `harness_anonymous_allowlist` and `key_file_allowlist`). Start from
+   `harness/templates/settings/` and copy your values over. `checks.yml`, `fix-hints.yml`, scanner
+   rules and image pins are no longer yours to change: they come with the release.
+4. Delete the `harness/` folder from the product repo. Replace `.github/dependabot.yml` with
+   `harness/templates/dependabot/dependabot.yml` (it bumps the harness SHA and the version comment).
+5. The required status check stays `verdict` (the caller's small `verdict` job). Nothing to change
+   in the ruleset. The fix-it summary is on `harness / verdict` and repeated on `verdict`.
+6. Merge in one pull request. WF-01 then checks the callers (approved source, commit SHA, a
+   pr-gate caller) and HX-VERSIONS compares the pinned release with the latest one.
+
+The Azure federated credential subject does not change for a product repo (it names the product
+repo and the `harness-main` environment). Dashboard rows now show the harness version with its
+source, for example `3.0.0 (OWNER/dotnet-security-harness)`.
+
+### Changes since 2.6.0
+
+- Repo renamed from `harness-sample`; links, the setup guide and the Azure federated credential of
+  this repo follow the new name.
+
 ## 2.6.0 (14 Dec 2026)
 
 **The sample app leaves this repo; a tiny fixture and the example tests stay.**

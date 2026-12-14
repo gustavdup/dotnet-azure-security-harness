@@ -7,7 +7,7 @@ Anything marked **VERIFY** has not been proven end to end. It was built and chec
 (lint, unit tests, scanners on copies of the sample app), but not run against a real GitHub
 repository, Azure tenant, Teams channel or phone. Run the fire drill in part 5 to prove it.
 
-Examples use the sample repository `gustavdup/harness-sample`. Replace it with yours.
+Examples use the sample repository `gustavdup/dotnet-security-harness`. Replace it with yours.
 
 ---
 
@@ -78,7 +78,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 
 1. Clone the app repo and create a branch:
    ```sh
-   git clone https://github.com/gustavdup/harness-sample.git && cd harness-sample
+   git clone https://github.com/gustavdup/dotnet-security-harness.git && cd dotnet-security-harness
    git switch -c harness/setup
    ```
 2. Copy from `harness-staging/` into the repo root:
@@ -182,7 +182,7 @@ the nightly workflow, not to the checks.
 1. Dry run, changes nothing:
    ```sh
    python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-     plan --repo gustavdup/harness-sample --resolve
+     plan --repo gustavdup/dotnet-security-harness --resolve
    ```
 2. Read the plan. It lists every API call: the `main` ruleset with `verdict` as the required check
    and code-owner review, Dependabot alerts and security updates, Actions permissions (read-only
@@ -195,14 +195,14 @@ the nightly workflow, not to the checks.
 3. Apply:
    ```sh
    python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-     plan --repo gustavdup/harness-sample --apply
+     plan --repo gustavdup/dotnet-security-harness --apply
    ```
    Type the repo name when asked.
 
 **Check:**
 ```sh
 python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
-  verify --repo gustavdup/harness-sample
+  verify --repo gustavdup/dotnet-security-harness
 ```
 Every row should say `ok`. Rows that say "could not read" need an admin token (that is what
 `BASELINE_TOKEN` gives the nightly).
