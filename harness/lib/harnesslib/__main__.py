@@ -18,10 +18,22 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners, tokens, updates, versions
+from . import dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, versions
 
-REPO = Path(os.environ.get("HARNESS_REPO_ROOT", ".")).resolve()
-CONFIG = REPO / "harness" / "config"
+# Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
+REPO = paths.repo()
+HOME = paths.home()
+SETTINGS = paths.settings_dir()
+CENTRAL = paths.central_config()
+
+
+def S(name: str) -> Path:
+    """A product-owned settings file (SETTINGS/name), else the harness default in CENTRAL."""
+    if name in paths.CENTRAL_ONLY:
+        return CENTRAL / name
+    own = SETTINGS / name
+    return own if own.exists() else CENTRAL / name
+
 RESULTS = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
 # Display-only findings (file, line, message) for annotations and the report. Kept apart from
 # the result files: they never decide an outcome.
@@ -139,7 +151,7 @@ def _azure_creds() -> bool:
 
 
 def _today():
-    return policy.load_rollout(CONFIG / "rollout.yml").today()
+    return policy.load_rollout(S("rollout.yml")).today()
 
 
 # --------------------------------------------------------------------------- commands
@@ -155,7 +167,7 @@ def cmd_finish(a):
 
 
 def cmd_nuget_props(a):
-    sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
+    sup = policy.load_suppressions(S("suppressions.yml"), _today())
     Path(a.out).write_text(scanners.nuget_props(sup.active), encoding="utf-8")
     print(f"wrote {a.out} with {sum(1 for s in sup.active if s.nuget_advisory_url)} active NuGet suppressions")
     return 0
@@ -164,7 +176,7 @@ def cmd_nuget_props(a):
 def cmd_dependency_review_allow(a):
     """GHSA ids from active PR-03 suppressions, comma-separated, for the dependency review action's
     allow-ghsas input. An expired entry is not active, so the advisory blocks again."""
-    sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
+    sup = policy.load_suppressions(S("suppressions.yml"), _today())
     ids = sorted({s.finding for s in sup.active if s.check == "PR-03" and s.finding.upper().startswith("GHSA-")})
     print(",".join(ids))
     return 0
@@ -172,7 +184,7 @@ def cmd_dependency_review_allow(a):
 
 def cmd_parse_dotnet(a):
     text = Path(a.log).read_text(encoding="utf-8", errors="replace") if Path(a.log).exists() else ""
-    guard = policy.load_yaml(CONFIG / "guard.yml")
+    guard = _guard()
     outs = scanners.parse_dotnet_log(text, a.exit_code, guard["ca_security_rule_pattern"])
     if not text:
         outs = {k: scanners.Outcome("INFRA", "no_build_log") for k in outs}
@@ -183,8 +195,30 @@ def cmd_parse_dotnet(a):
     return 0
 
 
+def _manifest(arg: str) -> Path:
+    if arg:
+        return REPO / arg
+    own = SETTINGS / "stack-manifest.yml"
+    return own if own.exists() else HOME / "github" / "advisory-watch" / "stack-manifest.yml"
+
+
 def _app() -> appcfg.App:
-    return appcfg.load(REPO, CONFIG)
+    return appcfg.load(REPO, S("app.yml").parent)
+
+
+def _guard() -> dict:
+    """Guard patterns from the harness (HOME); the allowlists from the product's guard.yml too."""
+    g = dict(policy.load_yaml(CENTRAL / "guard.yml") or {})
+    own = SETTINGS / "guard.yml"
+    if own.exists() and own.resolve() != (CENTRAL / "guard.yml").resolve():
+        mine = policy.load_yaml(own) or {}
+        unknown = set(mine) - {"version", "harness_anonymous_allowlist", "key_file_allowlist"}
+        if unknown:
+            raise policy.PolicyError(f"{own.name}: only harness_anonymous_allowlist and key_file_allowlist may be set "
+                                     f"in the product settings, not {sorted(unknown)}")
+        for k in ("harness_anonymous_allowlist", "key_file_allowlist"):
+            g[k] = list(g.get(k) or []) + list(mine.get(k) or [])
+    return g
 
 
 def _test_projects() -> tuple[list[str], list[str]]:
@@ -269,7 +303,7 @@ def cmd_parse_gitleaks(a):
 
 
 def cmd_keyfiles(a):
-    guard = policy.load_yaml(CONFIG / "guard.yml")
+    guard = _guard()
     files = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, check=True).stdout.decode().split("\0")
     files = [f for f in files if f]
 
@@ -283,7 +317,7 @@ def cmd_keyfiles(a):
 
 
 def cmd_parse_semgrep(a):
-    guard = policy.load_yaml(CONFIG / "guard.yml")
+    guard = _guard()
     allow = set(guard.get("harness_anonymous_allowlist") or [])
     rel = _app().anonymous_allowlist_file
     f = REPO / rel if rel else None
@@ -304,11 +338,11 @@ def cmd_parse_checkov(a):
 
 
 def cmd_checkov_canary(a):
-    problems = scanners.checkov_canary_problems(Path(a.report), REPO / scanners.CHECKOV_CUSTOM_DIR)
+    problems = scanners.checkov_canary_problems(Path(a.report), HOME / scanners.CHECKOV_CUSTOM_DIR_IN_HOME)
     for p in problems:
         print(f"::error title=PR-07 custom checks::{p}")
     if not problems:
-        print("PR-07 custom checks loaded: " + ", ".join(scanners.custom_check_ids(REPO / scanners.CHECKOV_CUSTOM_DIR)))
+        print("PR-07 custom checks loaded: " + ", ".join(scanners.custom_check_ids(HOME / scanners.CHECKOV_CUSTOM_DIR_IN_HOME)))
     return 3 if problems else 0
 
 
@@ -318,12 +352,12 @@ def cmd_bicep_guard(a):
 
 def cmd_wf_guard(a):
     files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
-    sync = updates.sync_problems(CONFIG / "updates.yml", REPO / ".github" / "dependabot.yml")
+    sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
     return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files), sync))
 
 
 def cmd_currency(a):
-    cfg = policy.load_yaml(CONFIG / "estate.yml").get("dotnet_currency") or {}
+    cfg = policy.load_yaml(S("estate.yml")).get("dotnet_currency") or {}
     app = _app()
 
     def run():
@@ -337,7 +371,7 @@ def cmd_currency(a):
 
 
 def cmd_estate(a):
-    cfg = policy.load_yaml(CONFIG / "estate.yml")
+    cfg = policy.load_yaml(S("estate.yml"))
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     now = estate.now_utc()
     tiers = policy.tiers_from_env(os.environ)
@@ -345,10 +379,10 @@ def cmd_estate(a):
         def run():
             state = json.loads(Path(a.aw_state).read_text(encoding="utf-8")) if a.aw_state and Path(a.aw_state).exists() else None
             from advisory_watch.feeds.cisa_kev import URL
-            return estate.kev_sweep(http_json(URL), REPO / a.manifest, state, now, cfg.get("kev") or {})
+            return estate.kev_sweep(http_json(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
     elif a.check == "EST-07":
         def run():
-            sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
+            sup = policy.load_suppressions(S("suppressions.yml"), _today())
             reader = tokens.pick(os.environ, "EST-07")
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
             return estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
@@ -362,7 +396,8 @@ def cmd_estate(a):
     elif a.check == "HX-VERSIONS":
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
-                                          tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES})
+                                          tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES},
+                                          updates_path=S("updates.yml"))
             if a.versions_out:
                 Path(a.versions_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.versions_out).write_text(rep.to_json(), encoding="utf-8")
@@ -383,13 +418,13 @@ def cmd_estate(a):
 
 def cmd_image_pins(a):
     """NAME_IMAGE=image:tag@sha256:... lines for $GITHUB_ENV, from harness/images/<tool>/Dockerfile."""
-    pins = versions.image_pins(REPO / "harness" / "images")
+    pins = versions.image_pins(HOME / "images")
     print("\n".join(f"{k}={v}" for k, v in sorted(pins.items())))
     return 0
 
 
 def cmd_semgrep_rules(a):
-    err = updates.semgrep_rules_error(updates.load_updates(CONFIG / "updates.yml"))
+    err = updates.semgrep_rules_error(updates.load_updates(S("updates.yml")))
     if err:
         print(report.annotation("error", err, title="harness configuration"))
         print(f"harness configuration error: {err}", file=sys.stderr)
@@ -426,7 +461,7 @@ def cmd_token_check(a):
 def cmd_automerge(a):
     """Auto-merge for one Dependabot pull request. Prints key=value lines for $GITHUB_OUTPUT.
     --config-only: just say whether any update job has auto-merge on (all off: nothing else runs)."""
-    cfg = updates.load_updates(CONFIG / "updates.yml")
+    cfg = updates.load_updates(S("updates.yml"))
     if a.config_only:
         on = updates.any_enabled(cfg)
         print(f"enabled={'true' if on else 'false'}")
@@ -449,7 +484,8 @@ def cmd_automerge(a):
 def cmd_job_status(a):
     tiers = policy.tiers_from_env(os.environ)
     fdir = Path(a.findings) if a.findings else FINDINGS
-    js = A.job_status(Path(a.results), CONFIG, a.workflow, a.event, tiers, a.check, repo_root=REPO, findings_dir=fdir)
+    js = A.job_status(Path(a.results), SETTINGS, a.workflow, a.event, tiers, a.check, repo_root=REPO, findings_dir=fdir,
+                      central_dir=CENTRAL)
     found = {cid: result.read_findings(fdir, cid) for cid in a.check if cid in {r.check_id for r in js.rows}}
     for line in report.job_annotations(js, found, a.max_annotations):
         print(line)
@@ -466,14 +502,14 @@ def cmd_job_status(a):
 def cmd_pr_comment(a):
     """The fix-it pull request comment (prcomment.py). Never decides the verdict."""
     from . import prcomment
-    code, _, _ = prcomment.run(Path(a.verdict), CONFIG / "fix-hints.yml", a.pr, a.author, a.head_repo,
+    code, _, _ = prcomment.run(Path(a.verdict), CENTRAL / "fix-hints.yml", a.pr, a.author, a.head_repo,
                                out=Path(a.out) if a.out else None)
     return code
 
 
 def cmd_estate_switches(a):
     """est04=on|off, est05=on|off for $GITHUB_OUTPUT: the nightly names each optional step by it."""
-    cfg = policy.load_yaml(CONFIG / "estate.yml") or {}
+    cfg = policy.load_yaml(S("estate.yml")) or {}
     for key, section in (("est04", "fortigate_diff"), ("est05", "deployed_runtime")):
         print(f"{key}={'on' if (cfg.get(section) or {}).get('enabled') else 'off'}")
     return 0
@@ -482,7 +518,7 @@ def cmd_estate_switches(a):
 def cmd_verdict_output(a):
     """The fix-it summary on the `verdict` check run (job summary and annotations). Never decides."""
     from . import prcomment
-    _, notes = prcomment.check_output(Path(a.verdict), CONFIG / "fix-hints.yml", Path(a.report) if a.report else None,
+    _, notes = prcomment.check_output(Path(a.verdict), CENTRAL / "fix-hints.yml", Path(a.report) if a.report else None,
                                       head_repo=a.head_repo or "", author=a.author or "")
     for n in notes:
         print(n)
@@ -491,7 +527,7 @@ def cmd_verdict_output(a):
 
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
-    v = A.aggregate(Path(a.results), CONFIG, a.workflow, a.event, tiers, repo_root=REPO,
+    v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -507,7 +543,7 @@ def cmd_aggregate(a):
 
 
 def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
-    reg = policy.load_registry(CONFIG / "checks.yml")
+    reg = policy.load_registry(CENTRAL / "checks.yml")
     run_url = notify.AWP.run_url_from_env()
     out = []
     for row in verdict.get("rows") or []:
@@ -560,7 +596,7 @@ def _versions_rows(ver: dict) -> list[dict]:
 
 
 def cmd_notify(a):
-    routes = notify.load_routes(CONFIG / "alert-routes.yml")
+    routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
     if a.verdict and Path(a.verdict).exists():
         payloads += _verdict_payloads(json.loads(Path(a.verdict).read_text(encoding="utf-8")), a.workflow)
@@ -655,7 +691,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
-    s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/github/advisory-watch/stack-manifest.yml")
+    s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("dependency-review-allow", help="GHSA ids of active PR-03 suppressions, comma-separated"); s.set_defaults(fn=cmd_dependency_review_allow)

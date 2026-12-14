@@ -157,7 +157,8 @@ def test_registry_tiers_and_events(config_dir):
     on = {c.id for c in reg.expected("pr-gate", "pull_request", {"code_security": True})}
     push_on = {c.id for c in reg.expected("pr-gate", "push", {"code_security": True})}
     assert "PR-03" not in off and "PR-03" in on and "PR-03" not in push_on
-    assert P.tiers_from_env({"HARNESS_CODE_SECURITY": "true"}) == {"secret_protection": False, "code_security": True}
+    t = P.tiers_from_env({"HARNESS_CODE_SECURITY": "true"})
+    assert (t["secret_protection"], t["code_security"]) == (False, True)
 
 
 def test_warn_mode_never_blocks_and_needs_a_reason():

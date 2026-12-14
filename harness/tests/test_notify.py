@@ -194,7 +194,8 @@ def test_verdict_payloads_keep_infra_without_results_dir(config_dir, monkeypatch
     # Regression: notify used to rebuild rows from the results directory and turned a missing
     # INFRA result into PASS. It must use the verdict row's own status.
     import harnesslib.__main__ as cli
-    monkeypatch.setattr(cli, "CONFIG", config_dir)
+    monkeypatch.setattr(cli, "SETTINGS", config_dir)
+    monkeypatch.setattr(cli, "CENTRAL", config_dir)
     v = {"rows": [
         {"check_id": "AW-HEARTBEAT", "status": "INFRA", "outcome": "INFRA", "reason": "check_started", "detail": "", "passed": 0, "total": 0},
         {"check_id": "EST-04", "status": "NOT_RUN", "outcome": "NOT_CONFIGURED", "reason": "not_configured", "detail": "", "passed": 0, "total": 0},

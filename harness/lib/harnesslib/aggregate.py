@@ -109,6 +109,14 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
 
 
+def _central_for(config_dir: Path) -> Path:
+    """Library default for callers that pass one folder (tests, the harness repo layout): that folder
+    when it holds checks.yml, else HARNESS_HOME/config. The command line always passes central_dir
+    explicitly, so a product repo cannot bring its own checks.yml."""
+    from . import paths
+    return config_dir if (config_dir / "checks.yml").exists() else paths.central_config()
+
+
 def aggregate(
     results_dir: Path,
     config_dir: Path,
@@ -118,17 +126,25 @@ def aggregate(
     now: datetime | None = None,
     repo_root: Path | None = None,
     findings_dir: Path | None = None,
+    central_dir: Path | None = None,
 ) -> Verdict:
+    """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
+    read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
     now = now or datetime.now(timezone.utc)
+    central_dir = central_dir or _central_for(config_dir)
+
+    def f(name: str) -> Path:
+        own = config_dir / name
+        return own if own.exists() else central_dir / name
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        rollout = P.load_rollout(config_dir / "rollout.yml")
-        registry = P.load_registry(config_dir / "checks.yml")
+        rollout = P.load_rollout(f("rollout.yml"))
+        registry = P.load_registry(central_dir / "checks.yml")
         today = rollout.today(now)
         v.today = today.isoformat()
-        sup = P.load_suppressions(config_dir / "suppressions.yml", today)
-        baseline_errors = P.check_baselines(P.load_yaml(config_dir / "rollout.yml"), today, repo_root or config_dir.parent.parent)
+        sup = P.load_suppressions(f("suppressions.yml"), today)
+        baseline_errors = P.check_baselines(P.load_yaml(f("rollout.yml")), today, repo_root or config_dir.parent.parent)
         expected = registry.expected(workflow, event, tiers)
         off_by_tier = registry.off_by_tier(workflow, event, tiers)
     except P.PolicyError as exc:
@@ -230,6 +246,7 @@ def job_status(
     now: datetime | None = None,
     repo_root: Path | None = None,
     findings_dir: Path | None = None,
+    central_dir: Path | None = None,
 ) -> JobStatus:
     """The verdict's own rules, applied to the checks one job reports.
 
@@ -237,7 +254,8 @@ def job_status(
     A check id that the workflow does not expect for this event and tier set is a configuration
     error: the job and checks.yml disagree. Unreadable or duplicate result files block.
     """
-    v = aggregate(results_dir, config_dir, workflow, event, tiers, now=now, repo_root=repo_root, findings_dir=findings_dir)
+    v = aggregate(results_dir, config_dir, workflow, event, tiers, now=now, repo_root=repo_root, findings_dir=findings_dir,
+                  central_dir=central_dir)
     js = JobStatus(exit_code=EXIT_PASS)
     if v.overall == "CONFIG_ERROR":
         js.exit_code, js.errors = EXIT_CONFIG, list(v.errors)

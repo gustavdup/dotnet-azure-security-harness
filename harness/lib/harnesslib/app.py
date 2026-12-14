@@ -7,6 +7,7 @@ needs no app.yml at all. Workflows read the values through `python -m harnesslib
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -60,7 +61,11 @@ def _join(root: str, p: str) -> str:
 
 def load(repo: Path, config_dir: Path | None = None) -> App:
     repo = Path(repo)
-    f = (config_dir or repo / "harness" / "config") / "app.yml"
+    if config_dir is None:
+        from . import paths
+        own = paths.settings_dir() / "app.yml"
+        config_dir = own.parent if os.environ.get("HARNESS_SETTINGS_DIR") and own.exists() else repo / "harness" / "config"
+    f = config_dir / "app.yml"
     data = dict(DEFAULTS)
     if f.exists():
         raw = load_yaml(f) or {}

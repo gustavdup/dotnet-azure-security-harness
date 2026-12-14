@@ -70,7 +70,8 @@ def test_test_projects_are_found_from_a_solution_in_a_subfolder(tmp_path, monkey
     # .sln project paths are relative to the .sln folder; the harness returns them repo-relative
     root = _repo(tmp_path, "app", {"version": 1, "root": "app", "test_globs": ["test/**/*.csproj"]})
     monkeypatch.setattr(M, "REPO", root)
-    monkeypatch.setattr(M, "CONFIG", root / "harness" / "config")
+    monkeypatch.setattr(M, "SETTINGS", root / "harness" / "config")
+    monkeypatch.setattr(M, "CENTRAL", root / "harness" / "config")
     sec, unit = M._test_projects()
     assert sec == ["app/test/App.SecurityTests/App.SecurityTests.csproj"]
     assert unit == ["app/test/App.Tests/App.Tests.csproj"]        # perf/ is outside test_globs
@@ -79,7 +80,8 @@ def test_test_projects_are_found_from_a_solution_in_a_subfolder(tmp_path, monkey
 def test_default_test_globs_take_every_test_project(tmp_path, monkeypatch):
     root = _repo(tmp_path, ".", None)
     monkeypatch.setattr(M, "REPO", root)
-    monkeypatch.setattr(M, "CONFIG", root / "harness" / "config")
+    monkeypatch.setattr(M, "SETTINGS", root / "harness" / "config")
+    monkeypatch.setattr(M, "CENTRAL", root / "harness" / "config")
     sec, unit = M._test_projects()
     assert unit == ["perf/App.Bench/App.Bench.csproj", "test/App.Tests/App.Tests.csproj"]
 
@@ -156,7 +158,8 @@ def test_dependency_review_allow_takes_only_active_pr03_ghsas(tmp_path, monkeypa
          "approved_by": "[Security owner]", "expires": "2027-01-13"},             # another check
     ]
     (cfg / "suppressions.yml").write_text(yaml.safe_dump({"version": 1, "suppressions": rows}))
-    monkeypatch.setattr(M, "CONFIG", cfg)
+    monkeypatch.setattr(M, "SETTINGS", cfg)
+    monkeypatch.setattr(M, "CENTRAL", cfg)
     monkeypatch.setattr(M, "_today", lambda: __import__("datetime").date(2026, 12, 15))
     M.cmd_dependency_review_allow(None)
     assert capsys.readouterr().out.strip() == "GHSA-aaaa-bbbb-cccc"

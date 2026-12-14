@@ -780,12 +780,13 @@ def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, 
     return out
 
 
-def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None) -> tuple[Outcome, Report]:
+def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None,
+                updates_path: Path | None = None) -> tuple[Outcome, Report]:
     repo = Path(repo)
     rep = Report(harness_version=harness_version(), generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
         comps = load_inventory(repo / "harness" / "versions.yml")
-        upd = U.load_updates(repo / "harness" / "config" / "updates.yml")
+        upd = U.load_updates(updates_path or repo / "harness" / "config" / "updates.yml")
         entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
     except PolicyError as exc:
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep

@@ -7,6 +7,25 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.4.0 (14 Dec 2026)
+
+**Harness code, product repo and product settings are three separate roots** (preparation for the
+central harness repo; nothing changes for this repo's runs).
+
+- New `harnesslib/paths.py`: `HARNESS_HOME` (the harness tree; default this repo's `harness/`),
+  `HARNESS_REPO_ROOT` (the product checkout) and `HARNESS_SETTINGS_DIR` (the product's settings
+  folder, relative to the repo, normally `.harness`; unset means `harness/config`, today's layout).
+- Product-owned files (app.yml, rollout.yml, suppressions.yml, estate.yml, updates.yml,
+  alert-routes.yml, owners.yml, stack-manifest.yml) are read from the settings folder, with the
+  harness default as fallback. Harness-owned files (checks.yml, fix-hints.yml, the guard patterns,
+  the Checkov custom checks, the scanner image pins) are read from `HARNESS_HOME` only, so a product
+  repo cannot switch a check off with its own copy. A product `guard.yml` may only add to
+  `harness_anonymous_allowlist` and `key_file_allowlist`.
+- checks.yml `requires: central`: the harness repo's own checks. HX-SELFTEST is expected only
+  when the harness runs from the checked-out repo itself, not in a product repo's run.
+- `paths.source_label()` gives the harness source and version for dashboard rows
+  (`owner/repo@version` from a released image, `workspace@version` otherwise).
+
 ## 2.3.0 (14 Dec 2026)
 
 **Owners and reviewers are set up by `repo-baseline init`, not hard-coded.**
