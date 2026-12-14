@@ -586,9 +586,22 @@ def _releases(c: Component, pin: Pin, lk: Lookups) -> list[Release]:
     raise LookupFailed(f"latest_from {lf!r} is not a known source")
 
 
+def release_url(c: Component, pin: Pin) -> str:
+    """Where the component's releases are listed, from its lookup source; empty when it has none."""
+    lf = c.latest_from
+    if isinstance(lf, dict) and lf.get("github_release"):
+        return f"https://github.com/{lf['github_release']}/releases"
+    if lf == "pypi" and pin.package:
+        return f"https://pypi.org/project/{pin.package}/"
+    if lf == "dotnet":
+        return "https://dotnet.microsoft.com/download/dotnet"
+    return ""
+
+
 def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict, prs: list[dict] | None) -> dict:
     row = {"id": pin.key, "name": pin.name, "type": c.type, "pinned": pin.pinned, "latest": "", "days_behind": None,
-           "updated_by": c.updated_by, "pending_pr": "", "state": "PASS", "note": "", "security": "", "file": pin.file}
+           "updated_by": c.updated_by, "pending_pr": "", "state": "PASS", "note": "", "security": "", "file": pin.file,
+           "release_url": release_url(c, pin)}
     if pin.problem:
         # A listed component that nothing uses is stale inventory: warn. Anything else unreadable: INFRA.
         row.update(state="WARN" if pin.pinned == "not used" else "INFRA", note=pin.problem)

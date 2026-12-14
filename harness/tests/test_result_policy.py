@@ -158,3 +158,21 @@ def test_registry_tiers_and_events(config_dir):
     push_on = {c.id for c in reg.expected("pr-gate", "push", {"code_security": True})}
     assert "PR-03" not in off and "PR-03" in on and "PR-03" not in push_on
     assert P.tiers_from_env({"HARNESS_CODE_SECURITY": "true"}) == {"secret_protection": False, "code_security": True}
+
+
+def test_warn_mode_never_blocks_and_needs_a_reason():
+    g = P.parse_mode("PR-01-CA", {"mode": "warn", "note": "analyser noise we accept"})
+    assert g.decide("FAIL", 5, 0, date(2099, 1, 1)) == "warn"
+    assert g.in_warn_mode(date(2099, 1, 1)) and g.flip_date() is None and g.days_left(date(2027, 1, 1)) is None
+    assert "never blocks" in g.mode_text
+    try:
+        P.parse_mode("PR-01-CA", "warn")
+        raise AssertionError("warn without a note must be refused")
+    except P.PolicyError as exc:
+        assert "note" in str(exc)
+    for secrets_check in ("PR-04", "PR-04-KEYS"):
+        try:
+            P.parse_mode(secrets_check, {"mode": "warn", "note": "x"})
+            raise AssertionError("secrets checks must be able to block")
+        except P.PolicyError as exc:
+            assert "secrets" in str(exc)

@@ -6,6 +6,8 @@
 #   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
 #                          until backlog_blocks_from, when they block too
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST)
+#   warn                   always warns, never blocks. Needs a note saying why. Not allowed for
+#                          PR-04 or PR-04-KEYS. Shown on every run, the PR comment and the dashboard.
 #
 # The dates below are SUGGESTIONS (2 to 4 weeks from switch-on, 14 Dec 2026).
 # Item 0A.2: size the backlog on the real repo first, then set these from the counts.

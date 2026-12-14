@@ -151,3 +151,25 @@ def test_unreadable_result_file_fails(tmp_path, config_dir):
     _all_pass(tmp_path / "res", PR_IDS)
     (tmp_path / "res" / "junk.result").write_text("garbage\n")
     assert run(tmp_path, config_dir).exit_code == 1
+
+
+def test_always_warn_gate_stays_listed_and_never_blocks(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", PR_IDS)
+    cfg = yaml.safe_load((config_dir / "rollout.yml").read_text())
+    cfg["gates"]["PR-01-CA"] = {"mode": "warn", "note": "accepted analyser findings"}
+    (config_dir / "rollout.yml").write_text(yaml.safe_dump(cfg))
+    R.finish(tmp_path / "res", "PR-01-CA", "FAIL", "security_analyser_warnings", 0, 1, new_findings=3)
+    later = datetime(2099, 1, 1, 10, 0, tzinfo=timezone.utc)
+    v = run(tmp_path, config_dir, now=later)
+    row = next(r for r in v.rows if r.check_id == "PR-01-CA")
+    gate = next(g for g in v.warn_gates if g["check_id"] == "PR-01-CA")
+    assert row.outcome == "WARN" and gate["flip_date"] == "" and gate["days_left"] is None
+    assert next(r for r in v.rows if r.check_id == "PR-01-CA").outcome != "BLOCK"
+
+
+def test_tier_off_check_is_listed_not_dropped(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i != "PR-03"])
+    v = run(tmp_path, config_dir, tiers={"code_security": False, "secret_protection": False})
+    row = next(r for r in v.rows if r.check_id == "PR-03")
+    assert row.outcome == "NOT_CONFIGURED" and row.reason == "needs_tier:code_security"
+    assert v.exit_code == 0 and any(s.startswith("PR-03") for s in v.not_configured)

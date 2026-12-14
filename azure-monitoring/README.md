@@ -64,6 +64,10 @@ Every wake-up response card starts with: **acknowledge within 15 minutes or it e
 backup.** Acknowledge in the Azure portal (Monitor > Alerts > select the alert > Change state >
 Acknowledged) or in the Azure mobile app (Alerts).
 
+Where to see them: the Grafana dashboard `security-harness` (portal > Monitor > Dashboards with
+Grafana; deployed from `harness/azure/`), row "Identity (Azure alerts)": every `harness-*` alert of
+the last 30 days, with its state, next to the GitHub results. `SETUP-GUIDE.md` 3.1.
+
 ## How the rules avoid missing late rows
 
 Entra and Activity Log rows can arrive minutes after the event. Each rule looks back 2 hours by
