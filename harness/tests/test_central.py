@@ -106,6 +106,11 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
         v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
         assert v["name"] == "verdict" and v["needs"] == ["harness"] and v["if"] == "always()"
         assert "needs.harness.outputs.verdict" in str(v["steps"])
+        assert "needs.harness.outputs.fixit-summary" in str(v["steps"]) and "GITHUB_STEP_SUMMARY" in str(v["steps"])
+        assert "continue-on-error" not in v
+    outs = _on(doc)["workflow_call"]["outputs"]
+    assert "jobs.verdict.outputs.summary" in outs["fixit-summary"]["value"]
+    assert "jobs.verdict.outputs.notes" in outs["fixit-notes"]["value"]
 
 
 def test_job_links_match_jobs_run_through_a_caller():

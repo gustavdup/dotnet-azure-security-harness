@@ -20,6 +20,12 @@ on:
       verdict:
         description: pass or fail; empty when the verdict did not finish. The caller's `verdict` job reads it.
         value: ${{ jobs.verdict.outputs.result }}
+      fixit-summary:
+        description: The fix-it summary (markdown) for the caller's `verdict` job summary.
+        value: ${{ jobs.verdict.outputs.summary }}
+      fixit-notes:
+        description: The ::error annotation lines, one per blocking check.
+        value: ${{ jobs.verdict.outputs.notes }}
     inputs:
       harness-image:
         description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
@@ -629,6 +635,8 @@ jobs:
       actions: read                    # job log links in the fix-it summary (jobs API)
     outputs:
       result: ${{ steps.final.outputs.result }}
+      summary: ${{ steps.fixit.outputs.summary }}
+      notes: ${{ steps.fixit.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -665,9 +673,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        id: fixit
         run: |
-          python -m harnesslib verdict-output --verdict harness-out/archive/verdict.json --report harness-out/archive/report.md \
-            --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" || true
+          summary="$GITHUB_STEP_SUMMARY"
+          GITHUB_STEP_SUMMARY=harness-out/fixit.md python -m harnesslib verdict-output --verdict harness-out/archive/verdict.json \
+            --report harness-out/archive/report.md --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" > harness-out/fixit-notes.txt || true
+          cat harness-out/fixit.md >> "$summary" 2>/dev/null || true
+          cat harness-out/fixit-notes.txt
+          # The same summary and annotations for the caller's required `verdict` job (outputs).
+          eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "summary<<$eof"; head -c 600000 harness-out/fixit.md 2>/dev/null; echo; echo "$eof"
+            echo "notes<<$eof"; grep -E '^::(error|warning|notice) ' harness-out/fixit-notes.txt | head -50; echo "$eof"; } >> "$GITHUB_OUTPUT"
       - name: Run archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

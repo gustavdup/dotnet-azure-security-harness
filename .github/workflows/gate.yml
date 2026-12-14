@@ -77,9 +77,13 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Harness verdict
+      - name: Harness verdict (fix-it summary in the job summary)
         env:
           RESULT: ${{ needs.harness.outputs.verdict }}
+          SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
+          NOTES: ${{ needs.harness.outputs.fixit-notes }}
         run: |
-          echo "harness verdict: ${RESULT:-did not finish} (details: the harness / verdict check)"
+          printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
+          echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
           [ "$RESULT" = "pass" ]

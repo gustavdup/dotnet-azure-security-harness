@@ -354,10 +354,7 @@ def cmd_wf_guard(a):
     files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
     sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
     # A product repo's run (harness from a released image): the callers must point at that release's source.
-    # The harness repo's own integration run (its pull request image) may call its workflows locally.
-    source = "" if paths.is_workspace() else (paths.source() or "unknown (the harness image has no SOURCE)")
-    if source and source.lower() == os.environ.get("GITHUB_REPOSITORY", "").lower():
-        source = ""
+    source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
     return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source), sync))
 
 
@@ -403,7 +400,7 @@ def cmd_estate(a):
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
                                           tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES},
                                           updates_path=S("updates.yml"), home=HOME,
-                                          harness_source="" if paths.is_workspace() else paths.source())
+                                          harness_source=_product_source())
             if a.versions_out:
                 Path(a.versions_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.versions_out).write_text(rep.to_json(), encoding="utf-8")
@@ -546,6 +543,15 @@ def cmd_estate_switches(a):
     for key, section in (("est04", "fortigate_diff"), ("est05", "deployed_runtime")):
         print(f"{key}={'on' if (cfg.get(section) or {}).get('enabled') else 'off'}")
     return 0
+
+
+def _product_source() -> str:
+    """The approved harness source when this run is a product repo's; '' in the harness repo itself
+    (checkout or its own pull request image, which may call its workflows locally)."""
+    if paths.is_workspace():
+        return ""
+    src = paths.source()
+    return "" if src.lower() == os.environ.get("GITHUB_REPOSITORY", "").lower() else src
 
 
 def cmd_verdict_output(a):
