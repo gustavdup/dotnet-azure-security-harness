@@ -5,8 +5,8 @@ from its official image. Nothing was pushed or published.
 
 | Branch | Commit scanned |
 | --- | --- |
-| `main` | `2f071c9` |
-| `planted` | `57fea58` (merge of `main` into the twelve plant commits) |
+| `main` | `80f1dcb` |
+| `planted` | `2e2f9af` (merge of `main` into the twelve plant commits) |
 
 Commits after these touch only this file.
 
@@ -29,7 +29,8 @@ with `$OUT` as the output folder:
 
 ```sh
 # xUnit: build and all tests
-docker run --rm -v "$OUT/build":/src -v harness-nuget:/root/.nuget/packages -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
+# CI=true turns on RestoreLockedMode (Directory.Build.props), as GitHub Actions does
+docker run --rm -e CI=true -v "$OUT/build":/src -v harness-nuget:/root/.nuget/packages -w /src mcr.microsoft.com/dotnet/sdk:10.0 \
   sh -c "dotnet build HarnessSample.sln -v q && dotnet test HarnessSample.sln --no-build --logger 'trx;LogFilePrefix=tests'"
 
 # gitleaks, branch history, default rules plus the custom rules
@@ -75,7 +76,7 @@ Everything passes.
 
 | Check | Result |
 | --- | --- |
-| Build | succeeds; NuGet Audit prints NU1903 warnings for AutoMapper 14.0.0 (accepted, see `.trivyignore`) |
+| Build | succeeds with `CI=true` (locked-mode restore against the committed lock files); NuGet Audit prints NU1903 warnings for AutoMapper 14.0.0 (accepted, see `.trivyignore`) |
 | Tests | 18 of 18 pass: `HarnessSample.Tests` 4, `HarnessSample.Web.Tests` 1, `HarnessSample.SecurityTests` 7, `HarnessSample.ProductionExposureTests` 6 |
 | gitleaks (git, custom) | 0 findings |
 | gitleaks (dir, custom) | 0 findings |
@@ -117,6 +118,9 @@ Everything passes.
 | P12 | T04 Swagger (3 paths) | T04 Hangfire tests still pass: Hangfire is not wired up on either branch |
 
 On `main` alone, all security tests pass, so each failure above is caused by its plant.
+The isolation run used the first versions of the P11 and P12 commits (`8196eb5`, `ceedcc9`). P11
+was later re-committed without a comment in `global.json`, which also re-created P12 (`7ca78b2`)
+with an identical diff; neither change affects which tests fail.
 
 ## Catch matrix
 
