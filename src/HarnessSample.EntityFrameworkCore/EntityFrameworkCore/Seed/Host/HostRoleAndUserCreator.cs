@@ -81,7 +81,8 @@ public class HostRoleAndUserCreator
                 IsActive = true
             };
 
-            user.Password = new PasswordHasher<User>(new OptionsWrapper<PasswordHasherOptions>(new PasswordHasherOptions())).HashPassword(user, AdminSeedPassword.Get());
+            // HARNESS-PLANT P10: the template's default admin password is seeded for the host admin.
+            user.Password = new PasswordHasher<User>(new OptionsWrapper<PasswordHasherOptions>(new PasswordHasherOptions())).HashPassword(user, "123qwe");
             user.SetNormalizedNames();
 
             adminUserForHost = _context.Users.Add(user).Entity;

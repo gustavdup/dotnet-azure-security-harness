@@ -25,8 +25,9 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
   properties: {
     supportsHttpsTrafficOnly: true
-    minimumTlsVersion: 'TLS1_2'
-    allowBlobPublicAccess: false
+    // HARNESS-PLANT P09: anonymous blob access allowed and TLS 1.0 accepted.
+    minimumTlsVersion: 'TLS1_0'
+    allowBlobPublicAccess: true
     allowSharedKeyAccess: false
     defaultToOAuthAuthentication: true
     publicNetworkAccess: 'Disabled'

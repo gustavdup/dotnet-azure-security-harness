@@ -80,7 +80,8 @@ namespace HarnessSample.Web.Host.Startup
         /// </summary>
         public static bool IsSwaggerEnabled(IWebHostEnvironment env)
         {
-            return !env.IsProduction();
+            // HARNESS-PLANT P12: Swagger is switched on in every environment, Production included.
+            return true;
         }
 
         /// <summary>
