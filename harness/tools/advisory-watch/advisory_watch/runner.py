@@ -1,0 +1,291 @@
+"""One advisory-watch run: fetch every feed, match, dedup, route, persist state."""
+from __future__ import annotations
+
+import copy
+import os
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import payload as P
+from .feeds import REGISTRY as FEEDS
+from .feeds.base import FetchContext
+from .manifest import ConfigError
+from .matching import match_all
+from .models import Component, Match, severity_rank
+from .rules import Rules, should_page
+from .sinks import Sink, SinkError
+from .sinks.base import SinkDeferred
+from .state import State, StateUnavailable, utcnow_iso
+
+EXIT_OK, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+
+
+@dataclass
+class RunOptions:
+    check_id: str = "advisory-watch"
+    baseline: bool = False
+    baseline_if_missing: bool = False
+    feeds: dict = field(default_factory=dict)  # feed_id -> {enabled, options...}
+    only_feeds: list[str] | None = None
+    result_file: Path | None = None
+
+
+def _log(msg: str) -> None:
+    print(f"advisory-watch: {msg}", file=sys.stderr)
+
+
+def write_result_file(path: Path | None, **kv) -> None:
+    """Result-file contract from PLAN.md section 3.4. INFRA is written before any work."""
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"{k.upper()}={v}" for k, v in kv.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_url: str | None) -> dict:
+    adv, comp = m.advisory, m.component
+    summary = adv.summary.strip()
+    extra = f"Match: {m.basis}; confidence {m.confidence}. Owner: {comp.owner}."
+    if adv.kev:
+        extra += " Listed in CISA KEV (exploited in the wild)."
+    elif adv.exploited:
+        extra += " Vendor reports exploitation."
+    if page:
+        extra += f" Pages under rule '{rule}'."
+    if adv.severity is None:
+        extra += " The feed gives no severity; medium assumed."
+    return P.make(
+        check_id=check_id,
+        source=adv.feed,
+        severity=m.severity,
+        status="FAIL",
+        confidence=m.confidence,
+        title=f"{comp.id}: {adv.title}"[:250],
+        summary=f"{summary} {extra}".strip()[:1500],
+        component_id=comp.id,
+        advisory_id=adv.advisory_id,
+        url=adv.url or None,
+        run_url=run_url,
+        dedup_key=f"{check_id}:{adv.feed}:{adv.advisory_id}:{comp.id}",
+        page=page,
+        timestamp=utcnow_iso(),
+    )
+
+
+def _status_payload(check_id, feed_id, status, severity, title, summary, run_url, dedup_suffix="status") -> dict:
+    return P.make(
+        check_id=check_id,
+        source=feed_id,
+        severity=severity,
+        status=status,
+        confidence="high",
+        title=title,
+        summary=summary,
+        component_id=None,
+        advisory_id=None,
+        url=None,
+        run_url=run_url,
+        dedup_key=f"{check_id}:{feed_id}:{dedup_suffix}:{os.environ.get('GITHUB_RUN_ID') or utcnow_iso()}",
+        page=False,
+        timestamp=utcnow_iso(),
+    )
+
+
+def _deliver(sinks: list[Sink], p: dict, route: str) -> str:
+    """"ok" when every sink on this route accepted the payload, "deferred" when a
+    sink only hit its per-run cap, "failed" when a sink could not deliver."""
+    result = "ok"
+    for s in sinks:
+        if not s.accepts(route):
+            continue
+        try:
+            s.emit(p, route)
+        except SinkDeferred as exc:
+            _log(f"sink {s.name} deferred {p['dedup_key']}: {exc}")
+            if result == "ok":
+                result = "deferred"
+        except SinkError as exc:
+            _log(f"sink {s.name} failed for {p['dedup_key']}: {exc}")
+            result = "failed"
+    return result
+
+
+def run(
+    components: list[Component],
+    rules: Rules,
+    state_path: Path,
+    sinks: list[Sink],
+    http,
+    opts: RunOptions,
+    now: datetime | None = None,
+) -> tuple[int, dict]:
+    write_result_file(opts.result_file, check_id=opts.check_id, status="INFRA", reason="check_started", passed=0, total=0, new_findings=0)
+    now = now or datetime.now(timezone.utc)
+    run_url = P.run_url_from_env()
+    check = opts.check_id
+
+    # State
+    state_reset_reason = None
+    try:
+        state = State.load(state_path)
+    except StateUnavailable as exc:
+        if state_path.exists():
+            backup = state_path.with_name(state_path.name + f".corrupt-{now.strftime('%Y%m%dT%H%M%SZ')}")
+            state_path.rename(backup)
+            _log(f"{exc}; moved aside to {backup.name}")
+        state = State.empty(state_path)
+        if not opts.baseline and opts.baseline_if_missing:
+            state_reset_reason = str(exc)
+    auto_baseline_all = state_reset_reason is not None
+
+    alerts: list[tuple[dict, str, str]] = []  # (payload, route, feed_id)
+    statuses: list[dict] = []
+    summary: dict = {"check_id": check, "baseline": opts.baseline or auto_baseline_all, "feeds": {}, "alerts": 0, "pages": 0}
+    any_infra = False
+
+    if state_reset_reason:
+        alerts.append(
+            (
+                _status_payload(
+                    check, "state", "INFRA", rules.infra_escalation_severity,
+                    "Advisory watch state was missing and has been re-seeded",
+                    f"{state_reset_reason}. This run seeded the state without alerting, so advisories "
+                    "published since the state was lost were not alerted. Review the feeds by hand.",
+                    run_url, "state-reset",
+                ),
+                "teams",
+                "state",
+            )
+        )
+
+    for feed_id, cfg in opts.feeds.items():
+        if not cfg.get("enabled", False):
+            continue
+        if opts.only_feeds and feed_id not in opts.only_feeds:
+            continue
+        cls = FEEDS.get(feed_id)
+        if cls is None:
+            raise ConfigError(f"unknown feed {feed_id!r}; known: {sorted(FEEDS)}")
+        adapter = cls()
+        fs = state.feed(feed_id)
+        # A feed counts as unseeded until it has had one successful run. A feed
+        # that was INFRA during a baseline must not flood on its first good run.
+        is_new_feed = not fs.get("last_success")
+        feed_baseline = opts.baseline or auto_baseline_all or (opts.baseline_if_missing and is_new_feed)
+
+        if adapter.min_interval_minutes and fs.get("last_attempt"):
+            last = datetime.fromisoformat(fs["last_attempt"].replace("Z", "+00:00"))
+            if now - last < timedelta(minutes=adapter.min_interval_minutes):
+                summary["feeds"][feed_id] = {"status": "SKIPPED_CADENCE", "next_after_minutes": adapter.min_interval_minutes}
+                continue
+        fs["last_attempt"] = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+        cache = copy.deepcopy(fs.get("cache") or {})
+        ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {}, now=now)
+        try:
+            result = adapter.fetch(ctx)
+        except Exception as exc:  # fail closed: any error is INFRA for this feed only
+            any_infra = True
+            n = state.record_infra(feed_id)
+            reason = f"{type(exc).__name__}: {exc}"[:500]
+            summary["feeds"][feed_id] = {"status": "INFRA", "reason": reason, "consecutive_infra": n}
+            statuses.append(_status_payload(check, feed_id, "INFRA", "medium", f"{feed_id} feed could not be read", reason, run_url))
+            if n == rules.infra_escalate_after:
+                alerts.append(
+                    (
+                        _status_payload(
+                            check, feed_id, "INFRA", rules.infra_escalation_severity,
+                            f"{feed_id} feed has been INFRA for {n} runs in a row",
+                            f"Latest reason: {reason}. New advisories from this feed are not being seen.",
+                            run_url, f"infra-streak-{fs.get('last_success', 'never')}",
+                        ),
+                        "teams",
+                        feed_id,
+                    )
+                )
+            continue
+
+        matches = match_all(result.advisories, components, rules.unknown_version_confidence)
+        new = 0
+        seeded = 0
+        for m in matches:
+            key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
+            if state.is_seen(feed_id, key):
+                continue
+            if feed_baseline:
+                state.mark_seen(feed_id, key)
+                seeded += 1
+                continue
+            page, rule = should_page(m, rules)
+            alerts.append((_match_payload(m, check, page, rule, run_url), "page" if page else "teams", feed_id))
+            new += 1
+        fs["cache"] = cache
+        if feed_baseline:
+            fs["baselined_at"] = utcnow_iso()
+        status = "FAIL" if new else "PASS"
+        state.record_success(feed_id, status)
+        info = {
+            "status": status,
+            "items": result.items_fetched,
+            "advisories": len(result.advisories),
+            "matches": len(matches),
+            "matches_high": sum(1 for m in matches if m.confidence == "high"),
+            "new_alerts": new,
+            "baseline_seeded": seeded,
+            "notes": result.notes,
+        }
+        summary["feeds"][feed_id] = info
+        worst = max((a[0]["severity"] for a in alerts if a[2] == feed_id), key=severity_rank, default="info")
+        statuses.append(
+            _status_payload(
+                check, feed_id, status, worst if new else "info",
+                f"{feed_id}: {new} new match(es)" if new else f"{feed_id}: no new matches",
+                f"{result.items_fetched} items, {len(matches)} matches, {new} new, {seeded} seeded by baseline. {'; '.join(result.notes)}",
+                run_url,
+            )
+        )
+
+    # Deliver: pages first, then by severity.
+    alerts.sort(key=lambda a: (not a[0]["page"], -severity_rank(a[0]["severity"])))
+    delivery_failed = 0
+    deferred = 0
+    for p, route, feed_id in alerts:
+        outcome = _deliver(sinks, p, route)
+        if not any(s.accepts(route) for s in sinks):
+            _log(f"no sink takes route {route!r}; {p['dedup_key']} was not sent anywhere")
+        if outcome == "failed":
+            delivery_failed += 1
+        if p["status"] == "FAIL":
+            if outcome == "ok":
+                state.mark_seen(feed_id, p["dedup_key"])
+                summary["alerts"] += 1
+                summary["pages"] += int(p["page"])
+            elif outcome == "deferred":
+                deferred += 1  # left unseen, sent on a later run; not INFRA
+    for p in statuses:
+        _deliver(sinks, p, "status")
+    summary["delivery_failed"] = delivery_failed
+    summary["deferred"] = deferred
+    summary["state_reset"] = bool(state_reset_reason)
+    for s in sinks:
+        try:
+            s.close(summary)
+        except SinkError as exc:
+            _log(f"sink {s.name} close failed: {exc}")
+            delivery_failed += 1
+
+    state.save()
+
+    total = len([f for f in summary["feeds"].values() if f["status"] != "SKIPPED_CADENCE"])
+    passed = len([f for f in summary["feeds"].values() if f["status"] in ("PASS", "FAIL")])
+    if any_infra or delivery_failed or state_reset_reason or total == 0:
+        code, overall = EXIT_INFRA, "INFRA"
+    else:
+        code, overall = EXIT_OK, ("FAIL" if summary["alerts"] else "PASS")
+    summary["overall"] = overall
+    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_infra" if any_infra else "state_reset" if state_reset_reason else "no_feeds")
+    write_result_file(opts.result_file, check_id=check, status=overall, reason=reason, passed=passed, total=total, new_findings=summary["alerts"])
+    return code, summary

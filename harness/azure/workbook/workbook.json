@@ -1,0 +1,296 @@
+{
+ "version": "Notebook/1.0",
+ "items": [
+  {
+   "type": 1,
+   "content": {
+    "json": "# Security harness\nGitHub Actions results (`HarnessResults_CL`) and Azure control-plane events in one view. Statuses: PASS, WARN (warn mode, flips on a date), BLOCK/FAIL, INFRA (could not finish, never a pass), NOT_CONFIGURED. Fallback without Azure: the job summaries and the `dashboard.html` in each nightly and watch run archive."
+   }
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| summarize arg_max(TimeGenerated, *) by check_id, workflow\n| project check_id, workflow, outcome, reason, mode, owner, new_findings, backlog_findings, TimeGenerated\n| order by outcome asc, check_id asc",
+    "size": 0,
+    "title": "Latest status per check",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table",
+    "gridSettings": {
+     "formatters": [
+      {
+       "columnMatch": "outcome|status|Freshness",
+       "formatter": 18,
+       "formatOptions": {
+        "thresholdsOptions": "icons",
+        "thresholdsGrid": [
+         {
+          "operator": "==",
+          "thresholdValue": "PASS",
+          "representation": "success",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "WARN",
+          "representation": "2",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "NOT_CONFIGURED",
+          "representation": "unknown",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "OK",
+          "representation": "success",
+          "text": "{0}"
+         },
+         {
+          "operator": "Default",
+          "representation": "4",
+          "text": "{0}"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "customWidth": "100"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| summarize count() by bin(TimeGenerated, 1d), outcome",
+    "size": 0,
+    "title": "Status over time (checks per outcome per day)",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "barchart"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\"\n| summarize matches = dcount(dedup_key) by component_id, severity\n| evaluate pivot(severity, sum(matches))",
+    "size": 0,
+    "title": "New advisory matches by severity and component",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"alert\" and route == \"page\"\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" | summarize Delivered = make_list(strcat(channel, \": \", outcome, iff(isnotempty(http_status), strcat(\" (\", tostring(http_status), \")\"), \"\"))) by dedup_key) on dedup_key\n| project TimeGenerated, check_id, source, title, state, Delivered\n| order by TimeGenerated desc",
+    "size": 0,
+    "title": "Pages sent",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by workflow\n| extend LimitHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = datetime_diff('minute', now(), LastCompleted) / 60.0\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > LimitHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize LastHeartbeat = arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project workflow, LastRun, LastCompleted, HoursSince, LimitHours, Freshness, LastHeartbeat, HeartbeatOutcome = outcome",
+    "size": 0,
+    "title": "Heartbeat and last successful run per workflow",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table",
+    "gridSettings": {
+     "formatters": [
+      {
+       "columnMatch": "outcome|status|Freshness",
+       "formatter": 18,
+       "formatOptions": {
+        "thresholdsOptions": "icons",
+        "thresholdsGrid": [
+         {
+          "operator": "==",
+          "thresholdValue": "PASS",
+          "representation": "success",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "WARN",
+          "representation": "2",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "NOT_CONFIGURED",
+          "representation": "unknown",
+          "text": "{0}"
+         },
+         {
+          "operator": "==",
+          "thresholdValue": "OK",
+          "representation": "success",
+          "text": "{0}"
+         },
+         {
+          "operator": "Default",
+          "representation": "4",
+          "text": "{0}"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"suppression_expiring\"\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project suppression_id, check_id, finding, expires, days_left = datetime_diff('day', todatetime(expires), startofday(now())), owner\n| order by days_left asc",
+    "size": 0,
+    "title": "Suppressions expiring in the next 14 days",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"warn_gate\"\n| summarize arg_max(TimeGenerated, *) by check_id\n| where todatetime(flip_date) > now()\n| project check_id, mode, flip_date, days_left = datetime_diff('day', todatetime(flip_date), startofday(now())), owner\n| order by days_left asc",
+    "size": 0,
+    "title": "Gates in warn mode, with days until they block",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 9,
+   "content": {
+    "version": "KqlParameterItem/1.0",
+    "parameters": [
+     {
+      "id": "b8a1c6f0-0000-4000-8000-000000000001",
+      "version": "KqlParameterItem/1.0",
+      "name": "State",
+      "label": "Alert state",
+      "type": 2,
+      "multiSelect": true,
+      "quote": "'",
+      "delimiter": ",",
+      "isRequired": true,
+      "typeSettings": {
+       "additionalResourceOptions": [
+        "value::all"
+       ],
+       "showDefault": false
+      },
+      "jsonData": "[{\"value\": \"Open\", \"selected\": true}, {\"value\": \"Acknowledged\"}, {\"value\": \"Resolved\"}]",
+      "defaultValue": "value::1",
+      "value": [
+       "Open"
+      ]
+     }
+    ],
+    "style": "pills",
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces"
+   }
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "HarnessResults_CL\n| where RecordType == \"alert\"\n| summarize arg_max(TimeGenerated, *) by dedup_key\n| where state in ({State})\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" | summarize Delivered = make_list(strcat(format_datetime(TimeGenerated, 'yyyy-MM-dd HH:mm'), \" \", channel, \": \", outcome, iff(retry_count > 0, strcat(\" retry \", tostring(retry_count)), \"\"))) by dedup_key) on dedup_key\n| project TimeGenerated, state, route, status, severity, check_id, title, Delivered\n| order by TimeGenerated desc",
+    "size": 0,
+    "title": "Alerts by state, with what was sent where",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "100"
+  },
+  {
+   "type": 1,
+   "content": {
+    "json": "## Azure control-plane events (azure-monitoring)\nThe near-real-time alert rules in `azure-monitoring/` run on these tables. What an action group actually sent is in **Azure Monitor > Alerts > Alert history**, not in this workspace. The alert history shows the action group fired; delivery of an SMS to a handset is not confirmed (VERIFY). Escalation steps from the optional escalation Logic App appear above as `delivery` rows (`pending`, then `sent` or `cancelled`)."
+   }
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "AuditLogs\n| where TimeGenerated > ago(7d)\n| where OperationName in (\"Add member to role\", \"Add eligible member to role\", \"Add member to role completed (PIM activation)\",\n    \"Add service principal credentials\", \"Update application - Certificates and secrets management \", \"Add application\",\n    \"Consent to application\", \"Add delegated permission grant\", \"Add app role assignment to service principal\", \"Add user\", \"Invite external user\")\n| summarize count() by OperationName, bin(TimeGenerated, 1d)",
+    "size": 0,
+    "title": "Entra changes on the alert list (AuditLogs, 7 days)",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "barchart"
+   },
+   "customWidth": "50"
+  },
+  {
+   "type": 3,
+   "content": {
+    "version": "KqlItem/1.0",
+    "query": "AzureActivity\n| where TimeGenerated > ago(7d) and ActivityStatusValue == \"Success\"\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\", \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\")\n| summarize count() by OperationNameValue, Caller",
+    "size": 0,
+    "title": "Control-plane changes on the alert list (AzureActivity, 7 days)",
+    "timeContext": {
+     "durationMs": 2592000000
+    },
+    "queryType": 0,
+    "resourceType": "microsoft.operationalinsights/workspaces",
+    "visualization": "table"
+   },
+   "customWidth": "50"
+  }
+ ],
+ "fallbackResourceIds": [],
+ "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

@@ -1,0 +1,43 @@
+<rss xmlns:csaf="https://fortiguard.fortinet.com/rss/ns/csaf" xmlns:cvrf="https://fortiguard.fortinet.com/rss/ns/cvrf" version="2.0"><channel><title>FortiGuard Labs | FortiGuard Center - IR Advisories</title><link>https://fortiguard.fortinet.com/rss/ir.xml</link><description>The following is a list of advisories for issues resolved in Fortinet products. The resolution of such issues is coordinated by the Fortinet Product Security Incident Response Team (PSIRT), a dedicated, global team that manages the receipt, investigation, and public reporting of information about security vulnerabilities and issues related to Fortinet products and services.</description><docs>http://www.rssboard.org/rss-specification</docs><generator>python-feedgen</generator><lastBuildDate>Mon, 14 Dec 2026 12:45:10 +0000</lastBuildDate><pubDate>Mon, 14 Dec 2026 12:45:10 -0700</pubDate><item><title>Path confusion vulnerability in GUI</title><link>https://fortiguard.fortinet.com/psirt/FG-IR-26-280</link><description>&lt;p&gt;
+ &lt;strong&gt;
+  CVSSv3 Score:
+ &lt;/strong&gt;
+ 9.8
+&lt;/p&gt;
+&lt;p&gt;
+ An Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal') [CWE-22] in the GUI may allow a remote unauthenticated attacker to bypass the authentication and execute any requests as an administrator.
+&lt;/p&gt;
+&lt;p&gt;
+ &lt;em&gt;
+  Revised on 2026-12-14 00:00:00
+ &lt;/em&gt;
+&lt;/p&gt;
+</description><guid isPermaLink="true">https://fortiguard.fortinet.com/psirt/FG-IR-26-280</guid><pubDate>Wed, 09 Dec 2026 00:00:00 -0700</pubDate><csaf:link>https://filestore.fortinet.com/fortiguard/psirt/csaf_path-confusion-vulnerability-in-gui_fg-ir-26-280.json</csaf:link><cvrf:link>https://fortiguard.fortinet.com/psirt/cvrf/FG-IR-26-280</cvrf:link></item><item><title>Authentication bypass in administrative interface</title><link>https://fortiguard.fortinet.com/psirt/FG-IR-26-290</link><description>&lt;p&gt;
+ &lt;strong&gt;
+  CVSSv3 Score:
+ &lt;/strong&gt;
+ 9.6
+&lt;/p&gt;
+&lt;p&gt;
+ An improper authentication [CWE-287] vulnerability in FortiManager and FortiAnalyzer may allow an unauthenticated attacker to execute unauthorized code or commands via crafted HTTP or HTTPS requests.This vulnerability was found being exploited in the wild on FortiManager with the following indicators of compromise:IP:166.88.100.22613.193.195.20896.126.191.254107.149.105.246Added file:/tmp/a_auth_keys.bakYou can check it with the command:  "diagnose system filesystem list tmp"
+&lt;/p&gt;
+&lt;p&gt;
+ &lt;em&gt;
+  Revised on 2026-12-09 00:00:00
+ &lt;/em&gt;
+&lt;/p&gt;
+</description><guid isPermaLink="true">https://fortiguard.fortinet.com/psirt/FG-IR-26-290</guid><pubDate>Wed, 09 Dec 2026 00:00:00 -0700</pubDate><csaf:link>https://filestore.fortinet.com/fortiguard/psirt/csaf_authentication-bypass-in-administrative-interface_fg-ir-26-290.json</csaf:link><cvrf:link>https://fortiguard.fortinet.com/psirt/cvrf/FG-IR-26-290</cvrf:link></item><item><title>Denial of service in the SSLVPN</title><link>https://fortiguard.fortinet.com/psirt/FG-IR-26-288</link><description>&lt;p&gt;
+ &lt;strong&gt;
+  CVSSv3 Score:
+ &lt;/strong&gt;
+ 5.9
+&lt;/p&gt;
+&lt;p&gt;
+ An excessive iteration vulnerability [CWE-834] in the FortiOS SSL VPN FTP proxy response parsing may allow a remote unauthenticated attacker to cause a Denial of Service via a malicious FTP response. This requires the victim to visit a malicious attacker owned FTP server.
+&lt;/p&gt;
+&lt;p&gt;
+ &lt;em&gt;
+  Revised on 2026-12-09 00:00:00
+ &lt;/em&gt;
+&lt;/p&gt;
+</description><guid isPermaLink="true">https://fortiguard.fortinet.com/psirt/FG-IR-26-288</guid><pubDate>Wed, 09 Dec 2026 00:00:00 -0700</pubDate><csaf:link>https://filestore.fortinet.com/fortiguard/psirt/csaf_denial-of-service-in-the-sslvpn_fg-ir-26-288.json</csaf:link><cvrf:link>https://fortiguard.fortinet.com/psirt/cvrf/FG-IR-26-288</cvrf:link></item></channel></rss>

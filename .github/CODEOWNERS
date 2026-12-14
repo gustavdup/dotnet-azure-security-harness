@@ -1,0 +1,21 @@
+# Code owners for the security harness. A change to any path below needs a review from an owner
+# (enforced by the main ruleset's "require review from code owners" rule, applied by
+# tools/repo-baseline). Each owner team needs at least two people, or its only member cannot get
+# their own change merged.
+#
+# Replace @CHANGE-ME-org/... with the real teams before switching on the ruleset.
+
+# Gate definitions, workflows, actions and Dependabot
+/.github/                         @CHANGE-ME-org/harness-owners
+# Harness code, rollout dates, suppressions, baselines, alert routes
+/harness/                         @CHANGE-ME-org/harness-owners
+/harness/config/rollout.yml       @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/config/suppressions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/config/baselines/        @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+# Infrastructure as code
+/infra/                           @CHANGE-ME-org/harness-owners
+# Azure monitoring (Entra and control-plane alerts)
+/azure-monitoring/                @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+# Role assignment scripts, if present (PLAN.md 3.5)
+/**/assign-roles-*.sh             @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners

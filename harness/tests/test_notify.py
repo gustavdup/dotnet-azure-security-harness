@@ -1,0 +1,148 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from harnesslib import notify as N
+from harnesslib import policy as P
+from harnesslib.result import Result
+
+TEAMS = "https://prod-00.westeurope.logic.azure.com/workflows/x/triggers/manual/paths/invoke?sig=TEST"
+
+
+@pytest.fixture
+def routes(config_dir):
+    return N.load_routes(config_dir / "alert-routes.yml")
+
+
+def pay(**kw):
+    base = dict(check_id="EST-02", source="EST-02", severity="high", status="FAIL", confidence="high", title="t",
+                summary="s", component_id=None, advisory_id=None, url=None, run_url=None,
+                dedup_key="nightly-estate:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
+    kw = {**base, **kw}
+    return N.AWP.make(**kw)
+
+
+def test_payload_validation_rejects_bad_payloads():
+    with pytest.raises(N.AWP.PayloadError):
+        pay(page=True, confidence="low")
+    with pytest.raises(N.AWP.PayloadError):
+        pay(page=True, status="PASS")
+    with pytest.raises(N.AWP.PayloadError):
+        N.AWP.validate({**pay(), "extra": 1})
+
+
+def test_payload_from_result_matches_schema(config_dir):
+    reg = P.load_registry(config_dir / "checks.yml")
+    for status in ("PASS", "FAIL", "INFRA"):
+        p = N.payload_from_result(Result("EST-01", status, "r", detail="d"), status, reg.find("EST-01"), "nightly-estate", None)
+        N.AWP.validate(p)
+        assert p["page"] == (status == "FAIL")
+
+
+def test_routes(routes):
+    assert N.route_for(pay(), routes, "nightly-estate", "schedule") == "teams"
+    assert N.route_for(pay(severity="low"), routes, "nightly-estate", "schedule") == "summary"
+    assert N.route_for(pay(status="PASS", severity="info"), routes, "nightly-estate", "schedule") == "summary"
+    assert N.route_for(pay(), routes, "pr-gate", "pull_request") == "summary"      # not wake-up, not even Teams
+    assert N.route_for(pay(), routes, "pr-gate", "push") == "teams"
+    kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
+    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+    msrc = pay(check_id="advisory-watch", source="msrc", page=True, severity="critical", dedup_key="advisory-watch:msrc:CVE-2:fw")
+    assert N.route_for(msrc, routes, "advisory-watch", "schedule") == "teams"         # non-KEV never wakes anyone
+    status = pay(check_id="advisory-watch", source="msrc", status="INFRA", dedup_key="advisory-watch:msrc:status:1")
+    assert N.route_for(status, routes, "advisory-watch", "schedule") == "summary"
+
+
+def _run(routes, tmp_path, payloads, env=None, poster=None, azure_poster=None, state=None, event="schedule"):
+    st = state or N.NotifyState(tmp_path / "state.json")
+    return N.notify(payloads, routes, "nightly-estate", event, tmp_path / "archive", st, env=env or {},
+                    teams_poster=poster or (lambda u, b: 200), azure_poster=azure_poster or (lambda u, b, h=None: 204)), st
+
+
+def test_no_teams_secret_means_summary_only(routes, tmp_path):
+    run, _ = _run(routes, tmp_path, [pay()])
+    d = [json.loads(x) for x in (tmp_path / "archive/deliveries.jsonl").read_text().splitlines()]
+    assert run.exit_code == 0 and {x["channel"]: x["outcome"] for x in d} == {"teams": "skipped", "azure_monitor": "skipped"}
+
+
+def test_delivery_records_and_state(routes, tmp_path):
+    env = {"TEAMS_WEBHOOK_URL": TEAMS}
+    run, st = _run(routes, tmp_path, [pay()], env=env)
+    assert run.sent == 1 and "nightly-estate:EST-02" in st.data["open"]
+    rows = [json.loads(x) for x in (tmp_path / "archive/deliveries.jsonl").read_text().splitlines()]
+    teams = next(r for r in rows if r["channel"] == "teams")
+    assert teams["outcome"] == "sent" and teams["http_status"] == 200 and teams["retry_count"] == 0
+    env_rows = [json.loads(x) for x in (tmp_path / "archive/payloads.jsonl").read_text().splitlines()]
+    assert env_rows[0]["state"] == "Open"
+    # same finding next night: not reposted
+    calls = []
+    run2, st = _run(routes, tmp_path, [pay()], env=env, poster=lambda u, b: calls.append(1) or 200, state=st)
+    assert calls == []
+    # check passes again: Resolved, posted once
+    run3, st = _run(routes, tmp_path, [pay(status="PASS", severity="info")], env=env, poster=lambda u, b: calls.append(b) or 200, state=st)
+    assert len(calls) == 1 and "[RESOLVED]" in calls[0]["attachments"][0]["content"]["body"][0]["text"]
+    assert "nightly-estate:EST-02" not in st.data["open"]
+
+
+def test_failed_teams_post_retried_then_infra(routes, tmp_path):
+    env = {"TEAMS_WEBHOOK_URL": TEAMS}
+    st = N.NotifyState(tmp_path / "state.json")
+    for attempt in range(1, 4):
+        run, st = _run(routes, tmp_path, [pay()] if attempt == 1 else [], env=env, poster=lambda u, b: 500, state=st)
+        st = N.NotifyState(tmp_path / "state.json")  # reload, as the next workflow run would
+        if attempt < 3:
+            assert run.exit_code == 0 and run.pending == 1
+        else:
+            assert run.exit_code == 2 and run.failed_final == 1
+    rows = [json.loads(x) for x in (tmp_path / "archive/deliveries.jsonl").read_text().splitlines() if '"teams"' in x]
+    assert [r["retry_count"] for r in rows] == [0, 1, 2]
+
+
+def test_teams_host_allowlist(routes, tmp_path):
+    run, _ = _run(routes, tmp_path, [pay()], env={"TEAMS_WEBHOOK_URL": "https://evil.example.com/hook"})
+    assert run.exit_code == 2 and "misconfigured" in run.teams
+
+
+def test_azure_monitor_sink_rows(routes, tmp_path):
+    sent = {}
+
+    def az_post(url, body, headers=None):
+        sent.update(url=url, body=body, headers=headers)
+        return 204
+    env = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dcr-x.westeurope-1.ingest.monitor.azure.com",
+           "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9"}
+    run, _ = _run(routes, tmp_path, [pay()], env=env, azure_poster=az_post)
+    assert sent["url"].endswith("/dataCollectionRules/dcr-0000/streams/Custom-HarnessResults_CL?api-version=2023-01-01")
+    kinds = [r["RecordType"] for r in sent["body"]]
+    assert "alert" in kinds and "delivery" in kinds and sent["headers"]["Authorization"] == "Bearer t0k"
+    assert all("TimeGenerated" in r and r["run_id"] == "9" for r in sent["body"])
+
+
+def test_azure_never_on_pull_request(routes, tmp_path):
+    env = {"AZURE_MONITOR_DCR_ENDPOINT": "https://x", "AZURE_MONITOR_DCR_ID": "d", "AZURE_MONITOR_TOKEN": "t"}
+    ok, why = N.azure_configured(env, "pull_request")
+    assert not ok and "pull request" in why
+    assert N.azure_configured({}, "schedule") == (False, "not_configured: AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, AZURE_MONITOR_TOKEN")
+
+
+def test_heartbeat(tmp_path):
+    d = N.heartbeat("https://heartbeat.uptimerobot.com/m123-abc", tmp_path, getter=lambda u: 200)
+    assert d.outcome == "sent"
+    d = N.heartbeat("https://example.com/ping", tmp_path, getter=lambda u: 200)
+    assert d.outcome == "failed"
+    assert len((tmp_path / "deliveries.jsonl").read_text().splitlines()) == 2
+
+
+def test_verdict_payloads_keep_infra_without_results_dir(config_dir, monkeypatch):
+    # Regression: notify used to rebuild rows from the results directory and turned a missing
+    # INFRA result into PASS. It must use the verdict row's own status.
+    import harnesslib.__main__ as cli
+    monkeypatch.setattr(cli, "CONFIG", config_dir)
+    v = {"rows": [
+        {"check_id": "AW-HEARTBEAT", "status": "INFRA", "outcome": "INFRA", "reason": "check_started", "detail": "", "passed": 0, "total": 0},
+        {"check_id": "EST-04", "status": "NOT_RUN", "outcome": "NOT_CONFIGURED", "reason": "not_configured", "detail": "", "passed": 0, "total": 0},
+        {"check_id": "EST-06", "status": "FAIL", "outcome": "BLOCK", "reason": "x", "detail": "", "passed": 0, "total": 1},
+    ]}
+    out = {p["check_id"]: p["status"] for p in cli._verdict_payloads(v, "nightly-estate")}
+    assert out == {"AW-HEARTBEAT": "INFRA", "EST-06": "FAIL"}

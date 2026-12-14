@@ -1,0 +1,172 @@
+# advisory-watch: changes in the OUTSIDE WORLD (PLAN.md section 14). Every 4 hours it reads the
+# public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
+# Database) and matches them against harness/tools/advisory-watch/stack-manifest.yml.
+# The nightly estate check is the full sweep of the team's own estate; this is the fast path.
+#
+# Cadence: ONE value, the cron below (17 */4 * * *: 00:17, 04:17, ... UTC, 6 runs a day).
+# If you change it, change AW-HEARTBEAT's max_hours_since_success in harness/config/estate.yml
+# and the UptimeRobot heartbeat interval to match (today 10 hours: two missed runs plus slack).
+#
+# State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
+# --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert.
+name: advisory-watch
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Seed the state from the current feeds without alerting (first run, or after a manifest change)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: advisory-watch
+  cancel-in-progress: false   # a cancelled run would lose its state save
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: harness-main
+    permissions:
+      contents: read
+      id-token: write          # azure/login with OIDC, only when the Azure variables are set
+    env:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.ADVISORY_WATCH_HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - name: Restore watch state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/advisory-watch
+          key: advisory-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: advisory-watch-state-
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-advisory-watch-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/advisory-watch.json
+          key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-advisory-watch-
+      - name: Restore pr-gate history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/pr-gate.json
+          key: harness-history-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-pr-gate-
+      - name: Restore nightly-estate history (read only, for the dashboard)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/nightly-estate.json
+          key: harness-history-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-nightly-estate-
+      - name: Run advisory watch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # read-only job token, raises the GitHub API rate limit
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          # stdout and file sinks only: Teams, Azure Monitor and paging go through the shared notify
+          # step, which reads out/alerts.jsonl. An alert is marked seen once the file sink has it;
+          # a failed Teams post is retried by the notify step on the next runs.
+          args=(--baseline-if-missing --sink stdout --sink file
+                --state-dir "$GITHUB_WORKSPACE/harness-state/advisory-watch"
+                --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
+                --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")
+          if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
+          cd harness/tools/advisory-watch
+          set +e
+          python -m advisory_watch "${args[@]}"
+          echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"
+          mkdir -p out && touch out/alerts.jsonl
+          cp out/alerts.jsonl "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-alerts.jsonl"
+      - name: Aggregate
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow advisory-watch --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Azure login (OIDC)
+        if: env.AZURE_ON == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
+          allow-no-subscriptions: true
+      - name: Logs Ingestion token
+        if: env.AZURE_ON == 'true'
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        uses: ./.github/actions/notify
+        with:
+          workflow: advisory-watch
+          payloads: harness-out/archive/advisory-watch-alerts.jsonl
+          teams-webhook-url: ${{ env.TEAMS_WEBHOOK_URL }}
+          azure-token: ${{ env.AZURE_MONITOR_TOKEN }}
+          dcr-endpoint: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          dcr-id: ${{ vars.AZURE_MONITOR_DCR_ID }}
+      - name: Heartbeat (only when the run completed)
+        if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
+      - name: Save watch state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/advisory-watch
+          key: advisory-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/advisory-watch.json
+          key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 30
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-advisory-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        env:
+          NOTIFY: ${{ steps.notify.outputs.exit-code }}
+        run: |
+          # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
+          # stays green. It is red only on INFRA (feed down, delivery failed) or a configuration error.
+          if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ]; then
+            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"; exit 2
+          fi

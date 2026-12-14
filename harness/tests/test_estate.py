@@ -1,0 +1,214 @@
+import json
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from harnesslib import dotnet_currency as D
+from harnesslib import estate as E
+
+NOW = datetime(2026, 12, 14, 0, 30, tzinfo=timezone.utc)
+TODAY = date(2026, 12, 14)
+AW_FIX = Path(__file__).resolve().parents[1] / "tools" / "advisory-watch" / "tests" / "fixtures"
+MANIFEST = Path(__file__).resolve().parents[1] / "tools" / "advisory-watch" / "stack-manifest.yml"
+
+
+def _load(fixtures, name):
+    return json.loads((fixtures / name).read_text())
+
+
+# ---------------------------------------------------------------- EST-02 / PR-09
+
+
+def test_currency_main_passes(fixtures):
+    o = D.evaluate("10.0.405", _load(fixtures, "releases-index.json"), _load(fixtures, "releases-10.0.json"), TODAY, {"net10.0": ["a.csproj"]})
+    assert o.status == "PASS", o.detail
+
+
+def test_currency_p11_fails(fixtures):
+    # P11: global.json pinned to 8.0.100 (end of life 2026-11-10, first unpatched SDK)
+    o = D.evaluate("8.0.100", _load(fixtures, "releases-index.json"), _load(fixtures, "releases-8.0.json"), TODAY)
+    assert o.status == "FAIL" and "out of support" in o.detail and "behind security release" in o.detail
+
+
+def test_currency_behind_patch_and_grace(fixtures):
+    idx, rel = _load(fixtures, "releases-index.json"), _load(fixtures, "releases-10.0.json")
+    o = D.evaluate("10.0.404", idx, rel, TODAY)
+    assert o.status == "FAIL" and "10.0.405" in o.detail
+    # within a 14-day grace window after the 2026-12-08 release: not yet a failure
+    assert D.evaluate("10.0.404", idx, rel, TODAY, grace_days=14).status == "PASS"
+    # older feature band still shipped: compared within its own band
+    assert D.evaluate("10.0.116", idx, rel, TODAY).status == "PASS"
+    assert D.evaluate("10.0.115", idx, rel, TODAY).status == "FAIL"
+
+
+def test_currency_eol_target_framework(fixtures):
+    o = D.evaluate("10.0.405", _load(fixtures, "releases-index.json"), _load(fixtures, "releases-10.0.json"), TODAY,
+                   {"net10.0": ["a"], "net9.0": ["b.csproj"]})
+    assert o.status == "FAIL" and "net9.0" in o.detail and (o.passed, o.total) == (3, 4)
+
+
+def test_currency_bad_metadata_is_infra(fixtures):
+    assert D.evaluate("10.0.405", {"nope": 1}, {}, TODAY).status == "INFRA"
+    assert D.evaluate("10.0.405", _load(fixtures, "releases-index.json"), {"releases": []}, TODAY).status == "INFRA"
+
+
+def test_currency_run_reads_repo_and_refuses_other_hosts(tmp_path, fixtures):
+    (tmp_path / "global.json").write_text('{"sdk": {"version": "10.0.405"}}')
+    (tmp_path / "a.csproj").write_text("<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>")
+
+    def get(url):
+        return _load(fixtures, "releases-index.json") if url.endswith("releases-index.json") else _load(fixtures, "releases-10.0.json")
+    assert D.run(tmp_path, get, TODAY).status == "PASS"
+
+    def down(url):
+        raise OSError("network down")
+    assert D.run(tmp_path, down, TODAY).status == "INFRA"
+    assert D.run(tmp_path / "nothing", get, TODAY).reason == "no_global_json"
+
+
+# ---------------------------------------------------------------- EST-01
+
+
+def _kev():
+    data = json.loads((AW_FIX / "cisa_kev.json").read_text())
+    # the fixture is small; pad it so the entry-count guard does not trip
+    extra = [{"cveID": f"CVE-2000-{i:05d}", "vendorProject": "Nobody", "product": "Nothing", "vulnerabilityName": "x",
+              "dateAdded": "2020-01-01", "shortDescription": "", "requiredAction": "", "dueDate": ""} for i in range(1100)]
+    data["vulnerabilities"] += extra
+    data["count"] = len(data["vulnerabilities"])
+    data["dateReleased"] = "2026-12-12T17:00:00.0000Z"
+    return data
+
+
+def test_kev_sweep_detects_matches_the_watch_never_recorded():
+    kev = _kev()
+    o = E.kev_sweep(kev, MANIFEST, {"feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
+    assert o.status == "FAIL" and o.new_findings > 0
+    # once the watch has recorded every match: PASS
+    o2 = E.kev_sweep(kev, MANIFEST, {"feeds": {"cisa_kev": {"seen": {k: "x" for k in _all_keys(kev)}}}}, NOW, {})
+    assert o2.status == "PASS", o2.detail
+
+
+def _all_keys(kev):
+    from advisory_watch.feeds.base import FetchContext
+    from advisory_watch.feeds.cisa_kev import CisaKev
+    from advisory_watch.manifest import load_manifest
+    from advisory_watch.matching import match_all
+
+    class H:
+        def get(self, *a, **k):
+            class R:
+                def json(_s):
+                    return kev
+            return R()
+    comps = load_manifest(MANIFEST)
+    res = CisaKev().fetch(FetchContext(http=H(), components=comps, cache={}))
+    return {f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}" for m in match_all(res.advisories, comps, "high")}
+
+
+def test_kev_sweep_infra_cases():
+    kev = _kev()
+    assert E.kev_sweep(kev, MANIFEST, None, NOW, {}).reason == "advisory_watch_state_missing"
+    assert E.kev_sweep({**kev, "dateReleased": "2026-11-01"}, MANIFEST, {"feeds": {}}, NOW, {}).reason == "kev_catalogue_stale"
+    small = json.loads((AW_FIX / "cisa_kev.json").read_text())
+    small["dateReleased"] = "2026-12-12"
+    assert E.kev_sweep(small, MANIFEST, {"feeds": {}}, NOW, {}).reason == "kev_entry_count_dropped"
+    assert E.kev_sweep({"vulnerabilities": "x"}, MANIFEST, {"feeds": {}}, NOW, {}).status == "INFRA"
+
+
+# ---------------------------------------------------------------- EST-07, AW-HEARTBEAT
+
+
+def test_github_alerts():
+    old = (NOW - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    alerts = [{"number": 1, "created_at": old, "security_advisory": {"severity": "high", "ghsa_id": "GHSA-a"}, "dependency": {"package": {"name": "P"}}},
+              {"number": 2, "created_at": old, "security_advisory": {"severity": "high", "ghsa_id": "GHSA-sup"}, "dependency": {"package": {"name": "Q"}}},
+              {"number": 3, "created_at": old, "security_advisory": {"severity": "medium", "ghsa_id": "GHSA-m"}}]
+    def get(path):
+        return (200, alerts) if "dependabot" in path else (200, [{"number": 7, "secret_type": "x", "push_protection_bypassed": True}])
+    o = E.github_alerts(get, "o/r", {"secret_protection": True}, NOW, {}, {"GHSA-sup"})
+    assert o.status == "FAIL" and "#1" in o.detail and "#2" not in o.detail and "bypassed" in o.detail
+    assert E.github_alerts(lambda p: (403, None), "o/r", {}, NOW, {}, set()).status == "INFRA"
+    assert E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, {}, set()).status == "PASS"
+
+
+def test_watch_heartbeat_ten_hours():
+    def runs(hours):
+        ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return lambda p: (200, {"workflow_runs": [{"updated_at": ts, "created_at": ts}]})
+    assert E.watch_heartbeat(runs(9.5), "o/r", NOW, {}).status == "PASS"
+    assert E.watch_heartbeat(runs(10.5), "o/r", NOW, {}).reason == "watch_missed_runs"
+    assert E.watch_heartbeat(lambda p: (200, {"workflow_runs": []}), "o/r", NOW, {}).reason == "watch_never_succeeded"
+    assert E.watch_heartbeat(lambda p: (500, None), "o/r", NOW, {}).status == "INFRA"
+
+
+# ---------------------------------------------------------------- optional modules: NOT_CONFIGURED vs INFRA
+
+
+def test_deployed_runtime_states():
+    assert E.deployed_runtime({"enabled": False}, None, None, "o/r", True).reason == "not_configured"
+    assert E.deployed_runtime({"enabled": True, "apps": [{"name": "a"}]}, None, None, "o/r", False).reason == "credentials_missing"
+
+    def az(args):
+        if args[0] == "webapp":
+            return {"linuxFxVersion": "DOTNET-ISOLATED|10.0"}
+        return {"tags": {"harness-package-sha256": "ab" * 32}}
+    cfg = {"enabled": True, "apps": [{"name": "a", "resource_group": "g", "expected_runtime": "DOTNET-ISOLATED|10.0"}], "hash_tag": "harness-package-sha256"}
+    ok = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": "ab" * 32}}]), "o/r", True)
+    assert ok.status == "PASS"
+    bad = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": "cd" * 32}}]), "o/r", True)
+    assert bad.status == "FAIL" and "does not match" in bad.detail
+
+    def az_down(args):
+        raise RuntimeError("AuthorizationFailed")
+    assert E.deployed_runtime(cfg, az_down, None, "o/r", True).status == "INFRA"
+
+
+OLD_CFG = """#config-version=FGT60F-7.4.8-FW-build2795:opmode=0
+config system admin
+    edit "admin"
+        set accprofile "super_admin"
+        set password ENC AAAA
+    next
+end
+config vpn ssl settings
+    set port 443
+end
+config firewall address
+    edit "x"
+    next
+end
+"""
+
+
+class Src:
+    def __init__(self, blobs):
+        self.blobs = blobs
+
+    def latest_two(self):
+        return self.blobs
+
+
+def test_fortigate_diff():
+    cfg = {"enabled": True, "storage_account": "sa", "watched_sections": ["system admin", "vpn ssl settings"], "max_age_hours": 26}
+    t = NOW - timedelta(hours=2)
+    new = OLD_CFG.replace('    next\nend\nconfig vpn', '    next\n    edit "backdoor"\n        set accprofile "super_admin"\n    next\nend\nconfig vpn').replace("port 443", "port 10443")
+    o = E.fortigate_diff(cfg, Src([("b2", t, new), ("b1", t - timedelta(days=1), OLD_CFG)]), NOW, set(), True)
+    assert o.status == "FAIL" and "+backdoor" in o.detail and "vpn ssl settings" in o.detail and "ENC" not in o.detail
+    # unrelated section changed only, and a secret rotated: PASS
+    same = OLD_CFG.replace('edit "x"', 'edit "y"').replace("ENC AAAA", "ENC BBBB")
+    assert E.fortigate_diff(cfg, Src([("b2", t, same), ("b1", t, OLD_CFG)]), NOW, set(), True).status == "PASS"
+    # approved change record
+    assert E.fortigate_diff(cfg, Src([("b2", t, new), ("b1", t, OLD_CFG)]), NOW, {"system admin", "vpn ssl settings"}, True).status == "PASS"
+    # missing, stale, shrunk: INFRA
+    assert E.fortigate_diff(cfg, Src([("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_missing"
+    assert E.fortigate_diff(cfg, Src([("b2", NOW - timedelta(hours=30), OLD_CFG), ("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_stale"
+    assert E.fortigate_diff(cfg, Src([("b2", t, "x"), ("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_shrunk"
+    # disabled / no creds
+    assert E.fortigate_diff({"enabled": False}, None, NOW, set(), True).reason == "not_configured"
+    assert E.fortigate_diff(cfg, None, NOW, set(), False).reason == "credentials_missing"
+
+
+def test_approved_change_records_expire(tmp_path):
+    (tmp_path / "a.yml").write_text("section: system admin\nexpires: 2026-12-20\n")
+    (tmp_path / "b.yml").write_text("section: vpn ssl settings\nexpires: 2026-12-01\n")
+    assert E.approved_change_keys(tmp_path, TODAY) == {"system admin"}

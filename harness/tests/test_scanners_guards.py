@@ -1,0 +1,224 @@
+import json
+from datetime import date
+from pathlib import Path
+
+from harnesslib import guards as G
+from harnesslib import scanners as S
+from harnesslib.policy import Suppression
+
+CA = r'^CA(2100|2109|2119|21[5-9]\d|23\d\d|3\d{3}|5\d{3})$'
+
+
+def test_nuget_props_only_active_suppressions():
+    s = Suppression("EX-1", "PR-01", "GHSA-a", "r", "o", date(2027, 1, 1), nuget_advisory_url="https://github.com/advisories/GHSA-a")
+    xml = S.nuget_props([s])
+    assert "<NuGetAuditMode>all</NuGetAuditMode>" in xml and "NU1903;NU1904" in xml
+    assert 'Include="https://github.com/advisories/GHSA-a"' in xml and "EX-1" in xml
+    assert "NuGetAuditSuppress" not in S.nuget_props([]).split("<ItemGroup>")[1].split("</ItemGroup>")[0]
+
+
+def test_dotnet_log_high_fails_and_moderate_warns():
+    log = ("/src/a.csproj : error NU1903: Package 'System.Data.SqlClient' 4.8.5 has a known high severity vulnerability, "
+           "https://github.com/advisories/GHSA-98g6-xh36-x2p7 [/src/x.sln]\n"
+           "/src/a.csproj : warning NU1902: Package 'Foo' 1.0.0 has a known moderate severity vulnerability, https://github.com/advisories/GHSA-m [/src/x.sln]\n"
+           "/src/C.cs(10,5): warning CA5350: Do Not Use Weak Cryptographic Algorithms [/src/a.csproj]\n"
+           "/src/C.cs(11,5): warning CA1822: Mark members as static [/src/a.csproj]\n")
+    o = S.parse_dotnet_log(log, 1, CA)
+    assert o["PR-01"].status == "FAIL" and "System.Data.SqlClient" in o["PR-01"].detail
+    assert o["PR-01-MED"].new_findings == 1
+    assert o["PR-01-CA"].new_findings == 1 and "CA5350" in o["PR-01-CA"].detail
+
+
+def test_dotnet_log_audit_source_down_is_infra():
+    o = S.parse_dotnet_log("warning NU1900: Error occurred while getting package vulnerability data", 0, CA)
+    assert o["PR-01"].status == "INFRA"
+
+
+def test_dotnet_log_clean_and_build_failure():
+    assert S.parse_dotnet_log("Build succeeded.\n    0 Warning(s)\n    0 Error(s)", 0, CA)["PR-01"].status == "PASS"
+    assert S.parse_dotnet_log("error CS1002: ; expected\nBuild FAILED.", 1, CA)["PR-01"].reason == "build_failed"
+
+
+TRX = """<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>{rows}</Results></TestRun>"""
+
+
+def _trx(tmp_path, name, outcomes):
+    rows = "".join(f'<UnitTestResult testName="T{i}" outcome="{o}" />' for i, o in enumerate(outcomes))
+    p = tmp_path / name
+    p.write_text(TRX.format(rows=rows))
+    return p
+
+
+def test_trx_skip_is_not_pass(tmp_path):
+    assert S.parse_trx([_trx(tmp_path, "a.trx", ["Passed", "Passed"])]).status == "PASS"
+    o = S.parse_trx([_trx(tmp_path, "b.trx", ["Passed", "NotExecuted"])])
+    assert o.status == "FAIL" and o.reason == "tests_skipped" and (o.passed, o.total) == (1, 2)
+    assert S.parse_trx([_trx(tmp_path, "c.trx", ["Failed"])]).reason == "tests_failed"
+    assert S.parse_trx([]).status == "INFRA"
+    assert S.parse_trx([_trx(tmp_path, "d.trx", [])]).reason == "no_tests_ran"
+
+
+def test_trx_expected_projects(tmp_path):
+    p = _trx(tmp_path, "HarnessSample.Tests.trx", ["Passed"])
+    o = S.parse_trx([p], ["HarnessSample.SecurityTests"])
+    assert o.status == "FAIL" and o.reason == "test_project_missing"
+
+
+def test_trx_project_from_storage_path(tmp_path):
+    # Real dotnet test names TRX files after host and time; the project is in UnitTest/@storage.
+    p = tmp_path / "_host_2026-12-14_13_55_03_net10.0.trx"
+    p.write_text('<?xml version="1.0"?><TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">'
+                 '<TestDefinitions><UnitTest storage="/src/test/harnesssample.securitytests/bin/x.dll" /></TestDefinitions>'
+                 '<Results><UnitTestResult testName="T" outcome="Passed" /></Results></TestRun>')
+    assert S.parse_trx([p], ["HarnessSample.SecurityTests"]).status == "PASS"
+
+
+def test_gitleaks(tmp_path):
+    (tmp_path / "git.json").write_text(json.dumps([{"RuleID": "abp-jwt-security-key", "File": "a.json", "StartLine": 3}]))
+    (tmp_path / "dir.json").write_text(json.dumps([{"RuleID": "abp-jwt-security-key", "File": "/repo/a.json", "StartLine": 3}]))
+    o = S.parse_gitleaks({"git": tmp_path / "git.json", "dir": tmp_path / "dir.json"})
+    assert o.status == "FAIL" and o.new_findings == 1 and "rotate" in o.detail
+    (tmp_path / "e.json").write_text("[]")
+    assert S.parse_gitleaks({"git": tmp_path / "e.json"}).status == "PASS"
+    assert S.parse_gitleaks({"git": tmp_path / "missing.json"}).status == "INFRA"
+
+
+def test_key_files():
+    files = ["src/a.pfx", "cert.pem", "pub.pem", "x.cs"]
+    marker = "PRIVATE KEY" + "-----"  # built at run time so secret scanners do not flag this test
+    text = {"cert.pem": "-----BEGIN " + marker, "pub.pem": "-----BEGIN CERTIFICATE-----"}
+    o = S.scan_key_files(files, text.get, [".pfx", ".key"], "PRIVATE KEY-----", [])
+    assert o.status == "FAIL" and o.new_findings == 2
+    assert S.scan_key_files(["x.cs"], text.get, [".pfx"], "PRIVATE KEY-----", []).status == "PASS"
+
+
+def _semgrep(tmp_path, results, errors=()):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"results": results, "errors": list(errors)}))
+    return p
+
+
+def _r(rule, cls="", method="", path="a.cs", line=1, lines="x"):
+    return {"check_id": f"harness.config.semgrep.{rule}", "path": path, "start": {"line": line},
+            "extra": {"lines": lines, "metavars": {"$CLASS": {"abstract_content": cls}, "$METHOD": {"abstract_content": method}}}}
+
+
+def test_semgrep_split_allowlist_and_baseline(tmp_path):
+    allow = S.load_allowlist("HarnessSample.Sessions.SessionAppService.GetCurrentLoginInformations # reason\n")
+    res = [_r("harness-abp-appservice-method-without-authorization", "SessionAppService", "GetCurrentLoginInformations"),
+           _r("harness-abp-appservice-method-without-authorization", "UserLookupAppService", "GetUserEmailsAsync"),
+           _r("csharp-sqli", path="b.cs", lines="old")]
+    base = {S.fingerprint("csharp-sqli", "b.cs", "old")}
+    out = S.parse_semgrep(_semgrep(tmp_path, res), False, base, allow)
+    assert out["PR-05"].new_findings == 1 and "UserLookup" not in out["PR-05"].reason
+    assert (out["PR-02"].new_findings, out["PR-02"].backlog_findings) == (0, 1)
+    diff = S.parse_semgrep(_semgrep(tmp_path, res), True, base, allow)
+    assert diff["PR-02"].new_findings == 1  # diff-aware: everything reported is new
+
+
+def test_semgrep_allowlist_from_message_without_metavars(tmp_path):
+    # Semgrep CE JSON has no metavars; class and method come from the rule message.
+    allow = S.load_allowlist("HarnessSample.Sessions.SessionAppService.GetCurrentLoginInformations # reason\n")
+    r = {"check_id": "harness.config.semgrep.harness-abp-appservice-method-without-authorization", "path": "a.cs",
+         "start": {"line": 1}, "extra": {"lines": "x", "message":
+         "Public method GetCurrentLoginInformations on application service SessionAppService has no [AbpAuthorize]"}}
+    out = S.parse_semgrep(_semgrep(tmp_path, [r]), False, set(), allow)
+    assert out["PR-05"].status == "PASS"
+
+
+def test_semgrep_rule_error_is_infra(tmp_path):
+    out = S.parse_semgrep(_semgrep(tmp_path, [], [{"level": "error", "type": "Rule parse error", "message": "bad"}]), False, set(), set())
+    assert out["PR-02"].status == out["PR-05"].status == "INFRA"
+
+
+def test_checkov(tmp_path):
+    rep = {"summary": {"passed": 24, "failed": 1, "parsing_errors": 0},
+           "results": {"failed_checks": [{"check_id": "HX_AZURE_1", "file_path": "/main.bicep", "file_line_range": [18, 51]}]}}
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    o = S.parse_checkov(tmp_path / "c.json", 0)
+    assert o.status == "FAIL" and "HX_AZURE_1 main.bicep:18" in o.detail
+    rep["results"]["failed_checks"] = []
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    assert S.parse_checkov(tmp_path / "c.json", 0).status == "PASS"
+    assert S.parse_checkov(tmp_path / "c.json", 2).reason == "backlog_only"
+    rep["summary"]["parsing_errors"] = 1
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    assert S.parse_checkov(tmp_path / "c.json", 0).status == "INFRA"
+    (tmp_path / "b.json").write_text(json.dumps({"failed_checks": [{"file": "/main.bicep", "findings": [{"resource": "r", "check_ids": ["A", "B"]}]}]}))
+    assert S.checkov_baseline_count(tmp_path / "b.json") == 2
+    # Baseline applied by the parser: a baselined failure is backlog, an unknown one is new.
+    keys = S.checkov_baseline_keys(tmp_path / "b.json")
+    rep = {"summary": {"passed": 3, "failed": 2, "parsing_errors": 0}, "results": {"failed_checks": [
+        {"check_id": "A", "file_path": "/main.bicep", "resource": "r", "file_line_range": [1, 2]},
+        {"check_id": "C", "file_path": "/main.bicep", "resource": "r", "file_line_range": [1, 2]}]}}
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    o = S.parse_checkov(tmp_path / "c.json", baseline_keys=keys)
+    assert (o.status, o.new_findings, o.backlog_findings) == ("FAIL", 1, 1)
+    rep["results"]["failed_checks"].pop()
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    assert S.parse_checkov(tmp_path / "c.json", baseline_keys=keys).reason == "backlog_only"
+
+
+SITE = """resource app 'Microsoft.Web/sites@2023-12-01' = {
+  name: 'x'
+  properties: { httpsOnly: true }
+}
+"""
+POLICIES = """resource scm 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: app
+  name: 'scm'
+  properties: { allow: false }
+}
+resource ftp 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: app
+  name: 'ftp'
+  properties: { allow: %s }
+}
+"""
+
+
+def test_bicep_basic_auth():
+    assert G.bicep_basic_auth({"main.bicep": SITE}).status == "FAIL"
+    assert G.bicep_basic_auth({"main.bicep": SITE + POLICIES % "false"}).status == "PASS"
+    o = G.bicep_basic_auth({"main.bicep": SITE + POLICIES % "true"})
+    assert o.status == "FAIL" and "ftp" in o.detail
+    assert G.bicep_basic_auth({"main.bicep": "param x string\n"}).reason == "no_web_sites_in_infra"
+
+
+GOOD_WF = """name: x
+on: [pull_request]
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: echo hi
+"""
+
+
+def test_workflow_hardening():
+    assert G.workflow_hardening({"a.yml": GOOD_WF}).status == "PASS"
+    bad = {
+        "tag.yml": GOOD_WF.replace("@3d3c42e5aac5ba805825da76410c181273ba90b1", "@v7"),
+        "prt.yml": GOOD_WF.replace("[pull_request]", "[pull_request_target]"),
+        "perm.yml": GOOD_WF.replace("permissions: {}\n", ""),
+        "cred.yml": GOOD_WF.replace("with: {persist-credentials: false}", "with: {fetch-depth: 0}"),
+        "secret.yml": GOOD_WF.replace("run: echo hi", "run: echo ${{ secrets.TEAMS_WEBHOOK_URL }}"),
+        "runner.yml": GOOD_WF.replace("ubuntu-24.04", "[self-hosted, vnet]"),
+        "timeout.yml": GOOD_WF.replace("    timeout-minutes: 5\n", ""),
+    }
+    for name, text in bad.items():
+        assert G.workflow_hardening({name: text}).status == "FAIL", name
+
+
+def test_shipped_workflows_pass_the_guard():
+    root = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    files = G.read_tree(root, "*.yml")
+    assert files, "no workflows found"
+    o = G.workflow_hardening(files)
+    assert o.status == "PASS", o.detail

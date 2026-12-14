@@ -1,0 +1,272 @@
+# repo-baseline
+
+Applies and verifies the security baseline for one private GitHub repo: security
+features, rulesets, environments, Actions settings, and the generated
+`dependabot.yml` and `CODEOWNERS`. The desired state lives in
+[`baseline.toml`](baseline.toml), which is version controlled and protected by
+CODEOWNERS.
+
+Built for a three-developer team moving from Azure DevOps to GitHub, on .NET 10 and
+ASP.NET Zero (`Abp.*`), deploying to Azure App Service and Function Apps from GitHub
+Actions with OIDC.
+
+## Safety
+
+- **Dry run is the default.** `plan` prints every API call as an exact `gh api`
+  command and changes nothing. With no network flag it makes no calls at all.
+- **Applying needs both** `--apply` and an explicit `--repo owner/name`. There is no
+  default repo. `--apply` then asks you to type the repo name (or pass `--yes`, for
+  scripted use only).
+- **`--apply` refuses** while any `CHANGE-ME` placeholder is left in the config, when
+  the token is not repo admin, and when the repo's visibility differs from
+  `expected_visibility`.
+- **`verify` is read-only.** Its runner can only send `GET`: any other method raises
+  an error before `gh` is called (unit tested). It always passes `--method GET` and
+  never field flags, because `gh api` switches to POST when fields are given.
+- **No secrets in files.** The config holds logins, team slugs and action names only.
+  The tool uses your existing `gh auth` session and never reads or prints a token.
+- **Nothing is deleted.** Extra deployment branch policies are reported, not removed.
+- Generated files go to `out/`. The tool never writes into a repo.
+
+## Requirements
+
+- Python 3.11 or later; 3.12 is the target. Standard library only (`tomllib`,
+  `subprocess`, `argparse`, `unittest`). macOS ships 3.9 as `python3`, so the
+  launcher uses `python3.12`.
+- `gh` CLI, logged in. Repo admin to apply. For verify, see "Permissions" below.
+
+## Usage
+
+```sh
+cd tools/repo-baseline
+
+# Dry run, offline. Visibility and default branch come from the config.
+./repo-baseline plan --repo owner/name
+
+# Dry run with read-only lookups: real default branch, existing ruleset ids,
+# reviewer ids. Still changes nothing.
+./repo-baseline plan --repo owner/name --resolve
+
+# What would change on a different tier or plan
+./repo-baseline plan --repo owner/name --tier ghas --plan enterprise
+
+# Apply (asks you to type the repo name)
+./repo-baseline plan --repo owner/name --apply
+
+# Read-only drift report and harness result file
+./repo-baseline verify --repo owner/name
+./repo-baseline verify --repo owner/name --result-file .harness-output/results/GH-BASELINE.result
+
+# Write out/dependabot.yml and out/CODEOWNERS
+./repo-baseline generate
+
+# Print the Entra federated-credential subjects
+./repo-baseline oidc --repo owner/name
+
+# Unit tests (no network)
+python3.12 -m unittest discover -s tests -v
+```
+
+Use `--config path/to/other.toml` (before the subcommand) to point at another config.
+
+Samples: [`DRY-RUN-SAMPLE.md`](DRY-RUN-SAMPLE.md) and
+[`VERIFY-SAMPLE.md`](VERIFY-SAMPLE.md).
+
+### Idempotency
+
+Re-running `--apply` is safe and converges on the same state:
+
+| Setting | How |
+|---|---|
+| Dependabot, private vulnerability reporting, environments, Actions settings | `PUT` or `PATCH`, which set the value whatever it was |
+| Rulesets | Listed first and matched by name. Existing: `PUT /rulesets/{id}`. Missing: `POST` |
+| Deployment branch policies | Listed first. Only missing ones are created |
+| Secret scanning, push protection, CodeQL default setup | `PATCH` with the desired state |
+
+If a step fails, `--apply` stops. Steps before it stay applied; fix the cause and re-run.
+
+### verify and the harness result format
+
+`verify` makes one row per setting: `PASS`, `FAIL`, `INFRA` or `SKIPPED`.
+
+- **INFRA** means "could not read it", never "fine". A 401 or 403 is INFRA. A 404 is
+  FAIL only when the token is repo admin, because GitHub also answers 404 for
+  settings it hides from non-admins. A missing `security_and_analysis` block (only
+  shown to admins) is INFRA.
+- **SKIPPED** rows are features the config says do not apply (tier or plan, below).
+  They are listed with the reason and left out of `TOTAL`. These are
+  not-applicable by design, decided in the reviewed config, so they do not stop a
+  PASS; the result file's `REASON` records how many there were (`skipped=N`). They
+  are not the "skip" that the harness `skip-allowlist.yml` governs.
+- A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
+  **FAIL**, with a hint to check `plan` in the config: the state is known and the
+  baseline cannot hold.
+- The result file follows PLAN.md section 3.4. `STATUS=INFRA REASON=check_started` is
+  written before the first API call and overwritten only at the end. `PASS` is
+  refused unless `PASSED == TOTAL` and `TOTAL > 0`. `NEW_FINDINGS` is the FAIL count.
+  `RUN_ID` and `COMMIT` come from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and
+  `GITHUB_SHA` when set.
+- Exit codes: `0` pass, `1` any FAIL, `2` INFRA and no FAIL, `3` configuration error.
+
+The nightly estate check (EST-07) can call
+`./repo-baseline verify --repo <repo> --result-file <results dir>/GH-BASELINE.result`.
+
+## Free vs GHAS tier
+
+`tier` in the config says what has been bought. `plan` says the GitHub plan of the
+repo owner. Both can be overridden on the command line with `--tier` and `--plan`.
+
+| Setting | tier = free (private repo) | tier = ghas | Needs |
+|---|---|---|---|
+| Dependabot alerts and security updates | Applied | Applied | Repo admin. Free on every plan |
+| Secret scanning, push protection | **Skipped**, reason printed. Gitleaks in CI covers secrets | Applied | GitHub Secret Protection. Buying it is an org owner or billing manager task |
+| CodeQL default or advanced setup | **Skipped**, reason printed. Semgrep CE in CI covers static analysis | Applied | GitHub Code Security. Org code security configurations can override repo settings (org admin) |
+| Private vulnerability reporting | Not applicable on a private repo # VERIFY | Same | Public repos only |
+
+On a **public** repo, secret scanning, push protection, CodeQL and private
+vulnerability reporting are free, so they are applied and checked on either tier.
+
+## Org admin vs repo admin, and plan dependencies
+
+Everything this tool writes is a repo-level API and needs **repo admin**. Some of it
+can be overridden or blocked at org level:
+
+| Setting | Repo admin can set it | Org admin involvement | Plan dependency (private repo) |
+|---|---|---|---|
+| Dependabot alerts, security updates | Yes | Org can enforce through a code security configuration | Any plan |
+| Secret Protection, Code Security | Yes, once licensed | Purchase and licence seats: org owner or billing manager. Org security configurations can override | Paid add-ons (GHAS products) |
+| Branch and tag rulesets | Yes (repo rulesets) | Org rulesets also apply on top; they need org admin and are not managed here | Pro, Team or Enterprise |
+| Environments, deployment branch policies | Yes | None | Pro, Team or Enterprise |
+| Environment required reviewers, prevent self-review, wait timer | Yes | None | **Enterprise only** on private repos. On Team, the tool skips them and says so |
+| Allowed actions, GitHub-owned and verified | Yes, unless the org policy locks it | Org Actions policy can restrict or lock it | Any |
+| Allowlist `patterns_allowed` | Yes | Org policy can override | May only take effect on private repos in an enterprise # VERIFY |
+| Default `GITHUB_TOKEN` read-only, Actions cannot approve | Yes, unless the org locks it (`409`) | Org setting can force it | Any |
+| Fork pull request workflows (private repos) | Yes | The org must allow fork workflows before a repo can loosen them # VERIFY | Any |
+| OIDC subject template | Read only here | Org can customise the template | Any |
+
+**Team plan, private repo: the prod required reviewer gap.** Required reviewers on a
+private repo need Enterprise. On Team, prod is protected by its deployment branch
+policy (default branch and release tags only), the default-branch ruleset (one
+approval from someone other than the last pusher), and the deploy workflow's
+green-verdict rule (PLAN D-2). Decide whether that is enough before assuming a
+human approves every prod deploy.
+
+## The three-person trade-offs
+
+These are explained next to each setting in `baseline.toml`. In short:
+
+- **One approval.** Two would need both other people on every pull request; one
+  person on leave would block all merges.
+- **Last-push approval.** If the reviewer pushes a fix to the author's branch, the
+  reviewer can no longer approve and the author cannot approve their own pull
+  request, so the third developer must. With one person away, the remaining two
+  must not push to each other's branches.
+- **Code-owner review.** Each owner team needs at least two people, or its only
+  member cannot get their own change merged.
+- **Prod reviewers with prevent self-review.** List at least two people, or the
+  only listed reviewer can never deploy their own change.
+- **No bypass list.** Admins follow the rules too. In an emergency an admin can set a
+  ruleset to `evaluate`; verify reports that as FAIL the next night.
+- **Signed commits** are optional and off until all three have signing keys set up.
+- **Release-tag creation** is not restricted by default. With no bypass, restricting
+  it would stop everyone, release automation included. Tags cannot be moved or
+  deleted once made.
+
+## OIDC and Entra federated credentials
+
+With GitHub's default subject template, a job that names an environment gets
+`sub = repo:<owner>/<repo>:environment:<env>`, for example
+`repo:owner/name:environment:prod`. Create one federated credential per environment
+(issuer `https://token.actions.githubusercontent.com`, audience
+`api://AzureADTokenExchange`), each on its own identity with the smallest role. The
+`plan` and `oidc` commands print the exact subjects and an `az` command for each.
+
+Implications:
+
+- Every deploy job must set `environment:`. Without it the subject is
+  `repo:...:ref:refs/heads/main` or `repo:...:pull_request` and Azure refuses it.
+- The subject names the environment, not the branch. The environment's deployment
+  branch policy is what keeps feature branches away from the prod identity, so it
+  must stay in place; verify checks it.
+- Renaming the repo, the owner or an environment breaks the login until the
+  federated credential is updated.
+- A customised subject template (org or repo) changes the subjects. verify checks the
+  repo template (`oidc.subject_template`). # VERIFY org-level template handling
+
+## Azure DevOps to GitHub mapping
+
+| Azure DevOps | GitHub | Where in this tool |
+|---|---|---|
+| Branch policies on `main` (minimum reviewers, reset votes on push, build validation, comment resolution, limit merge types) | Default-branch **ruleset**: pull request rule (approvals, dismiss stale reviews, last-push approval, conversation resolution, merge methods), required status checks, linear history | `[branch_ruleset]` |
+| Branch security (deny force push, deny delete) | Ruleset rules `non_fast_forward` and `deletion` | `[branch_ruleset]` |
+| Automatically included reviewers by path | `CODEOWNERS` plus `require_code_owner_review` | `[codeowners]`, `out/CODEOWNERS` |
+| Tag permissions / locked release tags | Tag **ruleset** on `refs/tags/v*` | `[tag_ruleset]` |
+| Service connections (service principal with secret, or workload identity federation) | **OIDC federated credentials** in Entra, one per GitHub environment, used by `azure/login`. No client secret stored in GitHub | `[oidc]`, printed subjects |
+| Environments with approvals and checks | GitHub **environments** with required reviewers (Enterprise on private repos), prevent self-review and deployment branch policies | `[environments.*]` |
+| Variable groups (plain) | Environment or repository **variables** | Not managed here |
+| Variable groups (secret, or linked to Key Vault) | **Key Vault**, read at deploy time through the OIDC identity. Environment secrets only for values that cannot live in Key Vault | Not managed here; keep secrets out of GitHub where possible |
+| Pipeline permissions, "limit job authorisation scope" | Default `GITHUB_TOKEN` read-only, `permissions:` per job, Actions cannot approve pull requests | `[actions]` |
+| Marketplace extension allowlist | Allowed actions: GitHub-owned, verified creators, plus an allowlist | `[actions]` |
+| Dependency scanning / Advanced Security for Azure DevOps | Dependabot alerts and security updates; GHAS Secret Protection and Code Security | `[security]`, `tier` |
+
+## Files
+
+| Path | What |
+|---|---|
+| `baseline.toml` | Desired state, with the trade-offs in comments |
+| `repo-baseline` | Launcher (`python3.12`) |
+| `repobaseline/config.py` | Load, defaults, validation, placeholder check |
+| `repobaseline/payloads.py` | Pure config-to-payload functions and plan/tier capabilities |
+| `repobaseline/planner.py` | Ordered API steps, dry-run and OIDC rendering |
+| `repobaseline/verify.py` | Read-only drift check, summary, result file |
+| `repobaseline/gh.py` | `gh api` wrapper; read-only unless built for `--apply` |
+| `repobaseline/generate.py` | `dependabot.yml` and `CODEOWNERS` templates |
+| `tests/` | Unit tests, no network |
+| `out/` | Generated templates and the default result file |
+
+## Why Python and not Bash
+
+The core of the tool is turning config into JSON payloads and comparing JSON
+responses with the desired state. In Python those are plain functions that the unit
+tests call directly with no network. In Bash they would be `jq` filters that are
+harder to test and to read. Python 3.12's standard library also reads TOML, so the
+config keeps its comments without a third-party YAML parser.
+
+PLAN.md section 3.3 assumes harness glue is PowerShell 7 and adds no Python
+toolchain. This tool is the exception the build brief allowed. It needs only the
+Python 3.12 that GitHub-hosted Ubuntu runners already provide # VERIFY, and it plugs
+into the harness only through the result file. Porting to PowerShell later means
+porting `payloads.py` and `verify.py`; the tests describe the behaviour to keep.
+
+## Items marked VERIFY
+
+From `grep -rn "# VERIFY"` across the tool, plus the README:
+
+1. Private vulnerability reporting is public-repo only (`baseline.toml`, `payloads.py`).
+2. Standalone Secret Protection is switched on by `secret_scanning`, and standalone
+   Code Security by `code_security`, in `security_and_analysis`; the old
+   `advanced_security` key is not sent (`payloads.py`).
+3. `allowed_merge_methods` (pull request rule) and `do_not_enforce_on_create`
+   (status checks rule) are accepted and returned (`payloads.py`, `verify.py`).
+4. `patterns_allowed` only takes effect on private repos in an enterprise
+   (`baseline.toml`, `payloads.py`).
+5. Fork pull request settings on an **org-owned** private repo: whether the org must
+   allow fork workflows first (`planner.py`). Confirmed readable on a user-owned
+   private repo.
+6. A `403` from code scanning default setup, as admin, means Code Security is off
+   (`verify.py`).
+7. The `estate-reader` GitHub App token reports `permissions.admin`. If it does not,
+   disabled settings show INFRA instead of FAIL and drift goes amber, not red
+   (`verify.py` `classify()`). Test with the real App token before relying on the
+   nightly run.
+8. Org-level OIDC subject template handling; verify reads only the repo template
+   (`planner.py`, README).
+9. The ASP.NET Zero solution folder for Dependabot (`nuget_directory`, likely
+   `aspnet-core/`) (`baseline.toml`).
+10. GitHub App permission names for `estate-reader` (`VERIFY-SAMPLE.md`).
+11. Python 3.12 on the runner image used by `nightly-estate` (README).
+
+Confirmed during the build and no longer marked: `sha_pinning_required` is returned
+by `GET actions/permissions`; the Actions, environments and repo endpoints and
+fields match GitHub's REST docs as read on 14 December 2026; required reviewers and
+wait timers on private repos need Enterprise.

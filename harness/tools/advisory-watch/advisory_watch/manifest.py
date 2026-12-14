@@ -1,0 +1,104 @@
+"""Load and validate stack-manifest.yml."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+from .models import Component
+from .versions import VersionError, is_unknown, parse_range
+
+
+class ConfigError(Exception):
+    """A configuration or manifest problem. The CLI exits 3 on this."""
+
+
+_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def _list(value, where: str) -> list:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(f"{where} must be a list")
+    return value
+
+
+def load_manifest(path: str | Path) -> list[Component]:
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"cannot read manifest {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        raise ConfigError("manifest must have a top-level 'components' list")
+    seen: set[str] = set()
+    out = []
+    for i, raw in enumerate(data["components"]):
+        where = f"components[{i}]"
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{where} must be a mapping")
+        for key in ("id", "vendor", "product", "version", "internet_facing", "owner"):
+            if key not in raw:
+                raise ConfigError(f"{where} is missing '{key}'")
+        cid = str(raw["id"])
+        if not _ID.match(cid):
+            raise ConfigError(f"{where}.id '{cid}' must be lower-case letters, digits and hyphens")
+        if cid in seen:
+            raise ConfigError(f"duplicate component id '{cid}'")
+        seen.add(cid)
+        if not isinstance(raw["internet_facing"], bool):
+            raise ConfigError(f"{where}.internet_facing must be true or false")
+        version = str(raw["version"]).strip()
+        if not is_unknown(version):
+            try:
+                parse_range(version)
+            except VersionError as exc:
+                raise ConfigError(f"{where}.version: {exc}") from exc
+        ident = raw.get("match") or {}
+        if not isinstance(ident, dict):
+            raise ConfigError(f"{where}.match must be a mapping")
+        patterns = [str(p) for p in _list(ident.get("product_patterns"), f"{where}.match.product_patterns")]
+        for p in patterns:
+            try:
+                re.compile(p)
+            except re.error as exc:
+                raise ConfigError(f"{where}.match.product_patterns: bad regex {p!r}: {exc}") from exc
+        packages = _list(ident.get("packages"), f"{where}.match.packages")
+        for p in packages:
+            if not isinstance(p, dict) or "ecosystem" not in p or "name" not in p:
+                raise ConfigError(f"{where}.match.packages entries need ecosystem and name")
+        vendors = [str(v) for v in _list(ident.get("vendors"), f"{where}.match.vendors")] or [str(raw["vendor"])]
+        products = [str(v) for v in _list(ident.get("products"), f"{where}.match.products")] or [str(raw["product"])]
+        out.append(
+            Component(
+                id=cid,
+                name=str(raw.get("name", cid)),
+                vendor=str(raw["vendor"]),
+                product=str(raw["product"]),
+                version=version,
+                internet_facing=raw["internet_facing"],
+                owner=str(raw["owner"]),
+                vendors=vendors,
+                products=products,
+                product_patterns=patterns,
+                keywords=[str(k) for k in _list(ident.get("keywords"), f"{where}.match.keywords")],
+                cpe=[str(c) for c in _list(ident.get("cpe"), f"{where}.match.cpe")],
+                packages=packages,
+                github_repos=[str(r).lower() for r in _list(ident.get("github_repos"), f"{where}.match.github_repos")],
+                dotnet_channel=str(ident["dotnet_channel"]) if ident.get("dotnet_channel") else None,
+            )
+        )
+    if not out:
+        raise ConfigError("manifest has no components")
+    return out
+
+
+def load_yaml(path: str | Path) -> dict:
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must be a mapping")
+    return data

@@ -1,0 +1,2667 @@
+{
+ "DocumentTitle": {
+  "Value": "November 2026 Security Updates"
+ },
+ "DocumentType": {
+  "Value": "Security Update"
+ },
+ "DocumentPublisher": {
+  "ContactDetails": {
+   "Value": "secure@microsoft.com"
+  },
+  "IssuingAuthority": {
+   "Value": "The Microsoft Security Response Center (MSRC) identifies, monitors, resolves, and responds to security incidents and Microsoft software security vulnerabilities. For more information, see http://www.microsoft.com/security/msrc."
+  },
+  "Type": 0
+ },
+ "DocumentTracking": {
+  "Identification": {
+   "ID": {
+    "Value": "2026-Nov"
+   },
+   "Alias": {
+    "Value": "2026-Nov"
+   }
+  },
+  "Status": 2,
+  "Version": "1.0",
+  "RevisionHistory": [
+   {
+    "Number": "5484",
+    "Date": "2026-12-14T01:05:43",
+    "Description": {
+     "Value": "November 2026 Security Updates"
+    }
+   }
+  ],
+  "InitialReleaseDate": "2026-11-10T08:00:00",
+  "CurrentReleaseDate": "2026-12-14T01:05:43"
+ },
+ "DocumentNotes": [
+  {
+   "Title": "Release Notes",
+   "Audience": "Public",
+   "Type": 1,
+   "Ordinal": "0",
+   "Value": "<h2 id=\"this-release-consists-of-1094-microsoft-cves\">This release consists of 1094 Microsoft CVEs:</h2>\n<table>\n<thead>\n<tr>\n<th>Product Family</th>\n<th>Updates per Product/Version</th>\n<th>Vulnerabilities Addressed</th>\n<th>Distinct Updates</th>\n<th>Type of Update</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>Azure</td>\n<td>1</td>\n<td>20</td>\n<td></td>\n<td>Individual</td>\n</tr>\n<tr>\n<td>Defender</td>\n<td>1</td>\n<td>1</td>\n<td>1</td>\n<td>Cumulative</td>\n</tr>\n<tr>\n<td>Developer Tools</td>\n<td>1</td>\n<td>53</td>\n<td>28</td>\n<td>Cumulative</td>\n</tr>\n<tr>\n<td>Exchange Server</td>\n<td>1</td>\n<td>9</td>\n<td>1</td>\n<td>Cumulative</td>\n</tr>\n<tr>\n<td>Office</td>\n<td>1</td>\n<td>174</td>\n<td>7</td>\n<td>Cumulative (except 2016)</td>\n</tr>\n<tr>\n<td>Other</td>\n<td>1</td>\n<td>25</td>\n<td></td>\n<td>Individual</td>\n</tr>\n<tr>\n<td>SQL Server</td>\n<td>1</td>\n<td>59</td>\n<td>13</td>\n<td>Cumulative</td>\n</tr>\n<tr>\n<td>SharePoint Server</td>\n<td>1</td>\n<td>27</td>\n<td>3</td>\n<td>Cumulative</td>\n</tr>\n<tr>\n<td>Windows</td>\n<td>1</td>\n<td>726</td>\n<td></td>\n<td>Cumulative</td>\n</tr>\n</tbody>\n</table>\n<h3 id=\"notable-cves\">Notable CVEs</h3>\n<table>\n<thead>\n<tr>\n<th>CVE ID</th>\n<th>Title</th>\n<th>Notable Item</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-124194\">CVE-2026-124194</a></td>\n<td>Microsoft Outlook Spoofing Vulnerability</td>\n<td>Exploitation Detected</td>\n</tr>\n</tbody>\n</table>\n<h2 id=\"we-are-republishing-165-non-microsoft-cve-chrome-cves-not-listed\">We are republishing 165 non-Microsoft CVE (Chrome CVEs not listed):</h2>\n<h2 id=\"security-update-guide-blog-posts\">Security Update Guide Blog Posts</h2>\n<table>\n<thead>\n<tr>\n<th>Date</th>\n<th>Blog Post</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>October 13, 2026</td>\n<td><a href=\"https://www.microsoft.com/en-us/msrc/blog/2026/10/using-risk-cohorts-to-prioritize-security-updates\">Using risk cohorts to prioritize security updates</a></td>\n</tr>\n<tr>\n<td>October 31, 2025</td>\n<td><a href=\"https://www.microsoft.com/en-us/msrc/blog/2025/10/introducing-new-features-improved-security-experience\">You asked, we delivered: Introducing new features for an improved security experience</a></td>\n</tr>\n<tr>\n<td>October 28, 2025</td>\n<td><a href=\"https://www.microsoft.com/en-us/msrc/blog/2025/10/understanding-cve-2025-55315\">Understanding CVE-2025-55315: What CISOs, security engineers, and sysadmins should know</a></td>\n</tr>\n<tr>\n<td>October 22, 2025</td>\n<td><a href=\"https://www.microsoft.com/en-us/msrc/blog/2025/10/toward-greater-transparency-machine-readable-vulnerability-exploitability-xchange-for-azure-linux\">Toward greater transparency: Introducing machine-readable Vulnerability Exploitability Xchange (VEX) for Azure Linux and beyond</a></td>\n</tr>\n<tr>\n<td>November 12, 2024</td>\n<td><a href=\"https://aka.ms/MSRC-CSAF-Blog\">Toward greater transparency: Publishing machine-readable CSAF files</a></td>\n</tr>\n<tr>\n<td>June 27, 2024</td>\n<td><a href=\"https://msrc.microsoft.com/blog/2024/06/toward-greater-transparency-unveiling-cloud-service-cves/\">Toward greater transparency: Unveiling Cloud Service CVEs</a></td>\n</tr>\n<tr>\n<td>April 9, 2024</td>\n<td><a href=\"https://aka.ms/MSRC-CWE-Blog\">Toward greater transparency: Security Update Guide now shares CWEs for CVEs</a></td>\n</tr>\n</tbody>\n</table>\n<h2 id=\"relevant-resources\">Relevant Resources</h2>\n<ul>\n<li>The new Hotpatching feature is now generally available. Please see <a href=\"https://docs.microsoft.com/en-us/azure/automanage/automanage-hotpatch?WT.mc_id=modinfra-18529-thmaure\">Hotpatching feature for Windows Server Azure Edition virtual machines (VMs)</a> for more information.</li>\n<li>Windows 10 and Windows 11 updates are cumulative. The monthly security release includes all security fixes for vulnerabilities that affect Windows 10 and Windows 11, in addition to non-security updates. The updates are available via the <a href=\"https://www.catalog.update.microsoft.com/Home.aspx\">Microsoft Update Catalog</a>. For information on lifecycle and support dates for Windows 10  and Windows 11 operating systems, please see <a href=\"https://docs.microsoft.com/en-us/lifecycle/faq/windows\">Windows Lifecycle Facts Sheet</a>.</li>\n<li>Microsoft is improving Windows Release Notes. For more information, please see <a href=\"https://techcommunity.microsoft.com/t5/windows-it-pro-blog/what-s-next-for-windows-release-notes/ba-p/1754399\">What's next for Windows release notes</a>.</li>\n<li>A list of the latest servicing stack updates for each operating system can be found in <a href=\"https://msrc.microsoft.com/update-guide/en-us/vulnerability/ADV990001\">ADV990001</a>. This list will be updated whenever a new servicing stack update is released. It is important to install the latest servicing stack update.</li>\n<li>In addition to security changes for the vulnerabilities, updates include defense-in-depth updates to help improve security-related features.</li>\n<li>Customers running Windows Server 2008 R2, or Windows Server 2008 need to purchase the Extended Security Update to continue receiving security updates. See <a href=\"https://support.microsoft.com/en-us/topic/procedure-to-continue-receiving-security-updates-after-extended-support-ends-on-january-14-2020-48c59204-fe67-3f42-84fc-c3c3145ff28e\">4522133</a> for more information.</li>\n</ul>\n<h2 id=\"known-issues\">Known Issues</h2>\n<p>You can see these in more detail from the Deployments tab by selecting <strong>Known Issues</strong> column in the <strong>Edit Columns</strong> panel.</p>\n<p>For more information about Windows Known Issues, please see <a href=\"https://docs.microsoft.com/en-us/windows/release-information/windows-message-center\">Windows message center</a> (links to currently-supported versions of Windows are in the left pane).</p>\n<table>\n<thead>\n<tr>\n<th>KB Article</th>\n<th>Product</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5129299\">5129299</a></td>\n<td>SQL Server 2025 CU10</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5129300\">5129300</a></td>\n<td>SQL Server 2022 CU27</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131077\">5131077</a></td>\n<td>Windows Server 2025 (Hotpatch)</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131080\">5131080</a></td>\n<td>Windows Server 2025</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131085\">5131085</a></td>\n<td>Windows 10, version 1809, Windows Server 2019</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131090\">5131090</a></td>\n<td>Windows Server 2022</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131096\">5131096</a></td>\n<td>Windows 10, versions 21H2,  22H2</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5131291\">5131291</a></td>\n<td>Windows 10, version 1607. Windows Server 2016</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5135242\">5135242</a></td>\n<td>.NET 9.0 Update</td>\n</tr>\n<tr>\n<td><a href=\"https://support.microsoft.com/help/5135243\">5135243</a></td>\n<td>.NET 8.0 Update</td>\n</tr>\n</tbody>\n</table>\n"
+  },
+  {
+   "Title": "Legal Disclaimer",
+   "Audience": "Public",
+   "Type": 5,
+   "Ordinal": "1",
+   "Value": "The information provided in the Microsoft Knowledge Base is provided \"as is\" without warranty of any kind. Microsoft disclaims all warranties, either express or implied, including the warranties of merchantability and fitness for a particular purpose. In no event shall Microsoft Corporation or its suppliers be liable for any damages whatsoever including direct, indirect, incidental, consequential, loss of business profits or special damages, even if Microsoft Corporation or its suppliers have been advised of the possibility of such damages. Some states do not allow the exclusion or limitation of liability for consequential or incidental damages so the foregoing limitation may not apply."
+  }
+ ],
+ "ProductTree": {
+  "FullProductName": [
+   {
+    "ProductID": "11478",
+    "CPE": "cpe:2.3:a:microsoft:sql_server_2017:*:-:*:*:*:*:x64:*",
+    "Value": "Microsoft SQL Server 2017 for x64-based Systems (GDR)"
+   },
+   {
+    "ProductID": "11821",
+    "CPE": "cpe:2.3:a:microsoft:sql_server_2019:*:*:*:*:*:*:x64:*",
+    "Value": "Microsoft SQL Server 2019 for x64-based Systems (GDR)"
+   },
+   {
+    "ProductID": "12147",
+    "CPE": "cpe:2.3:a:microsoft:sql_server_2022:*:*:*:*:*:*:x64:*",
+    "Value": "Microsoft SQL Server 2022 for x64-based Systems (GDR)"
+   },
+   {
+    "ProductID": "12383",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_entra_id:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft Entra ID"
+   },
+   {
+    "ProductID": "16767",
+    "CPE": "cpe:2.3:a:microsoft:visual_studio_2022:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft Visual Studio 2022 version 17.14"
+   },
+   {
+    "ProductID": "20748",
+    "CPE": "cpe:2.3:a:microsoft:sql_server_2025:*:*:*:*:*:*:x64:*",
+    "Value": "Microsoft SQL Server 2025 for x64-based Systems (GDR)"
+   },
+   {
+    "ProductID": "22007",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_sql_server_2017_for_x64-based_systems_\\(cu31\\):*:*:*:*:*:*:*:*",
+    "Value": "Microsoft SQL Server 2017 for x64-based Systems (CU31)"
+   },
+   {
+    "ProductID": "22008",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_sql_server_2019_for_x64-based_systems_\\(cu32\\):*:*:*:*:*:*:*:*",
+    "Value": "Microsoft SQL Server 2019 for x64-based Systems (CU32)"
+   },
+   {
+    "ProductID": "22009",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_sql_server_2022_for_x64-based_systems_\\(cu27\\):*:*:*:*:*:*:*:*",
+    "Value": "Microsoft SQL Server 2022 for x64-based Systems (CU27)"
+   },
+   {
+    "ProductID": "22220",
+    "CPE": "cpe:2.3:a:microsoft:.net_8.0_installed_on_windows:*:*:*:*:*:*:*:*",
+    "Value": ".NET 8.0 installed on Windows"
+   },
+   {
+    "ProductID": "22221",
+    "CPE": "cpe:2.3:a:microsoft:.net_8.0_installed_on_linux:*:*:*:*:*:*:*:*",
+    "Value": ".NET 8.0 installed on Linux"
+   },
+   {
+    "ProductID": "22222",
+    "CPE": "cpe:2.3:a:microsoft:.net_8.0_installed_on_mac_os:*:*:*:*:*:*:*:*",
+    "Value": ".NET 8.0 installed on Mac OS"
+   },
+   {
+    "ProductID": "22223",
+    "CPE": "cpe:2.3:a:microsoft:.net_9.0_installed_on_windows:*:*:*:*:*:*:*:*",
+    "Value": ".NET 9.0 installed on Windows"
+   },
+   {
+    "ProductID": "22224",
+    "CPE": "cpe:2.3:a:microsoft:.net_9.0_installed_on_linux:*:*:*:*:*:*:*:*",
+    "Value": ".NET 9.0 installed on Linux"
+   },
+   {
+    "ProductID": "22225",
+    "CPE": "cpe:2.3:a:microsoft:.net_9.0_installed_on_mac_os:*:*:*:*:*:*:*:*",
+    "Value": ".NET 9.0 installed on Mac OS"
+   },
+   {
+    "ProductID": "22226",
+    "CPE": "cpe:2.3:a:microsoft:.net_10.0_installed_on_windows:*:*:*:*:*:*:*:*",
+    "Value": ".NET 10.0 installed on Windows"
+   },
+   {
+    "ProductID": "22227",
+    "CPE": "cpe:2.3:a:microsoft:.net_10.0_installed_on_linux:*:*:*:*:*:*:*:*",
+    "Value": ".NET 10.0 installed on Linux"
+   },
+   {
+    "ProductID": "22228",
+    "CPE": "cpe:2.3:a:microsoft:.net_10.0_installed_on_mac_os:*:*:*:*:*:*:*:*",
+    "Value": ".NET 10.0 installed on Mac OS"
+   },
+   {
+    "ProductID": "22229",
+    "CPE": "cpe:2.3:a:microsoft:.net_11.0_installed_on_windows:*:*:*:*:*:*:*:*",
+    "Value": ".NET 11.0 installed on Windows"
+   },
+   {
+    "ProductID": "22230",
+    "CPE": "cpe:2.3:a:microsoft:.net_11.0_installed_on_linux:*:*:*:*:*:*:*:*",
+    "Value": ".NET 11.0 installed on Linux"
+   },
+   {
+    "ProductID": "22231",
+    "CPE": "cpe:2.3:a:microsoft:.net_11.0_installed_on_mac_os:*:*:*:*:*:*:*:*",
+    "Value": ".NET 11.0 installed on Mac OS"
+   },
+   {
+    "ProductID": "22233",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_visual_studio_2026_version_18.11:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft Visual Studio 2026 version 18.11"
+   },
+   {
+    "ProductID": "22234",
+    "CPE": "cpe:2.3:a:microsoft:microsoft_visual_studio_2026_version_18.12:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft Visual Studio 2026 version 18.12"
+   },
+   {
+    "ProductID": "22379",
+    "CPE": "cpe:2.3:a:microsoft:sql_server_2025_for_x64-based_systems_cu10:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft SQL Server 2025 for x64-based Systems CU10"
+   },
+   {
+    "ProductID": "22559",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.3:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.3"
+   },
+   {
+    "ProductID": "22562",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.8:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.8"
+   },
+   {
+    "ProductID": "22566",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.11:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.11"
+   },
+   {
+    "ProductID": "22569",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.12:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.12"
+   },
+   {
+    "ProductID": "22572",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.14:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.14"
+   },
+   {
+    "ProductID": "22574",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.0"
+   },
+   {
+    "ProductID": "22576",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.7:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.7"
+   },
+   {
+    "ProductID": "22578",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.10:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.10"
+   },
+   {
+    "ProductID": "22580",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.11:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.11"
+   },
+   {
+    "ProductID": "22582",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.0"
+   },
+   {
+    "ProductID": "22584",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.1"
+   },
+   {
+    "ProductID": "22586",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.5.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.5.0"
+   },
+   {
+    "ProductID": "22588",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.6.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.6.0"
+   },
+   {
+    "ProductID": "22590",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.6.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.6.1"
+   },
+   {
+    "ProductID": "22592",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.6.2:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.6.2"
+   },
+   {
+    "ProductID": "22593",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.6.3:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.6.3"
+   },
+   {
+    "ProductID": "22595",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.7.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.7.0"
+   },
+   {
+    "ProductID": "22597",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.7.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.7.1"
+   },
+   {
+    "ProductID": "22598",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.7.2:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.7.2"
+   },
+   {
+    "ProductID": "22599",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.9.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.9.0"
+   },
+   {
+    "ProductID": "22600",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.10.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.10.0"
+   },
+   {
+    "ProductID": "22601",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.13.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.13.0"
+   },
+   {
+    "ProductID": "22602",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.3.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.3.0"
+   },
+   {
+    "ProductID": "22603",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.4.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.4.0"
+   },
+   {
+    "ProductID": "22604",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.5.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.5.0"
+   },
+   {
+    "ProductID": "22605",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.5.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.5.1"
+   },
+   {
+    "ProductID": "22606",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.6.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.6.0"
+   },
+   {
+    "ProductID": "22607",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.8.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.8.0"
+   },
+   {
+    "ProductID": "22608",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.8.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.8.1"
+   },
+   {
+    "ProductID": "22609",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_18.9.0:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 18.9.0"
+   },
+   {
+    "ProductID": "22610",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.3.0-preview-20220426-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.3.0-preview-20220426-02"
+   },
+   {
+    "ProductID": "22611",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.3.0-preview-20220530-08:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.3.0-preview-20220530-08"
+   },
+   {
+    "ProductID": "22612",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.3.0-preview-20220612-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.3.0-preview-20220612-01"
+   },
+   {
+    "ProductID": "22613",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.0-preview-20220707-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.0-preview-20220707-01"
+   },
+   {
+    "ProductID": "22614",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.0-preview-20220726-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.0-preview-20220726-02"
+   },
+   {
+    "ProductID": "22615",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.0-preview-20221003-03:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.0-preview-20221003-03"
+   },
+   {
+    "ProductID": "22616",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.4.0-release-20220926-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.4.0-release-20220926-01"
+   },
+   {
+    "ProductID": "22617",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.5.0-preview-20221003-04:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.5.0-preview-20221003-04"
+   },
+   {
+    "ProductID": "22618",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.5.0-preview-20221221-03:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.5.0-preview-20221221-03"
+   },
+   {
+    "ProductID": "22619",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.6.0-preview-20230223-05:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.6.0-preview-20230223-05"
+   },
+   {
+    "ProductID": "22620",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.7.0-preview-23364-03:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.7.0-preview-23364-03"
+   },
+   {
+    "ProductID": "22621",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.7.0-preview.23280.1:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.7.0-preview.23280.1"
+   },
+   {
+    "ProductID": "22622",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.8.0-preview-23371-04:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.8.0-preview-23371-04"
+   },
+   {
+    "ProductID": "22623",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.8.0-preview-23424-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.8.0-preview-23424-02"
+   },
+   {
+    "ProductID": "22624",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.8.0-release-23468-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.8.0-release-23468-02"
+   },
+   {
+    "ProductID": "22625",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.9.0-preview-23503-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.9.0-preview-23503-02"
+   },
+   {
+    "ProductID": "22626",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.9.0-preview-23531-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.9.0-preview-23531-01"
+   },
+   {
+    "ProductID": "22627",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.9.0-preview-23577-04:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.9.0-preview-23577-04"
+   },
+   {
+    "ProductID": "22628",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.9.0-release-23619-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.9.0-release-23619-01"
+   },
+   {
+    "ProductID": "22629",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.10.0-preview-24080-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.10.0-preview-24080-01"
+   },
+   {
+    "ProductID": "22630",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.10.0-release-24177-07:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.10.0-release-24177-07"
+   },
+   {
+    "ProductID": "22631",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.11.0-release-24352-06:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.11.0-release-24352-06"
+   },
+   {
+    "ProductID": "22632",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.11.0-release-24373-02:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.11.0-release-24373-02"
+   },
+   {
+    "ProductID": "22633",
+    "CPE": "cpe:2.3:a:microsoft:microsoft.testplatform.cli_version_17.14.0-preview-25107-01:*:*:*:*:*:*:*:*",
+    "Value": "Microsoft.TestPlatform.CLI version 17.14.0-preview-25107-01"
+   }
+  ]
+ },
+ "Vulnerability": [
+  {
+   "Title": {
+    "Value": ".NET VSTest Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Improper access control in .NET VSTest CLI allows an authorized attacker to elevate privileges locally.</p>\n"
+    },
+    {
+     "Title": ".NET",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": ".NET"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-105544",
+   "CWE": [
+    {
+     "ID": "CWE-15",
+     "Value": "External Control of System or Configuration Setting"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "22559",
+      "22562",
+      "22566",
+      "22569",
+      "22572",
+      "22574",
+      "22576",
+      "22578",
+      "22580",
+      "22582",
+      "22584",
+      "22586",
+      "22588",
+      "22590",
+      "22592",
+      "22593",
+      "22595",
+      "22597",
+      "22598",
+      "22599",
+      "22600",
+      "22601",
+      "22602",
+      "22603",
+      "22604",
+      "22605",
+      "22606",
+      "22607",
+      "22608",
+      "22609",
+      "22610",
+      "22611",
+      "22612",
+      "22613",
+      "22614",
+      "22615",
+      "22616",
+      "22617",
+      "22618",
+      "22619",
+      "22620",
+      "22621",
+      "22622",
+      "22623",
+      "22624",
+      "22625",
+      "22626",
+      "22627",
+      "22628",
+      "22629",
+      "22630",
+      "22631",
+      "22632",
+      "22633",
+      "22220",
+      "22221",
+      "22222",
+      "22223",
+      "22224",
+      "22225",
+      "22226",
+      "22227",
+      "22228",
+      "22229",
+      "22230",
+      "22231",
+      "16767",
+      "22233",
+      "22234"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22559"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22562"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22566"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22569"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22572"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22574"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22576"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22578"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22580"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22582"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22584"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22586"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22588"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22590"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22592"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22593"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22595"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22597"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22598"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22599"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22600"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22601"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22602"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22603"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22604"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22605"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22606"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22607"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22608"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22609"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22610"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22611"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22612"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22613"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22614"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22615"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22616"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22617"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22618"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22619"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22620"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22621"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22622"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22623"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22624"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22625"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22626"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22627"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22628"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22629"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22630"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22631"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22632"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22633"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22220"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22221"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22222"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22223"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22224"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22225"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22226"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22227"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22228"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22229"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22230"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22231"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "16767"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22233"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22234"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22559"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22562"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22566"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22569"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22572"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22574"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22576"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22578"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22580"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22582"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22584"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22586"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22588"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22590"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22592"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22593"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22595"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22597"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22598"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22599"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22600"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22601"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22602"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22603"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22604"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22605"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22606"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22607"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22608"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22609"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22610"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22611"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22612"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22613"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22614"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22615"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22616"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22617"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22618"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22619"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22620"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22621"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22622"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22623"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22624"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22625"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22626"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22627"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22628"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22629"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22630"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22631"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22632"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22633"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22220"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22221"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22222"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22223"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22224"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22225"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22226"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22227"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22228"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22229"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22230"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22231"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "16767"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22233"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22234"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation Less Likely"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22220"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22221"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22222"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22223"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22224"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22225"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22226"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22227"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22228"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22229"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22230"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22231"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "16767"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22233"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22234"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Ordinal": "1843",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-11-10T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    },
+    {
+     "Number": "2.0",
+     "Date": "2026-11-11T08:00:00",
+     "Description": {
+      "Value": "<p>Changes made to the security updates links and information.  This is an informational change only.</p>\n"
+     }
+    },
+    {
+     "Number": "2.1",
+     "Date": "2026-11-16T08:00:00",
+     "Description": {
+      "Value": "<p>Corrected the CVE description and title. This is an informational change only.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Authentication Methods Portal Extension Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Improper neutralization of input during web page generation ('cross-site scripting') in Authentication Methods Portal Extension allows an unauthorized attacker to elevate privileges over a network.</p>\n"
+    },
+    {
+     "Title": "Authentication Methods Portal Extension",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "Authentication Methods Portal Extension"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-109490",
+   "CWE": [
+    {
+     "ID": "CWE-79",
+     "Value": "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "12383"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "12383"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Critical"
+     },
+     "ProductID": [
+      "12383"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation Less Likely"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 9.3,
+     "TemporalScore": 8.1,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N/E:U/RL:O/RC:C",
+     "ProductID": [
+      "12383"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Ordinal": "1925",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-11-19T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  },
+  {
+   "Title": {
+    "Value": "Microsoft SQL Server Elevation of Privilege Vulnerability"
+   },
+   "Notes": [
+    {
+     "Title": "Description",
+     "Type": 2,
+     "Ordinal": "0",
+     "Value": "<p>Execution with unnecessary privileges in SQL Server allows an authorized attacker to elevate privileges over a network.</p>\n"
+    },
+    {
+     "Title": "SQL Server",
+     "Type": 7,
+     "Ordinal": "20",
+     "Value": "SQL Server"
+    }
+   ],
+   "DiscoveryDate": "0001-01-01T00:00:00",
+   "DiscoveryDateSpecified": false,
+   "ReleaseDate": "0001-01-01T00:00:00",
+   "ReleaseDateSpecified": false,
+   "CVE": "CVE-2026-116929",
+   "CWE": [
+    {
+     "ID": "CWE-250",
+     "Value": "Execution with Unnecessary Privileges"
+    }
+   ],
+   "ProductStatuses": [
+    {
+     "ProductID": [
+      "20748",
+      "22379",
+      "11821",
+      "11478",
+      "12147",
+      "22009",
+      "22008",
+      "22007"
+     ],
+     "Type": 3
+    }
+   ],
+   "Threats": [
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "20748"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22379"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "11821"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "11478"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "12147"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22009"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22008"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Elevation of Privilege"
+     },
+     "ProductID": [
+      "22007"
+     ],
+     "Type": 0,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "20748"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22379"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "11821"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "11478"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "12147"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22009"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22008"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Important"
+     },
+     "ProductID": [
+      "22007"
+     ],
+     "Type": 3,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    },
+    {
+     "Description": {
+      "Value": "Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation Less Likely"
+     },
+     "Type": 1,
+     "Date": "0001-01-01T00:00:00",
+     "DateSpecified": false
+    }
+   ],
+   "CVSSScoreSets": [
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "20748"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "11821"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "11478"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "12147"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22009"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22008"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    },
+    {
+     "BaseScore": 7.5,
+     "TemporalScore": 6.5,
+     "EnvironmentalScore": 0,
+     "Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H/E:U/RL:O/RC:C",
+     "ProductID": [
+      "22007"
+     ],
+     "IsTemporalScoreFieldSpecified": false
+    }
+   ],
+   "Ordinal": "2182",
+   "RevisionHistory": [
+    {
+     "Number": "1.0",
+     "Date": "2026-11-10T08:00:00",
+     "Description": {
+      "Value": "<p>Information published.</p>\n"
+     }
+    }
+   ]
+  }
+ ]
+}
