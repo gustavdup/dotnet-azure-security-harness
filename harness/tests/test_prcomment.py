@@ -130,6 +130,14 @@ def test_the_teams_own_security_test_shows_name_assertion_and_line(tmp_path, con
     assert all("Should" not in f["message"] and "invoiceMethods" not in f["message"] for f in o.findings)
 
 
+def test_a_repeated_assertion_message_is_shown_once(tmp_path, config_dir):
+    sec = [{"file": "src/M.cs", "line": 99, "test": f"T04.T04_{n}", "assertion": "Startup failed: pass phrase is a template default",
+            "message": f"test failed: T04.T04_{n}"} for n in ("a", "b")]
+    v = _verdict(tmp_path, config_dir, {"PR-06-SEC": ("FAIL", "tests_failed", 0, 2, 2)}, {"PR-06-SEC": sec})
+    body = P.render(v, _hints(), _ctx())
+    assert body.count("Startup failed: pass phrase") == 1 and "`T04.T04_b` failed: same message as above" in body
+
+
 def test_a_hint_for_a_test_name_prefix_is_used(tmp_path):
     h = P.Hints.load(HINTS)
     assert h.find("PR-06-SEC", "tests_failed", test="T04_ProductionExposureTests.T04_production_host_is_up").key.endswith("host_is_up")
