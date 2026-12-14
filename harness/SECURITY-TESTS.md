@@ -19,8 +19,32 @@ The security tests run in their own PR gate job, **"Security tests (T01-T04 and 
 - A skipped test is not a pass. Any skipped or not-run test fails PR-06-SEC, so delete or fix a test rather than skipping it.
 - If no project matches the patterns, PR-06-SEC fails with `no_security_tests_found`. It never passes with no security tests.
 - The job builds the security test projects itself, with NuGet Audit off. So a vulnerable package (PR-01) or a red build job never stops the security tests.
-- Each failed test shows as an annotation on the job, with the file and line from the stack trace. The verdict summary lists every failed test under PR-06-SEC. Annotations and the summary name the test only. The assertion message stays in the job log.
-- So give tests names that say what went wrong (for example `T02_tenant_A_cannot_load_tenant_B_invoice`).
+- Each failed test shows as an annotation on the job, with the file and line from the stack trace. The verdict summary lists every failed test under PR-06-SEC. Annotations and the summary name the test only.
+- The pull request comment shows each failed test with its name, the first 300 characters of its assertion message, and the file and line. Values that look like secrets are replaced with `[redacted]` (see `harness/README.md` section 2).
+- So give tests names that say what went wrong (for example `T02_tenant_A_cannot_load_tenant_B_invoice`), and write the assertion message as the fix instruction (next section).
+
+## Write the assertion message as the fix
+
+The developer reads your assertion message in the pull request comment, so say what to do, not only what went wrong. With Shouldly, pass the message as the last argument:
+
+```csharp
+notAuthorised.ShouldBeEmpty(
+    "These methods can be called without logging in. Add [AbpAuthorize(...)] to the method or class, " +
+    "or add it to Security/anonymous-allowlist.txt with a reason.");
+```
+
+Never put a secret in the message, and do not compare against a secret value in a way that prints it (for example `passPhrase.ShouldNotBe("the-real-value")` prints the value). Compare a hash, or assert that the value is empty.
+
+## Adding a fix hint (optional)
+
+Your tests need no hint: the comment shows the test name and assertion message, and the fallback "See the test's message; fix the code or the test". To add an extra hint, add a line under `tests:` in `harness/config/fix-hints.yml`, keyed by the test name or a prefix of it (`Class.Method` or `Method`; the longest match wins):
+
+```yaml
+tests:
+  T05_InvoicePermissionTests.: "Add [AbpAuthorize(PermissionNames.Pages_Invoices_Export)] to the export method."
+```
+
+Hints for scanner findings work the same way under `rules:` (Gitleaks, Semgrep and Checkov rule ids, analyser codes such as CA2100, NuGet codes such as NU1903). A key ending in `*` matches by prefix. The file is harness config, so a change is reviewed through CODEOWNERS.
 
 So adding a check is the same as adding any unit or integration test. Keep security tests in their own project (for example `test/YourApp.SecurityTests`) so they are easy to find and run in the right job. If your project has another name, add a pattern for it to `security_test_projects` rather than renaming it. That change is reviewed through CODEOWNERS, like any harness config.
 
