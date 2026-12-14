@@ -7,6 +7,23 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 2.6.0 (14 Dec 2026)
+
+**The sample app leaves this repo; a tiny fixture and the example tests stay.**
+
+- Removed the sample ASP.NET Boilerplate app (`src/`, `test/`, `build/`, `docker/`, `infra/`, the
+  solution and its root files). It lives on as the first product repo.
+- New `fixture-app/`: a minimal ASP.NET Core API with a unit test project, a security test project
+  (working versions of T01, T03 and T04) and Bicep, so every pr-gate check runs here end to end.
+- New `examples/security-tests/`: T01 to T04 as written for the sample app, each with a header
+  (what it proves, that it is a model, how PR-06-SEC finds test projects, the result rules), and a
+  README. They are not compiled here (they need the sample app).
+- This repo's settings move to `.harness/` (`app.yml` for the fixture, `baseline.toml` with the test
+  repo values). `harness/config/app.yml` and `harness/github/repo-baseline/baseline.toml` are the
+  generic defaults again. With no `HARNESS_SETTINGS_DIR`, a local run uses the repo's `.harness/`
+  when it exists.
+- Gitleaks: the example T03 file may name the public template admin password.
+
 ## 2.5.0 (14 Dec 2026)
 
 **Reusable workflows, the harness image and the release workflow: product repos can call the

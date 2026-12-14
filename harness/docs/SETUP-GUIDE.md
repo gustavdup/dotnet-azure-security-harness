@@ -110,7 +110,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 `main` (PR-07-BASICAUTH and PR-01-CA show WARN on the sample app; that is expected).
 
 Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and yours)", as
-check PR-06-SEC. The four tests were written for the sample app. Port them or write your own
+check PR-06-SEC. The four example tests (`examples/security-tests/`) were written for the sample app. Use them as models and write your own
 before you rely on that job: see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`. To add a security test, put it in
 any test project whose name ends in `.SecurityTests`, or add your own name pattern to
 `security_test_projects` in `harness/config/app.yml`.

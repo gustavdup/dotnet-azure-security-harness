@@ -1,0 +1,4 @@
+# Endpoints that may be called without authentication. One route name per line, then " # " and the reason.
+# An entry that no longer matches an endpoint fails the test, so the list cannot go stale.
+
+Health # liveness probe; returns a constant

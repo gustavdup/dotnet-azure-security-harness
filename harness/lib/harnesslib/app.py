@@ -64,7 +64,12 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
     if config_dir is None:
         from . import paths
         own = paths.settings_dir() / "app.yml"
-        config_dir = own.parent if os.environ.get("HARNESS_SETTINGS_DIR") and own.exists() else repo / "harness" / "config"
+        if os.environ.get("HARNESS_SETTINGS_DIR") and own.exists():
+            config_dir = own.parent
+        elif (repo / ".harness" / "app.yml").exists():
+            config_dir = repo / ".harness"
+        else:
+            config_dir = repo / "harness" / "config"
     f = config_dir / "app.yml"
     data = dict(DEFAULTS)
     if f.exists():

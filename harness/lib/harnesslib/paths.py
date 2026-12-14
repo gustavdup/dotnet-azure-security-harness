@@ -34,7 +34,9 @@ def repo() -> Path:
 def settings_dir() -> Path:
     s = os.environ.get("HARNESS_SETTINGS_DIR", "").strip()
     if not s:
-        return home() / "config"
+        # A local run: the repo's own .harness/ when it has one, else the harness defaults.
+        own = repo() / ".harness"
+        return own if own.is_dir() else home() / "config"
     p = Path(s)
     return (p if p.is_absolute() else repo() / p).resolve()
 

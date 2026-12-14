@@ -77,7 +77,7 @@ jobs:
   # ---- app packages: the team's choice
   nuget:
     name: NuGet (app)
-    covers: App packages (every project from the solution root)
+    covers: App packages, from the repo root (here the fixture in fixture-app)
     kind: app
     ecosystem: nuget
     directories: ["/"]
@@ -86,7 +86,7 @@ jobs:
     auto_merge: "off"
   npm:
     name: npm (app)
-    covers: Every package.json and lock file in the repo (here, the sample app's Web.Mvc project)
+    covers: Every package.json and lock file in the repo (none in this repo today)
     kind: app
     ecosystem: npm
     directories: ["**/*"]

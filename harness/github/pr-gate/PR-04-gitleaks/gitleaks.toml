@@ -33,7 +33,7 @@ secretGroup = 1
 keywords = ["123qwe"]
 [[rules.allowlists]]
 description = "Tests assert that the template password is absent, so they must name it"
-paths = ['''(?i)(^|/)test/[^/]+\.Tests?/''', '''(?i)(^|/)test/[^/]+(SecurityTests|ExposureTests)/''']
+paths = ['''(?i)(^|/)test/[^/]+\.Tests?/''', '''(?i)(^|/)test/[^/]+(SecurityTests|ExposureTests)/''', '''^examples/security-tests/T03_ConfigGuardTests\.cs$''']
 
 # ABP-06: password-like values in JSON settings files.
 [[rules]]

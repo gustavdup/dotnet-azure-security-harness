@@ -14,7 +14,9 @@
 /harness/**/*.baseline.json      @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 # Infrastructure as code
-/infra/                           @CHANGE-ME-org/harness-owners
+/.harness/                        @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/fixture-app/infra/               @CHANGE-ME-org/harness-owners
+/examples/                        @CHANGE-ME-org/harness-owners
 # Azure alert rules (Entra and control-plane). Must stay after /harness/ (later lines win).
 /harness/azure/alerts/            @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)
