@@ -1,0 +1,27 @@
+# Where the application lives. The harness reads every app path from here and nowhere else.
+# Paths are relative to `root`; `root` is relative to the repo root. Every key is optional: the
+# defaults (in brackets) fit a repo whose solution, global.json and infra/ sit at the top.
+version: 1
+
+root: .                          # ["."] the folder holding the solution, for example src
+# solution: App.sln             # [the only *.sln in root] restore, build, and where test projects are listed
+global_json: global.json         # [global.json] the .NET SDK pin (PR-09, EST-02, HX-VERSIONS)
+# nuget_config: NuGet.Config     # [none] checked to exist; dotnet finds it from root up
+infra_dir: infra                 # [infra] Checkov (PR-07) and the basic-auth guard (PR-07-BASICAUTH) scan it
+
+# Test projects: projects in the solution that reference Microsoft.NET.Test.Sdk (or set
+# IsTestProject) and whose path matches one of these globs. [**/*.csproj]
+test_globs:
+  - "**/*.csproj"
+
+# PR-06-SEC: test projects whose name (the .csproj file name) matches one of these patterns run in
+# the security tests job; every other test project runs as PR-06 in the build job. Shell-style,
+# case-insensitive. No match at all fails PR-06-SEC (no_security_tests_found).
+# See harness/github/pr-gate/PR-06-SEC-security-tests/README.md.
+security_test_projects:
+  - "*.SecurityTests"
+  - "*.ProductionExposureTests"
+
+# ABP-04 (PR-05): methods that may be called anonymously. Reuses the T01 allowlist from the app's
+# security tests when it exists (format: Namespace.Class.Method # reason). [none]
+# anonymous_allowlist_file: test/YourApp.SecurityTests/Security/anonymous-allowlist.txt

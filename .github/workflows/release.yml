@@ -1,0 +1,92 @@
+# release: build and publish the harness image for one version (harness/README.md#releasing-the-harness).
+# Run by hand on main after the version's pull request is merged. It pushes
+# ghcr.io/<owner>/<repo>:<version>, checks the image and prints the digest. Pinning that digest
+# into the reusable workflows, the vX.Y.Z tag and the GitHub release are the next, manual step:
+# the job token may not change workflow files.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version in harness/VERSION, for example 3.0.0 (no leading v)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, push and check the harness image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write          # push the image to GitHub Packages (ghcr.io)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version and changelog
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 2; }
+          [ "$(cat harness/VERSION)" = "$VERSION" ] || { echo "::error::harness/VERSION is $(cat harness/VERSION), not $VERSION"; exit 2; }
+          grep -q "^## $VERSION " harness/CHANGELOG.md || { echo "::error::no CHANGELOG entry for $VERSION"; exit 2; }
+          if git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}" "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag v$VERSION exists already"; exit 2
+          fi
+      - name: Build and push
+        id: push
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GITHUB_REPOSITORY" > harness/SOURCE     # the approved source WF-01 checks in product repos
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$image:$VERSION" harness
+          docker push -q "$image:$VERSION"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
+          echo "ref=$image:$VERSION@${ref#*@}" >> "$GITHUB_OUTPUT"
+      - name: Check the pushed image (pull by digest, extract, run harnesslib)
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          docker image rm -f "${REF%@*}" >/dev/null
+          docker pull -q "$REF"
+          cid=$(docker create "$REF")
+          docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+          docker rm "$cid" >/dev/null
+          test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r "$RUNNER_TEMP/harness/requirements.txt"
+          PYTHONPATH="$RUNNER_TEMP/harness/lib" "$RUNNER_TEMP/venv/bin/python" -m harnesslib --help >/dev/null
+      - name: Next step
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          {
+            echo "### Harness image $VERSION"
+            echo
+            echo "\`$REF\`"
+            echo
+            echo "Commit: \`$GITHUB_SHA\`. Next (harness/README.md#releasing-the-harness):"
+            echo
+            echo '```sh'
+            echo "git switch -c release/v$VERSION $GITHUB_SHA"
+            echo "harness/bin/pin-image.sh $REF"
+            echo "git commit -am \"Release v$VERSION: pin the harness image\" && git tag v$VERSION"
+            echo "git push origin release/v$VERSION v$VERSION"
+            echo "gh release create v$VERSION --verify-tag --title v$VERSION --notes \"Image: $REF\""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

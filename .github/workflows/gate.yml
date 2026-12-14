@@ -1,0 +1,89 @@
+# gate: this repo's pull request gate, run the way a product repo runs it. For a pull request from
+# this repo it builds the harness image from the pull request (ghcr.io/<owner>/<repo>:ci-<commit>)
+# and calls pr-gate through workflow_call with it: image pull, extract, settings from .harness/.
+# That run is the integration test. On push to main (and for a fork pull request, which may not push
+# packages) the called jobs use this checkout's harness/ instead. HX-SELFTEST and HX-ACTIONLINT run
+# here because this checkout holds the harness (harness/config/checks.yml).
+# `verdict` is the only required status check (ruleset); the fix-it summary is on "harness / verdict".
+name: gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.sha }}
+  # A newer push to the same PR supersedes the old run; every commit on main keeps its verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Harness image from this commit
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write          # push the ci-<commit> image
+    outputs:
+      ref: ${{ steps.push.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GITHUB_REPOSITORY" > harness/SOURCE
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t "$image:ci-$SHA" harness
+          docker push -q "$image:ci-$SHA"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:ci-$SHA")
+          echo "ref=$image:ci-$SHA@${ref#*@}" >> "$GITHUB_OUTPUT"
+          echo "Harness image for this run: \`$image:ci-$SHA@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  harness:
+    needs: [build]
+    if: ${{ !cancelled() && needs.build.result != 'failure' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      id-token: write
+      packages: read
+    uses: ./.github/workflows/pr-gate.yml
+    with:
+      harness-image: ${{ needs.build.outputs.ref }}
+      settings-dir: .harness
+    secrets:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+
+  verdict:
+    # The one required status check. It passes only when the harness verdict passed; the fix-it
+    # summary is on "harness / verdict".
+    name: verdict
+    if: always()
+    needs: [harness]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Harness verdict (fix-it summary in the job summary)
+        env:
+          RESULT: ${{ needs.harness.outputs.verdict }}
+          SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
+          NOTES: ${{ needs.harness.outputs.fixit-notes }}
+        run: |
+          printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
+          echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
+          [ "$RESULT" = "pass" ]

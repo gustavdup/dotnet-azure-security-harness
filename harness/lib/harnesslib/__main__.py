@@ -353,7 +353,9 @@ def cmd_bicep_guard(a):
 def cmd_wf_guard(a):
     files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
     sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
-    return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files), sync))
+    # A product repo's run (harness from a released image): the callers must point at that release's source.
+    source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
+    return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source), sync))
 
 
 def cmd_currency(a):
@@ -397,7 +399,8 @@ def cmd_estate(a):
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
                                           tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES},
-                                          updates_path=S("updates.yml"))
+                                          updates_path=S("updates.yml"), home=HOME,
+                                          harness_source=_product_source())
             if a.versions_out:
                 Path(a.versions_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.versions_out).write_text(rep.to_json(), encoding="utf-8")
@@ -507,12 +510,48 @@ def cmd_pr_comment(a):
     return code
 
 
+DEFAULT_BASELINES = {"semgrep": "harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json",
+                     "checkov": "harness/github/pr-gate/PR-07-checkov/checkov.baseline.json"}
+
+
+def resolve_path(name: str) -> Path:
+    """Where a product file is, for the workflows: baseline:<name> (rollout.yml baselines), baseline.toml,
+    stack-manifest.yml, or any settings file. Product settings first, then the harness default."""
+    if name.startswith("baseline:"):
+        key = name.split(":", 1)[1]
+        b = ((policy.load_yaml(S("rollout.yml")) or {}).get("baselines") or {}).get(key) or {}
+        rel = b.get("file") or DEFAULT_BASELINES.get(key)
+        if not rel:
+            raise policy.PolicyError(f"rollout.yml has no baselines.{key}.file")
+        return REPO / rel
+    if name == "baseline.toml":
+        own = SETTINGS / "baseline.toml"
+        return own if own.exists() else HOME / "github" / "repo-baseline" / "baseline.toml"
+    if name == "stack-manifest.yml":
+        return _manifest("")
+    return S(name)
+
+
+def cmd_path(a):
+    print(resolve_path(a.name))
+    return 0
+
+
 def cmd_estate_switches(a):
     """est04=on|off, est05=on|off for $GITHUB_OUTPUT: the nightly names each optional step by it."""
     cfg = policy.load_yaml(S("estate.yml")) or {}
     for key, section in (("est04", "fortigate_diff"), ("est05", "deployed_runtime")):
         print(f"{key}={'on' if (cfg.get(section) or {}).get('enabled') else 'off'}")
     return 0
+
+
+def _product_source() -> str:
+    """The approved harness source when this run is a product repo's; '' in the harness repo itself
+    (checkout or its own pull request image, which may call its workflows locally)."""
+    if paths.is_workspace():
+        return ""
+    src = paths.source()
+    return "" if src.lower() == os.environ.get("GITHUB_REPOSITORY", "").lower() else src
 
 
 def cmd_verdict_output(a):
@@ -542,6 +581,14 @@ def cmd_aggregate(a):
     return v.exit_code
 
 
+def _hv(v: dict) -> str:
+    """Harness version and source for dashboard rows: '3.0.0 (owner/dotnet-security-harness)', or
+    '3.0.0 (workspace)' when the harness ran from the checked-out repo. The dashboard flags any
+    source that is not the central harness."""
+    src = v.get("harness_source") or "workspace"
+    return f"{v.get('harness_version', '')} ({src})"
+
+
 def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
     reg = policy.load_registry(CENTRAL / "checks.yml")
     run_url = notify.AWP.run_url_from_env()
@@ -569,7 +616,7 @@ def _dashboard_rows(v: dict) -> list[dict]:
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
              "backlog_findings": r["backlog_findings"], "overall": v["overall"],
-             "harness_version": v.get("harness_version", "")} for r in v.get("rows") or []]
+             "harness_version": _hv(v)} for r in v.get("rows") or []]
     rows += [{"RecordType": "warn_gate", "check_id": g["check_id"], "mode": g["mode"], "flip_date": g["flip_date"],
               "days_left": g["days_left"], "owner": g["owner"]} for g in v.get("warn_gates") or []]
     rows += [{"RecordType": "suppression_expiring", "check_id": s["check"], "suppression_id": s["id"], "finding": s["finding"],
@@ -579,7 +626,7 @@ def _dashboard_rows(v: dict) -> list[dict]:
 
 def _versions_rows(ver: dict) -> list[dict]:
     """Azure dashboard rows for the Versions and updates page, from HX-VERSIONS' versions.json."""
-    hv = ver.get("harness_version", "")
+    hv = _hv({"harness_version": ver.get("harness_version", ""), "harness_source": paths.source() or "workspace"})
     rows = [{"RecordType": "version_component", "check_id": "HX-VERSIONS", "component_id": c.get("id"), "title": c.get("name"),
              "component_type": c.get("type"), "pinned": c.get("pinned"), "latest": c.get("latest"),
              "days_behind": c.get("days_behind"), "updated_by": c.get("updated_by"), "pending_pr": c.get("pending_pr"),
@@ -637,7 +684,7 @@ def cmd_history(a):
         return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
     keep = ("check_id", "source", "severity", "status", "title", "component_id", "advisory_id", "dedup_key", "page", "state", "route", "timestamp")
     rec = {"workflow": v["workflow"], "event": v["event"], "run_id": v["run_id"], "commit": v["commit"], "timestamp": v["generated_at"],
-           "overall": v["overall"], "exit_code": v["exit_code"], "harness_version": v.get("harness_version", ""),
+           "overall": v["overall"], "exit_code": v["exit_code"], "harness_version": _hv(v),
            "checks": [{"check_id": r["check_id"], "name": r["name"], "outcome": r["outcome"], "status": r["status"], "reason": r["reason"],
                        "owner": r["owner"], "new": r["new_findings"], "backlog": r["backlog_findings"]} for r in v["rows"]],
            "warn_gates": v["warn_gates"], "expiring_soon": v["expiring_soon"], "not_configured": v["not_configured"],
@@ -723,6 +770,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("verdict-output", help="the fix-it summary on the verdict check run: job summary and annotations")
     s.add_argument("--verdict", required=True); s.add_argument("--report", help="report.md, shown collapsed under the summary")
     s.add_argument("--author", default=""); s.add_argument("--head-repo", default=""); s.set_defaults(fn=cmd_verdict_output)
+    s = sub.add_parser("path", help="print where a product file is: baseline:<name>, baseline.toml, stack-manifest.yml "
+                       "or a settings file name (product settings first, then the harness default)")
+    s.add_argument("name"); s.set_defaults(fn=cmd_path)
     s = sub.add_parser("estate-switches", help="EST-04=on|off and EST-05=on|off lines (estate.yml) for step names")
     s.set_defaults(fn=cmd_estate_switches)
     s = sub.add_parser("notify"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)

@@ -93,8 +93,45 @@ def _on(doc: dict):
     return doc.get("on", doc.get(True))
 
 
-def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github")) -> Outcome:
+def harness_source_problems(files: dict[str, str], source: str) -> list[str]:
+    """A product repo's run (the harness came from a released image of `source`): every reusable
+    workflow it calls must be the harness at `source`, pinned to a full commit SHA (a release),
+    and the pull request gate must be one of them. A branch, a tag or another repo is refused:
+    it would run harness code nobody released or reviewed."""
     problems: list[str] = []
+    calls_gate = False
+    prefix = f"{source.lower()}/.github/workflows/"
+    for path, text in sorted(files.items()):
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        for jname, job in ((doc or {}).get("jobs") or {}).items() if isinstance(doc, dict) else []:
+            if not isinstance(job, dict) or "uses" not in job:
+                continue
+            ref = str(job["uses"]).strip()
+            if "harness-image" in (job.get("with") or {}):
+                problems.append(f"{path}:{jname}: sets harness-image; a product repo runs the image its harness release pins")
+            if ref.startswith("./"):
+                problems.append(f"{path}:{jname}: calls a local workflow ({ref}); the harness must come from {source}")
+                continue
+            target, _, at = ref.partition("@")
+            if not target.lower().startswith(prefix):
+                problems.append(f"{path}:{jname}: calls {target}, which is not the approved harness source {source}")
+                continue
+            if not re.fullmatch(r"[0-9a-f]{40}", at):
+                problems.append(f"{path}:{jname}: calls the harness at {at or 'no ref'}, a branch or tag; pin a release "
+                                f"commit SHA with its version comment (# vX.Y.Z)")
+                continue
+            if target.lower() == prefix + "pr-gate.yml":
+                calls_gate = True
+    if not calls_gate:
+        problems.append(f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit")
+    return problems
+
+
+def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "") -> Outcome:
+    problems: list[str] = harness_source_problems(files, harness_source) if harness_source else []
     for path, text in sorted(files.items()):
         try:
             doc = yaml.safe_load(text)

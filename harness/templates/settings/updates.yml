@@ -1,0 +1,33 @@
+# Update settings for this product repo (harness README "Versions and updates"). Dependabot reads
+# only .github/dependabot.yml; WF-01 fails when it does not follow this file (jobs, schedule,
+# groups). Copy .github/dependabot.yml from harness/templates/dependabot/ and keep both in step.
+version: 1
+
+# Semgrep registry packs p/csharp and p/secrets are fetched at run time.
+semgrep_rules: live
+
+schedule:
+  interval: weekly
+  day: monday
+  time: "06:00"
+  timezone: Africa/Johannesburg
+  cooldown_days: 7               # a release must be a week old before Dependabot proposes it
+  open_pull_requests_limit: 5
+
+jobs:
+  nuget:
+    name: NuGet (app)
+    covers: App packages (every project from the solution root)
+    kind: app
+    ecosystem: nuget
+    directories: ["/"]           # the folder holding the .sln, as Dependabot sees it
+    app_version_updates: "off"   # off | weekly | monthly
+    app_security_updates: "on"
+    auto_merge: "off"
+  github-actions:
+    name: GitHub Actions (harness release pin)
+    covers: The harness callers in .github/workflows (the central harness release SHA)
+    kind: harness
+    ecosystem: github-actions
+    directories: ["/"]
+    auto_merge: "off"

@@ -111,7 +111,7 @@ def test_job_matching_by_directory(tmp_path):
     assert not U.decide(cfg, BOT, "pip", "/harness", PATCH, GATED).allow          # pip-harness is still off
     assert U.decide(cfg, BOT, "pip", "/somewhere/else", PATCH, GATED).reason.startswith("no single update job")
     cfg = _cfg(tmp_path, github_actions="patch")
-    assert U.decide(cfg, BOT, "github_actions", "/.github/actions/notify", PATCH, GATED).allow
+    assert U.decide(cfg, BOT, "github_actions", "/", PATCH, GATED).allow
 
 
 def test_required_checks_from_rulesets_and_protection():

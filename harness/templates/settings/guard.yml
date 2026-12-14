@@ -1,0 +1,10 @@
+# Allowlists for the pr-gate guards in this repo. Only these two keys may be set here; the guard
+# patterns themselves belong to the harness.
+version: 1
+
+# ABP-04: extra methods that may be called anonymously, for repos without the T01 allowlist
+# (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
+harness_anonymous_allowlist: []
+
+# PR-04-KEYS: repo paths of key files that are allowed, each with a suppression id in a comment.
+key_file_allowlist: []

@@ -27,7 +27,7 @@ def _tracked() -> list[str]:
 
 def test_paths_named_in_workflows_scripts_and_config_exist():
     sources = [PR_GATE, RUN_LOCAL, *(ROOT / ".github" / "workflows").glob("*.yml"),
-               ROOT / ".github" / "actions" / "harness-setup" / "action.yml", ROOT / ".github" / "actions" / "notify" / "action.yml",
+               *(ROOT / "harness" / "bin").glob("*.sh"),
                ROOT / "harness" / "azure" / "setup.sh"]
     missing = []
     for src in dict.fromkeys(sources):
@@ -35,7 +35,7 @@ def test_paths_named_in_workflows_scripts_and_config_exist():
             if line.lstrip().startswith("#"):
                 continue
             for p in PATH_RX.findall(line):
-                if any(x in p for x in ("harness-out", "harness/azure/setup.env", "main.parameters.json")):
+                if any(x in p for x in ("harness-out", "harness/azure/setup.env", "main.parameters.json", "harness/SOURCE")):
                     continue
                 if not (ROOT / p).exists():
                     missing.append(f"{src.relative_to(ROOT)}: {p}")
@@ -85,7 +85,9 @@ def test_alert_rules_keep_security_owners_after_the_harness_catch_all():
 
 def test_checkov_custom_checks_are_where_the_workflow_looks():
     wf = PR_GATE.read_text()
-    assert f"CUSTOM: {S.CHECKOV_CUSTOM_DIR}" in wf and f"CANARY: {S.CHECKOV_CANARY}" in wf
+    # The scanner container mounts HARNESS_HOME at /harness.
+    assert f"CUSTOM: /{S.CHECKOV_CUSTOM_DIR}" in wf and f"CANARY: /{S.CHECKOV_CANARY}" in wf
+    assert '-v "$HARNESS_HOME":/harness:ro' in wf
     assert "--external-checks-dir \"$CUSTOM\"" in wf and "harnesslib checkov-canary" in wf
     assert S.CHECKOV_CUSTOM_DIR in RUN_LOCAL.read_text() or "CUSTOM=" + S.CHECKOV_CUSTOM_DIR in RUN_LOCAL.read_text()
     assert S.custom_check_ids(ROOT / S.CHECKOV_CUSTOM_DIR) == ["HX_AZURE_1"]

@@ -79,6 +79,7 @@ class Verdict:
     commit: str = ""
     generated_at: str = ""
     harness_version: str = field(default_factory=harness_version)
+    harness_source: str = field(default_factory=lambda: __import__("harnesslib.paths", fromlist=["source"]).source() or "workspace")
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True, default=str)

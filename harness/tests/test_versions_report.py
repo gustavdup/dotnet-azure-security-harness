@@ -61,7 +61,7 @@ def test_azure_dashboard_rows():
     rows = M._versions_rows(VERSIONS)
     kinds = {r["RecordType"] for r in rows}
     assert kinds == {"version_component", "update_job"}
-    assert all(r["harness_version"] == "1.0.0" for r in rows)
+    assert all(r["harness_version"] == "1.0.0 (workspace)" for r in rows)  # version and harness source
 
 
 def test_version_rows_carry_the_release_page():

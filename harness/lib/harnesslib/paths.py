@@ -60,6 +60,12 @@ def is_workspace() -> bool:
         return False
 
 
+def is_central() -> bool:
+    """True when the checked-out repo is the harness repo itself, whichever way the harness was loaded."""
+    return is_workspace() or ((repo() / "harness" / "config" / "checks.yml").is_file()
+                              and (repo() / "harness" / "tests").is_dir())
+
+
 def source() -> str:
     """Where this harness came from: owner/repo written into the image at release, else ''."""
     f = home() / "SOURCE"

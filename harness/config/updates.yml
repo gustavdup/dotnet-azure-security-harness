@@ -96,10 +96,10 @@ jobs:
   # ---- harness pins: always on
   github-actions:
     name: GitHub Actions
-    covers: Workflow actions and the two composite actions
+    covers: Workflow actions (the reusable workflows and the release workflow)
     kind: harness
     ecosystem: github-actions
-    directories: ["/", "/.github/actions/*"]
+    directories: ["/"]
     auto_merge: "off"
   pip-harness:
     name: pip (harness)
