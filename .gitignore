@@ -31,3 +31,5 @@ __pycache__/
 *.pyc
 .pytest_cache/
 harness/SOURCE
+# The harness scripts folder is not build output.
+!harness/bin/
