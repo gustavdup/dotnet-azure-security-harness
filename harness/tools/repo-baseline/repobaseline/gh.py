@@ -74,6 +74,14 @@ class GhRunner:
         r.path = path
         return r
 
+    def graphql(self, query: str) -> Response:
+        """Read-only GraphQL query. Mutations are refused on every runner: verify only reads."""
+        if query.lstrip().lower().startswith("mutation"):
+            raise WriteRefused("GraphQL mutation refused: GhRunner.graphql is read-only")
+        r = self._run(["--include", "graphql", "-f", f"query={query}"])
+        r.path = "graphql"
+        return r
+
     def send(self, method: str, path: str, body: dict | None = None) -> Response:
         if method.upper() == "GET":
             return self.get(path)
