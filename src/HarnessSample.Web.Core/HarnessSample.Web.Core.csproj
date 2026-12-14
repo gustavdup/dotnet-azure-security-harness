@@ -23,10 +23,11 @@
     <ProjectReference Include="..\HarnessSample.EntityFrameworkCore\HarnessSample.EntityFrameworkCore.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.23" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Razor.RuntimeCompilation" Version="10.0.15" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="8.1.2" />
     <!-- Lifts the transitive Microsoft.IdentityModel dependency past GHSA-jhxf-6qff-p2jg (fixed in 10.0.16). -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.0" />
     <PackageReference Include="Abp.AspNetCore" Version="10.5.2" />
     <PackageReference Include="Abp.ZeroCore" Version="10.5.2" />
     <PackageReference Include="Abp.AspNetCore.SignalR" Version="10.5.2" />
