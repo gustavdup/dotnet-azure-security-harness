@@ -225,7 +225,8 @@ def _repo(tmp_path, monkeypatch, patterns):
         (root / p).parent.mkdir(parents=True, exist_ok=True)
         (root / p).write_text(TEST_CSPROJ)
     monkeypatch.setattr(M, "REPO", root)
-    monkeypatch.setattr(M, "CONFIG", root / "harness" / "config")
+    monkeypatch.setattr(M, "SETTINGS", root / "harness" / "config")
+    monkeypatch.setattr(M, "CENTRAL", root / "harness" / "config")
     monkeypatch.setattr(M, "RESULTS", tmp_path / "out" / "results")
     monkeypatch.setattr(M, "FINDINGS", tmp_path / "out" / "findings")
     return root

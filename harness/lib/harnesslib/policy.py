@@ -300,7 +300,10 @@ class Registry:
             raise PolicyError(f"checks.yml: unknown workflow {workflow!r}")
         out = []
         for c in self.workflows[workflow]:
-            if c.requires and not tiers.get(c.requires, False):
+            if c.requires == "central":
+                if tiers.get("central") is False:   # a product repo's run: the harness's own tests run in its repo
+                    continue
+            elif c.requires and not tiers.get(c.requires, False):
                 continue
             if c.events and event not in c.events:
                 continue
@@ -310,7 +313,8 @@ class Registry:
     def off_by_tier(self, workflow: str, event: str, tiers: dict[str, bool]) -> list[CheckDef]:
         """Checks this workflow would run for this event, but whose paid tier is off in this repo."""
         return [c for c in self.workflows.get(workflow, [])
-                if c.requires and not tiers.get(c.requires, False) and (not c.events or event in c.events)]
+                if c.requires and c.requires != "central" and not tiers.get(c.requires, False)
+                and (not c.events or event in c.events)]
 
     def find(self, check_id: str) -> CheckDef | None:
         for checks in self.workflows.values():
@@ -328,7 +332,7 @@ def load_registry(path: Path) -> Registry:
         for c in (body or {}).get("checks") or []:
             if not isinstance(c, dict) or not c.get("id") or not c.get("owner"):
                 raise PolicyError(f"checks.yml {wf}: every check needs an id and an owner")
-            if c.get("requires", "") not in ("", "code_security", "secret_protection"):
+            if c.get("requires", "") not in ("", "code_security", "secret_protection", "central"):
                 raise PolicyError(f"checks.yml {c['id']}: unknown requires {c.get('requires')!r}")
             checks.append(CheckDef(
                 id=str(c["id"]), name=str(c.get("name", c["id"])), owner=str(c["owner"]),
@@ -353,7 +357,11 @@ def tiers_from_env(env: dict) -> dict[str, bool]:
     def on(name: str) -> bool:
         return str(env.get(name, "")).strip().lower() in ("true", "on", "1", "yes")
 
-    return {"secret_protection": on("HARNESS_SECRET_PROTECTION"), "code_security": on("HARNESS_CODE_SECURITY")}
+    from . import paths
+    # central: this run is the harness repo itself (or embedded), so the harness's own checks
+    # (requires: central, for example HX-SELFTEST) are expected. False in a product repo's run.
+    return {"secret_protection": on("HARNESS_SECRET_PROTECTION"), "code_security": on("HARNESS_CODE_SECURITY"),
+            "central": paths.is_workspace()}
 
 
 # --------------------------------------------------------------------------- owners (owners.yml)
