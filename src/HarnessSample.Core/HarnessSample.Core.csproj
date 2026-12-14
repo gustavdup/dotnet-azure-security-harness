@@ -17,6 +17,6 @@
   <ItemGroup>
     <PackageReference Include="Abp.AutoMapper" Version="10.5.2" />
     <PackageReference Include="Abp.ZeroCore.EntityFrameworkCore" Version="10.5.2" />
-    <PackageReference Include="Castle.Windsor.MsDependencyInjection" Version="4.1.0" />
+    <PackageReference Include="Castle.Windsor.MsDependencyInjection" Version="6.0.0" />
   </ItemGroup>
 </Project>
