@@ -666,6 +666,7 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(V.permission_for("repos/o/r/secret-scanning/alerts"), "Secret scanning alerts: read")
         self.assertEqual(V.permission_for("repos/o/r/dependabot/alerts"), "Dependabot alerts: read")
         self.assertEqual(V.permission_for("repos/o/r/rulesets/7"), "Administration: read")
+        self.assertEqual(V.permission_for("repos/o/r"), "Metadata: read")
 
     def test_summarise_rules(self):
         R = V.Row

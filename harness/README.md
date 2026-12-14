@@ -358,7 +358,7 @@ cd harness && python -m pytest -q
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.1.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (today 1.2.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team

@@ -51,7 +51,7 @@ def permission_for(path: str) -> str:
     for part, perm in PERMISSIONS:
         if part in path:
             return perm
-    return "Administration: read" if path.count("/") == 2 and path.startswith("repos/") else "Metadata: read"
+    return "Metadata: read"
 
 
 def token_permission_message(msg: str) -> bool:

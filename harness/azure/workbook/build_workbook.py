@@ -23,7 +23,9 @@ Check every query against a workspace:  python3 harness/azure/workbook/build_wor
 """
 from __future__ import annotations
 
+import copy
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -57,8 +59,39 @@ def query(name: str, title: str, kql: str, viz: str = "table", width: str = "100
     else:
         c["timeContext"] = {"durationMs": 0}
         c["timeContextFromParameter"] = "TimeRange"
-    c.update(extra or {})
+    c.update(copy.deepcopy(extra or {}))
+    if viz == "table":
+        grid_settings(c)
     return {"type": 3, "content": c, "customWidth": width, "name": name}
+
+
+# Workbook grids have no paging control. Every grid gets: at most GRID_ROWS rows (the query is
+# capped with take, the grid with rowLimit), a search box (filter), the newest row first when the
+# grid has a time column, and long text columns that wrap at a fixed width with the full text as
+# a tooltip. The grid scrolls inside its own frame. VERIFY the rendered height in the portal.
+GRID_ROWS = 500
+TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "LastRun", "Last run")
+LONG_TEXT = "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$"
+
+
+def grid_settings(c: dict) -> None:
+    kql = c["query"]
+    if not re.search(r"\|\s*(take|top|limit)\s+\d+", kql):
+        c["query"] = kql + f"\n| take {GRID_ROWS}"
+    gs = c.setdefault("gridSettings", {})
+    gs["rowLimit"] = GRID_ROWS
+    gs["filter"] = True
+    proj = kql[kql.rfind("| project"):] if "| project" in kql else ""
+    order = re.search(r"\|\s*order by ([^\n]*)", kql)
+    if not (order and "Rank" in order.group(1)):       # "most urgent first" grids keep the query order
+        for col in TIME_COLUMNS:
+            if re.search(rf'(\b{re.escape(col)}\b\s*=|\["{re.escape(col)}"\]|,\s*{re.escape(col)}\s*(,|$))', proj, re.M):
+                gs["sortBy"] = [{"itemKey": col, "sortOrder": 2}]
+                break
+    gs.setdefault("formatters", [])
+    gs["formatters"] = [*gs["formatters"], {"columnMatch": LONG_TEXT, "formatter": 1, "formatOptions": {
+        "customColumnWidthSetting": "45ch"}, "tooltipFormat": {"tooltip": "{0}"}}]
+
 
 
 def dropdown(name: str, label: str, values: list[str], default: str, multi: bool = False, kql: str | None = None,
@@ -109,9 +142,38 @@ STATUS_FORMAT = {"gridSettings": {"formatters": [{"columnMatch": "^(Status|State
 
 SEVERITY_RANK = 'case(severity == "critical", 0, severity == "high", 1, severity == "medium", 2, severity == "low", 3, 4)'
 
-DELIVERED = (f'{T} | where RecordType == "delivery" | summarize SentTo = strcat_array(make_list(strcat(channel, ": ", outcome, '
-             'iff(isnotnull(http_status), strcat(" (", tostring(http_status), ")"), ""), '
-             'iff(retry_count > 0, strcat(" retry ", tostring(retry_count)), ""))), "; ") by dedup_key')
+# One entry per channel per alert: the latest delivery record, in plain words. Teams "skipped"
+# with TEAMS_WEBHOOK_URL empty reads "not set up". The azure_monitor channel is one batch per
+# run (dedup_key "batch"), so it never joins an alert here.
+DELIVERED = f"""{T} | where RecordType == "delivery"
+| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel
+| extend Ch = case(channel == "teams", "Teams", channel == "azure_monitor", "Azure Monitor", channel == "escalation", "Escalation", channel)
+| extend Text = case(
+    outcome == "sent", strcat(Ch, ": sent ", format_datetime(TimeGenerated, "HH:mm")),
+    outcome == "skipped" and channel == "teams" and error has "not set", strcat(Ch, ": not set up"),
+    outcome == "skipped", strcat(Ch, ": skipped", iff(isnotempty(error), strcat(" (", substring(error, 0, 80), ")"), "")),
+    outcome == "failed", strcat(Ch, ": failed", iff(isnotnull(http_status), strcat(" (HTTP ", tostring(http_status), ")"),
+        iff(isnotempty(error), strcat(" (", substring(error, 0, 80), ")"), ""))),
+    outcome == "pending", strcat(Ch, ": retrying", iff(retry_count > 0, strcat(" (", tostring(retry_count), " tries)"), "")),
+    strcat(Ch, ": ", outcome))
+| summarize SentTo = strcat_array(make_list(Text), "; ") by dedup_key"""
+
+# Route "page" rows are paged by the harness-w6 rule through Azure Monitor. Its delivery is in
+# Azure alert history (Azure Resource Graph), which a Log Analytics query cannot join, so the
+# row links there.
+ALERT_HISTORY_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade"  # VERIFY link
+WITH_AZURE = ('| extend SentTo = iff(route == "page", strcat(iff(isempty(SentTo), "", strcat(SentTo, "; ")), '
+              '"Azure alert: see Alert history"), SentTo)\n'
+              f'| extend ["Azure alert"] = iff(route == "page", "{ALERT_HISTORY_URL}", "")')
+LINK_FORMAT = {"columnMatch": "^Azure alert$", "formatter": 7,
+               "formatOptions": {"linkTarget": "Url", "linkLabel": "Alert history"}}
+
+
+def with_link(fmt: dict) -> dict:
+    f = {"gridSettings": dict(fmt["gridSettings"])}
+    f["gridSettings"]["formatters"] = [*fmt["gridSettings"]["formatters"], LINK_FORMAT]
+    return f
+
 
 # ---------------------------------------------------------------------------------------------- top
 
@@ -145,12 +207,13 @@ OVERVIEW = [
 | summarize arg_max(TimeGenerated, *) by dedup_key
 | where "{{State}}" == "All" or state == "{{State}}"
 | join kind=leftouter ({DELIVERED}) on dedup_key
+{WITH_AZURE}
 | extend Rank = {SEVERITY_RANK}
 | order by Rank asc, TimeGenerated desc
 | project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, ["Sent to"] = SentTo,
-    ["What to do"] = summary, State = state, Route = route, Status = status""",
-          fixed_ms=604800000, extra=STATUS_FORMAT,
-          subtitle="Last 7 days, most urgent first. Sent to: the delivery record per channel. Azure alert rule pages are on the Identity tab."),
+    ["Azure alert"], ["What to do"] = summary, State = state, Route = route, Status = status""",
+          fixed_ms=604800000, extra=with_link(STATUS_FORMAT),
+          subtitle="Last 7 days, most urgent first. Sent to: the latest delivery per channel. Pages go through Azure Monitor: see Alert history."),
     query("summary", "Summary: latest run per workflow (enabled checks only)", f"""
 {T}
 | where RecordType == "check"
@@ -215,13 +278,13 @@ GATES = [
 | where todatetime(expires) >= startofday(now())
 | project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now()))
 | order by Days asc""", width="50"),
-    query("pr verdicts", "PR verdicts (last 10 pr-gate runs)", f"""
+    query("pr verdicts", "PR verdicts (pr-gate runs, newest first)", f"""
 {T}
 | where RecordType == "check" and workflow == "pr-gate"
 {F_REPO}
 | summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),
     FailedGates = strcat_array(make_set_if(check_id, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), Commit = take_any(commit) by run_id, repo
-| top 10 by Finished desc
+| order by Finished desc
 | project Run = run_id, Repository = repo, Commit = substring(Commit, 0, 7), Verdict, ["Failed gates"] = FailedGates, Finished""",
           extra=STATUS_FORMAT, subtitle="The rows carry the run id and commit; the pull request number and author are not sent."),
 ]
@@ -249,8 +312,9 @@ ADVISORIES = [
 | where RecordType == "alert" and route == "page"
 {F_ALL}
 | join kind=leftouter ({DELIVERED}) on dedup_key
-| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, ["Sent to"] = SentTo
-| order by Time desc""", width="34", extra=STATUS_FORMAT),
+{WITH_AZURE}
+| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, ["Sent to"] = SentTo, ["Azure alert"]
+| order by Time desc""", width="34", extra=with_link(STATUS_FORMAT)),
 ]
 
 # ---------------------------------------------------------------------------------------------- Identity

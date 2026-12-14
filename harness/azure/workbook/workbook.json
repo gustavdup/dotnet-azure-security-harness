@@ -212,13 +212,13 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"alert\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize arg_max(TimeGenerated, *) by dedup_key\n| where \"{State}\" == \"All\" or state == \"{State}\"\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" | summarize SentTo = strcat_array(make_list(strcat(channel, \": \", outcome, iff(isnotnull(http_status), strcat(\" (\", tostring(http_status), \")\"), \"\"), iff(retry_count > 0, strcat(\" retry \", tostring(retry_count)), \"\"))), \"; \") by dedup_key) on dedup_key\n| extend Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4)\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, [\"Sent to\"] = SentTo,\n    [\"What to do\"] = summary, State = state, Route = route, Status = status",
+       "query": "HarnessResults_CL\n| where RecordType == \"alert\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize arg_max(TimeGenerated, *) by dedup_key\n| where \"{State}\" == \"All\" or state == \"{State}\"\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend [\"Azure alert\"] = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| extend Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4)\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, [\"Sent to\"] = SentTo,\n    [\"Azure alert\"], [\"What to do\"] = summary, State = state, Route = route, Status = status\n| take 500",
        "size": 0,
        "title": "Recent important alerts",
        "queryType": 0,
        "resourceType": "microsoft.operationalinsights/workspaces",
        "visualization": "table",
-       "noDataMessage": "No rows yet. Last 7 days, most urgent first. Sent to: the delivery record per channel. Azure alert rule pages are on the Identity tab.",
+       "noDataMessage": "No rows yet. Last 7 days, most urgent first. Sent to: the latest delivery per channel. Pages go through Azure Monitor: see Alert history.",
        "timeContext": {
         "durationMs": 604800000
        },
@@ -297,8 +297,28 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^Azure alert$",
+          "formatter": 7,
+          "formatOptions": {
+           "linkTarget": "Url",
+           "linkLabel": "Alert history"
+          }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
          }
-        ]
+        ],
+        "rowLimit": 500,
+        "filter": true
        }
       },
       "customWidth": "100",
@@ -359,7 +379,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, [\"Expected every (h)\"] = ExpectedHours, [\"Last success\"] = LastCompleted, HoursSince,\n    Freshness, [\"Last heartbeat\"] = TimeGenerated, [\"Heartbeat outcome\"] = outcome",
+       "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, [\"Expected every (h)\"] = ExpectedHours, [\"Last success\"] = LastCompleted, HoursSince,\n    Freshness, [\"Last heartbeat\"] = TimeGenerated, [\"Heartbeat outcome\"] = outcome\n| take 500",
        "size": 0,
        "title": "Heartbeat: last successful run per workflow",
        "queryType": 0,
@@ -444,8 +464,20 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
          }
-        ]
+        ],
+        "rowLimit": 500,
+        "filter": true
        }
       },
       "customWidth": "50",
@@ -455,7 +487,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize arg_max(TimeGenerated, *) by check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by check_id, workflow) on check_id, workflow\n| where '*' in ({Status}) or outcome in ({Status})\n| project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated\n| order by Status asc, Check asc",
+       "query": "HarnessResults_CL\n| where RecordType == \"check\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| summarize arg_max(TimeGenerated, *) by check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by check_id, workflow) on check_id, workflow\n| where '*' in ({Status}) or outcome in ({Status})\n| project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated\n| order by Status asc, Check asc\n| take 500",
        "size": 0,
        "title": "Latest status per check (disabled checks listed as NOT_CONFIGURED; a skip never counts as a pass)",
        "queryType": 0,
@@ -540,6 +572,24 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ],
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Last run",
+          "sortOrder": 2
          }
         ]
        }
@@ -566,7 +616,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"warn_gate\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id\n| project Gate = check_id, Mode = mode, [\"Flips on\"] = flip_date, [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner\n| order by [\"Days left\"] asc",
+       "query": "HarnessResults_CL\n| where RecordType == \"warn_gate\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id\n| project Gate = check_id, Mode = mode, [\"Flips on\"] = flip_date, [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner\n| order by [\"Days left\"] asc\n| take 500",
        "size": 0,
        "title": "Gates in warn mode (each flips to blocking on its date)",
        "queryType": 0,
@@ -575,7 +625,23 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "50",
       "name": "warn gates"
@@ -584,7 +650,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"suppression_expiring\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now()))\n| order by Days asc",
+       "query": "HarnessResults_CL\n| where RecordType == \"suppression_expiring\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by suppression_id\n| where todatetime(expires) >= startofday(now())\n| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now()))\n| order by Days asc\n| take 500",
        "size": 0,
        "title": "Suppressions expiring in 14 days (an expired suppression fails its gate)",
        "queryType": 0,
@@ -593,7 +659,23 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "50",
       "name": "suppressions"
@@ -602,9 +684,9 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),\n    FailedGates = strcat_array(make_set_if(check_id, outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")), \", \"), Commit = take_any(commit) by run_id, repo\n| top 10 by Finished desc\n| project Run = run_id, Repository = repo, Commit = substring(Commit, 0, 7), Verdict, [\"Failed gates\"] = FailedGates, Finished",
+       "query": "HarnessResults_CL\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),\n    FailedGates = strcat_array(make_set_if(check_id, outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")), \", \"), Commit = take_any(commit) by run_id, repo\n| order by Finished desc\n| project Run = run_id, Repository = repo, Commit = substring(Commit, 0, 7), Verdict, [\"Failed gates\"] = FailedGates, Finished\n| take 500",
        "size": 0,
-       "title": "PR verdicts (last 10 pr-gate runs)",
+       "title": "PR verdicts (pr-gate runs, newest first)",
        "queryType": 0,
        "resourceType": "microsoft.operationalinsights/workspaces",
        "visualization": "table",
@@ -688,6 +770,24 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ],
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Finished",
+          "sortOrder": 2
          }
         ]
        }
@@ -714,7 +814,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\" and confidence == \"high\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Matches = dcount(dedup_key) by Severity = severity\n| extend Rank = case(Severity == \"critical\", 0, Severity == \"high\", 1, Severity == \"medium\", 2, Severity == \"low\", 3, 4)\n| order by Rank asc\n| project Severity, Matches",
+       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\" and confidence == \"high\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Matches = dcount(dedup_key) by Severity = severity\n| extend Rank = case(Severity == \"critical\", 0, Severity == \"high\", 1, Severity == \"medium\", 2, Severity == \"low\", 3, 4)\n| order by Rank asc\n| project Severity, Matches\n| take 500",
        "size": 0,
        "title": "Matches by severity (new matches, high confidence)",
        "queryType": 0,
@@ -723,7 +823,23 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "33",
       "name": "matches by severity"
@@ -732,7 +848,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == \"critical\"), High = dcountif(dedup_key, severity == \"high\")\n    by Component = component_id\n| order by Critical desc, High desc, Matches desc",
+       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and isnotempty(advisory_id) and status == \"FAIL\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize Matches = dcount(dedup_key), Critical = dcountif(dedup_key, severity == \"critical\"), High = dcountif(dedup_key, severity == \"high\")\n    by Component = component_id\n| order by Critical desc, High desc, Matches desc\n| take 500",
        "size": 0,
        "title": "Matches by component (all severities)",
        "queryType": 0,
@@ -741,7 +857,23 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "33",
       "name": "matches by component"
@@ -750,7 +882,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and route == \"page\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\" | summarize SentTo = strcat_array(make_list(strcat(channel, \": \", outcome, iff(isnotnull(http_status), strcat(\" (\", tostring(http_status), \")\"), \"\"), iff(retry_count > 0, strcat(\" retry \", tostring(retry_count)), \"\"))), \"; \") by dedup_key) on dedup_key\n| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, [\"Sent to\"] = SentTo\n| order by Time desc",
+       "query": "HarnessResults_CL\n| where RecordType == \"alert\" and route == \"page\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| where '*' in ({Workflow}) or workflow in ({Workflow})\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend [\"Azure alert\"] = iff(route == \"page\", \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\", \"\")\n| project Time = TimeGenerated, Source = source, Title = alert_title, State = state, [\"Sent to\"] = SentTo, [\"Azure alert\"]\n| order by Time desc\n| take 500",
        "size": 0,
        "title": "Pages sent (alerts that paged the on-duty person)",
        "queryType": 0,
@@ -835,6 +967,32 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^Azure alert$",
+          "formatter": 7,
+          "formatOptions": {
+           "linkTarget": "Url",
+           "linkLabel": "Alert history"
+          }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ],
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Time",
+          "sortOrder": 2
          }
         ]
        }
@@ -868,7 +1026,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/scheduledqueryrules/([^/]+)$\", 1, RuleId)\n| where Rule startswith \"harness-\"\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Condition = tostring(properties.essentials.monitorCondition), Fired = todatetime(properties.essentials.startDateTime)\n| summarize Fired30d = count(), LastFired = max(Fired), Severity = take_any(Severity),\n    StillOpen = countif(State == \"New\"), Acknowledged = countif(State == \"Acknowledged\") by Rule\n| extend State = iff(StillOpen > 0, \"New\", iff(Acknowledged > 0, \"Acknowledged\", \"Closed\"))\n| project Rule, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = LastFired, State, [\"Not acknowledged\"] = StillOpen\n| order by [\"Last fired\"] desc",
+       "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/scheduledqueryrules/([^/]+)$\", 1, RuleId)\n| where Rule startswith \"harness-\"\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Condition = tostring(properties.essentials.monitorCondition), Fired = todatetime(properties.essentials.startDateTime)\n| summarize Fired30d = count(), LastFired = max(Fired), Severity = take_any(Severity),\n    StillOpen = countif(State == \"New\"), Acknowledged = countif(State == \"Acknowledged\") by Rule\n| extend State = iff(StillOpen > 0, \"New\", iff(Acknowledged > 0, \"Acknowledged\", \"Closed\"))\n| project Rule, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = LastFired, State, [\"Not acknowledged\"] = StillOpen\n| order by [\"Last fired\"] desc\n| take 500",
        "size": 0,
        "title": "Azure identity and control-plane alerts (30 days)",
        "queryType": 1,
@@ -952,6 +1110,24 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ],
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Last fired",
+          "sortOrder": 2
          }
         ]
        }
@@ -982,7 +1158,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "AzureActivity\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), Last = max(TimeGenerated) by OperationNameValue, Caller\n| order by Last desc",
+       "query": "AzureActivity\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), Last = max(TimeGenerated) by OperationNameValue, Caller\n| order by Last desc\n| take 500",
        "size": 0,
        "title": "Control-plane changes on the alert list (AzureActivity)",
        "queryType": 0,
@@ -992,7 +1168,23 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "50",
       "name": "control plane changes"
@@ -1001,7 +1193,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key\n| order by Time desc",
+       "query": "HarnessResults_CL\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key\n| order by Time desc\n| take 500",
        "size": 0,
        "title": "Escalation steps (escalation Logic App)",
        "queryType": 0,
@@ -1011,7 +1203,29 @@
        "timeContext": {
         "durationMs": 0
        },
-       "timeContextFromParameter": "TimeRange"
+       "timeContextFromParameter": "TimeRange",
+       "gridSettings": {
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Time",
+          "sortOrder": 2
+         }
+        ],
+        "formatters": [
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ]
+       }
       },
       "customWidth": "100",
       "name": "escalation steps"
@@ -1071,7 +1285,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"update_job\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by component_id\n| project [\"Update job\"] = alert_title, Covers = summary, Schedule = schedule, [\"Last run\"] = last_run,\n    [\"Open PRs\"] = open_prs, [\"Auto-merge\"] = auto_merge, State = status, Note = reason\n| order by [\"Update job\"] asc",
+       "query": "HarnessResults_CL\n| where RecordType == \"update_job\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by component_id\n| project [\"Update job\"] = alert_title, Covers = summary, Schedule = schedule, [\"Last run\"] = last_run,\n    [\"Open PRs\"] = open_prs, [\"Auto-merge\"] = auto_merge, State = status, Note = reason\n| order by [\"Update job\"] asc\n| take 500",
        "size": 0,
        "title": "Update jobs (Dependabot must run every week)",
        "queryType": 0,
@@ -1156,6 +1370,24 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
+         }
+        ],
+        "rowLimit": 500,
+        "filter": true,
+        "sortBy": [
+         {
+          "itemKey": "Last run",
+          "sortOrder": 2
          }
         ]
        }
@@ -1192,7 +1424,7 @@
       "type": 3,
       "content": {
        "version": "KqlItem/1.0",
-       "query": "HarnessResults_CL\n| where RecordType == \"version_component\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"{Show}\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary\n| order by State asc, Component asc",
+       "query": "HarnessResults_CL\n| where RecordType == \"version_component\"\n| where '*' in ({Repository}) or repo in ({Repository})\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"{Show}\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary\n| order by State asc, Component asc\n| take 500",
        "size": 0,
        "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
        "queryType": 0,
@@ -1277,8 +1509,20 @@
             }
            ]
           }
+         },
+         {
+          "columnMatch": "^(Alert|Title|What to do|Sent to|Detail|Failed gates|Summary|Reason|Rule|Operation|Component)$",
+          "formatter": 1,
+          "formatOptions": {
+           "customColumnWidthSetting": "45ch"
+          },
+          "tooltipFormat": {
+           "tooltip": "{0}"
+          }
          }
-        ]
+        ],
+        "rowLimit": 500,
+        "filter": true
        }
       },
       "customWidth": "100",
