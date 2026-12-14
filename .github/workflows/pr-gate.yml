@@ -24,10 +24,10 @@ on:
         description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
         type: string
         default: ""
-      pr-comment:
-        description: Post or update the sticky fix-it comment on pull requests
+      skip-pr-comment:
+        description: Do not post the sticky fix-it comment (the harness repo's integration run)
         type: boolean
-        default: true
+        default: false
       settings-dir:
         description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
         type: string
@@ -687,7 +687,7 @@ jobs:
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:
     name: PR comment (fix-it summary)
-    if: always() && github.event_name == 'pull_request' && inputs.pr-comment != false
+    if: always() && github.event_name == 'pull_request' && !inputs.skip-pr-comment
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

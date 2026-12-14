@@ -33,7 +33,7 @@ harness** (harness/README.md#central-harness).
 - HX-SELFTEST runs only in this repo (`requires: central`); new HX-ACTIONLINT (actionlint on the
   workflows and the caller templates, central only).
 - New `integration` workflow: builds the image from the pull request, then runs pr-gate through
-  `workflow_call` with it (the product repo path), without the sticky comment (`pr-comment: false`).
+  `workflow_call` with it (the product repo path), without the sticky comment (`skip-pr-comment: true`).
 - `harness/templates/`: the five caller workflows, the `.harness/` settings folder and a product
   `dependabot.yml`.
 

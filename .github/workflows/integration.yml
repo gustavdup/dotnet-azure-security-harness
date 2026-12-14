@@ -61,4 +61,4 @@ jobs:
     with:
       harness-image: ${{ needs.build.outputs.ref }}
       settings-dir: .harness
-      pr-comment: false        # the direct pr-gate run owns the sticky comment
+      skip-pr-comment: true    # the direct pr-gate run owns the sticky comment
