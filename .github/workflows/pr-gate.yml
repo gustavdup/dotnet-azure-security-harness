@@ -495,7 +495,7 @@ jobs:
         run: python -m harnesslib start HX-SELFTEST
       - name: Test dependencies (hash-pinned)
         if: hashFiles('harness/config/checks.yml') != ''
-        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$HARNESS_HOME/requirements-dev.txt"
+        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r harness/requirements-dev.txt
       - name: Harness, advisory watch and repo-baseline tests
         # Only in the harness repo itself: a product repo runs a released, already tested harness
         # (HX-SELFTEST is `requires: central` and not expected there).
@@ -506,12 +506,14 @@ jobs:
           mkdir -p "$out"
           # Run as a developer does locally: none of the harness job variables in the tests' env.
           clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR
-                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION)
+                 -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR)
+          # The checkout's harness/ (the tests read the repo around it), not the image copy.
+          src="$GITHUB_WORKSPACE/harness"
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
           pt=(python -m pytest -q -p no:cacheprovider)
-          (cd "$HARNESS_HOME" && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
-          (cd "$HARNESS_HOME/github/advisory-watch" && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
-          (cd "$HARNESS_HOME/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
+          (cd "$src" && "${clean[@]}" "${pt[@]}" --junitxml="$out/harness.xml" tests)
+          (cd "$src/github/advisory-watch" && "${clean[@]}" "${pt[@]}" --junitxml="$out/advisory-watch.xml" tests)
+          (cd "$src/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
       - name: actionlint on the workflows and the caller templates (HX-ACTIONLINT)
         if: always() && hashFiles('harness/config/checks.yml') != ''
