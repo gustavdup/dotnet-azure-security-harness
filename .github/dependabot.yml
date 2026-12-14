@@ -36,11 +36,11 @@
 # The inventory of everything the harness runs is harness/versions.yml.
 version: 2
 updates:
-  # NuGet: from the app root (harness/config/app.yml `root`) Dependabot finds the solution,
-  # Directory.Build.props (and Directory.Packages.props with central package management) and every
-  # project and its packages.lock.json below it, whatever the project paths are.
+  # NuGet: from the repo root Dependabot finds the solution, Directory.Build.props (and
+  # Directory.Packages.props with central package management) and every project and its
+  # packages.lock.json below it, whatever the project paths are.
   - package-ecosystem: nuget
-    directory: "/sample-app"   # TEST REPO: the app root; "/" when the app is at the repo root
+    directory: "/"
     schedule:
       interval: weekly
       day: monday

@@ -130,7 +130,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 2. Add an entry:
 
    ```yaml
-   - id: EX-2026-009              # next free number
+   - id: EX-2026-005              # next free number
      check: PR-01                 # the check id from the verdict table
      finding: GHSA-xxxx-xxxx-xxxx # the advisory, rule id or fingerprint
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 only
@@ -261,7 +261,7 @@ run reports INFRA.
 
 Teams only, never a page.
 
-- **Before deploy:** test T04 (`sample-app/test/HarnessSample.ProductionExposureTests`, check PR-06-SEC) fails the PR gate
+- **Before deploy:** test T04 (`test/HarnessSample.ProductionExposureTests`, check PR-06-SEC) fails the PR gate
   if Swagger or Hangfire would be served in Production.
 - **After deploy, UptimeRobot:** add a **Keyword** monitor per production URL
   (`https://<prod>/swagger/index.html`, `https://<prod>/hangfire`), keyword `swagger-ui` and
@@ -288,7 +288,7 @@ push. If no fix exists, add a suppression with a compensating control.
 **code-finding** (PR-01-CA, PR-02, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
 the T01 allowlist (`anonymous_allowlist_file` in `harness/config/app.yml`; here
-`sample-app/test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt`) with a reason; T01 then
+`test/HarnessSample.SecurityTests/Security/anonymous-allowlist.txt`) with a reason; T01 then
 agrees. T01 is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,

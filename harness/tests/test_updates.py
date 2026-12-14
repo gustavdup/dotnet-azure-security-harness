@@ -14,7 +14,7 @@ PATCH, MINOR, MAJOR = "version-update:semver-patch", "version-update:semver-mino
 GATED = {"verdict"}
 
 
-# The app root's NuGet directory as shipped (sample-app/ in this repo, "/" in a repo with the app at the root).
+# The NuGet directory as shipped (the app root, harness/config/app.yml).
 NUGET_DIR = yaml.safe_load(SHIPPED.read_text())["jobs"]["nuget"]["directories"][0]
 
 

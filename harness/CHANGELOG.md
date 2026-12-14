@@ -9,31 +9,30 @@ history record and dashboard shows it. Add an entry here with every change, newe
 
 ## 2.1.0 (14 Dec 2026)
 
-**Where the app lives is now one file: `harness/config/app.yml`.** The harness no longer assumes
-the solution, `global.json`, `infra/` and the test projects sit at the repo root.
+**Where the app lives is now one file, `harness/config/app.yml`; PR-03 honours suppressions.yml.**
 
 - New `harness/config/app.yml`: `root` (default the repo root), `solution`, `global_json`,
   `nuget_config`, `infra_dir`, `test_globs`, `security_test_projects` and
-  `anonymous_allowlist_file`. Paths are relative to `root`; absolute paths, `..` and a missing root
-  or solution are configuration errors.
+  `anonymous_allowlist_file`. Paths are relative to `root`; absolute paths, `..`, unknown keys and a
+  missing root, solution or nuget_config are configuration errors. This repo keeps its sample app at
+  the root; the repo-specific values are marked `# TEST REPO`.
 - `python -m harnesslib app-env` prints `APP_ROOT`, `APP_SOLUTION`, `APP_GLOBAL_JSON` and
-  `APP_INFRA_DIR`; `harness-setup` writes them to `$GITHUB_ENV` and `run-local.sh` reads them.
-  pr-gate (build, unit tests, security tests, Checkov, the basic-auth guard, the PR-09 "changed
-  global.json" test) and the nightly EST-06 restore use them. dotnet runs inside `APP_ROOT` so the
-  app's `global.json` applies.
+  `APP_INFRA_DIR`; `harness-setup` writes them to `$GITHUB_ENV` (input `app: "false"` skips it for a
+  job without the app files, such as the PR comment job's sparse checkout) and `run-local.sh` reads
+  them. pr-gate (build, unit tests, security tests, Checkov, the basic-auth guard, the PR-09
+  "changed global.json" test) and the nightly EST-06 restore use them. dotnet runs inside
+  `APP_ROOT` so the app's `global.json` applies.
 - Test projects listed in a solution in a subfolder are found (paths in a .sln are relative to it).
 - EST-02 and PR-09 read the app's `global.json` and its projects only; HX-VERSIONS reads the SDK pin
   through `pinned_in: "app:global_json"`.
+- PR-03 honours `suppressions.yml`: active entries with `check: PR-03` and a GHSA id are passed to
+  the dependency review action's `allow-ghsas` (`python -m harnesslib dependency-review-allow`), so
+  they stop applying on their expiry date.
 - New self-test `tests/test_app.py`, including a guard that fails when workflows, actions, harness
   code or config name the app's location outside `app.yml` (lines marked `# TEST REPO` excepted).
-- PR-03 honours `suppressions.yml`: active entries with `check: PR-03` and a GHSA id are passed
-  to the dependency review action's `allow-ghsas` (`python -m harnesslib dependency-review-allow`),
-  so they stop applying on their expiry date. This repo accepts GHSA-grv7-fg5c-xmjg (braces 2.3.2
-  in the sample app's yarn.lock, already on main before the move) as EX-2026-005 until 2027-01-13.
-- `harness-setup` takes `app: "false"` for a job without the app files (the PR comment job).
-- This repo: the sample application moved into `sample-app/` (`root: sample-app`, marked
-  `# TEST REPO`), with the NuGet Dependabot directory, `updates.yml`, CODEOWNERS, `.gitignore` and
-  `baseline.toml` updated to match.
+- Note: dependency review compares manifests, so moving or rewriting a lock file surfaces every
+  old advisory in it as new. Fix those first, or expect to add PR-03 exceptions for that pull
+  request.
 
 ### Upgrading from 2.0.0
 
@@ -41,8 +40,8 @@ the solution, `global.json`, `infra/` and the test projects sit at the repo root
   `abp_anonymous_allowlist_file` from `harness/config/guard.yml` to `harness/config/app.yml`
   (`solution`, `global_json`, `security_test_projects`, `anonymous_allowlist_file`). guard.yml no
   longer reads them. `estate.yml` `dependency_rescan.solution` is gone (nothing read it).
-- With the app at the repo root, copy `app.yml` with `root: .` and set the NuGet `directory` in
-  `.github/dependabot.yml` and `harness/config/updates.yml` to `/`.
+- With the app in a subfolder, set `root` in `app.yml` and the NuGet `directory` in
+  `.github/dependabot.yml` and `harness/config/updates.yml` to that folder.
 
 ## 2.0.0 (14 Dec 2026)
 

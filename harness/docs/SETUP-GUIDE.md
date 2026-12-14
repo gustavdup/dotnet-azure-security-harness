@@ -88,11 +88,10 @@ post marked `[PAGE]`, and someone has to be watching Teams.
    rsync -a --exclude __pycache__ --exclude .pytest_cache --exclude report/dashboard-mockup.html "$STAGING/harness/" harness/
    ```
    `harness/azure/alerts/` is deployed from your machine (part 2). You can keep it in the repo too,
-   for review; Actions never runs it. Do not copy `sample-app/`: it is the sample application
-   this repo tests the harness against.
+   for review; Actions never runs it.
    If your solution, `global.json` and `infra/` are not at the repo root, set `root` (and any
-   other path) in `harness/config/app.yml`; with the app at the root, set `root: .` and the
-   NuGet `directory` in `.github/dependabot.yml` and `harness/config/updates.yml` to `/`.
+   other path) in `harness/config/app.yml`, and the NuGet `directory` in `.github/dependabot.yml`
+   and `harness/config/updates.yml` to that folder.
 3. Replace `@CHANGE-ME-org/...` in `.github/CODEOWNERS` with your real teams. Each team needs at
    least two people.
 4. Run the unit tests:
@@ -894,14 +893,7 @@ Do this on a test repo first (the sample repo is ideal), then once on the real r
 
 1. Open a pull request from `planted` to `main` (do not merge it).
 2. Or, to see one plant at a time: `git switch -c drill/p06 main && git cherry-pick <P06 commit>`
-   (commit ids are in `sample-app/PLANTS.md`), push, open a pull request.
-3. The `planted` branch still has the app at the repo root (before `sample-app/`), so a pull
-   request from it does not test this layout. Until the branch is rebuilt on `sample-app/`, run
-   the drill locally instead: in a throwaway clone, replace `sample-app/` with the planted app tree
-   (`git rm -rq sample-app && mkdir sample-app && git archive planted src test infra build docker
-   HarnessSample.sln Directory.Build.props global.json NuGet.Config | tar -x -C sample-app`),
-   commit it locally and run `harness/validate/run-local.sh . <out dir> HEAD~1`. Never push that
-   commit.
+   (commit ids are in the sample app's `PLANTS.md`), push, open a pull request.
 
 Expected result per plant (each one alone on top of `main`):
 

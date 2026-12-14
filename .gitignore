@@ -9,14 +9,14 @@ TestResults/
 
 # Front-end packages (restored by yarn, not committed)
 node_modules/
-sample-app/src/HarnessSample.Web.Mvc/wwwroot/libs/
+src/HarnessSample.Web.Mvc/wwwroot/libs/
 
 # Logs
 App_Data/Logs/
 *.log
 
 # Local scan output
-sample-app/.harness-proof/out/
+.harness-proof/out/
 
 # Azure deployment answers and parameters with real ids, phone numbers or e-mail addresses
 # (copy the committed *.example files; harness/azure/setup.sh writes setup.env here)

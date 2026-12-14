@@ -77,10 +77,10 @@ jobs:
   # ---- app packages: the team's choice
   nuget:
     name: NuGet (app)
-    covers: App packages (every project below the app root, harness/config/app.yml)
+    covers: App packages (every project from the solution root)
     kind: app
     ecosystem: nuget
-    directories: ["/sample-app"]   # TEST REPO: the app root; ["/"] when the app is at the repo root
+    directories: ["/"]
     app_version_updates: "off"   # off | weekly | monthly
     app_security_updates: "on"
     auto_merge: "off"
