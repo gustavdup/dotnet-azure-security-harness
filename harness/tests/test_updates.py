@@ -137,3 +137,9 @@ def test_vendored_semgrep_rules_is_a_clear_config_error(tmp_path):
 
 def test_norm_dir():
     assert U.norm_dir("/.") == "/" and U.norm_dir("/") == "/" and U.norm_dir("harness/") == "/harness"
+
+
+def test_npm_aliases():
+    from harnesslib.updates import norm_ecosystem
+    assert norm_ecosystem("npm_and_yarn") == "npm"
+    assert norm_ecosystem("github_actions") == "github-actions"

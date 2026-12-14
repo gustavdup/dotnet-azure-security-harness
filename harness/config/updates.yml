@@ -33,6 +33,12 @@ jobs:
     ecosystem: nuget
     directories: ["/"]
     auto_merge: "off"
+  npm-web:
+    name: npm (app)
+    covers: MVC app JavaScript packages (src/HarnessSample.Web.Mvc, yarn.lock)
+    ecosystem: npm
+    directories: ["/src/HarnessSample.Web.Mvc"]
+    auto_merge: "off"
   github-actions:
     name: GitHub Actions
     covers: Workflow actions and the two composite actions

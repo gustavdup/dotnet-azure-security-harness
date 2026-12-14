@@ -146,11 +146,12 @@ jobs:
           # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read). With
           # the job token some rows are INFRA by design ("could not read", never "fine").
           GH_TOKEN: ${{ secrets.BASELINE_TOKEN || github.token }}
-          TIER: ${{ vars.HARNESS_CODE_SECURITY == 'true' && 'ghas' || 'free' }}
         run: |
+          # The tier comes from baseline.toml, not from the HARNESS_* variables: verify checks
+          # those variables against the tier, so reading the tier from them would hide drift.
           python -m harnesslib start GH-BASELINE
           python harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
-            verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE --tier "$TIER" \
+            verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
             --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
       - name: AW-HEARTBEAT advisory watch ran in the last 10 hours
         if: always()

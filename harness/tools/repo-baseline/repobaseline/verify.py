@@ -160,6 +160,22 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         rows.append(Row("repo.allow_auto_merge", PASS if have_am is want_am else FAIL,
                         f"allow_auto_merge={have_am}" + ("" if have_am is want_am else f" (want {want_am})")))
 
+    # Harness tier variables ----------------------------------------------------
+    for name, want in P.harness_variables(cfg, ctx).items():
+        r = runner.get(f"{base}/actions/variables/{name}")
+        k, w = classify(r, admin)
+        if k == "ok":
+            have = str((r.data or {}).get("value", "")).strip().lower()
+            rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
+                            f"{name}={have}" + ("" if have == want else f" (want {want}, from tier={cfg['tier']}, "
+                                                                        f"visibility={visibility})")))
+        elif k == "absent":
+            # Not set reads as false in the workflows.
+            rows.append(Row(f"variables.{name}", PASS if want == "false" else FAIL,
+                            "not set (the workflows read it as false)" + ("" if want == "false" else f"; want {want}")))
+        else:
+            rows.append(Row(f"variables.{name}", INFRA, w))
+
     # Security features -------------------------------------------------------
     if sec["dependabot_alerts"]:
         k, w = classify(runner.get(f"{base}/vulnerability-alerts"), admin)
