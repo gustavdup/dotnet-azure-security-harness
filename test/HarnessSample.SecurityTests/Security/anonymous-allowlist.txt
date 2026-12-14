@@ -1,0 +1,12 @@
+# T01 allowlist: application service and API controller methods that may be called without
+# authentication. One fully qualified Type.Method per line, then " # " and the reason.
+# Entries are method level on purpose: a new method on an allowlisted class is not allowed by default.
+# An entry that no longer matches a method fails T01, so the list cannot go stale.
+
+HarnessSample.Sessions.SessionAppService.GetCurrentLoginInformations # returns only the caller's own session; the login page needs it before sign-in
+HarnessSample.Authorization.Accounts.AccountAppService.IsTenantAvailable # tenant switcher on the login page
+HarnessSample.Authorization.Accounts.AccountAppService.Register # self-registration; controlled by the IsSelfRegistrationEnabled setting
+HarnessSample.Controllers.TokenAuthController.Authenticate # the login endpoint itself
+HarnessSample.Web.Host.Controllers.HomeController.Index # redirect only, returns no data
+HarnessSample.Web.Host.Controllers.AntiForgeryController.GetToken # issues the anti-forgery token cookie
+HarnessSample.Web.Host.Controllers.AntiForgeryController.SetCookie # issues the anti-forgery token cookie

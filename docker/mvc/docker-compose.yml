@@ -1,0 +1,16 @@
+version: '3'
+
+services:
+
+  abp_host:
+    image: abp/mvc
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Staging"
+      ConnectionStrings__Default: "${HARNESSSAMPLE_SQL_CONNECTION_STRING:?set it in the shell, never in this file}"
+      TZ: "America/Toronto"
+      Kestrel__Endpoints__Http__Url: "http://+:80"
+    ports:
+      - "44312:80"
+    volumes:
+      - "./Mvc-Logs:/app/App_Data/Logs"
+    restart: always

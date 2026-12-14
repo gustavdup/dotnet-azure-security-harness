@@ -1,0 +1,35 @@
+# Minimal custom gitleaks rules for the HarnessSample proof run (P01 to P03).
+# The default rule set is kept ([extend] useDefault) and these rules are added on top.
+# Rules match on structure (key names, file types), never on the words FAKE or HARNESS-PLANT.
+
+title = "HarnessSample proof rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "harness-jwt-security-key"
+description = "Non-empty JwtBearer SecurityKey in a committed config file"
+regex = '''"SecurityKey"\s*:\s*"([^"\s]{8,})"'''
+secretGroup = 1
+keywords = ["securitykey"]
+
+[[rules]]
+id = "harness-cipher-pass-phrase-literal"
+description = "SimpleStringCipher pass phrase assigned from a string literal"
+regex = '''DefaultPassPhrase\s*=[^;]*?"([^"{}\s]{8,})"'''
+secretGroup = 1
+keywords = ["defaultpassphrase"]
+
+[[rules]]
+id = "harness-certificate-file"
+description = "Private key container (.pfx or .p12) committed to the repository"
+path = '''(?i)\.(pfx|p12)$'''
+
+[[rules]]
+id = "harness-json-password-value"
+description = "Non-empty password value in a JSON config file"
+path = '''(?i)\.json$'''
+regex = '''(?i)"[a-z_]*password"\s*:\s*"([^"]{6,})"'''
+secretGroup = 1
+keywords = ["password"]
