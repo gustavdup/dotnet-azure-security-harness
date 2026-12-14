@@ -177,6 +177,19 @@ def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str
 
 # ---------------------------------------------------------------- main check
 
+def auto_merge_via_graphql(runner, owner: str, repo: str):
+    """repository.autoMergeAllowed, or None when it cannot be read."""
+    if not hasattr(runner, "graphql"):
+        return None
+    if not all(c.isalnum() or c in "-_." for c in owner + repo):
+        return None
+    r = runner.graphql(f'{{ repository(owner: "{owner}", name: "{repo}") {{ autoMergeAllowed }} }}')
+    if not r.ok or not isinstance(r.data, dict):
+        return None
+    val = ((r.data.get("data") or {}).get("repository") or {}).get("autoMergeAllowed")
+    return val if isinstance(val, bool) else None
+
+
 def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Context | None]:
     rows: list[Row] = []
     base = f"repos/{owner}/{repo}"
@@ -200,6 +213,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
 
     want_am = cfg["repo"]["allow_auto_merge"]
     have_am = m.get("allow_auto_merge")
+    if have_am is None:
+        # The REST repo object hides allow_auto_merge from read-only tokens; GraphQL returns it.
+        have_am = auto_merge_via_graphql(runner, owner, repo)
     if have_am is None:
         rows.append(Row("repo.allow_auto_merge", INFRA, "allow_auto_merge not returned: the token needs 'Administration: read' (or push access)"))
     else:
