@@ -287,6 +287,7 @@ class CheckDef:
     optional: bool = False  # may report NOT_CONFIGURED (estate modules)
     page_on_fail: bool = False
     severity: str = "high"
+    turn_on: str = ""  # optional checks: how to switch it on (shown in "Not running in this repo")
 
 
 @dataclass
@@ -334,6 +335,7 @@ def load_registry(path: Path) -> Registry:
                 card=str(c.get("card", "")), requires=str(c.get("requires", "")),
                 events=tuple(c.get("events") or ()), optional=bool(c.get("optional", False)),
                 page_on_fail=bool(c.get("page_on_fail", False)), severity=str(c.get("severity", "high")),
+                turn_on=str(c.get("turn_on", "")),
             ))
         ids = [c.id for c in checks]
         if len(ids) != len(set(ids)):

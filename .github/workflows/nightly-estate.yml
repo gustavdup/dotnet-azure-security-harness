@@ -188,10 +188,17 @@ jobs:
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
         run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json
-      - name: EST-04 FortiGate diff (optional)
+      # Optional checks: each step is named on or off from estate.yml, so an off check is visible
+      # by name in the run, and the run summary lists it under "Not running in this repo" with why
+      # and how to turn it on. An off check records NOT_CONFIGURED; it is never a pass.
+      - name: Optional checks on or off (estate.yml)
+        id: switches
+        if: always()
+        run: python -m harnesslib estate-switches | tee -a "$GITHUB_OUTPUT"
+      - name: "EST-04 FortiGate diff (optional, ${{ steps.switches.outputs.est04 == 'on' && 'on' || 'OFF: not running, enable fortigate_diff in estate.yml' }})"
         if: always()
         run: python -m harnesslib estate EST-04
-      - name: EST-05 deployed runtime and hash (optional)
+      - name: "EST-05 deployed runtime and hash (optional, ${{ steps.switches.outputs.est05 == 'on' && 'on' || 'OFF: not running, enable deployed_runtime in estate.yml' }})"
         if: always()
         env:
           GH_API_TOKEN: ${{ github.token }}

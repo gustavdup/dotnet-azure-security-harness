@@ -27,7 +27,7 @@ from pathlib import Path
 
 import yaml
 
-from . import doclinks
+from . import doclinks, report
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
@@ -266,21 +266,6 @@ def _block_date(r: dict, warn_gates: list) -> str:
     return f"blocks from {m.group(0)}" if m else "warn only"
 
 
-TIER_TEXT = {
-    "code_security": ("GitHub Code Security is off for this repository (HARNESS_CODE_SECURITY)",
-                      "Buy Code Security for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
-    "secret_protection": ("GitHub Secret Protection is off for this repository (HARNESS_SECRET_PROTECTION)",
-                          "Buy Secret Protection for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
-}
-
-
-def _why_not_running(r: dict) -> tuple[str, str]:
-    reason = str(r.get("reason") or "")
-    if reason.startswith("needs_tier:"):
-        return TIER_TEXT.get(reason.split(":", 1)[1], (esc(reason, 120), "See harness/README.md"))
-    return ("Switched off or not set up for this repository", "See harness/README.md")
-
-
 def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines = [MARKER]
     if not verdict:
@@ -333,12 +318,9 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                 lines.append(f"{cells[0]} | {_block_date(r, verdict.get('warn_gates') or []) if i == 0 else ''} | {cells[1]}")
         lines += ["", "</details>", ""]
     if not_running:
-        lines += [f"<details><summary>Not running in this repo ({len(not_running)})</summary>", "",
-                  "These checks did not run, so they are not a pass. Turn them on to get their protection.", "",
-                  "| Check | What it checks | Why it did not run | How to turn it on |", "|---|---|---|---|"]
-        lines += [f"| {esc(r['check_id'], 20)} | {esc(r.get('name', ''), 80)} | {_why_not_running(r)[0]} | {_why_not_running(r)[1]} |"
-                  for r in not_running]
-        lines += ["", "</details>", ""]
+        lines += [f"<details><summary>Not running in this repo ({len(not_running)})</summary>", ""]
+        lines += report.not_running_table(not_running)
+        lines += ["</details>", ""]
     if passed:
         lines += [f"<details><summary>Passed ({len(passed)})</summary>", "", "| Check | What it checks |", "|---|---|"]
         lines += [f"| {esc(r['check_id'], 20)} | {esc(r.get('name', ''), 80)} |" for r in passed]
@@ -467,3 +449,54 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
         print(f"::warning title=pr-comment::{w}")
     print(f"pr-comment: {posted.action} {posted.status or ''} {posted.note}".strip())
     return (1 if posted.action == "error" else 0), body, posted
+
+
+def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None = None, env=os.environ, api=None,
+                 head_repo: str = "", author: str = "") -> tuple[str, list[str]]:
+    """The same fix-it summary as the comment, for the `verdict` check run itself: written to the
+    verdict job's summary (shown on the check run page) with the full report collapsed under it,
+    plus one annotation per blocking or failed check (shown next to the red X). Never posts and
+    never decides anything. Returns (summary markdown, annotation lines)."""
+    repo = env.get("GITHUB_REPOSITORY", "")
+    server = env.get("GITHUB_SERVER_URL", "https://github.com")
+    run_id, attempt = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", "1")
+    token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN", "")
+    api = api or (lambda m, p, b=None: api_call(m, p, token, b))
+    try:
+        hints = Hints.load(hints_path)
+    except (OSError, ValueError, yaml.YAMLError):
+        hints = Hints()
+    try:
+        verdict = json.loads(Path(verdict_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        verdict = None
+    fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
+    ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
+                  dependabot=author == "dependabot[bot]", fork=fork,
+                  readme_url=doclinks.url("reading-the-results", server, repo))
+    if repo and run_id and token and not fork:
+        ctx.job_urls = job_urls(api, repo, run_id, attempt)
+    body = render(verdict, hints, ctx).replace(MARKER, "", 1).lstrip("\n")
+    body = body.replace("This comment is updated on every push.", "The same summary is the pull request comment.")
+    full = ""
+    if report_path and Path(report_path).is_file():
+        full = Path(report_path).read_text(encoding="utf-8")
+    md = body + ("\n<details><summary>Full verdict report (every check)</summary>\n\n" + full + "\n</details>\n" if full else "")
+    notes: list[str] = []
+    for r in (verdict or {}).get("rows") or []:
+        if not isinstance(r, dict) or r.get("outcome") not in ("BLOCK", "INFRA"):
+            continue
+        h = hints.find(r.get("check_id", ""), r.get("reason", ""), dependabot=ctx.dependabot)
+        what = "blocks this pull request" if r["outcome"] == "BLOCK" else "could not run (not a pass)"
+        msg = f"{r.get('check_id')} {r.get('name', '')}: {what}. {r.get('reason', '')}"
+        if h.fix and h.level == "reason":
+            msg += ". Fix: " + re.sub(r"\{[a-z_]+\}", "", h.fix)
+        notes.append(report.annotation("error", msg[:900], title=f"verdict: {r.get('check_id')}"))
+    if verdict is None:
+        notes.append(report.annotation("error", "The verdict report is missing (cancelled or crashed). This is not a pass.",
+                                       title="verdict"))
+    summary = env.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(md)
+    return md, notes

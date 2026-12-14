@@ -471,6 +471,24 @@ def cmd_pr_comment(a):
     return code
 
 
+def cmd_estate_switches(a):
+    """est04=on|off, est05=on|off for $GITHUB_OUTPUT: the nightly names each optional step by it."""
+    cfg = policy.load_yaml(CONFIG / "estate.yml") or {}
+    for key, section in (("est04", "fortigate_diff"), ("est05", "deployed_runtime")):
+        print(f"{key}={'on' if (cfg.get(section) or {}).get('enabled') else 'off'}")
+    return 0
+
+
+def cmd_verdict_output(a):
+    """The fix-it summary on the `verdict` check run (job summary and annotations). Never decides."""
+    from . import prcomment
+    _, notes = prcomment.check_output(Path(a.verdict), CONFIG / "fix-hints.yml", Path(a.report) if a.report else None,
+                                      head_repo=a.head_repo or "", author=a.author or "")
+    for n in notes:
+        print(n)
+    return 0
+
+
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
     v = A.aggregate(Path(a.results), CONFIG, a.workflow, a.event, tiers, repo_root=REPO,
@@ -481,7 +499,7 @@ def cmd_aggregate(a):
     md = report.markdown(v, a.dashboard_note or "")
     (out / "report.md").write_text(md, encoding="utf-8")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
+    if summary and not a.no_step_summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(md)
     print(md)
@@ -663,7 +681,14 @@ def main(argv=None) -> int:
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
     s.add_argument("--findings", help="findings sidecar folder (display only)")
+    s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
+                   "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
     s.set_defaults(fn=cmd_aggregate)
+    s = sub.add_parser("verdict-output", help="the fix-it summary on the verdict check run: job summary and annotations")
+    s.add_argument("--verdict", required=True); s.add_argument("--report", help="report.md, shown collapsed under the summary")
+    s.add_argument("--author", default=""); s.add_argument("--head-repo", default=""); s.set_defaults(fn=cmd_verdict_output)
+    s = sub.add_parser("estate-switches", help="EST-04=on|off and EST-05=on|off lines (estate.yml) for step names")
+    s.set_defaults(fn=cmd_estate_switches)
     s = sub.add_parser("notify"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--verdict"); s.add_argument("--payloads", action="append"); s.add_argument("--archive", required=True); s.add_argument("--state")
     s.add_argument("--rows-verdict", help="verdict.json used only for dashboard rows (no payloads)")

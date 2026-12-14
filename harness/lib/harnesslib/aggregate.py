@@ -56,6 +56,7 @@ class Row:
     page: bool = False
     severity: str = "high"
     detail: str = ""
+    turn_on: str = ""  # optional checks: how to switch it on (checks.yml turn_on)
     findings: list = field(default_factory=list)  # display only, from the findings sidecar
 
 
@@ -154,6 +155,7 @@ def aggregate(
             passed=r.passed if r else 0, total=r.total if r else 0,
             new_findings=r.new_findings if r else 0, backlog_findings=r.backlog_findings if r else 0,
             days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
+            turn_on=c.turn_on,
         )
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
         if outcome != "PASS" and r is not None:
@@ -170,7 +172,7 @@ def aggregate(
     for c in off_by_tier:
         v.rows.append(Row(check_id=c.id, name=c.name, owner=c.owner, card=c.card, status="NOT_RUN",
                           outcome="NOT_CONFIGURED", reason=f"needs_tier:{c.requires}", mode="off (tier)",
-                          severity=c.severity))
+                          severity=c.severity, turn_on=c.turn_on))
         v.not_configured.append(f"{c.id} ({c.name})")
 
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
