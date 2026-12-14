@@ -449,7 +449,9 @@ Log and Entra logs (and SignInLogs), and whether to deploy the escalation Logic 
 ask for things that must not vary (table name, columns, rule logic).
 
 The answers are saved to `harness/azure/setup.env` (gitignored). A re-run offers them as
-defaults. To run with no questions, for example from a pipeline or for a second environment:
+defaults. Phone numbers and e-mail addresses are entered here, at setup, and are never
+committed: the harness ships no contacts, and a test fails if one appears under `harness/` or
+`.github/`. To run with no questions, for example from a pipeline or for a second environment:
 
 ```sh
 cp harness/azure/setup.env.example harness/azure/setup.env   # fill it in

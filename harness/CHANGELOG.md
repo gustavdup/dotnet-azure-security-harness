@@ -90,6 +90,18 @@ Upgrading:
   the dashboard (`harness/azure/setup.sh --only dashboard`) to get the new links.
 - Dependabot: the pip job for the advisory watch moved to `/harness/github/advisory-watch`. Run
   "Check for updates" on it once after merging, or HX-VERSIONS can report it as missed.
+## 1.6.0 (14 Dec 2026)
+
+- **New check HX-SELFTEST: the harness tests itself.** A `selftest` job in `pr-gate` runs the
+  harness's own test suites (`harness/tests`, the advisory watch, repo-baseline) with the
+  hash-pinned dev requirements on every pull request and push. It feeds `verdict` like any other
+  check, so a change that breaks the harness's code, config or paths blocks the merge. It runs
+  every time, not only when `harness/` changes: a skipped check is never a pass. Nothing to
+  set up; `verdict` stays the only required check.
+- `harnesslib parse-junit`: reads pytest JUnit XML with the PR-06 rules (a missing suite, a
+  skipped test or zero tests is a FAIL).
+- New test: no hard-coded GitHub owner/repo, subscription id or resource group in harness code,
+  config, workflows or the generated dashboard. Links are built from the repo the harness runs in.
 
 ## 1.5.0 (14 Dec 2026)
 

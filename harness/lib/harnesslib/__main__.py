@@ -249,6 +249,11 @@ def cmd_parse_trx(a):
     return _finish(a.check, scanners.parse_trx(paths, expect))
 
 
+def cmd_parse_junit(a):
+    paths = sorted({Path(p) for g in a.glob for p in glob.glob(g, recursive=True)})
+    return _finish(a.check, scanners.parse_junit(paths, list(a.expect or [])))
+
+
 def cmd_parse_gitleaks(a):
     reports = dict(x.split("=", 1) for x in a.report)
     return _finish("PR-04", scanners.parse_gitleaks(reports))
@@ -600,6 +605,9 @@ def main(argv=None) -> int:
     s.add_argument("--projects", choices=("security", "unit"),
                    help="also expect every test project of this kind (app.yml security_test_projects); none found is a FAIL")
     s.set_defaults(fn=cmd_parse_trx)
+    s = sub.add_parser("parse-junit", help="HX-SELFTEST: pytest --junitxml files; every --expect suite must have one")
+    s.add_argument("--check", default="HX-SELFTEST"); s.add_argument("--glob", action="append", required=True)
+    s.add_argument("--expect", action="append"); s.set_defaults(fn=cmd_parse_junit)
     s = sub.add_parser("test-projects"); s.add_argument("--kind", choices=("security", "unit"), required=True)
     s.add_argument("--from-root", action="store_true", help="paths relative to app.yml root")
     s.set_defaults(fn=cmd_test_projects)

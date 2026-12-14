@@ -222,3 +222,44 @@ def test_shipped_workflows_pass_the_guard():
     assert files, "no workflows found"
     o = G.workflow_hardening(files)
     assert o.status == "PASS", o.detail
+
+
+# --------------------------------------------------------------------------- HX-SELFTEST (JUnit)
+
+def _junit(path, cases):
+    body = "".join(f'<testcase classname="tests.t" name="{n}">{inner}</testcase>' for n, inner in cases)
+    path.write_text(f'<?xml version="1.0"?><testsuites><testsuite tests="{len(cases)}">{body}</testsuite></testsuites>')
+    return path
+
+
+def test_junit_all_passed(tmp_path):
+    a = _junit(tmp_path / "harness.xml", [("t1", ""), ("t2", "")])
+    b = _junit(tmp_path / "advisory-watch.xml", [("t3", "")])
+    o = S.parse_junit([a, b], ["harness", "advisory-watch"])
+    assert (o.status, o.reason, o.passed, o.total) == ("PASS", "ok", 3, 3)
+
+
+def test_junit_failure_skip_missing_suite_and_empty(tmp_path):
+    a = _junit(tmp_path / "harness.xml", [("t1", '<failure message="x"/>'), ("t2", "")])
+    o = S.parse_junit([a], ["harness"])
+    assert (o.status, o.reason, o.passed, o.total) == ("FAIL", "tests_failed", 1, 2)
+    assert "x" not in o.findings[0]["message"].split(":")[0] and o.findings[0]["test"].endswith("tests.t.t1")
+    s = _junit(tmp_path / "s.xml", [("t1", '<skipped message="later"/>')])
+    assert S.parse_junit([s]).reason == "tests_skipped"
+    ok = _junit(tmp_path / "harness.xml", [("t1", "")])
+    assert S.parse_junit([ok], ["harness", "repo-baseline"]).reason == "test_suite_missing"
+    assert S.parse_junit([_junit(tmp_path / "e.xml", [])]).reason == "no_tests_ran"
+    (tmp_path / "bad.xml").write_text("<not xml")
+    assert S.parse_junit([tmp_path / "bad.xml"]).status == "INFRA"
+
+
+def test_selftest_job_feeds_the_verdict():
+    import yaml as _y
+    wf = _y.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text())
+    job = wf["jobs"]["selftest"]
+    assert "selftest" in wf["jobs"]["verdict"]["needs"]
+    assert job["permissions"] == {"contents": "read"} and "if" not in job  # every event: a skip never passes
+    text = _y.safe_dump(job)
+    assert "secrets." not in text and "--require-hashes" in text
+    for suite in ("harness", "advisory-watch", "repo-baseline"):
+        assert f"--expect {suite}" in text and f"{suite}.xml" in text
