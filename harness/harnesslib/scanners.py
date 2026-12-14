@@ -151,10 +151,13 @@ def _class_and_method(name: str) -> str:
     return ".".join(head.split(".")[-2:]) + sep + args
 
 
-def _first_frame(result_el) -> tuple[str | None, int | None]:
+def _frames(result_el) -> list[list]:
+    """(file, line) of each stack frame that has one, innermost first, at most 10. The caller
+    picks the first one inside the repo (library frames come first for an assertion)."""
     st = result_el.find(".//t:Output/t:ErrorInfo/t:StackTrace", _TRX_NS)
-    m = _FRAME.search(st.text or "") if st is not None else None
-    return (m.group("file"), int(m.group("line"))) if m else (None, None)
+    if st is None:
+        return []
+    return [[m.group("file"), int(m.group("line"))] for m in _FRAME.finditer(st.text or "")][:10]
 
 
 def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, check_name: str = "tests") -> Outcome:
@@ -184,8 +187,9 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
                 passed += 1
             elif outcome in ("Failed", "Error", "Timeout", "Aborted"):
                 failed.append(short_test_name(name))
-                file, line = _first_frame(r)
-                findings.append({"file": file, "line": line, "message": f"test failed: {_class_and_method(name)}"})
+                frames = _frames(r)
+                findings.append({"file": frames[0][0] if frames else None, "line": frames[0][1] if frames else None,
+                                 "frames": frames, "message": f"test failed: {_class_and_method(name)}"})
             else:
                 skipped.append(f"{short_test_name(name)} ({outcome or 'unknown'})")
                 findings.append({"file": None, "line": None,
@@ -361,7 +365,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
 # --------------------------------------------------------------------------- checkov
 
 
-def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None) -> Outcome:
+def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "") -> Outcome:
     """PR-07. The baseline is applied here, not with checkov --baseline: Checkov 3.4.15 writes an
     empty report (no summary) when --baseline is given and nothing fails, which reads as
     "nothing scanned". A failed check whose (file, resource, check_id) is in the dated baseline
@@ -384,7 +388,8 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
                 backlog_hits += 1
                 continue
             failed.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}:{(c.get('file_line_range') or [0])[0]}")
-            found.append({"file": c.get("file_path", "").lstrip("/") or None, "line": (c.get("file_line_range") or [None])[0],
+            fpath = c.get("file_path", "").lstrip("/")
+            found.append({"file": f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None, "line": (c.get("file_line_range") or [None])[0],
                           "message": f"{c.get('check_id')}: {c.get('check_name', '')} ({c.get('resource', '')})"})
     if baseline_keys is not None:
         backlog_count = backlog_hits

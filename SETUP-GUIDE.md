@@ -619,9 +619,10 @@ PR-06-SEC in the verdict summary, and as an annotation on the security tests job
 `harness/SECURITY-TESTS.md` for what each test checks.
 
 What a pass on `main` looks like: `verdict` green; PASS for PR-01, PR-01-MED, PR-02, PR-04,
-PR-04-KEYS, PR-05, PR-06 (18 of 18 tests), PR-07, PR-09, WF-01 and HX-POLICY; WARN for
-PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH (until 28 Dec 2026, or until
-2.7 is done).
+PR-04-KEYS, PR-05, PR-06 (5 of 5 unit tests), PR-06-SEC (13 of 13 security tests), PR-07, PR-09,
+WF-01 and HX-POLICY; WARN for PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH
+(until 28 Dec 2026, or until 2.7 is done). Every job is green; the build job and the Checkov job
+carry warning annotations for the two WARN checks.
 
 **If it differs:** a gate shows PASS on a plant: the gate is broken, stop and investigate before
 relying on it. A gate shows INFRA: re-run once; if it repeats, see part 7.
