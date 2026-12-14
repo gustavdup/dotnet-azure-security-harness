@@ -1,4 +1,4 @@
-# nightly-estate: the full sweep of the team's OWN estate (PLAN.md section 5, as changed on
+# nightly-estate: the full sweep of the team's OWN estate (harness/README.md section 1, as changed on
 # 14 Dec 2026). 00:00 UTC = 02:00 SAST. It never blocks a pull request.
 #
 #   EST-01        KEV full sweep (reuses the advisory-watch KEV adapter and the watch's state)

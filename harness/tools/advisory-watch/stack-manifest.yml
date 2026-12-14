@@ -1,6 +1,6 @@
 # stack-manifest.yml: what the team runs that Dependabot cannot see.
 # Example values. Fill in real versions and owners before switching the watch on
-# (PLAN.md step 1.7). Owners are placeholders.
+# (SETUP-GUIDE.md section 1.7). Owners are placeholders.
 #
 # Fields per component:
 #   id               lower-case, hyphens; part of every dedup key, so do not rename casually
@@ -47,7 +47,7 @@ components:
     name: ASP.NET Zero on ASP.NET Boilerplate (Abp.* packages)
     vendor: Volosoft
     product: ASP.NET Boilerplate
-    version: unknown        # e.g. "10.5.2"; PLAN.md says ABP 10.5
+    version: unknown        # e.g. "10.5.2"; the sample app uses ABP 10.5
     internet_facing: true
     owner: "<dev-lead>"
     match:

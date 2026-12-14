@@ -18,7 +18,8 @@ workflows:
       - { id: PR-04,     name: "Gitleaks (commit range and tree)",       owner: "[Security owner]", card: secret-found }
       - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found }
       - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding }
-      - { id: PR-06,     name: "xUnit tests incl. security tests T01-T04", owner: "[Dev lead]",     card: test-failure }
+      - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure }
+      - { id: PR-06-SEC, name: "Security tests (T01-T04 and yours)",     owner: "[Security owner]", card: test-failure }
       - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding }
       - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding }
       - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind }

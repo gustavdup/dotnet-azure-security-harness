@@ -34,7 +34,7 @@ Step-by-step setup for the team is in `SETUP-GUIDE.md`. Day-to-day use is in `ha
 | `azure-monitoring/main.bicep` | Action groups `ag-harness-page`, `ag-harness-page-backup`, `ag-harness-notify`; 8 scheduled query rules every 5 minutes; optional Teams Logic App; optional escalation Logic App and backup rule; optional App Insights tests (W-5 production down, N-3 exposure). |
 | `azure-monitoring/activity-log.bicep` | Subscription Activity Log to the workspace. |
 | `azure-monitoring/entra-diagnostics.bicep` | Entra AuditLogs (optional SignInLogs) to the workspace. Needs Entra ID P1/P2 (VERIFY). |
-| `azure-monitoring/snippets/disable-basic-auth.bicep` | Basic-auth publishing off, for Lia's `infra/` guidance. |
+| `azure-monitoring/snippets/disable-basic-auth.bicep` | Basic-auth publishing off, for the infra owner's `infra/` guidance. |
 | `azure-monitoring/README.md` | Rules mapped to the wake-up list, owners, response cards. |
 
 ### Gaps from `sample-app` closed
@@ -75,7 +75,7 @@ so projects are matched on the test DLL path; Checkov 3.4.15 writes an empty rep
 was absent (now built from the verdict row; regression test added); a test fixture string looked
 like a private key to Gitleaks; the advisory watch wrote no `check` rows (the Azure "watch missed" rule would have fired forever); cache entries with different path lists could not be restored across workflows.
 
-## 3. Deviations from PLAN.md, with reasons
+## 3. Deviations from the original design, with reasons
 
 1. **Identity and control-plane monitoring moved to Azure** (coordinator change, 14 Dec). The
    nightly no longer does the Entra diff, RBAC diff, Key Vault and identity inventory, or the
@@ -87,14 +87,14 @@ like a private key to Gitleaks; the advisory watch wrote no `check` rows (the Az
    contract's status enum has no NOT_CONFIGURED. The aggregator shows it as NOT_CONFIGURED and
    allows it only for checks marked `optional`.
 3. **AutoMapper suppressions expire 13 Jan 2027**, not 31 Mar 2027 as in `.trivyignore`: a High
-   exception may last at most 30 days (PLAN.md section 8).
+   exception may last at most 30 days (harness/README.md section 3).
 4. **Teams goes through the harness notify step**, not the vendored Teams sink, so that every
    workflow shares one route table, Open/Resolved state, retries and delivery records. The
    vendored tool runs with `--sink stdout --sink file`; its card builder and host allowlist are
    reused.
 5. **Advisory watch every 4 hours** (`17 */4 * * *`), not hourly. Heartbeat limit 10 hours.
    NVD's 2-hour minimum is respected without throttling.
-6. **`grace_days: 0`** for .NET currency: PLAN.md allows up to 14 days; zero is stricter and is
+6. **`grace_days: 0`** for .NET currency: The design allows up to 14 days; zero is stricter and is
    one setting in `estate.yml`.
 7. **PR-09 new/backlog semantics:** findings count as new (blocking) only when the pull request
    changes `global.json`; otherwise they are backlog (warn), so an SDK release does not block

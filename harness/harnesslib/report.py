@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .aggregate import Verdict
+from .aggregate import JobStatus, Row, Verdict
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED"}
 
@@ -36,6 +36,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
                          f"{r.passed}/{r.total} | {r.new_findings} | {r.backlog_findings} | {_cell(r.owner)} | "
                          f"{_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
+    lines += _findings_md(v.rows)
     if v.warn_gates:
         lines += ["**Gates in warn mode** (they block on the date shown, 00:00 SAST):", ""]
         lines += [f"- {g['check_id']}: {g['mode']}, {g['days_left']} days left, owner {g['owner']}" for g in v.warn_gates] + [""]
@@ -51,6 +52,94 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
                  "See harness/README.md for how to read this report and the response cards.")
     if dashboard_note:
         lines += ["", dashboard_note]
+    return "\n".join(lines) + "\n"
+
+
+def _finding_text(f: dict) -> str:
+    where = f.get("file") or ""
+    if where and f.get("line"):
+        where += f":{f['line']}"
+    return (f"`{_cell(where)}` " if where else "") + _cell(f.get("message", ""))
+
+
+def _findings_md(rows: list[Row]) -> list[str]:
+    """One list per check that did not pass, from the display-only findings sidecar."""
+    out = []
+    for r in rows:
+        if not r.findings or r.outcome == "PASS":
+            continue
+        word = {"BLOCK": "blocking", "WARN": "warn only", "INFRA": "could not finish"}.get(r.outcome, r.outcome)
+        out += [f"**{r.check_id} findings ({word}):**", ""]
+        out += [f"- {_finding_text(f)}" for f in r.findings]
+        if r.new_findings + r.backlog_findings > len(r.findings):
+            out.append(f"- ... {r.new_findings + r.backlog_findings - len(r.findings)} more; see the {r.check_id} job log")
+        out.append("")
+    return out
+
+
+# --------------------------------------------------------------------------- per-job status
+
+LEVEL = {"BLOCK": "error", "INFRA": "error", "WARN": "warning"}
+
+
+def _esc_data(s: str) -> str:
+    return str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _esc_prop(s: str) -> str:
+    return _esc_data(s).replace(":", "%3A").replace(",", "%2C")
+
+
+def annotation(level: str, message: str, title: str = "", file: str | None = None, line: int | None = None) -> str:
+    """A GitHub Actions workflow command (::error / ::warning), escaped."""
+    props = []
+    if file:
+        props.append(f"file={_esc_prop(file)}")
+        if line:
+            props.append(f"line={int(line)}")
+    if title:
+        props.append(f"title={_esc_prop(title)}")
+    return f"::{level} {','.join(props)}::{_esc_data(message)}" if props else f"::{level}::{_esc_data(message)}"
+
+
+def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 50) -> list[str]:
+    """One summary annotation per check that is not green, then its findings, at most `cap` in all.
+
+    BLOCK and INFRA are errors, WARN is a warning. PASS and NOT_CONFIGURED write nothing."""
+    out: list[str] = []
+    for r in js.rows:
+        level = LEVEL.get(r.outcome)
+        if not level:
+            continue
+        what = {"BLOCK": "blocks the verdict", "INFRA": "could not finish (not a pass)",
+                "WARN": f"warns only; {r.mode}" + (f", {r.days_left} days left" if r.days_left is not None else "")}[r.outcome]
+        out.append(annotation(level, f"{r.check_id} {r.name}: {r.status} {r.reason}, {what}. {r.detail}".strip()[:900],
+                              title=f"{r.check_id} {r.outcome}"))
+    for r in js.rows:
+        level = LEVEL.get(r.outcome)
+        if not level or r.outcome == "INFRA":
+            continue
+        for f in findings.get(r.check_id, []):
+            out.append(annotation(level, f.get("message", ""), title=r.check_id, file=f.get("file"), line=f.get("line")))
+    for e in js.errors:
+        out.insert(0, annotation("error", e, title="harness configuration"))
+    if len(out) > cap:
+        out = out[:cap - 1] + [annotation("warning", f"{len(out) - cap + 1} more annotations not shown; see the job summary")]
+    return out
+
+
+def job_markdown(js: JobStatus, job: str) -> str:
+    word = {0: "green", 1: "FAIL: a check would block the verdict", 2: "INFRA: a check could not finish", 3: "CONFIGURATION ERROR"}
+    lines = [f"### {job}: {word.get(js.exit_code, js.exit_code)}", ""]
+    lines += [f"- {_cell(e)}" for e in js.errors]
+    if js.rows:
+        lines += ["| Check | Result | Mode | Passed/Total | New | Backlog | Reason |", "|---|---|---|---|---|---|---|"]
+        for r in js.rows:
+            lines.append(f"| {r.check_id} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | {r.passed}/{r.total} | "
+                         f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
+        lines.append("")
+    lines += _findings_md(js.rows)
+    lines.append("The `verdict` job applies the same rules to every check and is the only required check.")
     return "\n".join(lines) + "\n"
 
 

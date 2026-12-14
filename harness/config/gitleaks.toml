@@ -1,6 +1,6 @@
-# Harness Gitleaks configuration: the default rules plus ASP.NET Zero / ABP rules (PLAN.md 3.9).
+# Harness Gitleaks configuration: the default rules plus ASP.NET Zero / ABP rules (harness/README.md section 7).
 # Rules match on key and constant names, not file paths, so they carry over to the real repo.
-# Secrets are never excepted (PLAN.md section 8). A false positive may be allowlisted only by a
+# Secrets are never excepted (harness/README.md section 3). A false positive may be allowlisted only by a
 # reviewed change here that cites a suppression id in a comment; the suppression audit checks it.
 
 title = "harness gitleaks rules"

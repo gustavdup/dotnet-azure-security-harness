@@ -246,7 +246,7 @@ def _edit_names(lines: list[str]) -> set[str]:
 def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_present: bool) -> Outcome:
     """source.latest_two() -> [(name, last_modified datetime, text), ...] newest first.
     FAIL on an unapproved change in a watched section. INFRA when a backup is missing, old or
-    much smaller: shown red on the first night (PLAN.md EST-04)."""
+    much smaller: shown red on the first night (EST-04)."""
     if not cfg.get("enabled"):
         return not_configured("fortigate_diff.enabled is false in harness/config/estate.yml")
     if not creds_present or not cfg.get("storage_account"):

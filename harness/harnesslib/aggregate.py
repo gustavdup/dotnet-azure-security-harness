@@ -1,6 +1,6 @@
 """The aggregator: one verdict from many result files.
 
-Rules (PLAN.md sections 2 and 3.4):
+Rules (harness/README.md section 2):
 
 - An expected result that is missing is a blocking failure (the job crashed, was cancelled,
   or was switched off without a reviewed change).
@@ -16,6 +16,10 @@ Rules (PLAN.md sections 2 and 3.4):
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
 Exit codes: 0 pass, 1 a blocking FAIL, 2 INFRA and no blocking FAIL, 3 configuration error.
+
+`job_status()` applies the same rules to the checks of one scan job, so the job itself turns red
+when one of its checks would block the verdict (or could not finish). It calls `aggregate()` and
+keeps that job's rows: there is one policy, not two. The verdict never reads job conclusions.
 """
 from __future__ import annotations
 
@@ -25,10 +29,12 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import policy as P
-from .result import Result, read_dir
+from .result import Result, read_dir, read_findings
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 POLICY_CHECK = "HX-POLICY"
+RESULTS_CHECK = "HX-RESULTS"
+MAX_REPORT_FINDINGS = 30
 
 
 @dataclass
@@ -49,6 +55,7 @@ class Row:
     page: bool = False
     severity: str = "high"
     detail: str = ""
+    findings: list = field(default_factory=list)  # display only, from the findings sidecar
 
 
 @dataclass
@@ -107,6 +114,7 @@ def aggregate(
     tiers: dict[str, bool],
     now: datetime | None = None,
     repo_root: Path | None = None,
+    findings_dir: Path | None = None,
 ) -> Verdict:
     now = now or datetime.now(timezone.utc)
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
@@ -145,6 +153,8 @@ def aggregate(
             days_left=gate.days_left(today), severity=c.severity, detail=r.detail if r else "",
         )
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
+        if outcome != "PASS" and r is not None:
+            row.findings = read_findings(findings_dir, c.id)[:MAX_REPORT_FINDINGS]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
@@ -167,7 +177,7 @@ def aggregate(
     outcomes = [r.outcome for r in v.rows]
     if v.errors:
         # Unreadable or duplicate result files: fail closed.
-        v.rows.append(Row(check_id="HX-RESULTS", name="Result files readable", owner="[Dev lead]", card="",
+        v.rows.append(Row(check_id=RESULTS_CHECK, name="Result files readable", owner="[Dev lead]", card="",
                           status="FAIL", outcome="BLOCK", reason="; ".join(v.errors)[:500], mode="block"))
         outcomes.append("BLOCK")
     if "BLOCK" in outcomes:
@@ -179,3 +189,50 @@ def aggregate(
     else:
         v.exit_code, v.overall = EXIT_PASS, "PASS"
     return v
+
+
+@dataclass
+class JobStatus:
+    exit_code: int  # 0 green (PASS, WARN, NOT_CONFIGURED), 1 a check would block, 2 INFRA, 3 configuration error
+    rows: list[Row] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def job_status(
+    results_dir: Path,
+    config_dir: Path,
+    workflow: str,
+    event: str,
+    tiers: dict[str, bool],
+    check_ids: list[str],
+    now: datetime | None = None,
+    repo_root: Path | None = None,
+    findings_dir: Path | None = None,
+) -> JobStatus:
+    """The verdict's own rules, applied to the checks one job reports.
+
+    A check this job should report but did not is a missing result (BLOCK), as in the verdict.
+    A check id that the workflow does not expect for this event and tier set is a configuration
+    error: the job and checks.yml disagree. Unreadable or duplicate result files block.
+    """
+    v = aggregate(results_dir, config_dir, workflow, event, tiers, now=now, repo_root=repo_root, findings_dir=findings_dir)
+    js = JobStatus(exit_code=EXIT_PASS)
+    if v.overall == "CONFIG_ERROR":
+        js.exit_code, js.errors = EXIT_CONFIG, list(v.errors)
+        return js
+    by_id = {r.check_id: r for r in v.rows}
+    for cid in check_ids:
+        if cid not in by_id or cid in (POLICY_CHECK, RESULTS_CHECK):
+            js.errors.append(f"{cid} is not a {workflow} check for event {event} (checks.yml)")
+            continue
+        js.rows.append(by_id[cid])
+    if RESULTS_CHECK in by_id:
+        js.rows.append(by_id[RESULTS_CHECK])
+    outcomes = {r.outcome for r in js.rows}
+    if js.errors:
+        js.exit_code = EXIT_CONFIG
+    elif "BLOCK" in outcomes:
+        js.exit_code = EXIT_FAIL
+    elif "INFRA" in outcomes:
+        js.exit_code = EXIT_INFRA
+    return js

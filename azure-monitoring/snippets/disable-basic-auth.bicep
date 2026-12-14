@@ -1,4 +1,4 @@
-// Guidance for infra/ (Lia): turn off SCM and FTP basic-auth publishing on EVERY App Service and
+// Guidance for the infra owner (infra/): turn off SCM and FTP basic-auth publishing on EVERY App Service and
 // Function App, including slots. Publish-profile deploys may not record a caller identity in
 // the Activity Log (VERIFY), so rule W-3 cannot tell them from a pipeline deploy. The pr-gate
 // check PR-07-BASICAUTH fails when a Microsoft.Web/sites resource in infra/ lacks both children.
