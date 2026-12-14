@@ -119,8 +119,14 @@ def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 5
         level = LEVEL.get(r.outcome)
         if not level or r.outcome == "INFRA":
             continue
+        # One annotation per place: GitHub shows only 10 errors and 10 warnings per step, so
+        # findings at the same file and line (six T04 cases failing in one startup check) share one.
+        places: dict[tuple, list[str]] = {}
         for f in findings.get(r.check_id, []):
-            out.append(annotation(level, f.get("message", ""), title=r.check_id, file=f.get("file"), line=f.get("line")))
+            places.setdefault((f.get("file"), f.get("line")), []).append(str(f.get("message", "")))
+        for (file, line), msgs in places.items():
+            msg = msgs[0] if len(msgs) == 1 else f"{len(msgs)} findings here: " + "; ".join(msgs)
+            out.append(annotation(level, msg[:1500], title=r.check_id, file=file, line=line))
     for e in js.errors:
         out.insert(0, annotation("error", e, title="harness configuration"))
     if len(out) > cap:

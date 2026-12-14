@@ -45,8 +45,9 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the
-file and line where the tool gives them (at most 50 per job; GitHub shows about 10 errors and 10
-warnings per step, so the job summary holds the full list). Annotations name the rule, the file
+file and line where the tool gives them. Findings at the same file and line share one annotation.
+GitHub shows at most 10 errors and 10 warnings per step (the harness caps a job at 50), so the job
+summary and the verdict summary hold the full list. Annotations name the rule, the file
 and the test. They never quote the matched code or a test's assertion message.
 
 Only `verdict` is required. It reads the result files, not the job colours, so it also fails on a

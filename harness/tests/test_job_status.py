@@ -85,7 +85,7 @@ def test_annotations_carry_file_and_line_escape_and_cap(tmp_path, config_dir):
     R.finish(tmp_path / "res", "PR-02", "FAIL", "new_findings", 0, 1, new_findings=60)
     R.finish(tmp_path / "res", "PR-05", "PASS", "ok", 1, 1)
     s = js(tmp_path, config_dir, ["PR-02", "PR-05"])
-    found = {"PR-02": [{"file": "src/a,b.cs", "line": 7, "message": "rule 100%\nnext"}] * 60}
+    found = {"PR-02": [{"file": "src/a,b.cs", "line": i, "message": "rule 100%\nnext"} for i in range(7, 67)]}
     lines = report.job_annotations(s, found, cap=50)
     assert len(lines) == 50
     assert lines[0].startswith("::error title=PR-02 BLOCK::")
@@ -308,3 +308,14 @@ def test_checkov_findings_are_repo_relative(tmp_path):
     (tmp_path / "c.json").write_text(json.dumps(rep))
     assert S.parse_checkov(tmp_path / "c.json", scan_dir="infra").findings[0]["file"] == "infra/main.bicep"
     assert S.parse_checkov(tmp_path / "c.json").findings[0]["file"] == "main.bicep"
+
+
+def test_findings_at_the_same_place_share_one_annotation(tmp_path, config_dir):
+    R.finish(tmp_path / "res", "PR-06-SEC", "FAIL", "tests_failed", 2, 5, new_findings=3)
+    s = js(tmp_path, config_dir, ["PR-06-SEC"])
+    found = {"PR-06-SEC": [{"file": "src/M.cs", "line": 99, "message": "test failed: T04a"},
+                           {"file": "src/M.cs", "line": 99, "message": "test failed: T04b"},
+                           {"file": "test/T01.cs", "line": 46, "message": "test failed: T01"}]}
+    lines = report.job_annotations(s, found)
+    assert len(lines) == 3
+    assert lines[1] == "::error file=src/M.cs,line=99,title=PR-06-SEC::2 findings here: test failed: T04a; test failed: T04b"
