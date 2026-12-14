@@ -88,7 +88,7 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     # Blocking first; warn and passed collapsed.
     assert top.index("**Blocking**") < top.index("**Could not run**")
     assert "PR-07-BASICAUTH" not in top and "PR-07-BASICAUTH" in collapsed and "blocks from 2026-12-28" in collapsed
-    assert "<summary>Passed (" in collapsed and "PR-04 " in collapsed
+    assert "<summary>Passed (" in collapsed and "| PR-04 | " in collapsed and "| Check | What it checks |" in collapsed
 
 
 def test_a_human_pull_request_gets_the_upgrade_wording(tmp_path, config_dir):
@@ -341,3 +341,13 @@ def test_missing_verdict_file_still_comments(tmp_path):
     api = FakeAPI()
     code, body, posted = P.run(tmp_path / "nope.json", HINTS, 5, "a", "o/r", env=ENV, api=api)
     assert code == 0 and posted.action == "created" and "no verdict" in body
+
+
+def test_not_running_section_says_why_and_how():
+    from harnesslib import prcomment as PC
+    verdict = {"overall": "PASS", "rows": [
+        {"check_id": "PR-03", "name": "Dependency review", "outcome": "NOT_CONFIGURED", "reason": "needs_tier:code_security"},
+        {"check_id": "PR-04", "name": "Gitleaks", "outcome": "PASS"}]}
+    body = PC.render(verdict, PC.Hints({}), PC.Context(run_url="", readme_url=""))
+    assert "<summary>Not running in this repo (1)</summary>" in body
+    assert "| PR-03 | Dependency review | GitHub Code Security is off" in body and "repo-baseline plan --apply" in body

@@ -8,6 +8,9 @@ Rollout modes (harness/config/rollout.yml), per gate:
                           `backlog_blocks_from` date, from which it blocks too. A FAIL with
                           no counts at all (the tool broke the build, say) blocks.
 - `warn-until:YYYY-MM-DD` a FAIL warns before the date and blocks on and after it.
+- `warn`                  a FAIL always warns and never blocks. Needs a `note` saying why. Not
+                          allowed for the secrets checks. Listed on every run, the PR comment
+                          and the dashboard, so a permanent warning stays visible.
 
 "Today" is the calendar date in South African Standard Time (UTC+2, no daylight saving), set
 by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 SAST on 8 February 2027.
@@ -26,6 +29,7 @@ MAX_LIFE_DAYS = {"critical": 7, "high": 30}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md section 3)
+NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # secrets and key files must be able to block
 
 
 class PolicyError(ValueError):
@@ -68,7 +72,7 @@ def today_local(offset_hours: float = 2.0, now: datetime | None = None) -> date:
 @dataclass
 class Gate:
     check_id: str
-    kind: str  # block | block-new | warn-until
+    kind: str  # block | block-new | warn-until | warn
     until: date | None = None  # warn-until date
     backlog_blocks_from: date | None = None
     owner: str = ""
@@ -78,6 +82,8 @@ class Gate:
     def mode_text(self) -> str:
         if self.kind == "warn-until":
             return f"warn-until:{self.until.isoformat()}"
+        if self.kind == "warn":
+            return "warn (always; never blocks)"
         if self.kind == "block-new" and self.backlog_blocks_from:
             return f"block-new (backlog blocks from {self.backlog_blocks_from.isoformat()})"
         return self.kind
@@ -90,6 +96,8 @@ class Gate:
         return None if d is None else (d - today).days
 
     def in_warn_mode(self, today: date) -> bool:
+        if self.kind == "warn":
+            return True
         d = self.flip_date()
         return d is not None and today < d
 
@@ -99,6 +107,8 @@ class Gate:
             raise ValueError("decide() is for FAIL results only")
         if self.kind == "block":
             return "block"
+        if self.kind == "warn":
+            return "warn"
         if self.kind == "warn-until":
             return "warn" if today < self.until else "block"
         # block-new
@@ -131,10 +141,16 @@ def parse_mode(check_id: str, raw) -> Gate:
     g = Gate(check_id=check_id, kind="", owner=str(raw.get("owner", "")), note=str(raw.get("note", "")))
     if mode in ("block", "block-new"):
         g.kind = mode
+    elif mode == "warn":
+        if check_id in NEVER_WARN_ONLY:
+            raise PolicyError(f"rollout {check_id}: mode warn is not allowed for secrets checks; they must be able to block")
+        if not g.note.strip():
+            raise PolicyError(f"rollout {check_id}: mode warn needs a note saying why this check never blocks")
+        g.kind = "warn"
     else:
         m = _WARN.match(mode)
         if not m:
-            raise PolicyError(f"rollout {check_id}: mode must be block, block-new or warn-until:YYYY-MM-DD, not {mode!r}")
+            raise PolicyError(f"rollout {check_id}: mode must be block, block-new, warn or warn-until:YYYY-MM-DD, not {mode!r}")
         g.kind, g.until = "warn-until", to_date(m.group(1), f"rollout {check_id}")
     if raw.get("backlog_blocks_from") is not None:
         if g.kind != "block-new":
@@ -289,6 +305,11 @@ class Registry:
                 continue
             out.append(c)
         return out
+
+    def off_by_tier(self, workflow: str, event: str, tiers: dict[str, bool]) -> list[CheckDef]:
+        """Checks this workflow would run for this event, but whose paid tier is off in this repo."""
+        return [c for c in self.workflows.get(workflow, [])
+                if c.requires and not tiers.get(c.requires, False) and (not c.events or event in c.events)]
 
     def find(self, check_id: str) -> CheckDef | None:
         for checks in self.workflows.values():

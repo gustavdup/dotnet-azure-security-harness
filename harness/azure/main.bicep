@@ -1,7 +1,8 @@
 // Harness results in Azure Monitor: the HarnessResults_CL table, a Direct-kind data collection
 // rule (no data collection endpoint needed; VERIFY in the target region), the Monitoring Metrics
-// Publisher role on that DCR for the harness identity, the one Workbook, and alert rules on the
-// harness rows (wake-up item W-6 and the missed-run alerts).
+// Publisher role on that DCR for the harness identity, the harness dashboard (Azure Monitor
+// dashboards with Grafana, module grafana/dashboard.bicep), and alert rules on the harness rows
+// (wake-up item W-6 and the missed-run alerts).
 //
 // Deploy into the resource group that holds the Log Analytics workspace. harness/azure/setup.sh
 // does it for you; by hand (copy the example parameters first, never edit the committed file):
@@ -14,7 +15,7 @@ targetScope = 'resourceGroup'
 @description('Name of the existing Log Analytics workspace (same one azure-monitoring/ sends to).')
 param workspaceName string
 
-@description('Region for the DCR, workbook and alert rules. Must match the workspace region.')
+@description('Region for the DCR, dashboard and alert rules. Must match the workspace region.')
 param location string = resourceGroup().location
 
 @description('Principal (object) id of the user-assigned managed identity that GitHub Actions logs in as. Empty: no role assignment.')
@@ -155,16 +156,14 @@ resource publisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!e
   }
 }
 
-resource workbook 'Microsoft.Insights/workbooks@2023-06-01' = {
-  name: guid(resourceGroup().id, 'harness-workbook')
-  location: location
-  kind: 'shared'
-  properties: {
-    displayName: 'Security harness'
-    category: 'workbook'
-    sourceId: workspace.id
-    serializedData: loadTextContent('workbook/workbook.json')
+// Needs the Microsoft.Dashboard resource provider registered in the subscription (setup.sh does it).
+module dashboard 'grafana/dashboard.bicep' = {
+  name: 'harness-dashboard'
+  params: {
+    workspaceName: workspaceName
+    location: location
   }
+  dependsOn: [ table ]
 }
 
 
@@ -275,4 +274,4 @@ output dcrEndpoint string = dcr.properties.endpoints.logsIngestion
 output dcrImmutableId string = dcr.properties.immutableId
 
 output dcrResourceId string = dcr.id
-output workbookId string = workbook.id
+output dashboardId string = dashboard.outputs.dashboardId
