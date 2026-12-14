@@ -334,7 +334,9 @@ def cmd_parse_semgrep(a):
 
 def cmd_parse_checkov(a):
     keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir))
+    sup = policy.load_suppressions(S("suppressions.yml"), _today())
+    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir,
+                                                   suppressions=sup.active))
 
 
 def cmd_checkov_canary(a):
@@ -356,6 +358,22 @@ def cmd_wf_guard(a):
     # A product repo's run (harness from a released image): the callers must point at that release's source.
     source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
     return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source), sync))
+
+
+def _tracked_files() -> list[str]:
+    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, check=True).stdout.decode()
+    return [f for f in out.split("\0") if f]
+
+
+def cmd_suppression_audit(a):
+    """HX-SUPPRESS: scanner ignore files and other ways around a check outside suppressions.yml."""
+    return _with_start("HX-SUPPRESS", lambda: guards.suppression_audit(_tracked_files()))
+
+
+def cmd_semgrep_excludes(a):
+    """Extra semgrep arguments: the harness's own tree is left out only in the harness repo itself."""
+    print("--exclude=harness" if paths.is_central() else "")
+    return 0
 
 
 def cmd_currency(a):
@@ -737,6 +755,10 @@ def main(argv=None) -> int:
     s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
+    s.set_defaults(fn=cmd_suppression_audit)
+    s = sub.add_parser("semgrep-excludes", help="extra semgrep exclude arguments (the harness tree, in the harness repo only)")
+    s.set_defaults(fn=cmd_semgrep_excludes)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")

@@ -387,6 +387,11 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     if fatal:
         o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
         return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
+    scanned = (data.get("paths") or {}).get("scanned")
+    if not diff_aware and isinstance(scanned, list) and not scanned:
+        # A full scan that read no file is no pass (an ignore file or exclude took everything out).
+        o = Outcome("INFRA", "semgrep_nothing_scanned", detail="Semgrep scanned 0 files")
+        return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
     buckets = {"PR-02": {"new": [], "backlog": []}, "PR-05": {"new": [], "backlog": []}}
     found: dict[str, list[dict]] = {"PR-02": [], "PR-05": []}
     for r in results:
@@ -454,44 +459,82 @@ def checkov_canary_problems(report: Path, custom_dir: Path) -> list[str]:
             for i in ids if i not in failed]
 
 
-def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "") -> Outcome:
+def checkov_suppression_match(active: list[Suppression], check_id: str, resource: str) -> str:
+    """The id of an active PR-07 suppression covering this Checkov result, else ''.
+    finding is CHECK_ID (every resource) or CHECK_ID:resource (one resource)."""
+    for s in active:
+        if s.check != "PR-07":
+            continue
+        cid, _, res = s.finding.partition(":")
+        if cid.strip() == check_id and (not res.strip() or res.strip() == resource):
+            return s.id
+    return ""
+
+
+def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "",
+                  suppressions: list[Suppression] | None = None) -> Outcome:
     """PR-07. The baseline is applied here, not with checkov --baseline: Checkov 3.4.15 writes an
     empty report (no summary) when --baseline is given and nothing fails, which reads as
     "nothing scanned". A failed check whose (file, resource, check_id) is in the dated baseline
-    is backlog; every other failed check is new."""
+    is backlog; every other failed check is new.
+
+    Suppressions: only suppressions.yml counts. A failed check covered by an active PR-07 entry is
+    left out; a check skipped in the code (`checkov:skip`) is a new finding unless an active PR-07
+    entry covers it, so a skip comment alone never passes."""
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return Outcome("INFRA", "checkov_report_unreadable", detail=str(exc)[:200])
+    active = list(suppressions or [])
     runs = data if isinstance(data, list) else [data]
     failed, passed_n, parse_errors, backlog_hits = [], 0, 0, 0
+    suppressed: list[str] = []
     found: list[dict] = []
+
+    def where(c):
+        fpath = c.get("file_path", "").lstrip("/")
+        return f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None
+
     for run in runs:
         if not isinstance(run, dict):
             continue
         s = run.get("summary") or {}
         parse_errors += int(s.get("parsing_errors", 0) or 0)
         passed_n += int(s.get("passed", 0) or 0)
-        for c in (run.get("results") or {}).get("failed_checks") or []:
+        res = run.get("results") or {}
+        for c in res.get("failed_checks") or []:
+            sid = checkov_suppression_match(active, str(c.get("check_id")), str(c.get("resource", "")))
+            if sid:
+                suppressed.append(f"{c.get('check_id')} ({sid})")
+                continue
             if baseline_keys is not None and (c.get("file_path", "").lstrip("/"), c.get("resource", ""), c.get("check_id")) in baseline_keys:
                 backlog_hits += 1
                 continue
             failed.append(f"{c.get('check_id')} {c.get('file_path', '').lstrip('/')}:{(c.get('file_line_range') or [0])[0]}")
-            fpath = c.get("file_path", "").lstrip("/")
-            found.append({"file": f"{scan_dir.rstrip('/')}/{fpath}" if scan_dir and fpath else fpath or None, "line": (c.get("file_line_range") or [None])[0],
+            found.append({"file": where(c), "line": (c.get("file_line_range") or [None])[0],
                           "rule": c.get("check_id"), "message": f"{c.get('check_id')}: {c.get('check_name', '')} ({c.get('resource', '')})"})
+        for c in res.get("skipped_checks") or []:
+            sid = checkov_suppression_match(active, str(c.get("check_id")), str(c.get("resource", "")))
+            if sid:
+                suppressed.append(f"{c.get('check_id')} ({sid})")
+                continue
+            failed.append(f"{c.get('check_id')} skipped without a suppression {c.get('file_path', '').lstrip('/')}:{(c.get('file_line_range') or [0])[0]}")
+            found.append({"file": where(c), "line": (c.get("file_line_range") or [None])[0], "rule": c.get("check_id"),
+                          "message": f"{c.get('check_id')}: checkov:skip in the code is not an exception; add a PR-07 entry to "
+                                     f"suppressions.yml or fix it ({c.get('resource', '')})"})
     if baseline_keys is not None:
         backlog_count = backlog_hits
     if parse_errors:
         return Outcome("INFRA", "checkov_parsing_errors", detail=f"{parse_errors} files could not be parsed")
-    if not runs or (passed_n == 0 and not failed and not backlog_count):
+    if not runs or (passed_n == 0 and not failed and not backlog_count and not suppressed):
         return Outcome("INFRA", "checkov_nothing_scanned")
+    note = f"; suppressed: {_short(suppressed)}" if suppressed else ""
     if failed:
-        return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count, detail=_short(failed),
-                       findings=found)
+        return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count,
+                       detail=_short(failed) + note, findings=found)
     if backlog_count:
-        return Outcome("FAIL", "backlog_only", 0, 1, backlog_findings=backlog_count, detail=f"{backlog_count} baseline findings remain")
-    return Outcome("PASS", "ok", 1, 1)
+        return Outcome("FAIL", "backlog_only", 0, 1, backlog_findings=backlog_count, detail=f"{backlog_count} baseline findings remain" + note)
+    return Outcome("PASS", "ok", 1, 1, detail=note.lstrip("; "))
 
 
 def checkov_baseline_keys(path: Path) -> set:

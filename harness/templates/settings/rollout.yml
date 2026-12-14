@@ -8,6 +8,7 @@
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST)
 #   warn                   always warns, never blocks. Needs a note saying why. Not allowed for
 #                          PR-04 or PR-04-KEYS. Shown on every run, the PR comment and the dashboard.
+# PR-04, PR-04-KEYS and HX-SUPPRESS always block: any other mode for them (or the default) is ignored.
 #
 # The dates below are SUGGESTIONS (2 to 4 weeks from switch-on, 14 Dec 2026).
 # Item 0A.2: size the backlog on the real repo first, then set these from the counts.
@@ -32,6 +33,7 @@ gates:
   PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow hardening guard" }
+  HX-SUPPRESS: { mode: block, owner: "[Security owner]", note: "Suppression audit; always blocks" }
 
   # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.

@@ -46,6 +46,7 @@ CHECK_JOB = {
     "PR-06-SEC": "Security tests (T01-T04 and yours)",
     "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
     "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
+    "HX-SUPPRESS": "SDK currency and workflow hardening",
     "PR-03": "Dependency review (needs Code Security, skipped when off)",
     "HX-SELFTEST": "Harness self-test",
     "HX-ACTIONLINT": "Harness self-test",

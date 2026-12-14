@@ -263,3 +263,64 @@ def test_selftest_job_feeds_the_verdict():
     assert "secrets." not in text and "--require-hashes" in text
     for suite in ("harness", "advisory-watch", "repo-baseline"):
         assert f"--expect {suite}" in text and f"{suite}.xml" in text
+
+
+# ---------------------------------------------------------------- scanner-native suppressions (3.1.0)
+
+def _sup07(finding, sid="EX-7"):
+    return Suppression(sid, "PR-07", finding, "r", "o", date(2027, 1, 1), severity="low", created=date(2026, 12, 1))
+
+
+def test_checkov_skip_comment_alone_is_a_finding_and_needs_a_suppression(tmp_path):
+    skipped = {"check_id": "HX_AZURE_1", "file_path": "/public.bicep", "file_line_range": [5, 20],
+               "resource": "Microsoft.Storage/storageAccounts.sa", "check_result": {"result": "SKIPPED"}}
+    rep = {"summary": {"passed": 10, "failed": 0, "skipped": 1, "parsing_errors": 0},
+           "results": {"failed_checks": [], "skipped_checks": [skipped]}}
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    o = S.parse_checkov(tmp_path / "c.json", 0, scan_dir="infra")
+    assert o.status == "FAIL" and o.new_findings == 1 and "skipped without a suppression" in o.detail
+    assert o.findings[0]["file"] == "infra/public.bicep" and "checkov:skip" in o.findings[0]["message"]
+    # An active PR-07 entry for that check (any resource, or this resource) makes the skip an exception.
+    for f in ("HX_AZURE_1", "HX_AZURE_1:Microsoft.Storage/storageAccounts.sa"):
+        o = S.parse_checkov(tmp_path / "c.json", 0, suppressions=[_sup07(f)])
+        assert o.status == "PASS" and "EX-7" in o.detail, f
+    # Another resource, another check or another check's entry: still a finding.
+    for f in ("HX_AZURE_1:Microsoft.Storage/storageAccounts.other", "CKV_AZURE_35"):
+        assert S.parse_checkov(tmp_path / "c.json", 0, suppressions=[_sup07(f)]).status == "FAIL", f
+    other = Suppression("EX-1", "PR-01", "HX_AZURE_1", "r", "o", date(2027, 1, 1))
+    assert S.parse_checkov(tmp_path / "c.json", 0, suppressions=[other]).status == "FAIL"
+
+
+def test_checkov_failed_check_covered_by_a_suppression_does_not_count(tmp_path):
+    rep = {"summary": {"passed": 3, "failed": 1, "parsing_errors": 0},
+           "results": {"failed_checks": [{"check_id": "CKV_AZURE_35", "file_path": "/m.bicep", "resource": "x"}]}}
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    assert S.parse_checkov(tmp_path / "c.json", 0).status == "FAIL"
+    assert S.parse_checkov(tmp_path / "c.json", 0, suppressions=[_sup07("CKV_AZURE_35")]).status == "PASS"
+
+
+def test_semgrep_full_scan_of_no_file_is_infra(tmp_path):
+    (tmp_path / "s.json").write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": []}}))
+    out = S.parse_semgrep(tmp_path / "s.json", False, set(), set())
+    assert out["PR-02"].status == "INFRA" and out["PR-02"].reason == "semgrep_nothing_scanned" and out["PR-05"].status == "INFRA"
+    # Diff-aware (pull request): Semgrep scans the changed files only, so none is fine.
+    assert S.parse_semgrep(tmp_path / "s.json", True, set(), set())["PR-02"].status == "PASS"
+    (tmp_path / "s.json").write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": ["a.cs"]}}))
+    assert S.parse_semgrep(tmp_path / "s.json", False, set(), set())["PR-02"].status == "PASS"
+
+
+def test_suppression_audit_blocks_scanner_ignore_files_anywhere():
+    assert G.suppression_audit(["src/a.cs", "README.md"]).status == "PASS"
+    for f in (".gitleaksignore", ".semgrepignore", "src/Web/.semgrepignore", ".checkov.yaml", "infra/.checkov.yml"):
+        o = G.suppression_audit(["src/a.cs", f])
+        assert o.status == "FAIL" and o.findings[0]["file"] == f and "suppressions.yml" in o.detail, f
+    o = G.suppression_audit([], ["src/A.csproj: NoWarn NU1903"])
+    assert o.status == "FAIL" and o.new_findings == 1
+
+
+def test_pr_gate_runs_scanners_with_their_own_suppressions_switched_off():
+    wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-gate.yml").read_text()
+    assert wf.count("--ignore-gitleaks-allow") == 1 and '"${noallow[@]}"' in wf and "--gitleaks-ignore-path /noignore" in wf
+    assert "--disable-nosem" in wf
+    assert "--exclude harness" not in wf and "harnesslib semgrep-excludes" in wf
+    assert "harnesslib suppression-audit" in wf and "--check HX-SUPPRESS" in wf

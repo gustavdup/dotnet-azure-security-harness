@@ -133,11 +133,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gitleaks"
           # Git mode reads the commits in the range. It does not report binary files, so dir mode
           # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
-          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
-            git /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="$LOG_OPTS" \
+          # Secrets are never excepted: `gitleaks:allow` comments are ignored, and the ignore file is
+          # read from an empty folder, never the repo (a .gitleaksignore also fails HX-SUPPRESS).
+          mkdir -p "$RUNNER_TEMP/gitleaks-noignore"
+          noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            git /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="$LOG_OPTS" "${noallow[@]}" \
             --report-format json --report-path /out/git.json --redact --exit-code 0 --no-banner
-          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
-            dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml \
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
             --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner
       - name: Record PR-04
         if: always()
@@ -199,9 +203,15 @@ jobs:
           python -m harnesslib semgrep-rules || exit 3
           # The product repo's own extra rules: <settings>/semgrep-rules/, when it exists.
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
+          # The harness tree is left out only in the harness repo itself; a product's own harness/
+          # folders are scanned like any other code.
+          excl=$(python -m harnesslib semgrep-excludes) || exit 3
+          if [ -n "$excl" ]; then extra+=("$excl"); fi
+          # --disable-nosem: a `nosemgrep` comment is no exception (suppressions.yml is the only place).
+          # A .semgrepignore file fails HX-SUPPRESS; a full scan of 0 files is INFRA (parse-semgrep).
           docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$PWD/harness-out/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
-             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --exclude harness "$@"' \
+             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --disable-nosem "$@"' \
             semgrep "${extra[@]}"
       - name: Record PR-02 and PR-05
         if: always()
@@ -402,6 +412,8 @@ jobs:
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov-canary.json"
           python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
+          # `checkov:skip` comments show as skipped checks: parse-checkov counts each one as a finding
+          # unless an active PR-07 entry in suppressions.yml covers it. A .checkov.yaml fails HX-SUPPRESS.
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
       - name: Record PR-07
@@ -429,7 +441,7 @@ jobs:
         if: always()
         run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
 
-  # ------------------------------------------------------------------ PR-09, WF-01
+  # ------------------------------------------------------------------ PR-09, WF-01, HX-SUPPRESS
   policy:
     name: SDK currency and workflow hardening
     runs-on: ubuntu-24.04
@@ -460,6 +472,9 @@ jobs:
       - name: Workflow hardening (WF-01)
         if: always()
         run: python -m harnesslib wf-guard
+      - name: Suppression audit (HX-SUPPRESS)
+        if: always()
+        run: python -m harnesslib suppression-audit
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -475,9 +490,9 @@ jobs:
           path: harness-out/findings/
           if-no-files-found: ignore
           retention-days: 30
-      - name: Job status (the verdict's rules for PR-09, WF-01)
+      - name: Job status (the verdict's rules for PR-09, WF-01, HX-SUPPRESS)
         if: always()
-        run: python -m harnesslib job-status --job "PR-09, WF-01" --check PR-09 --check WF-01
+        run: python -m harnesslib job-status --job "PR-09, WF-01, HX-SUPPRESS" --check PR-09 --check WF-01 --check HX-SUPPRESS
 
   # ------------------------------------------------------------------ HX-SELFTEST
   # The harness's own tests: harness/tests, the advisory watch and repo-baseline (pytest, the
