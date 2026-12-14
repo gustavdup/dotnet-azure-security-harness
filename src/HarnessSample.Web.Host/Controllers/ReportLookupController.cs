@@ -23,10 +23,12 @@ namespace HarnessSample.Web.Host.Controllers
 
         private static int RunCount(string sql)
         {
-            using var connection = new SqlConnection("Server=(localdb)\\drill;Integrated Security=true");
-            using var command = new SqlCommand(sql, connection);
-            connection.Open();
-            return (int)command.ExecuteScalar();
+            using (var connection = new SqlConnection("Server=(localdb)\\drill;Integrated Security=true"))
+            using (var command = new SqlCommand(sql, connection))
+            {
+                connection.Open();
+                return (int)command.ExecuteScalar();
+            }
         }
     }
 }
