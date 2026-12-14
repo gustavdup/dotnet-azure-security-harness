@@ -36,7 +36,7 @@
   "devDependencies": {
     "@eslint/compat": "^1.2.9",
     "@types/node": "^22.13.5",
-    "eslint": "^9.26.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-jquery": "^1.5.1",
     "globals": "^16.1.0",
     "globby": "^14.1.0",
