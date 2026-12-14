@@ -313,7 +313,7 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 ## 8. Dashboards
 
 - **With Azure:** the Workbook "Security harness" (deployed by `harness/azure/main.bicep`) shows
-  `HarnessResults_CL` and the Azure alert tables together. See `SETUP-GUIDE.md` section 3.
+  `HarnessResults_CL` and the Azure alert tables together. See `SETUP-GUIDE.md` parts 2 and 3.
 - **Without Azure:** each nightly and watch run uploads `dashboard/dashboard.html` inside its run
   archive. The job summary links the artefact. Download it and open it in a browser: it is one
   self-contained file with no external requests, built from the run's results plus 30 days of
@@ -358,7 +358,7 @@ cd harness && python -m pytest -q
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.1.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (today 1.2.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team

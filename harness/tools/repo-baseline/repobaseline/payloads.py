@@ -308,21 +308,64 @@ class FederatedCredential:
     audiences: list[str] = field(default_factory=list)
 
 
-def oidc_subjects(cfg: dict, ctx: Context) -> list[FederatedCredential]:
+def classic_subject_prefix(owner: str, repo: str) -> str:
+    return f"repo:{owner}/{repo}"
+
+
+def oidc_subject_prefix(owner: str, repo: str, sub: dict | None, repo_meta: dict | None = None) -> tuple[str, str]:
+    """(prefix, note) for the subject GitHub puts in this repo's OIDC tokens.
+
+    sub is the body of GET /repos/{owner}/{repo}/actions/oidc/customization/sub, repo_meta the
+    body of GET /repos/{owner}/{repo} (for the numeric ids). GitHub now issues immutable subjects
+    for many repos (use_immutable_subject true): repo:<owner>@<owner id>/<repo>@<repo id>, and
+    returns that prefix as sub_claim_prefix. Without an answer, the classic
+    repo:<owner>/<repo> is assumed and the note says so.
+    """
+    classic = classic_subject_prefix(owner, repo)
+    if not isinstance(sub, dict):
+        return classic, ("could not read the repo's OIDC subject settings; the classic form is assumed. "
+                         "Check it with: gh api repos/%s/%s/actions/oidc/customization/sub" % (owner, repo))
+    if sub.get("use_default") is False:
+        return classic, (f"the repo uses a custom subject template (claim keys {sub.get('include_claim_keys')}); "
+                         "the subjects below are wrong for it")
+    if sub.get("sub_claim_prefix"):
+        return str(sub["sub_claim_prefix"]), "read from GitHub (sub_claim_prefix)"
+    if sub.get("use_immutable_subject"):
+        m = repo_meta or {}
+        oid, rid = (m.get("owner") or {}).get("id"), m.get("id")
+        if oid and rid:
+            return f"repo:{owner}@{oid}/{repo}@{rid}", "immutable subject, built from the owner and repo ids"
+        return classic, "immutable subject is on but the ids could not be read; the classic form is assumed (wrong)"
+    return classic, "read from GitHub (classic subject)"
+
+
+def read_oidc_subject_prefix(runner, owner: str, repo: str) -> tuple[str, str]:
+    """Read-only lookups for oidc_subject_prefix."""
+    r = runner.get(f"repos/{owner}/{repo}/actions/oidc/customization/sub")
+    sub = r.data if r.ok else None
+    meta = None
+    if isinstance(sub, dict) and sub.get("use_immutable_subject") and not sub.get("sub_claim_prefix"):
+        m = runner.get(f"repos/{owner}/{repo}")
+        meta = m.data if m.ok else None
+    return oidc_subject_prefix(owner, repo, sub, meta)
+
+
+def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[FederatedCredential]:
     """Federated credentials the team must create in Entra, one per environment.
 
-    With GitHub's default subject template, a job that names an environment
-    gets sub = repo:<owner>/<repo>:environment:<env>. The branch or tag is not
-    in the subject, which is why the environment's deployment branch policy
-    is what limits where prod can deploy from.
+    A job that names an environment gets sub = <prefix>:environment:<env>, where prefix is
+    repo:<owner>/<repo> (classic) or repo:<owner>@<owner id>/<repo>@<repo id> (immutable, see
+    oidc_subject_prefix). The branch or tag is not in the subject, which is why the
+    environment's deployment branch policy is what limits where prod can deploy from.
     """
+    prefix = prefix or classic_subject_prefix(ctx.owner, ctx.repo)
     out = []
     for env in cfg["environments"]:
         out.append(FederatedCredential(
             environment=env,
             name=f"github-{ctx.repo}-{env}"[:120],
             issuer=cfg["oidc"]["issuer"],
-            subject=f"repo:{ctx.owner}/{ctx.repo}:environment:{env}",
+            subject=f"{prefix}:environment:{env}",
             audiences=[cfg["oidc"]["audience"]],
         ))
     return out

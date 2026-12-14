@@ -4,7 +4,7 @@
     plan --repo owner/name --apply   apply the baseline (asks for confirmation)
     verify    read-only drift report and harness result file
     generate  write dependabot.yml and CODEOWNERS templates to out/
-    oidc      print the Entra federated-credential subjects
+    oidc      print the Entra federated-credential subjects (exact prefix read from GitHub)
 """
 
 from __future__ import annotations
@@ -82,6 +82,11 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
         if p.ok:
             ex.branch_policies[name] = {(x["name"], x.get("type", "branch"))
                                         for x in (p.data or {}).get("branch_policies", [])}
+    lb = runner.get(f"{base}/labels?per_page=100")
+    if lb.ok and isinstance(lb.data, list):
+        ex.labels = {str(x.get("name", "")).lower() for x in lb.data}
+    else:
+        problems.append(f"cannot list labels (HTTP {lb.status})")
     return ctx, ex, problems
 
 
@@ -111,7 +116,10 @@ def cmd_plan(args, cfg) -> int:
     print()
     print(PL.render_plan(steps, ctx, cfg))
     print("## OIDC")
-    print(PL.render_oidc(cfg, ctx))
+    if args.resolve:
+        print(PL.render_oidc(cfg, ctx, *P.read_oidc_subject_prefix(GhRunner(allow_writes=False), owner, repo)))
+    else:
+        print(PL.render_oidc(cfg, ctx))
     writes = sum(1 for s in steps if s.kind == "write")
     skips = sum(1 for s in steps if s.kind == "skip")
     print(f"\n{writes} write call(s), {skips} skipped. To apply: plan --apply --repo {ctx.full_name}")
@@ -186,7 +194,19 @@ def cmd_generate(args, cfg) -> int:
 
 def cmd_oidc(args, cfg) -> int:
     owner, repo = C.parse_repo(args.repo)
-    print(PL.render_oidc(cfg, offline_context(cfg, owner, repo)))
+    if args.offline:
+        prefix, note = P.classic_subject_prefix(owner, repo), "--offline: classic form assumed, not read from GitHub"
+    else:
+        prefix, note = P.read_oidc_subject_prefix(GhRunner(allow_writes=False), owner, repo)
+    if args.subject_only:
+        env = args.environment or "harness-main"
+        print(f"{prefix}:environment:{env}")
+        if not note.startswith("read from GitHub") and not note.startswith("immutable"):
+            print(f"warning: {note}", file=sys.stderr)
+        return 0
+    if args.environment:
+        cfg = {**cfg, "environments": {args.environment: cfg["environments"].get(args.environment, {})}}
+    print(PL.render_oidc(cfg, offline_context(cfg, owner, repo), prefix, note))
     return 0
 
 
@@ -211,8 +231,12 @@ def build_parser() -> argparse.ArgumentParser:
     g = sub.add_parser("generate", help="write dependabot.yml and CODEOWNERS templates")
     g.add_argument("--out", help="output folder (default out/)")
 
-    o = sub.add_parser("oidc", help="print federated-credential subjects")
+    o = sub.add_parser("oidc", help="print federated-credential subjects (reads the exact subject prefix from GitHub)")
     o.add_argument("--repo", required=True)
+    o.add_argument("--environment", help="only this environment (default: every environment in the config)")
+    o.add_argument("--subject-only", action="store_true",
+                   help="print only the subject for --environment (default harness-main), for scripts")
+    o.add_argument("--offline", action="store_true", help="do not call GitHub; print the classic subject form")
     for sp in (p, v):
         sp.add_argument("--tier", choices=C.TIERS, help="override tier from config")
         sp.add_argument("--plan", dest="gh_plan", choices=C.PLANS, help="override plan from config")

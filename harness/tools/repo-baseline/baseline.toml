@@ -198,8 +198,9 @@ fork_pr_require_approval = true
 [oidc]
 issuer = "https://token.actions.githubusercontent.com"
 audience = "api://AzureADTokenExchange"
-# The subjects printed assume GitHub's default subject template. If the org or
-# repo customises it, the subjects differ and verify reports FAIL.
+# The oidc command reads the exact subject prefix from GitHub (classic repo:<owner>/<repo> or
+# immutable repo:<owner>@<owner id>/<repo>@<repo id>). If the org or repo customises the
+# subject template (claim keys), the printed subjects are wrong and verify reports FAIL.
 expect_default_subject_template = true
 
 [codeowners]
@@ -223,3 +224,16 @@ timezone = "Africa/Johannesburg"
 # Set this to the folder holding the .sln. # VERIFY against the real repo layout
 nuget_directory = "/"
 open_pull_requests_limit = 10
+
+[labels]
+# Every label .github/dependabot.yml uses is required automatically (plan creates the missing
+# ones, verify fails on a missing one). List a label here to set its colour and description.
+dependabot_file = ".github/dependabot.yml"
+label = [
+  { name = "dependencies", color = "0366d6", description = "Dependency update (Dependabot)" },
+  { name = "nuget", color = "004880", description = "NuGet packages" },
+  { name = "npm", color = "cb3837", description = "npm or yarn packages" },
+  { name = "github-actions", color = "000000", description = "GitHub Actions pins" },
+  { name = "harness", color = "5319e7", description = "Harness tooling dependencies" },
+  { name = "scanner-images", color = "1d76db", description = "Pinned scanner container images" },
+]

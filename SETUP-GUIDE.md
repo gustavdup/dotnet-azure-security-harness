@@ -19,9 +19,10 @@ Examples use the sample repository `gustavdup/harness-sample`. Replace it with y
   nightly estate check, Teams posts, job summaries, run archives and an offline HTML dashboard.
   This works with no Azure at all.
 - **Part 2 (Azure)** adds near-real-time alerts on Entra and Azure changes, SMS and voice paging,
-  and escalation to a backup person.
-- **Part 3 (Log Analytics)** adds the Azure Workbook dashboard.
-- **Part 4** connects GitHub results to the Workbook and lets KEV pages from GitHub reach SMS.
+  escalation to a backup person, the Azure Workbook dashboard, and the link that sends GitHub
+  results to it (so KEV pages from GitHub reach SMS). One script (`harness/azure/setup.sh`) does it
+  all, or you follow the same steps by hand.
+- **Part 3** is the dashboard: the Workbook, team access, and the offline HTML version.
 
 Without Azure: no SMS, no voice, no escalation, no Entra or RBAC alerts. A GitHub page is a Teams
 post marked `[PAGE]`, and someone has to be watching Teams.
@@ -33,9 +34,8 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 | GitHub repo **admin** | Part 1 (variables, secrets, environment, rulesets) | Dev lead |
 | GitHub **organisation owner** | Buying Code Security or Secret Protection; org-level tokens policy | Owner |
 | Teams channel **owner** | Creating the Workflows webhook | Whoever owns the alert channel |
-| Azure **Owner** (or Contributor plus User Access Administrator) on the resource group | Parts 2 to 4 | Azure admin |
-| Azure **Owner** on the subscription | Activity Log diagnostic setting; escalation reader role | Azure admin |
-| Entra **Global Administrator** or **Security Administrator** | Entra diagnostic settings | Entra admin |
+| Azure **Owner** on the subscription (or Contributor plus User Access Administrator) | Part 2: resource group, Activity Log export, role assignments (2.1 lists them per stage) | Azure admin |
+| Entra **Global Administrator** or **Security Administrator** | Entra diagnostic setting (2.5) | Entra admin |
 
 ### 0.3 Licences and plans
 
@@ -44,8 +44,8 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 | GitHub **Team** plan (or higher) | Rulesets and environments on a private repo | Public repos get them on Free |
 | GitHub **Code Security** (optional) | CodeQL and dependency review (`HARNESS_CODE_SECURITY`) | Per active committer |
 | GitHub **Secret Protection** (optional) | Push protection, secret scanning alerts (`HARNESS_SECRET_PROTECTION`) | Per active committer. Gitleaks runs either way. |
-| **Entra ID P1 or P2** | Exporting Entra audit logs (W-1, W-2, N-4, N-8) | **VERIFY** for your tenant. Without it, deploy with `enableEntraRules=false`. |
-| Azure subscription | Parts 2 to 4 | Pay as you go is fine. Cost is mostly Log Analytics ingestion. |
+| Entra ID (Free is enough) | Exporting Entra audit logs (W-1, W-2, N-4, N-8) | AuditLogs export works on Entra ID Free (tested). SignInLogs need P1 or P2; the rules do not use them. |
+| Azure subscription | Part 2 | Pay as you go is fine. About USD 6 a month at 15-minute alert rules, USD 16 at 5 minutes, plus ingestion (2.1). |
 | UptimeRobot (optional) | Heartbeats, production-down SMS, exposure keyword monitors | Heartbeat monitors need a paid plan (VERIFY) |
 
 ### 0.4 Tools on your machine
@@ -54,7 +54,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 - Python 3.12
 - Docker (for the local run and for Bicep builds)
 - Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
-  `az bicep install --version v0.49.2` (Parts 2 to 4). The nightly check HX-VERSIONS tells you
+  `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
   when a newer Bicep CLI is out; raise the value in `versions.yml` when you move to it.
 
 ### 0.5 Time
@@ -135,14 +135,19 @@ Secrets go on the `harness-main` environment, so a pull request job can never re
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
 | `BASELINE_TOKEN` | Secret | same | Fine-grained token, read-only (below) | GH-BASELINE reads every setting |
 | `ESTATE_READER_TOKEN` | Secret | same | Fine-grained token, read-only (below) | EST-07 reads Dependabot alerts |
-| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | From part 4 | Azure Monitor sink |
-| `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | From part 3 | Azure Monitor sink |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
+| `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 
 The two tokens (optional but recommended): GitHub > your avatar > Settings > Developer settings >
 Fine-grained tokens > Generate. Resource owner: the org. Repository access: only this repo.
 Expiry: 90 days.
 
-- `BASELINE_TOKEN`: Repository permissions > Administration: **Read**, Metadata: Read.
+- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`): Repository permissions, all **Read**:
+  Administration, Metadata, Variables, Environments, Actions (OIDC subject template), Issues
+  (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. A missing permission
+  makes the rows that need it INFRA, and the row names the permission to add (for example
+  `give it the fine-grained permission 'Code scanning alerts: read'`). It is never reported as
+  the feature being off.
 - `ESTATE_READER_TOKEN`: Dependabot alerts: **Read**, Code scanning alerts: Read, Secret
   scanning alerts: Read, Metadata: Read.
 
@@ -177,7 +182,9 @@ the nightly workflow, not to the checks.
 2. Read the plan. It lists every API call: the `main` ruleset with `verdict` as the required check
    and code-owner review, Dependabot alerts and security updates, Actions permissions (read-only
    token, SHA pinning, allowed actions), environments `dev`, `prod` and `harness-main`, the tier
-   variables `HARNESS_SECRET_PROTECTION` and `HARNESS_CODE_SECURITY` (1.5), and Tier 1 settings
+   variables `HARNESS_SECRET_PROTECTION` and `HARNESS_CODE_SECURITY` (1.5), the labels Dependabot
+   puts on its pull requests (every label used in `.github/dependabot.yml`, plus `[labels]` in
+   `baseline.toml`; without them Dependabot says "labels could not be found"), and Tier 1 settings
    when `tier = "ghas"` (or `--tier ghas`). Before `--apply`, replace the `CHANGE-ME` values in
    `harness/tools/repo-baseline/baseline.toml` (prod reviewers, code owners).
 3. Apply:
@@ -346,89 +353,341 @@ keyword monitors are "Up" while the keyword is absent.
 
 ## 2. Azure
 
-Everything in this part is deployed from your machine with the Azure CLI. Actions never deploys
-it. Decide one resource group and one region for all of parts 2 and 3, for example
-`rg-harness-monitoring` in `southafricanorth`.
+Everything in this part is deployed from your machine. GitHub Actions never deploys it. There are
+two ways to do it, and both do the same stages in the same order:
+
+- **Path 1, the script** (2.2): `harness/azure/setup.sh` asks for the values that vary per
+  organisation, shows the plan, and then does stages A to E. Use it when the person running it
+  has the roles below. It is safe to run again.
+- **Path 2, by hand** (2.3 to 2.10): the same stages as portal or CLI steps, for when nobody may
+  run a script with these rights, or you want to see each step. Every command names the
+  subscription with `--subscription`; do not rely on `az account set`.
+
+| Stage | What | Section |
+| --- | --- | --- |
+| A | Resource group and Log Analytics workspace | 2.3 |
+| B1 | Activity Log export (subscription) | 2.4 |
+| B2 | Entra audit log export (tenant) | 2.5 |
+| C | Action groups and identity and control-plane alert rules (`azure-monitoring/`) | 2.6 |
+| E1 | Managed identity for GitHub Actions and its federated credential | 2.7 |
+| D | Table `HarnessResults_CL`, data collection rule, Workbook, harness alert rules, role on the DCR | 2.8 |
+| C2 | Escalation Logic App (optional) | 2.9 |
+| E2 | GitHub environment and the five variables | 2.10 |
+
+### 2.1 Before you start
+
+**Tools:** Azure CLI 2.60 or later **with the Bicep CLI** (`az bicep install`, see 0.4; without it
+every deploy fails), `gh` signed in as a repo admin, Python 3.12, bash.
+
+**Roles** (the script needs all of them; by hand, each stage lists its own):
+
+| Role | Where | Needed for |
+| --- | --- | --- |
+| **Owner** (or Contributor plus User Access Administrator) | Subscription | Creating the resource group, the Activity Log export, the role assignments (GitHub identity on the DCR; escalation identity on the subscription and the DCR) |
+| **Security Administrator** or **Global Administrator** | Entra ID | The Entra export (B2) |
+| Repo **admin** | GitHub | Environment and variables (E2) |
+
+**Licence:** the AuditLogs export works on **Entra ID Free** (tested). SignInLogs need **Entra ID
+P1 or P2** (on a Free tenant, reading sign-in logs is refused as "non-premium tenant"). The
+harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
+
+**Cost** (Azure Monitor list prices, VERIFY for your region):
+
+| Item | Cost |
+| --- | --- |
+| Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
+| Alert rules, every 5 minutes | about USD 16 a month (10 rules at USD 1.50, the two hourly missed-run rules at USD 0.50) |
+| Escalation rule (optional) | one more rule at the same frequency |
+| Log Analytics retention | 30 days included in the ingestion price; longer costs extra |
+| Log Analytics ingestion | small for the harness rows; AuditLogs and AzureActivity depend on the tenant |
+| SMS and voice | a few cents per message; Logic App runs a few cents a month |
+
+The frequency is one setting, `evaluationFrequencyMinutes` (5, 10 or 15), in both templates. 15 is
+the cheaper choice; an alert can then arrive up to 15 minutes later.
+
+**Side effects to expect:**
+- Each action group sends every receiver a "you were added to an action group" e-mail or SMS.
+- A deploy writes alert rules and action groups. Rule W-4 (sev 0, pages) watches exactly those
+  operations, so a re-deploy after W-4 exists pages once. Tell the on-call person first.
+- The missed-run rules fire once on a new install, because no workflow has sent a row yet. They
+  resolve themselves when the first nightly and watch rows arrive. To avoid that, set
+  `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes.
+- Azure sends an SMS at most once every 5 minutes per number, and a voice call at most once every
+  5 minutes per number. If the primary and the backup are the same number, the backup page can be
+  swallowed.
+
+**Never edit the committed parameter files.** Copy the `*.example.json` files (or
+`harness/azure/setup.env.example`) and fill in the copy. The real files are gitignored because
+they hold phone numbers and e-mail addresses.
+
+### 2.2 Path 1: run the script
+
+**Who:** a person with all the roles in 2.1. **Where:** a clone of the repo.
 
 ```sh
-az login
-az account set --subscription "<subscription name or id>"
-RG=rg-harness-monitoring; LOC=southafricanorth
+az login                      # the account with the roles above
+gh auth login                 # a repo admin
+harness/azure/setup.sh --dry-run   # answer the questions, see the plan, change nothing
+harness/azure/setup.sh             # the same questions (your answers are the defaults), then apply
 ```
 
-### 2.1 Resource group and workspace
+It asks for: the subscription (from the list it prints), the region, the resource group (new) or
+an existing workspace (by resource id), the workspace name, retention, alert frequency (with the
+monthly cost of each choice), e-mail, SMS and voice contacts for the page and backup groups (all
+optional; phone numbers as `countrycode:number`, without `+` and the leading 0), whether to use
+Teams (the webhook URL is asked for hidden and never saved), the deploy pipeline identities for
+W-3, the GitHub repository and environment, the identity name, whether to export the Activity
+Log and Entra logs (and SignInLogs), and whether to deploy the escalation Logic App. It does not
+ask for things that must not vary (table name, columns, rule logic).
 
-You need the workspace first, so this step is shared with part 3.1. Do 3.1 now, then come back.
-
-### 2.2 Activity Log to the workspace
-
-**Who:** Owner on the subscription. **Where:** CLI (or portal: Monitor > Activity log > Export
-Activity Logs > Add diagnostic setting).
+The answers are saved to `harness/azure/setup.env` (gitignored). A re-run offers them as
+defaults. To run with no questions, for example from a pipeline or for a second environment:
 
 ```sh
-WS_ID=$(az monitor log-analytics workspace show -g $RG -n law-harness --query id -o tsv)
-az deployment sub create -l $LOC -f azure-monitoring/activity-log.bicep -p workspaceId=$WS_ID
+cp harness/azure/setup.env.example harness/azure/setup.env   # fill it in
+harness/azure/setup.sh --config harness/azure/setup.env --yes
+```
+
+`--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
+exports, the escalation identity's subscription role, then the workspace (permanently) and the
+resource group (with the identity in it). With an existing workspace it deletes only the harness
+resources. `--keep-github` leaves the five GitHub variables.
+
+**Check:** the script ends with "Done". Then do 2.11.
+
+### 2.3 Stage A: resource group and workspace
+
+**Who:** Contributor on the subscription (or an existing resource group).
+
+```sh
+SUB=<subscription id>; RG=rg-harness; LOC=southafricanorth; WS=law-harness
+az group create --subscription $SUB -n $RG -l $LOC
+az monitor log-analytics workspace create --subscription $SUB -g $RG -n $WS -l $LOC --retention-time 30
+WS_ID=$(az monitor log-analytics workspace show --subscription $SUB -g $RG -n $WS --query id -o tsv)
+```
+
+Portal: Log Analytics workspaces > Create, same name, region and resource group.
+
+**Check:** `az monitor log-analytics workspace show --subscription $SUB -g $RG -n $WS --query provisioningState` prints `"Succeeded"`.
+
+### 2.4 Stage B1: Activity Log to the workspace
+
+**Who:** Owner or Monitoring Contributor on the subscription. **Portal:** Monitor > Activity log >
+Export Activity Logs > Add diagnostic setting > all categories > Send to `law-harness`.
+
+```sh
+az deployment sub create --subscription $SUB -n harness-activity-log -l $LOC \
+  -f azure-monitoring/activity-log.bicep -p workspaceId=$WS_ID
 ```
 
 Repeat for every subscription that hosts your apps.
 
-**Check:** after 15 minutes, in the workspace > Logs:
-```kusto
-AzureActivity | where TimeGenerated > ago(1h) | take 10
-```
+**Check:** after 15 minutes, in the workspace > Logs: `AzureActivity | where TimeGenerated > ago(1h) | take 10`.
 
-### 2.3 Entra audit logs to the workspace
+### 2.5 Stage B2: Entra audit logs to the workspace
 
-**Licence: Entra ID P1 or P2 (VERIFY).** **Who:** Global Administrator or Security
-Administrator.
+**Who:** Security Administrator or Global Administrator. **Licence:** Entra ID Free is enough for
+AuditLogs (2.1).
 
 Portal (simplest): Entra admin centre > Identity > Monitoring and health > **Diagnostic settings**
-> **Add diagnostic setting** > name `harness-entra` > tick **AuditLogs** (and SignInLogs only if
-you want them; they cost more) > **Send to Log Analytics workspace** > `law-harness` > Save.
+> **Add diagnostic setting** > name `harness-entra` > tick **AuditLogs** > **Send to Log
+Analytics workspace** > `law-harness` > Save.
 
-CLI alternative (needs rights to deploy at tenant scope, VERIFY):
+CLI: a direct PUT. It needs only the Entra role above:
+
 ```sh
-az deployment tenant create -l $LOC -f azure-monitoring/entra-diagnostics.bicep -p workspaceId=$WS_ID
+cat > /tmp/harness-entra.json <<EOF
+{"properties": {"workspaceId": "$WS_ID", "logs": [
+  {"category": "AuditLogs", "enabled": true}, {"category": "SignInLogs", "enabled": false}]}}
+EOF
+az rest --method put --body @/tmp/harness-entra.json \
+  --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01"
 ```
 
-**Check:** after 15 minutes:
-```kusto
-AuditLogs | where TimeGenerated > ago(1h) | take 10
-```
-No rows and no licence: skip it and use `enableEntraRules=false` in 2.4.
+`azure-monitoring/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
+tenant-scope deployment also needs rights at the tenant root ("/"), which normally means
+elevating a Global Administrator. Without that it fails with `AuthorizationFailed`. Prefer the
+PUT. `az rest` has no `--subscription`: this setting belongs to the tenant, not a subscription.
 
-### 2.4 Alert rules and action groups
+**Check:** after 15 minutes: `AuditLogs | where TimeGenerated > ago(1h) | take 10`. No rows: skip
+the Entra rules with `enableEntraRules=false` in 2.6.
 
-**Who:** Owner on the resource group (Owner on the subscription if escalation is on).
+### 2.6 Stage C: action groups and identity alert rules
 
-1. Copy the parameters example and fill it in. Keep the copy out of git: it has phone numbers.
+**Who:** Contributor (or Monitoring Contributor) on the resource group.
+
+1. Copy the example parameters, then fill in the copy:
    ```sh
    cp azure-monitoring/main.parameters.example.json ~/harness-monitoring.parameters.json
    ```
+   - `workspaceName`: `law-harness`.
    - `pageSmsReceivers`, `pageVoiceReceivers`: the primary on-call person. `countryCode` without
-     `+` (South Africa is `27`); `phoneNumber` without the leading 0.
-   - `backupSmsReceivers`, `backupVoiceReceivers`: the backup person.
+     `+` (South Africa is `27`); `phoneNumber` without the leading 0. **No phone numbers: set the
+     lists to `[]`**, not to an entry with an empty number (the deploy fails).
+   - `backupSmsReceivers`, `backupVoiceReceivers`: the backup person, or `[]`.
    - `emailReceivers`: the alert mailbox.
    - `pipelineCallerIds`: the deploy pipeline's identity as it appears in the Activity Log
-     (see `azure-monitoring/README.md`, "Pipeline identities", VERIFY).
-   - `enableEntraRules`: `false` if 2.3 is not done.
-   - `enableEscalation`: `false` for now (2.6).
+     (see `azure-monitoring/README.md`, "Pipeline identities"), or `[]` (then every App Service
+     deploy pages).
+   - `enableEntraRules`: `false` if 2.5 is not done.
+   - `enableEscalation`: `false` for now (2.9).
+   - `evaluationFrequencyMinutes`: `15` (cheaper) or `5` (2.1).
+   - `useTeamsLogicApp`: `true` only together with a webhook URL. **An empty Teams URL silently
+     skips the Teams Logic App and the Teams receiver**: no error, no Teams posts.
 2. Deploy. The Teams URL is passed on the command line so it never lands in a file:
    ```sh
-   read -rs TEAMS_URL   # paste the Teams Workflows URL, then Enter
-   az deployment group create -g $RG -f azure-monitoring/main.bicep \
+   read -rs TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
+   az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f azure-monitoring/main.bicep \
      -p @$HOME/harness-monitoring.parameters.json -p teamsWebhookUrl="$TEAMS_URL"
+   PAGE_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)
+   NOTIFY_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)
    ```
-3. Note the outputs `pageActionGroupId` and `notifyActionGroupId`. You need them in 3.2.
+
+**W-4 and Entra.** W-4 pages on changes to diagnostic settings, alert rules and action groups,
+from the subscription Activity Log. A change to the **Entra** diagnostic setting
+(`microsoft.aadiam`) is a tenant-level operation and is not in any subscription's Activity Log, so
+W-4 cannot see it. Protect that setting with Entra roles (few Security Administrators) and check
+it in the monthly review; see `azure-monitoring/README.md`.
 
 **Check:** portal > Monitor > Alerts > **Alert rules**: the `harness-*` rules are Enabled.
 Monitor > Alerts > **Action groups**: `ag-harness-page`, `ag-harness-page-backup`,
 `ag-harness-notify`.
 
-### 2.5 Teams Logic App
+### 2.7 Stage E1: managed identity and federated credential for GitHub Actions
 
-Deployed by 2.4 when `useTeamsLogicApp` is `true` (default). It turns Azure's alert format into a
-Teams card with an "Open the alert" button.
+**Who:** Contributor (or Managed Identity Contributor) on the resource group.
+
+```sh
+REPO=<owner>/<repo>
+az identity create --subscription $SUB -g $RG -n id-harness-github -l $LOC
+CLIENT_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --query clientId -o tsv)
+PRINCIPAL_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --query principalId -o tsv)
+SUBJECT=$(harness/tools/repo-baseline/repo-baseline oidc --repo $REPO --environment harness-main --subject-only)
+echo "$SUBJECT"
+az identity federated-credential create --subscription $SUB -g $RG --identity-name id-harness-github \
+  --name github-harness-main --issuer https://token.actions.githubusercontent.com \
+  --subject "$SUBJECT" --audiences api://AzureADTokenExchange
+```
+
+**The subject must be exactly what GitHub puts in the token.** GitHub now issues **immutable
+subjects** for many repos: `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`,
+not the classic `repo:<owner>/<repo>:environment:harness-main`. The `oidc` command reads the
+prefix GitHub uses from `GET /repos/{owner}/{repo}/actions/oidc/customization/sub`
+(`sub_claim_prefix`) and falls back to the classic form only when it cannot read it (it then says
+so). To check by hand:
+
+```sh
+gh api repos/$REPO/actions/oidc/customization/sub
+# {"use_default":true,"use_immutable_subject":true,"sub_claim_prefix":"repo:acme@123/app@456"}
+# subject = <sub_claim_prefix>:environment:harness-main
+```
+
+The subject names the `harness-main` environment, and that environment only allows `main`
+(1.2, 2.10). A pull request job has a different subject (`...:pull_request`), so Azure refuses
+its token. The PR jobs in `pr-gate.yml` also never request a token.
+
+**Check:** `az identity federated-credential list --subscription $SUB -g $RG --identity-name id-harness-github -o table`
+shows exactly one credential, with the subject printed above.
+
+### 2.8 Stage D: table, data collection rule, Workbook and harness rules
+
+**Who:** Contributor on the resource group. The role assignment at the end needs Owner (or User
+Access Administrator) on the resource group; so does the template itself, but only when you set
+its `harnessPrincipalId` parameter instead.
+
+1. Copy the example parameters and fill in the copy: `workspaceName`, `pageActionGroupId`
+   (`$PAGE_AG`), `notifyActionGroupId` (`$NOTIFY_AG`), `evaluationFrequencyMinutes`. Leave
+   `harnessPrincipalId` empty (the role is granted in step 3).
+   ```sh
+   cp harness/azure/main.parameters.example.json ~/harness.parameters.json
+   ```
+2. Deploy:
+   ```sh
+   az deployment group create --subscription $SUB -g $RG -n harness-results -f harness/azure/main.bicep \
+     -p @$HOME/harness.parameters.json
+   DCR_ENDPOINT=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv)
+   DCR_IMMUTABLE_ID=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv)
+   DCR_ID=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrResourceId.value -o tsv)
+   ```
+3. Let the GitHub identity write to this DCR only (not the workspace, not the group):
+   ```sh
+   az role assignment create --subscription $SUB --assignee-object-id $PRINCIPAL_ID \
+     --assignee-principal-type ServicePrincipal --role "Monitoring Metrics Publisher" --scope $DCR_ID
+   ```
+
+This creates the custom table `HarnessResults_CL` (30 days retention by default), the data
+collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Workbook
+"Security harness", and four alert rules on the harness rows: W-6 KEV page and verdict failed on
+main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours) and
+nightly missed (no run in 26 hours), hourly. The missed-run rules resolve themselves when the
+next run arrives.
+
+**Check:** portal > Monitor > **Workbooks** > "Security harness" opens with five tabs.
+`az role assignment list --subscription $SUB --assignee $PRINCIPAL_ID --all -o table` shows one
+row: Monitoring Metrics Publisher, scope ending in `dataCollectionRules/dcr-harness-results`.
+
+### 2.9 Stage C2: escalation Logic App (optional)
+
+**Who:** Owner on the subscription (the template gives the Logic App's own identity a role at
+subscription scope).
+
+1. In your copy of the monitoring parameters set `enableEscalation` to `true`,
+   `escalationWaitMinutes` (default 15), and `harnessDcrEndpoint`, `harnessDcrImmutableId`,
+   `harnessDcrResourceId` to `$DCR_ENDPOINT`, `$DCR_IMMUTABLE_ID`, `$DCR_ID`.
+2. Re-run the 2.6 deploy command.
+
+The template creates `la-harness-escalation` with a **system-assigned identity** and gives that
+identity **Monitoring Reader on the subscription** (to read whether the alert was acknowledged)
+and **Monitoring Metrics Publisher on the DCR** (to write its steps to `HarnessResults_CL`). The
+first run after a deploy can fail for a few minutes while the role assignments propagate.
+
+What happens when a wake-up alert fires:
+- The primary gets SMS and a voice call; the Logic App writes a `pending` row.
+- **Acknowledge within the wait or it escalates to the backup.** Acknowledge in the Azure portal
+  (Monitor > Alerts > the alert > **Change state** > Acknowledged) or the Azure mobile app.
+- Not acknowledged: the Logic App writes a `sent` row, and rule `harness-escalate-to-backup`
+  pages the backup at its next run: the wait plus up to `evaluationFrequencyMinutes`.
+
+**Check:** Logic apps > `la-harness-escalation` > Identity shows a system-assigned identity.
+Subscription > Access control (IAM) > Role assignments shows it with **Monitoring Reader**.
+
+### 2.10 Stage E2: GitHub environment and variables
+
+**Who:** repo admin.
+
+The `harness-main` environment, limited to `main`, is created in 1.2 (or by repo-baseline, 1.3).
+Then set the five variables (Settings > Secrets and variables > Actions > Variables, or):
+
+```sh
+gh variable set AZURE_CLIENT_ID --repo $REPO --body "$CLIENT_ID"
+gh variable set AZURE_TENANT_ID --repo $REPO --body "$(az account show --subscription $SUB --query tenantId -o tsv)"
+gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUB"
+gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo $REPO --body "$DCR_ENDPOINT"
+gh variable set AZURE_MONITOR_DCR_ID --repo $REPO --body "$DCR_IMMUTABLE_ID"   # dcr-..., not the resource id
+```
+
+These are identifiers, not secrets. If you ever delete and recreate the DCR, its immutable id
+changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again.
+
+### 2.11 Confirm rows arrive
+
+1. Actions > nightly-estate > Run workflow (on `main`; the environment refuses other branches).
+2. Wait 5 to 10 minutes after it finishes (the first rows into a new table can take longer).
+3. Workspace > Logs:
+   ```kusto
+   HarnessResults_CL
+   | where TimeGenerated > ago(1h)
+   | summarize count() by RecordType, workflow
+   ```
+
+**Check:** rows with `RecordType` `check`, `result` and `delivery` for `nightly-estate`. The run's
+delivery records include one `azure_monitor` row with outcome `sent`. If nothing arrives, see 7.1
+and 7.2.
+
+### 2.12 Teams Logic App
+
+Deployed by 2.6 when `useTeamsLogicApp` is `true` and a webhook URL is given. It turns Azure's
+alert format into a Teams card with an "Open the alert" button.
 
 **Check:** portal > Logic apps > `la-harness-teams` > Overview shows Enabled. Run the action group
 test in 5.6 and look at "Runs history": the run should be green and the card in Teams.
@@ -436,27 +695,7 @@ test in 5.6 and look at "Runs history": the run should be green and the card in 
 If you set `useTeamsLogicApp=false`, Azure posts its raw alert JSON to the webhook. The Teams
 Workflows template expects a card and may reject it (VERIFY).
 
-### 2.6 Escalation and the 15-minute rule
-
-**Needs part 3 first** (the escalation writes its steps to `HarnessResults_CL`).
-
-1. After 3.2, add to your parameters file:
-   - `enableEscalation`: `true`
-   - `escalationWaitMinutes`: `15`
-   - `harnessDcrEndpoint`, `harnessDcrImmutableId`, `harnessDcrResourceId`: outputs of 3.2.
-2. Re-run the 2.4 deploy command.
-
-What happens when a wake-up alert fires:
-- The primary gets SMS and a voice call.
-- **Acknowledge within 15 minutes or it escalates to the backup.** Acknowledge in the Azure portal
-  (Monitor > Alerts > the alert > **Change state** > Acknowledged) or the Azure mobile app.
-- Not acknowledged: the backup gets SMS and a voice call 1 to 5 minutes after the 15 minutes
-  (VERIFY in 5.7).
-
-**Check:** Logic apps > `la-harness-escalation` > Identity shows a system-assigned identity.
-Subscription > Access control (IAM) > Role assignments shows it with **Monitoring Reader**.
-
-### 2.7 Turn off basic-auth publishing
+### 2.13 Turn off basic-auth publishing
 
 **Where:** `infra/*.bicep` in the app repo. **Who:** the infra owner (whoever owns `infra/`).
 
@@ -474,48 +713,44 @@ Credentials" and "FTP Basic Auth Publishing Credentials" are **Off**.
 
 ---
 
-## 3. Log Analytics and the dashboard
+## 3. The dashboard
 
-### 3.1 Workspace
+### 3.1 The Workbook
 
-**Who:** Contributor on the resource group.
+Portal > Monitor > Workbooks > "Security harness". At the top: time range, repository, workflow
+and status. Five tabs, as in `harness/report/dashboard-mockup.html`:
 
-```sh
-az group create -n $RG -l $LOC
-az monitor log-analytics workspace create -g $RG -n law-harness -l $LOC --retention-time 90
-```
+| Tab | Shows |
+| --- | --- |
+| Overview | Recent important alerts (State: Open by default; Acknowledged, Resolved, All), a summary per workflow, check results over time, heartbeat, latest status per check |
+| PR gates | Gates in warn mode, suppressions expiring in 14 days, pr-gate verdicts (newest first) |
+| Advisories | Matches by severity and by component, pages sent |
+| Identity (Azure alerts) | Alerts fired by the `harness-*` rules (30 days, from Azure Resource Graph), Entra and control-plane changes, escalation steps |
+| Versions and updates | Harness version, Dependabot update jobs, pinned components |
 
-**Check:** `az monitor log-analytics workspace show -g $RG -n law-harness --query provisioningState` prints `"Succeeded"`.
+**Tables.** Workbook grids have no page buttons. Each table shows up to 500 rows and scrolls inside
+its own frame; use the search box above it (it filters every column) and the time range at the
+top to narrow it. Click a column header to sort; tables with a time column open newest first
+("Recent important alerts" stays most urgent first). Long text wraps; hover a cell for the full
+text. **Sent to** shows one entry per channel, the latest attempt in plain words ("Teams: not set
+up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32", "Teams: failed (HTTP 400)"). A row
+routed to page goes through Azure Monitor: it says "Azure alert: see Alert history" and links to
+the portal's Alert history, which a Log Analytics query cannot join.
 
-### 3.2 Table, data collection rule and Workbook
+The Workbook is generated by `harness/azure/workbook/build_workbook.py`; never edit
+`workbook.json` by hand.
 
-**Who:** Owner on the resource group (it creates a role assignment).
-
-1. Fill in `harness/azure/main.parameters.json`: `workspaceName`, and the two action group ids
-   from 2.4. Leave `harnessPrincipalId` empty for now (part 4 sets it).
-2. Deploy:
-   ```sh
-   az deployment group create -g $RG -f harness/azure/main.bicep -p @harness/azure/main.parameters.json
-   ```
-3. Note the outputs `dcrEndpoint`, `dcrImmutableId` and `dcrResourceId`.
-
-This creates the custom table `HarnessResults_CL`, the data collection rule
-`dcr-harness-results` (kind Direct, so no data collection endpoint; VERIFY in your region), the
-Workbook "Security harness", and four alert rules on the harness rows (W-6 KEV page, watch
-missed, nightly missed, verdict failed on main).
-
-**Check:** portal > Monitor > **Workbooks** > "Security harness" opens. Tiles are empty until
-part 4.
-
-### 3.3 Team read access
+### 3.2 Team read access
 
 **Who:** Owner on the resource group.
 
-Give the team **Log Analytics Reader** and **Workbook Reader** on the resource group:
+Give the team **Log Analytics Reader** and **Workbook Reader** on the resource group, and
+**Reader** on the subscription for the Identity tab (it reads alerts through Azure Resource Graph):
 
 ```sh
-az role assignment create --assignee <group object id> --role "Log Analytics Reader" --scope $(az group show -n $RG --query id -o tsv)
-az role assignment create --assignee <group object id> --role "Workbook Reader" --scope $(az group show -n $RG --query id -o tsv)
+RG_ID=$(az group show --subscription $SUB -n $RG --query id -o tsv)
+az role assignment create --subscription $SUB --assignee <group object id> --role "Log Analytics Reader" --scope $RG_ID
+az role assignment create --subscription $SUB --assignee <group object id> --role "Workbook Reader" --scope $RG_ID
 ```
 
 The on-call people also need **Monitoring Contributor** to acknowledge alerts (VERIFY the
@@ -523,7 +758,7 @@ narrowest role that allows "Change state").
 
 **Check:** a team member opens the Workbook and sees the tiles without an access error.
 
-### 3.4 The offline dashboard (no Azure needed)
+### 3.3 The offline dashboard (no Azure needed)
 
 Every nightly and watch run uploads `dashboard/dashboard.html` inside the run archive.
 
@@ -538,82 +773,11 @@ Never publish it with GitHub Pages: on the Team plan, Pages from a private repo 
 
 ---
 
-## 4. Connect GitHub to Log Analytics
-
-### 4.1 Managed identity
-
-**Who:** Contributor on the resource group.
-
-```sh
-az identity create -g $RG -n id-harness-github -l $LOC
-CLIENT_ID=$(az identity show -g $RG -n id-harness-github --query clientId -o tsv)
-PRINCIPAL_ID=$(az identity show -g $RG -n id-harness-github --query principalId -o tsv)
-```
-
-### 4.2 Federated credential (main only, never pull requests)
-
-```sh
-az identity federated-credential create -g $RG --identity-name id-harness-github \
-  --name github-harness-main \
-  --issuer https://token.actions.githubusercontent.com \
-  --subject repo:gustavdup/harness-sample:environment:harness-main \
-  --audiences api://AzureADTokenExchange
-```
-
-The subject names the `harness-main` environment, and that environment only allows `main`
-(1.2). A pull request job has a different subject (`...:pull_request`), so Azure refuses its
-token. The PR jobs in `pr-gate.yml` also never request a token.
-
-**Check:** `az identity federated-credential list -g $RG --identity-name id-harness-github -o table`
-shows exactly one credential with that subject.
-
-### 4.3 Monitoring Metrics Publisher on the DCR only
-
-Set `harnessPrincipalId` in `harness/azure/main.parameters.json` to `$PRINCIPAL_ID`, then re-run
-the 3.2 deploy. The template assigns the role on the data collection rule, not on the workspace
-or the group.
-
-**Check:**
-```sh
-az role assignment list --assignee $PRINCIPAL_ID --all -o table
-```
-shows one row: Monitoring Metrics Publisher, scope ending in `dataCollectionRules/dcr-harness-results`.
-
-### 4.4 Repo variables
-
-Settings > Secrets and variables > Actions > Variables:
-
-| Variable | Value |
-| --- | --- |
-| `AZURE_CLIENT_ID` | `$CLIENT_ID` |
-| `AZURE_TENANT_ID` | `az account show --query tenantId -o tsv` |
-| `AZURE_SUBSCRIPTION_ID` | `az account show --query id -o tsv` |
-| `AZURE_MONITOR_DCR_ENDPOINT` | output `dcrEndpoint` from 3.2 |
-| `AZURE_MONITOR_DCR_ID` | output `dcrImmutableId` from 3.2 (starts with `dcr-`) |
-
-These are identifiers, not secrets.
-
-### 4.5 Confirm rows arrive
-
-1. Actions > nightly-estate > Run workflow.
-2. Wait 5 to 10 minutes after it finishes (first ingestion into a new table can take longer).
-3. Workspace > Logs:
-   ```kusto
-   HarnessResults_CL
-   | where TimeGenerated > ago(1h)
-   | summarize count() by RecordType, workflow
-   ```
-
-**Check:** rows with `RecordType` `check`, `alert` and `delivery` for `nightly-estate`. The
-run's delivery records include one `azure_monitor` row with outcome `sent`.
-
-If nothing arrives, see 7.1 and 7.2.
-
-### 4.6 Azure alerts are already in the same workspace
+## 4. Azure alerts and GitHub results together
 
 The azure-monitoring rules read `AuditLogs` and `AzureActivity` in the same workspace, and the
-escalation writes its rows into `HarnessResults_CL`. The Workbook shows both. There is nothing
-more to connect.
+escalation writes its rows into `HarnessResults_CL`. The Workbook shows both. Once 2.11 passes
+there is nothing more to connect. Part 5 tests every path.
 
 ---
 
@@ -659,7 +823,7 @@ PR-06-SEC in the verdict summary, and as an annotation on the security tests job
 What a pass on `main` looks like: `verdict` green; PASS for PR-01, PR-01-MED, PR-02, PR-04,
 PR-04-KEYS, PR-05, PR-06 (5 of 5 unit tests), PR-06-SEC (13 of 13 security tests), PR-07, PR-09,
 WF-01 and HX-POLICY; WARN for PR-01-CA (21 analyser warnings in the template) and PR-07-BASICAUTH
-(until 28 Dec 2026, or until 2.7 is done). Every job is green; the build job and the Checkov job
+(until 28 Dec 2026, or until 2.13 is done). Every job is green; the build job and the Checkov job
 carry warning annotations for the two WARN checks.
 
 **If it differs:** a gate shows PASS on a plant: the gate is broken, stop and investigate before
@@ -739,11 +903,14 @@ Repeat for `ag-harness-page-backup`.
 1. Trigger a real wake-up alert in a test subscription. Simplest: change a diagnostic setting
    (W-4) on a test resource.
 2. The primary receives the page. **Do not acknowledge.**
-3. Wait 15 minutes plus up to 5.
+3. Wait `escalationWaitMinutes` plus up to `evaluationFrequencyMinutes` (15 plus 15 with the
+   defaults).
 
 **Expected:** the backup receives SMS and a call. `HarnessResults_CL` shows, for that alert id,
-an escalation `pending` row and then a `sent` row. Repeat, acknowledging within 15 minutes:
-expect a `cancelled` row and no backup page.
+an escalation `pending` row and then a `sent` row (the Workbook's Identity tab lists them).
+Repeat, acknowledging within the wait: expect a `cancelled` row and no backup page. If the
+primary and the backup share a number, the backup SMS can be dropped by Azure's limit of one SMS
+per number every 5 minutes.
 
 ### 5.8 Heartbeat by disabling the watch
 
@@ -778,9 +945,9 @@ extension per gate.
 
 ### 6.4 Rotate the on-call person
 
-1. Edit your parameters file from 2.4: swap `pageSmsReceivers` / `pageVoiceReceivers` with the
-   new person, and the backup arrays.
-2. Re-run the 2.4 deploy command.
+1. Re-run `harness/azure/setup.sh` and change the page and backup numbers (or edit your copy of
+   the parameters from 2.6: `pageSmsReceivers` / `pageVoiceReceivers` and the backup arrays).
+2. Script: it applies the change. By hand: re-run the 2.6 deploy command.
 3. Test with the action group **Test** button (5.6).
 4. Update the owner names in `harness/config/alert-routes.yml` if the role holder changed.
 
@@ -795,7 +962,7 @@ Without Azure: change the UptimeRobot SMS contact.
 | History for the dashboard | Actions cache `harness-history-<workflow>-*` (one entry per workflow; each dashboard reads all three) | 30 days of records; the cache itself is evicted after 7 days unused |
 | Alert state and pending retries | Actions cache `harness-notify-<workflow>-*` | Same |
 | Watch state | Actions cache `advisory-watch-state-*` | Same |
-| Everything, long term | `HarnessResults_CL` in Log Analytics | 90 days (the `retentionDays` parameter) |
+| Everything, long term | `HarnessResults_CL` in Log Analytics | 30 days (the `retentionDays` parameter; 30 are included in the price) |
 | Azure alert history | Monitor > Alerts | 30 days (Azure default, VERIFY) |
 
 ---
@@ -805,15 +972,21 @@ Without Azure: change the UptimeRobot SMS contact.
 ### 7.1 `AADSTS700213` or "No matching federated identity record found"
 
 The OIDC subject does not match. The job must run in the `harness-main` environment on `main`.
-Check the subject in 4.2 is exactly `repo:<owner>/<repo>:environment:harness-main` (case matters).
+Check the federated credential's subject (2.7) is exactly what GitHub sends. GitHub may use the
+immutable form `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`; print it with
+`harness/tools/repo-baseline/repo-baseline oidc --repo <owner>/<repo> --environment harness-main --subject-only`
+(case matters).
 Pull request jobs are refused on purpose.
 
 ### 7.2 Rows do not arrive in `HarnessResults_CL`
 
-- The notify delivery record for `azure_monitor` says `403`: the role from 4.3 is missing or not
+- The notify delivery record for `azure_monitor` says `403`: the role from 2.8 step 3 is missing or not
   yet active (role assignments can take up to 10 minutes).
 - It says `404`: `AZURE_MONITOR_DCR_ID` must be the immutable id (`dcr-...`), not the resource id.
-- It says `not_configured`: one of the five variables in 4.4 is empty.
+- It says `not_configured`: one of the five variables in 2.10 is empty.
+- It says `400` with "invalid or reserved" columns: a custom table refuses the names `title` and
+  `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/main.bicep`
+  from this version so the table and the DCR use the same names.
 - The first rows into a new table can take 15 minutes or more.
 
 ### 7.3 INFRA from missing token permissions
@@ -871,7 +1044,7 @@ the workflow > Enable. AW-HEARTBEAT and the UptimeRobot heartbeat tell you when 
 
 ### 7.11 Entra rules never fire
 
-No Entra P1/P2, or 2.3 was not done. Check `AuditLogs | take 1` returns a row.
+2.5 was not done or was removed. Check `AuditLogs | take 1` returns a row. (Entra ID Free is enough.)
 
 ### 7.12 Rule W-3 fires for every pipeline deploy
 
@@ -898,25 +1071,23 @@ Part 1, GitHub
 - [ ] Teams Workflows webhook created by the channel owner
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)
 
-Part 2, Azure
-- [ ] Activity Log diagnostic setting on every app subscription
-- [ ] Entra diagnostic setting (licence checked)
-- [ ] `azure-monitoring/main.bicep` deployed; rules enabled; three action groups
+Part 2, Azure (script or by hand)
+- [ ] Roles checked (2.1); Bicep CLI installed
+- [ ] Workspace created (A)
+- [ ] Activity Log export on every app subscription (B1); Entra AuditLogs export (B2)
+- [ ] Action groups and identity rules deployed, rules enabled (C)
+- [ ] Identity `id-harness-github`, one federated credential with the subject read from GitHub (E1)
+- [ ] Table, DCR, Workbook, harness rules; Monitoring Metrics Publisher on the DCR only (D)
+- [ ] Escalation Logic App, its two roles, wait tested (C2, optional)
+- [ ] Five Azure variables set (E2)
+- [ ] `HarnessResults_CL` rows seen with the KQL in 2.11
 - [ ] Teams Logic App green on a test
-- [ ] Escalation enabled after part 3; 15-minute rule tested
 - [ ] Basic-auth publishing off on every app and slot; PR-07-BASICAUTH green
 
-Part 3, Log Analytics
-- [ ] Workspace created
-- [ ] `harness/azure/main.bicep` deployed; Workbook opens
+Part 3, Dashboard
+- [ ] Workbook opens with five tabs
 - [ ] Team has read access
 - [ ] Offline dashboard downloaded and opened once
-
-Part 4, Connect
-- [ ] Managed identity and one federated credential (environment `harness-main`)
-- [ ] Monitoring Metrics Publisher on the DCR only
-- [ ] Five Azure variables set
-- [ ] `HarnessResults_CL` rows seen with the KQL in 4.5
 
 Part 5, Fire drill
 - [ ] Every plant blocked by its gate; `main` passes
@@ -946,6 +1117,7 @@ Part 5, Fire drill
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly EST-07; HX-VERSIONS reads its expiry | Fine-grained token, Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
-Azure deployment parameters (not GitHub settings): see `azure-monitoring/main.parameters.example.json`
-and `harness/azure/main.parameters.json`. The Teams webhook URL for Azure is passed on the command
-line (2.4), never stored in a file.
+Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`
+(from `setup.env.example`), or by hand copies of `azure-monitoring/main.parameters.example.json`
+and `harness/azure/main.parameters.example.json`. All three real files are gitignored. The Teams
+webhook URL for Azure is asked for hidden or passed on the command line (2.6), never stored in a file.

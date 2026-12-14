@@ -24,6 +24,7 @@ class Response:
     status: int            # HTTP status, or 0 when gh itself failed (not installed, no auth, network)
     data: object = None    # parsed JSON body, or None
     error: str = ""
+    path: str = ""         # the API path asked for (verify names the token permission it needs)
 
     @property
     def ok(self) -> bool:
@@ -69,7 +70,9 @@ class GhRunner:
         return Response(status, data, err)
 
     def get(self, path: str) -> Response:
-        return self._run(["--method", "GET", "--include", path])
+        r = self._run(["--method", "GET", "--include", path])
+        r.path = path
+        return r
 
     def send(self, method: str, path: str, body: dict | None = None) -> Response:
         if method.upper() == "GET":

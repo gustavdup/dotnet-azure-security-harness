@@ -1,12 +1,13 @@
 // Entra ID (Azure AD) audit and sign-in logs -> Log Analytics (tables AuditLogs, SigninLogs).
 //
-// LICENCE: exporting Entra logs needs Entra ID P1 or P2 on the tenant (VERIFY for your tenant).
-// Without it this deployment fails, and rules W-1, W-2, N-4 and N-8 have no data:
-// deploy main.bicep with enableEntraRules=false until the licence is in place.
+// LICENCE: AuditLogs export works on Entra ID Free (tested). SignInLogs need Entra ID P1 or P2.
+// Needs Security Administrator or Global Administrator.
 //
-// Tenant scope. Needs a Global Administrator or Security Administrator with permission to deploy
-// at tenant scope (VERIFY). The portal route is simpler: Entra admin centre > Identity >
-// Monitoring and health > Diagnostic settings > Add diagnostic setting.
+// Prefer the direct PUT in SETUP-GUIDE.md 2.5 (harness/azure/setup.sh uses it):
+//   az rest --method put --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01" --body @body.json
+// This tenant-scope template does the same, but a tenant deployment also needs rights at the
+// tenant root ("/"), normally an elevated Global Administrator; without them it fails with
+// AuthorizationFailed:
 //   az deployment tenant create -l <region> -f azure-monitoring/entra-diagnostics.bicep -p workspaceId=<id>
 targetScope = 'tenant'
 

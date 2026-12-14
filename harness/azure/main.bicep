@@ -3,8 +3,10 @@
 // Publisher role on that DCR for the harness identity, the one Workbook, and alert rules on the
 // harness rows (wake-up item W-6 and the missed-run alerts).
 //
-// Deploy into the resource group that holds the Log Analytics workspace (see harness/README.md):
-//   az deployment group create -g <rg> -f harness/azure/main.bicep -p @harness/azure/main.parameters.json
+// Deploy into the resource group that holds the Log Analytics workspace. harness/azure/setup.sh
+// does it for you; by hand (copy the example parameters first, never edit the committed file):
+//   cp harness/azure/main.parameters.example.json ~/harness.parameters.json
+//   az deployment group create --subscription <sub> -g <rg> -f harness/azure/main.bicep -p @$HOME/harness.parameters.json
 // Nothing here is deployed by GitHub Actions.
 
 targetScope = 'resourceGroup'
@@ -24,9 +26,13 @@ param pageActionGroupId string = ''
 @description('Resource id of ag-harness-notify (from azure-monitoring/). Empty: the notify rules are not created.')
 param notifyActionGroupId string = ''
 
-@description('Days to keep HarnessResults_CL rows.')
+@description('Days to keep HarnessResults_CL rows. 30 days of retention are included in the ingestion price; longer costs extra.')
 @minValue(30)
-param retentionDays int = 90
+param retentionDays int = 30
+
+@description('How often the event rule (W-6) and the verdict rule run, in minutes. 5: about USD 1.50 per rule per month. 15: about USD 0.50, alerts up to 15 minutes later.')
+@allowed([ 5, 10, 15 ])
+param evaluationFrequencyMinutes int = 5
 
 var tableName = 'HarnessResults_CL'
 var streamName = 'Custom-${tableName}'
@@ -35,6 +41,10 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 // Columns: the alert payload schema 1.0 (tools/advisory-watch/alert-payload.schema.json), the
 // envelope (RecordType, state, route, workflow, run_id, repo, commit), delivery records and the
 // dashboard rows (check, warn_gate, suppression_expiring, version_component, update_job, token_expiry).
+// Reserved names: custom tables refuse 'title' and 'latest' ("invalid or reserved"), and the
+// system columns (TenantId, Type, _ResourceId, anything starting with '_'). The harness sends the
+// payload's title as alert_title and a component's latest release as latest_version
+// (harnesslib/notify.py AZURE_COLUMN_RENAMES), so the DCR needs no rename transform.
 var columns = [
   { name: 'TimeGenerated', type: 'datetime' }
   { name: 'RecordType', type: 'string' }
@@ -44,7 +54,7 @@ var columns = [
   { name: 'severity', type: 'string' }
   { name: 'status', type: 'string' }
   { name: 'confidence', type: 'string' }
-  { name: 'title', type: 'string' }
+  { name: 'alert_title', type: 'string' }
   { name: 'summary', type: 'string' }
   { name: 'component_id', type: 'string' }
   { name: 'advisory_id', type: 'string' }
@@ -79,7 +89,7 @@ var columns = [
   { name: 'harness_version', type: 'string' }
   { name: 'component_type', type: 'string' }
   { name: 'pinned', type: 'string' }
-  { name: 'latest', type: 'string' }
+  { name: 'latest_version', type: 'string' }
   { name: 'days_behind', type: 'int' }
   { name: 'updated_by', type: 'string' }
   { name: 'pending_pr', type: 'string' }
@@ -157,7 +167,27 @@ resource workbook 'Microsoft.Insights/workbooks@2023-06-01' = {
   }
 }
 
+
 // ---- alert rules on harness rows -------------------------------------------------------------
+//
+// Event rules (W-6, verdict failed on main) run every evaluationFrequencyMinutes and keep only rows
+// ingested since the last run, over a 2-hour window, so a late row is still caught once. They are
+// stateless: every new row alerts.
+//
+// Missed-run rules run every hour. Azure only accepts windows of 5, 10, 15, 30, 45, 60, 120, 180,
+// 240, 300, 360, 720, 1440 or 2880 minutes, and a rule's query cannot see rows older than its
+// window, so each window is the first allowed value at or above the query's lookback (10 hours:
+// 12 hours; 26 hours: 2 days). They are stateful (autoMitigate): one alert when the workflow goes
+// quiet, resolved by itself when its next row arrives, no repeat every hour.
+// Before a workflow's first row ever arrives (a new install, or GitHub not connected yet) its
+// missed-run rule fires once and stays fired until that first row. Set missedRunRulesEnabled to
+// false until part E is done if you do not want that alert.
+
+@description('false: the two missed-run rules are created disabled (turn them on once GitHub sends rows).')
+param missedRunRulesEnabled bool = true
+
+var freq = 'PT${evaluationFrequencyMinutes}M'
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes}m)'
 
 var rules = [
   {
@@ -165,9 +195,11 @@ var rules = [
     display: 'W-6 KEV match on a component we run (harness page row)'
     severity: 0
     actionGroup: pageActionGroupId
-    query: '${tableName} | where ingestion_time() > ago(5m) | where RecordType == "alert" and route == "page" and status == "FAIL" and state == "Open"'
+    query: '${tableName} | where ${fresh} | where RecordType == "alert" and route == "page" and status == "FAIL" and state == "Open"'
     window: 'PT2H'
-    frequency: 'PT5M'
+    frequency: freq
+    stateful: false
+    enabled: true
   }
   {
     name: 'harness-watch-missed'
@@ -175,8 +207,10 @@ var rules = [
     severity: 2
     actionGroup: notifyActionGroupId
     query: '${tableName} | where RecordType == "check" and workflow == "advisory-watch" and TimeGenerated > ago(10h) | summarize n = count() | where n == 0'
-    window: 'PT10H'
+    window: 'PT12H'
     frequency: 'PT1H'
+    stateful: true
+    enabled: missedRunRulesEnabled
   }
   {
     name: 'harness-nightly-missed'
@@ -184,17 +218,21 @@ var rules = [
     severity: 2
     actionGroup: notifyActionGroupId
     query: '${tableName} | where RecordType == "check" and workflow == "nightly-estate" and TimeGenerated > ago(26h) | summarize n = count() | where n == 0'
-    window: 'P1D'
+    window: 'P2D'
     frequency: 'PT1H'
+    stateful: true
+    enabled: missedRunRulesEnabled
   }
   {
     name: 'harness-verdict-failed-main'
     display: 'pr-gate verdict failed on main (deploys are held)'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where ingestion_time() > ago(15m) | where RecordType == "check" and workflow == "pr-gate" and overall in ("FAIL", "INFRA", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
+    query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and overall in ("FAIL", "INFRA", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
     window: 'PT2H'
-    frequency: 'PT15M'
+    frequency: freq
+    stateful: false
+    enabled: true
   }
 ]
 
@@ -204,7 +242,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
   properties: {
     displayName: r.display
     severity: r.severity
-    enabled: true
+    enabled: r.enabled
     scopes: [ workspace.id ]
     evaluationFrequency: r.frequency
     windowSize: r.window
@@ -222,7 +260,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
         }
       ]
     }
-    autoMitigate: false
+    autoMitigate: r.stateful
     actions: {
       actionGroups: [ r.actionGroup ]
     }

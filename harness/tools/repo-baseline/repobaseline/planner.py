@@ -42,6 +42,7 @@ class Existing:
     reviewer_ids: dict[str, int] = field(default_factory=dict)        # login -> id
     team_ids: dict[str, int] = field(default_factory=dict)            # slug -> id
     variables: dict[str, str | None] = field(default_factory=dict)    # name -> value (None = not set)
+    labels: set[str] | None = None                                     # names, lower case (None = not read)
 
 
 def _ruleset_step(why: str, body: dict, ctx: Context, existing: Existing | None) -> Step:
@@ -183,6 +184,19 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
                                   note="Not removed automatically. Delete it by hand if unintended; "
                                        "verify reports it as FAIL."))
 
+    # 4b. Labels (configured plus every label .github/dependabot.yml uses) -------
+    if not cfg["labels"]["dependabot_found"]:
+        steps.append(Step("note", f"{cfg['labels']['dependabot_file']} not found from here",
+                          note="Only the labels in baseline.toml are planned. Run from the repo checkout."))
+    for lab in cfg["labels"]["required"]:
+        if existing is not None and existing.labels is not None and lab["name"].lower() in existing.labels:
+            steps.append(Step("skip", f"Label '{lab['name']}' exists", note="Already on the repo; not changed."))
+            continue
+        steps.append(Step("write", f"Label '{lab['name']}' ({lab['description'] or 'no description'})", "POST",
+                          f"{base}/labels", dict(lab), needs="write access",
+                          note="" if existing is not None else
+                          "Idempotent: --apply lists the labels first and creates only missing ones."))
+
     # 5. Actions ---------------------------------------------------------------
     org_note = "repo admin; an org Actions policy can lock this (org admin), and the PUT then fails with 409"
     steps.append(Step("write", "Actions: allowed actions policy", "PUT",
@@ -229,13 +243,15 @@ def render_plan(steps: list[Step], ctx: Context, cfg: dict) -> str:
     return "\n".join(lines)
 
 
-def render_oidc(cfg: dict, ctx: Context) -> str:
+def render_oidc(cfg: dict, ctx: Context, prefix: str | None = None, note: str = "") -> str:
     lines = [
         "Federated credentials to create in Entra ID (one per environment, one app",
         "registration or user-assigned managed identity per environment):",
+        f"Subject prefix: {prefix or P.classic_subject_prefix(ctx.owner, ctx.repo)}"
+        + (f" ({note})" if note else " (classic form, not read from GitHub)"),
         "",
     ]
-    for fc in P.oidc_subjects(cfg, ctx):
+    for fc in P.oidc_subjects(cfg, ctx, prefix):
         params = {"name": fc.name, "issuer": fc.issuer, "subject": fc.subject, "audiences": fc.audiences}
         lines += [
             f"- environment `{fc.environment}`",
@@ -258,14 +274,18 @@ def render_oidc(cfg: dict, ctx: Context) -> str:
         "",
         "Subject claim implications:",
         "- Every deploy job must set `environment: <name>`. A job without it gets a",
-        f"  different subject (for example `repo:{ctx.full_name}:ref:refs/heads/main`",
-        f"  or `repo:{ctx.full_name}:pull_request`) and Azure refuses the token.",
+        f"  different subject (for example `{prefix or 'repo:' + ctx.full_name}:ref:refs/heads/main`",
+        f"  or `{prefix or 'repo:' + ctx.full_name}:pull_request`) and Azure refuses the token.",
         "- The subject carries the environment, not the branch. The environment's",
         "  deployment branch policy (default branch plus release tags for prod) is",
         "  therefore what stops a feature branch from getting the prod identity.",
         "- Renaming the repo, the owner or an environment changes the subject and",
         "  breaks the login until the federated credential is updated.",
         "- Do not create a wildcard or `pull_request` credential for any environment.",
+        "- GitHub may issue immutable subjects (repo:<owner>@<owner id>/<repo>@<repo id>).",
+        "  The oidc command reads the exact prefix from",
+        "  GET /repos/{owner}/{repo}/actions/oidc/customization/sub (sub_claim_prefix);",
+        "  use --offline only when you cannot reach GitHub (classic form, may be wrong).",
         "- If the org or repo customises the OIDC subject template, these subjects are",
         "  wrong. verify checks the repo template. # VERIFY org-level template too",
     ]
