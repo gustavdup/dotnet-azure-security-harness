@@ -362,6 +362,8 @@ def job_urls(api, repo: str, run_id: str, attempt: str) -> dict:
         for j in data.get("jobs") or []:
             if j.get("name") and j.get("html_url"):
                 out.setdefault(j["name"], j["html_url"])
+                # Called through workflow_call the job is "<caller job> / <job>".
+                out.setdefault(j["name"].rsplit(" / ", 1)[-1], j["html_url"])
         if len(data.get("jobs") or []) < 100:
             break
     return out

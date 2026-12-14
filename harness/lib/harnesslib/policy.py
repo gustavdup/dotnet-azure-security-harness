@@ -361,7 +361,7 @@ def tiers_from_env(env: dict) -> dict[str, bool]:
     # central: this run is the harness repo itself (or embedded), so the harness's own checks
     # (requires: central, for example HX-SELFTEST) are expected. False in a product repo's run.
     return {"secret_protection": on("HARNESS_SECRET_PROTECTION"), "code_security": on("HARNESS_CODE_SECURITY"),
-            "central": paths.is_workspace()}
+            "central": paths.is_central()}
 
 
 # --------------------------------------------------------------------------- owners (owners.yml)

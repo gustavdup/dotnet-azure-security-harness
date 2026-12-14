@@ -32,8 +32,12 @@ harness** (harness/README.md#central-harness).
   `2.5.0 (workspace)` or `3.0.0 (owner/dotnet-security-harness)`.
 - HX-SELFTEST runs only in this repo (`requires: central`); new HX-ACTIONLINT (actionlint on the
   workflows and the caller templates, central only).
-- New `integration` workflow: builds the image from the pull request, then runs pr-gate through
-  `workflow_call` with it (the product repo path), without the sticky comment (`skip-pr-comment: true`).
+- pr-gate has no triggers of its own any more: this repo runs it from the new `gate` workflow,
+  exactly as a product repo does, so each pull request runs the gate once. For a pull request
+  `gate` first builds the image from the pull request and runs pr-gate with it (the integration
+  test); on push to main it uses this checkout. The required check stays `verdict`: a small caller
+  job that passes only when the harness verdict (output `verdict`, check `harness / verdict`)
+  passed. The product caller template has the same job.
 - `harness/templates/`: the five caller workflows, the `.harness/` settings folder and a product
   `dependabot.yml`.
 

@@ -96,3 +96,19 @@ def test_product_inventory_tracks_the_harness_release_and_the_sdk(tmp_path):
         (tmp_path / name).write_text(text.replace("# vX.Y.Z", "# v3.0.0"))
     pins = V.resolve_pins(tmp_path, harness, V.scan_usage(tmp_path))
     assert [(p.version, p.problem) for p in pins] == [("3.0.0", "")] or [(p.version, p.problem) for p in pins] == [("v3.0.0", "")]
+
+
+def test_the_caller_verdict_reads_the_harness_verdict_output():
+    doc = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-gate.yml").read_text())
+    assert set(_on(doc)) == {"workflow_call"}       # one run per pull request: through a caller only
+    assert "jobs.verdict.outputs.result" in _on(doc)["workflow_call"]["outputs"]["verdict"]["value"]
+    for f in (TPL / "caller" / "pr-gate.yml", ROOT / ".github" / "workflows" / "gate.yml"):
+        v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
+        assert v["name"] == "verdict" and v["needs"] == ["harness"] and v["if"] == "always()"
+        assert "needs.harness.outputs.verdict" in str(v["steps"])
+
+
+def test_job_links_match_jobs_run_through_a_caller():
+    from harnesslib import prcomment as PC
+    api = lambda m, path: (200, {"jobs": [{"name": "harness / Harness self-test", "html_url": "u"}]})  # noqa: E731
+    assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test"] == "u"

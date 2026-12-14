@@ -1,5 +1,5 @@
 # pr-gate: the blocking checks for every pull request to main and every push to main
-# (harness/README.md#what-runs-when). `verdict` is the ONLY required status check. Each job writes
+# (harness/README.md#what-runs-when). The caller's `verdict` job is the ONLY required status check. Each job writes
 # INFRA check_started before its tool runs and uploads its result files even when it fails, so a
 # crash shows as INFRA and a missing job as a missing result (FAIL), never as PASS.
 #
@@ -13,21 +13,18 @@
 name: pr-gate
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  # A product repo calls this from its own .github/workflows/pr-gate.yml (harness/templates/caller/).
+  # Called, never run directly: a product repo calls it from its own .github/workflows/pr-gate.yml
+  # (harness/templates/caller/pr-gate.yml); this repo from .github/workflows/gate.yml.
   workflow_call:
+    outputs:
+      verdict:
+        description: pass or fail; empty when the verdict did not finish. The caller's `verdict` job reads it.
+        value: ${{ jobs.verdict.outputs.result }}
     inputs:
       harness-image:
         description: Only for the harness repo's integration test (an image built from a pull request). Product repos leave it unset.
         type: string
         default: ""
-      skip-pr-comment:
-        description: Do not post the sticky fix-it comment (the harness repo's integration run)
-        type: boolean
-        default: false
       settings-dir:
         description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
         type: string
@@ -494,15 +491,15 @@ jobs:
       - *setup-python
       - *harness
       - name: Start results
-        if: env.HARNESS_IMAGE == ''
+        if: hashFiles('harness/config/checks.yml') != ''
         run: python -m harnesslib start HX-SELFTEST
       - name: Test dependencies (hash-pinned)
-        if: env.HARNESS_IMAGE == ''
+        if: hashFiles('harness/config/checks.yml') != ''
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$HARNESS_HOME/requirements-dev.txt"
       - name: Harness, advisory watch and repo-baseline tests
         # Only in the harness repo itself: a product repo runs a released, already tested harness
         # (HX-SELFTEST is `requires: central` and not expected there).
-        if: env.HARNESS_IMAGE == ''
+        if: hashFiles('harness/config/checks.yml') != ''
         run: |
           set +e
           out="$PWD/harness-out/selftest"
@@ -517,7 +514,7 @@ jobs:
           (cd "$HARNESS_HOME/github/repo-baseline" && "${clean[@]}" "${pt[@]}" --junitxml="$out/repo-baseline.xml" tests)
           true   # the job-status step decides; HX-SELFTEST reads the JUnit files
       - name: actionlint on the workflows and the caller templates (HX-ACTIONLINT)
-        if: always() && env.HARNESS_IMAGE == ''
+        if: always() && hashFiles('harness/config/checks.yml') != ''
         run: |
           python -m harnesslib start HX-ACTIONLINT
           set +e
@@ -536,7 +533,7 @@ jobs:
             python -m harnesslib finish HX-ACTIONLINT INFRA actionlint_did_not_run --total 1 --detail "exit $code"
           fi
       - name: Record HX-SELFTEST
-        if: always() && env.HARNESS_IMAGE == ''
+        if: always() && hashFiles('harness/config/checks.yml') != ''
         run: |
           python -m harnesslib parse-junit --check HX-SELFTEST --glob 'harness-out/selftest/*.xml' \
             --expect harness --expect advisory-watch --expect repo-baseline
@@ -556,7 +553,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
       - name: Job status (the verdict's rules for HX-SELFTEST, HX-ACTIONLINT)
-        if: always() && env.HARNESS_IMAGE == ''
+        if: always() && hashFiles('harness/config/checks.yml') != ''
         run: python -m harnesslib job-status --job "HX-SELFTEST, HX-ACTIONLINT" --check HX-SELFTEST --check HX-ACTIONLINT
 
   # ------------------------------------------------------------------ PR-03 (Tier 1)
@@ -628,6 +625,8 @@ jobs:
     permissions:
       contents: read
       actions: read                    # job log links in the fix-it summary (jobs API)
+    outputs:
+      result: ${{ steps.final.outputs.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -678,7 +677,10 @@ jobs:
             harness-out/archive/
           retention-days: 90
       - name: Verdict
-        run: exit "${VERDICT_EXIT:-3}"
+        id: final
+        run: |
+          if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass" >> "$GITHUB_OUTPUT"; else echo "result=fail" >> "$GITHUB_OUTPUT"; fi
+          exit "${VERDICT_EXIT:-3}"
 
   # ------------------------------------------------------------------ fix-it comment (pull requests)
   # One sticky comment per pull request: what blocks, where, and how to fix it
@@ -687,7 +689,7 @@ jobs:
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:
     name: PR comment (fix-it summary)
-    if: always() && github.event_name == 'pull_request' && !inputs.skip-pr-comment
+    if: always() && github.event_name == 'pull_request' 
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

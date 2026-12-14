@@ -11,7 +11,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
@@ -572,9 +572,12 @@ compares the pinned release with the latest release. Every dashboard row carries
 version and source, for example `3.0.0 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
-**Required check name.** In a product repo the verdict job runs inside the caller job, so the
-check is named `harness / verdict` (caller job id `harness`, as in the templates). It is still
-the only required status check: `repo-baseline init` writes it into `baseline.toml`.
+**Required check name.** Called through a caller job, the harness's own verdict job shows as
+`harness / verdict` (with the fix-it summary). The caller template adds a small job named
+`verdict` that passes only when that verdict passed (output `verdict` of the reusable workflow),
+so the required status check stays `verdict` in every repo, as in `baseline.toml`. This repo runs
+the gate the same way, from `.github/workflows/gate.yml`: `pr-gate.yml` has no triggers of its
+own, so each pull request runs the gate once.
 
 **Private harness repo.** A caller's `GITHUB_TOKEN` cannot read another private repo, which is why
 the code comes as an image. For private use: in this repo, Settings, Actions, General, Access,
@@ -607,7 +610,7 @@ public and neither step is needed.
 A change to the harness is a pull request to this repo, reviewed by the security owner, then a
 release. Product repos get it through their Dependabot `github-actions` job, which bumps the
 pinned SHA and the version comment in the callers; that bump is an ordinary pull request in the
-product repo, gated by its own `harness / verdict`.
+product repo, gated by its own `verdict`.
 
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
