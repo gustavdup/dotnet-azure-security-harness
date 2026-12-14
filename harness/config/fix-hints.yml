@@ -74,6 +74,7 @@ reasons:
   "PR-06:tests_skipped": { what: "Tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-06-SEC:tests_skipped": { what: "Security tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-02:semgrep_rule_error": { what: "Semgrep could not load a rule.", fix: "Open the {job} log; fix the rule in harness/config/semgrep or re-run." }
+  "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow harness/config/updates.yml (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md section 10)." }
 
 checks:
   PR-01: { what: "A package has a known High or Critical vulnerability, or the build failed.", fix: "Upgrade the package to the fixed version, or add a dated suppression (harness/README.md section 3)." }

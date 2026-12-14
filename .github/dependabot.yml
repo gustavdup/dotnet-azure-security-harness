@@ -1,12 +1,30 @@
-# Dependabot version updates (security updates are switched on in the repo settings by
-# tools/repo-baseline). Owned by CODEOWNERS.
+# Dependabot (version and security updates). Security updates are switched on in the repo
+# settings by tools/repo-baseline. Owned by CODEOWNERS.
+#
+# Shape: every entry below is one update job, and each job opens at most three kinds of pull
+# request, each one grouped:
+#   <job>-security     security updates, all packages of the job in ONE pull request. They do not
+#                      wait for the schedule or the cooldown: Dependabot raises them as soon as an
+#                      alert has a fix (schedule and cooldown are "version updates only" in GitHub's
+#                      options reference). GitHub caps open security pull requests at 10 per repo;
+#                      open-pull-requests-limit does not apply to them.
+#   <job>-minor-patch  version updates, minor and patch, ONE pull request per job per run.
+#   <job>-major        version updates, major, ONE separate pull request per job per run.
+# <job> is the job id in harness/config/updates.yml. The group names are how the harness ties a
+# pull request to its job, and auto-merge never takes a <job>-major pull request.
+#
+# The schedule is set in ONE place: harness/config/updates.yml `schedule` (weekly by default).
+# Dependabot only reads this file, so every entry repeats it, and the harness checks that they
+# match: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL with the value to set when the
+# two files disagree (harness/README.md, "Versions and updates").
 #
 # Every entry has a 7-day cooldown: a new release must be 7 days old before Dependabot opens a
-# pull request for it. Most bad releases are pulled or fixed within days. Docker and
-# GitHub Actions accept only default-days (no semver-*-days). Security updates ignore cooldown.
+# version update for it. Most bad releases are pulled or fixed within days. Docker and GitHub
+# Actions accept only default-days (no semver-*-days). open-pull-requests-limit: 5 caps open
+# version update pull requests per job.
 #
 # Every entry here must have a matching job in harness/config/updates.yml (names, auto-merge
-# setting). The nightly check HX-VERSIONS fails when an entry has not run successfully in 8 days.
+# setting). The nightly check HX-VERSIONS fails when an entry has not run successfully in time.
 # The inventory of everything the harness runs is harness/versions.yml.
 version: 2
 updates:
@@ -21,12 +39,19 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     groups:
-      abp:
-        patterns: ["Abp", "Abp.*"]
-      microsoft:
-        patterns: ["Microsoft.*", "System.*"]
+      nuget-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      nuget-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      nuget-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
     labels: [dependencies, nuget]
 
   # npm: the MVC app's JavaScript packages (package.json and yarn.lock). Dependabot alerts cover
@@ -40,7 +65,19 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
+    groups:
+      npm-web-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-web-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      npm-web-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
     labels: [dependencies, npm]
 
   # GitHub Actions: workflows and the two local composite actions. Keeps the SHA pins current
@@ -56,8 +93,18 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
     groups:
-      actions:
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      github-actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      github-actions-major:
+        applies-to: version-updates
+        update-types: [major]
         patterns: ["*"]
     labels: [dependencies, github-actions]
 
@@ -71,6 +118,19 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      pip-harness-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      pip-harness-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      pip-harness-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
     labels: [dependencies, harness]
 
   # The advisory watch's own requirements.txt. repo-baseline is not listed: it uses the Python
@@ -84,6 +144,19 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      pip-tools-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      pip-tools-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      pip-tools-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
     labels: [dependencies, harness]
 
   # Scanner images: one-line Dockerfiles (FROM image:tag@sha256:digest) under harness/images/.
@@ -100,4 +173,17 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      docker-scanners-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      docker-scanners-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      docker-scanners-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
     labels: [dependencies, scanner-images]

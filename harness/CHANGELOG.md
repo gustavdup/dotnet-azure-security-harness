@@ -7,6 +7,22 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 1.3.0 (14 Dec 2026)
+
+- Dependabot pull requests are grouped per update job: `<job>-security` (security updates, as
+  soon as a fix exists, no schedule or cooldown), `<job>-minor-patch` and `<job>-major` (version
+  updates, on the schedule). `open-pull-requests-limit` 5 per job.
+- `harness/config/updates.yml` has a `schedule` block (daily, weekly by default, monthly): the
+  one place the team changes how often version updates arrive. WF-01 and HX-VERSIONS fail with
+  the value to set when `.github/dependabot.yml` does not follow it or lacks a group.
+- Auto-merge judges a grouped pull request by every dependency in it: a `<job>-major` group, or a
+  group with any major or unknown update, is never auto-merged.
+- HX-VERSIONS ties group pull requests to their job by group name, shows the kinds of open pull
+  requests per job, and takes its run and pull request age limits from the schedule.
+- Reader tokens: EST-07 also uses `BASELINE_TOKEN` (one token serves every reader); whitespace
+  around a token secret is removed; a rejected secret is INFRA with what to do (HX-VERSIONS
+  token rows were FAIL), never an exception name.
+
 ## 1.2.0 (14 Dec 2026)
 
 Azure part, tested by a full teardown and rebuild in a test subscription.

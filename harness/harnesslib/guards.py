@@ -147,3 +147,16 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
 
 def read_tree(root: Path, pattern: str) -> dict[str, str]:
     return {str(p.relative_to(root)): p.read_text(encoding="utf-8", errors="replace") for p in sorted(Path(root).glob(pattern))}
+
+
+def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
+    """WF-01 also fails when .github/dependabot.yml does not follow harness/config/updates.yml
+    (jobs, schedule, groups): Dependabot reads only dependabot.yml, so the team changes the schedule
+    in updates.yml and the gate says what to copy across."""
+    if not problems:
+        return o
+    found = [{"file": ".github/dependabot.yml", "line": None, "message": p} for p in problems]
+    detail = "; ".join(problems[:4]) + (f"; {o.detail}" if o.status == "FAIL" and o.detail else "")
+    return Outcome("FAIL", "workflow_hardening+dependabot_config_drift" if o.status == "FAIL" else "dependabot_config_drift", o.passed, o.total + 1,
+                   new_findings=(o.new_findings if o.status == "FAIL" else 0) + len(problems), detail=detail[:900],
+                   findings=list(o.findings) + found)

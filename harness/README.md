@@ -358,7 +358,7 @@ cd harness && python -m pytest -q
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.2.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (today 1.3.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
@@ -380,8 +380,32 @@ action, runner or image that is not listed.
 | `pip-tools` | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) |
 | `docker-scanners` | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI |
 
+**Grouped pull requests.** Every job has three groups, named after the job id:
+
+| Group | What | When |
+| --- | --- | --- |
+| `<job>-security` | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown |
+| `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule (weekly, Monday 06:00 SAST) |
+| `<job>-major` | Version updates, major, one separate pull request | On the schedule; never auto-merged |
+
+So a job has at most one security, one minor-and-patch and one major pull request open, instead of
+one per package. `open-pull-requests-limit: 5` caps version update pull requests per job; GitHub
+caps open security update pull requests at 10 per repo, whatever the file says.
+
+**The schedule (one place).** `schedule` in `harness/config/updates.yml` sets how often version
+updates arrive: `interval` daily, weekly (default, with `day`) or monthly, plus `time`,
+`timezone`, `cooldown_days` (7) and `open_pull_requests_limit` (5). Dependabot only reads
+`.github/dependabot.yml`, so every entry there repeats these values. The two files are checked, not
+generated: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL when an entry differs, lacks
+one of its three groups or has an extra group, and the message says which value to set. To change
+the schedule, edit `updates.yml` and every entry in `dependabot.yml` in the same pull request.
+HX-VERSIONS takes its limits from the interval unless `estate.yml` sets them: no successful run in
+2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
+monthly).
+
 Every job runs weekly on Monday at 06:00 SAST with a 7-day cooldown: a release must be a week old
-before Dependabot opens a pull request. Security updates ignore the cooldown. Not covered by
+before Dependabot opens a version update. Security updates ignore the schedule and the cooldown
+(GitHub's Dependabot options reference lists both as "version updates only"). Not covered by
 Dependabot, so the nightly check watches them: the .NET SDK in `global.json` (also EST-02), the
 Bicep CLI, and the runner label. The Semgrep rule packs and Bicep API versions are listed with a
 reason and shown as NOT_TRACKED.
@@ -395,12 +419,15 @@ image by hand, change that one line. No workflow pins an image itself.
 
 | Finding | Result |
 | --- | --- |
-| An update job with no successful Dependabot run in 8 days | FAIL (the nightly turns red) |
+| An update job with no successful Dependabot run in 8 days (weekly schedule) | FAIL (the nightly turns red) |
 | A newer release fixes a GitHub advisory that affects the pinned version (.NET: a newer security release) | FAIL |
-| A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree | FAIL |
-| `ESTATE_READER_TOKEN` or `BASELINE_TOKEN` rejected by GitHub | FAIL |
-| More than 60 days behind the first newer release; a Dependabot pull request open more than 14 days; a reader token expiring within 14 days | WARN |
-| A lookup failed (GitHub, PyPI, .NET metadata) or a Dependabot run title could not be read | INFRA, never PASS |
+| A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree (jobs, schedule, groups) | FAIL |
+| More than 60 days behind the first newer release; a Dependabot pull request (single or grouped) open more than 14 days; a reader token expiring within 14 days | WARN |
+| A lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be read, or `ESTATE_READER_TOKEN` / `BASELINE_TOKEN` rejected by GitHub | INFRA, never PASS |
+
+The update jobs view shows, per job, how many pull requests are open and of which kind (for
+example "1 minor-patch, 1 security"); a grouped pull request is tied to its job by its group name.
+A component's pending pull request names its group.
 
 Dependabot runs are read from `GET /repos/{owner}/{repo}/actions/runs?event=dynamic`. Their titles
 (`pip in /harness - Update #123`) are not a documented format: a title the check cannot read makes
@@ -414,10 +441,32 @@ workflow reads the file and does nothing else. When a job allows the update type
 runs `gh pr merge --auto --squash`: GitHub merges once `verdict` and the approvals the ruleset asks
 for are in. Never auto-merged, enforced in `harnesslib/updates.py` and tested: semver-major
 updates, unknown update types, the docker ecosystem (scanner images), pull requests not opened by
-Dependabot, and any `main` where `verdict` is not a required check. Turning it on also needs the
+Dependabot, and any `main` where `verdict` is not a required check. A grouped pull request is
+judged by every dependency in it (fetch-metadata's `updated-dependencies-json`), not only by the
+highest update type: one major or unknown update keeps the whole group waiting, and a
+`<job>-major` group is never taken. A `<job>-security` group of patch or minor fixes follows the
+job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
 `harness/tools/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
 applies: with one required approval, someone must still approve each pull request.
+
+**Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
+access token (or a GitHub App) on this repo with read-only **Administration**, **Variables**,
+**Secret scanning alerts**, **Dependabot alerts** and **Code scanning alerts**. Store it as the
+secret `BASELINE_TOKEN` (`gh secret set BASELINE_TOKEN`); `ESTATE_READER_TOKEN` is only needed if
+the team wants a separate token for the alerts. Each reader takes the first one that is set:
+
+| Check | Token order |
+| --- | --- |
+| EST-07 (alerts) | `ESTATE_READER_TOKEN`, `BASELINE_TOKEN`, the job token |
+| GH-BASELINE (settings) | `BASELINE_TOKEN`, `ESTATE_READER_TOKEN`, the job token |
+| HX-VERSIONS | the job token; the secrets only for their expiry date |
+
+Surrounding whitespace in a secret (a trailing newline from a paste) is removed before use. When
+GitHub still rejects a secret, the check reports INFRA with "`<NAME>` is set but GitHub rejects it:
+copy it again and re-run `gh secret set <NAME>`", never an exception name. With the job token only,
+secret scanning alerts and some repo settings cannot be read, so EST-07 and GH-BASELINE show INFRA
+for those parts (expected, never PASS).
 
 **Semgrep rule packs.** `semgrep_rules: live` (default) fetches `p/csharp` and `p/secrets` from the
 Semgrep registry on every run, so rules can change without a pull request. `vendored` (a snapshot

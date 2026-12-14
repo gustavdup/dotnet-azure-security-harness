@@ -31,9 +31,11 @@ advisory_watch_heartbeat:             # AW-HEARTBEAT
   max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
 
 versions:                             # HX-VERSIONS (harness/versions.yml, harness/config/updates.yml)
-  max_days_since_update_run: 8        # an update job with no successful Dependabot run for longer fails
+  # max_days_since_update_run: 8      # an update job with no successful Dependabot run for longer fails.
+  #                                   # Unset: from the updates.yml schedule (daily 2, weekly 8, monthly 32)
   behind_warn_days: 60                # days since the first newer release; more warns
-  pr_open_warn_days: 14               # a Dependabot pull request open longer warns
+  # pr_open_warn_days: 14             # a Dependabot pull request (single or grouped) open longer warns.
+  #                                   # Unset: from the updates.yml schedule (daily 7, weekly 14, monthly 35)
   token_warn_days: 14                 # ESTATE_READER_TOKEN or BASELINE_TOKEN expiring within this warns
 
 # ---- optional modules: off until configured --------------------------------------------

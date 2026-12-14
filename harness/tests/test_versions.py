@@ -311,7 +311,8 @@ def test_token_expiry(monkeypatch):
     rows = V.token_rows(probe, {"A": "soon", "B": "later", "C": "app", "D": "dead", "E": ""}, NOW, 14)
     by = {r["name"]: r for r in rows}
     assert by["A"]["state"] == "WARN" and by["A"]["days_left"] == 6
-    assert by["B"]["state"] == "PASS" and by["C"]["state"] == "NOT_TRACKED" and by["D"]["state"] == "FAIL"
+    assert by["B"]["state"] == "PASS" and by["C"]["state"] == "NOT_TRACKED" and by["D"]["state"] == "INFRA"
+    assert "copy it again" in by["D"]["note"] and "gh secret set D" in by["D"]["note"]
     assert "E" not in by  # a secret that is not set is not probed
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()), tokens={"ESTATE_READER_TOKEN": "soon"},
                   probe=probe)
@@ -324,3 +325,73 @@ def test_report_json_round_trip(monkeypatch):
     _o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()))
     d = json.loads(rep.to_json())
     assert {"components", "jobs", "tokens", "summary", "harness_version"} <= set(d)
+
+
+def test_token_with_trailing_newline_is_cleaned_and_errors_are_plain(monkeypatch):
+    seen = []
+
+    def probe(tok):
+        seen.append(tok)
+        if tok == "bad":
+            raise ValueError("Invalid header value b'Bearer bad'")  # must never reach the report
+        return 200, {"github-authentication-token-expiration": "2027-06-01 10:00:00 +0000"}
+    rows = V.token_rows(probe, {"BASELINE_TOKEN": "good\n", "ESTATE_READER_TOKEN": " bad \r\n"}, NOW, 14)
+    by = {r["name"]: r for r in rows}
+    assert seen == ["good", "bad"]
+    assert by["BASELINE_TOKEN"]["state"] == "PASS"
+    bad = by["ESTATE_READER_TOKEN"]
+    assert bad["state"] == "INFRA" and "ValueError" not in bad["note"] and "Bearer" not in bad["note"]
+    assert "gh secret set ESTATE_READER_TOKEN" in bad["note"]
+
+
+def test_rejected_token_makes_the_check_infra_not_pass(monkeypatch):
+    _dotnet(monkeypatch)
+    o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()),
+                  tokens={"BASELINE_TOKEN": "dead"}, probe=lambda t: (401, {}))
+    assert o.status == "INFRA" and "BASELINE_TOKEN is set but GitHub rejects it" in o.detail
+
+
+# ---------------------------------------------------------------- grouped pull requests
+
+def _pr(n, ref, age):
+    return {"number": n, "title": "Bump the group", "body": "", "user": {"login": "dependabot[bot]"},
+            "head": {"ref": ref}, "created_at": _iso(age)}
+
+
+def test_group_branches_map_to_their_job():
+    from harnesslib import updates as U
+    jobs = U.load_updates(REPO / "harness" / "config" / "updates.yml").jobs
+    cases = {
+        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-security-1a2b3c4d5e": "npm-web",
+        "dependabot/nuget/src/HarnessSample.EntityFrameworkCore/nuget-minor-patch-93c0522545": "nuget",
+        "dependabot/pip/harness/tools/advisory-watch/pip-tools-major-0123456789": "pip-tools",
+        "dependabot/pip/harness/pip-harness-minor-patch-0123456789": "pip-harness",
+        "dependabot/github_actions/github-actions-minor-patch-abcdef0123": "github-actions",
+        "dependabot/docker/harness/images/docker-scanners-major-abcdef0123": "docker-scanners",
+        # single-package branches still map by directory (today's open pull requests)
+        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/cross-spawn-7.1.2": "npm-web",
+        "dependabot/nuget/src/HarnessSample.Core/Castle.Windsor.MsDependencyInjection-6.0.0": "nuget",
+    }
+    for ref, job in cases.items():
+        assert V.pr_job({"head": {"ref": ref}}, jobs).id == job, ref
+    assert V.pr_group({"head": {"ref": "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-major-1a2b3c4d5e"}}) == "npm-web-major"
+    assert V.pr_group({"head": {"ref": "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/qs-6.17.2"}}) == ""
+
+
+def test_old_group_pr_warns_with_its_group(monkeypatch):
+    _dotnet(monkeypatch)
+    prs = [_pr(40, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-minor-patch-1a2b3c4d5e", 20),
+           _pr(41, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-security-1a2b3c4d5e", 1)]
+    o, rep = _run(Fake(runs=_ok_runs(), prs=prs, releases=_current_releases(), pypi=_pypi_current()))
+    row = next(r for r in rep.jobs if r["id"] == "npm-web")
+    assert row["open_prs"] == 2 and row["open_pr_kinds"] == "1 minor-patch, 1 security"
+    assert row["state"] == "WARN" and "#40 (npm-web-minor-patch) open 20 days" in row["note"]
+
+
+def test_run_limit_follows_the_schedule(tmp_path):
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    assert upd.schedule.interval == "weekly" and V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
+    upd.schedule.interval = "monthly"
+    assert V._run_limit({}, upd) == 32 and V._pr_warn({}, upd) == 35
+    assert V._run_limit({"max_days_since_update_run": 3}, upd) == 3

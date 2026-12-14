@@ -3,16 +3,18 @@
 HX-VERSIONS (nightly-estate, rollout mode block-new):
 
 - new findings (they turn the nightly red):
-    an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`;
+    an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`
+    (default from the updates.yml schedule: daily 2, weekly 8, monthly 32 days);
     a component whose pinned version has a GitHub advisory fixed in a newer release;
     inventory drift: a workflow uses an action, runner or image that versions.yml does not list,
-    or updates.yml and dependabot.yml disagree; a reader token GitHub rejects;
+    or updates.yml and dependabot.yml disagree (jobs, schedule, the three groups per job);
 - backlog findings (they warn):
     a component more than `behind_warn_days` behind the oldest newer release;
-    a Dependabot pull request open longer than `pr_open_warn_days`;
+    a Dependabot pull request, single or grouped, open longer than `pr_open_warn_days`
+    (default from the schedule: daily 7, weekly 14, monthly 35 days);
     a reader token that expires within `token_warn_days`;
-- INFRA: a lookup failed (GitHub, PyPI, .NET metadata) or a Dependabot run title could not be
-  read. INFRA is never PASS. A component with no lookup source (`latest_from: none`) is shown as
+- INFRA: a lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be
+  read, or a reader token secret GitHub rejects (with what to do). INFRA is never PASS. A component with no lookup source (`latest_from: none`) is shown as
   NOT_TRACKED with its reason and is left out of PASSED/TOTAL.
 
 Every external call goes through an injected function, so the logic is tested offline.
@@ -29,6 +31,7 @@ from pathlib import Path
 import yaml
 
 from . import harness_version
+from . import tokens as T
 from . import updates as U
 from .policy import PolicyError, load_yaml
 from .scanners import Outcome
@@ -423,12 +426,30 @@ def dependabot_prs(gh_get, repo: str) -> list[dict]:
     return [p for p in body if ((p.get("user") or {}).get("login")) == U.DEPENDABOT_LOGIN]
 
 
+_GROUP_BRANCH = re.compile(r"^(?P<group>.+-(?:" + "|".join(U.GROUP_KINDS) + r"))-[0-9a-f]{6,}$")
+
+
+def pr_group(pr: dict) -> str:
+    """The dependency group of a grouped Dependabot pull request, from its branch
+    (dependabot/<ecosystem>/<directory...>/<group>-<digest>); '' for a single-package one."""
+    last = str(((pr.get("head") or {}).get("ref")) or "").rsplit("/", 1)[-1]
+    m = _GROUP_BRANCH.match(last)
+    return m.group("group") if m else ""
+
+
 def pr_job(pr: dict, jobs: list[U.UpdateJob]) -> U.UpdateJob | None:
-    """dependabot/<ecosystem>/<directory...>/<dependency>: the job whose directory is the longest prefix."""
+    """The update job a Dependabot pull request belongs to. A grouped one names its job in the group
+    (<job>-security, <job>-minor-patch, <job>-major). Otherwise, from the branch
+    dependabot/<ecosystem>/<directory...>/<dependency>: the job whose directory is the longest prefix."""
     parts = str(((pr.get("head") or {}).get("ref")) or "").split("/")
     if len(parts) < 3 or parts[0] != "dependabot":
         return None
     eco = U.norm_ecosystem(parts[1])
+    group = pr_group(pr)
+    if group:
+        for j in jobs:
+            if j.ecosystem == eco and group == f"{j.id}-{U.group_kind(group)}":
+                return j
     rest = "/" + "/".join(parts[2:])
     same = [j for j in jobs if j.ecosystem == eco]
     best, best_len = None, -1
@@ -462,16 +483,18 @@ def token_rows(probe, tokens: dict[str, str], now: datetime, warn_days: int) -> 
     """probe(token) -> (http status, headers dict with lower-case keys). One row per token that is set."""
     rows = []
     for name, tok in tokens.items():
+        tok = T.clean(tok)
         if not tok:
             continue
         try:
             code, headers = probe(tok)
-        except Exception as exc:
-            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None, "note": f"{type(exc).__name__}"})
+        except Exception:  # never the exception text: it can hold the header, so the token
+            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None,
+                         "note": T.unusable_message(name)})
             continue
         if code == 401:
-            rows.append({"name": name, "state": "FAIL", "expires": "", "days_left": None,
-                         "note": "GitHub rejected the token (expired or revoked): the checks that use it report INFRA"})
+            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None,
+                         "note": T.rejected_message(name)})
             continue
         if code != 200:
             rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None, "note": f"HTTP {code}"})
@@ -558,7 +581,8 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
         if needle and needle in text:
             opened = _ts(pr.get("created_at"))
             age = int((now - opened).total_seconds() // 86400) if opened else 0
-            row["pending_pr"] = f"#{pr.get('number')}, open {age} days"
+            group = pr_group(pr)
+            row["pending_pr"] = f"#{pr.get('number')}" + (f" ({group})" if group else "") + f", open {age} days"
             row["_pr_age"] = age
             break
     # Security: a GitHub advisory that affects the pinned version.
@@ -606,8 +630,8 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
 
 def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
               prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str]) -> list[dict]:
-    limit = int(cfg.get("max_days_since_update_run", 8))
-    pr_warn = int(cfg.get("pr_open_warn_days", 14))
+    limit = _run_limit(cfg, cfg_updates)
+    pr_warn = _pr_warn(cfg, cfg_updates)
     parsed, unparsed = [], 0
     for r in runs or []:
         p = parse_run_title(r.get("display_title") or r.get("name") or "")
@@ -625,10 +649,16 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
         last_ok = max((r.get("updated_at") or r.get("created_at", "") for r in ok), default="")
         my_prs = [p for p in prs or [] if pr_job(p, cfg_updates.jobs) is j]
         ages = [int((now - _ts(p["created_at"])).total_seconds() // 86400) for p in my_prs if _ts(p.get("created_at"))]
+        oldest = min(my_prs, key=lambda p: p.get("created_at") or "~") if my_prs else None
+        kinds = {}
+        for p in my_prs:
+            k = U.group_kind(pr_group(p)) or "single package"
+            kinds[k] = kinds.get(k, 0) + 1
         row = {"id": j.id, "name": j.name, "covers": j.covers, "ecosystem": j.ecosystem, "directories": j.directories,
                "schedule": schedule.get(j.id, ""), "last_run": last_any[:16].replace("T", " "),
                "last_success": last_ok[:16].replace("T", " "), "open_prs": len(my_prs) if prs is not None else None,
                "oldest_pr_days": max(ages) if ages else None,
+               "open_pr_kinds": ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())),
                "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
                {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
                "state": "PASS", "note": ""}
@@ -640,11 +670,24 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             else:
                 row.update(state="FAIL", note=f"no successful run in {limit} days" + (f" ({len(mine)} run(s), none succeeded)" if mine else ""))
         if row["state"] == "PASS" and ages and max(ages) > pr_warn:
-            row.update(state="WARN", note=f"update pull request open {max(ages)} days (limit {pr_warn})")
+            what = f"#{oldest.get('number')}" + (f" ({pr_group(oldest)})" if pr_group(oldest) else "") if oldest else ""
+            row.update(state="WARN", note=f"update pull request {what} open {max(ages)} days (limit {pr_warn})".replace("  ", " "))
         if prs is None and row["state"] == "PASS":
             row.update(state="INFRA", note=prs_error)
         rows.append(row)
     return rows
+
+
+def _run_limit(cfg: dict, upd: U.UpdatesConfig) -> int:
+    """estate.yml max_days_since_update_run, else from the updates.yml schedule (weekly: 8)."""
+    v = cfg.get("max_days_since_update_run")
+    return int(v) if v is not None else upd.schedule.run_limit_days()
+
+
+def _pr_warn(cfg: dict, upd: U.UpdatesConfig) -> int:
+    """estate.yml pr_open_warn_days, else from the updates.yml schedule (weekly: 14)."""
+    v = cfg.get("pr_open_warn_days")
+    return int(v) if v is not None else upd.schedule.pr_open_warn_days()
 
 
 def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, str]:
@@ -677,13 +720,13 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
     except PolicyError as exc:
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep
-    rep.inventory = coverage(repo, comps) + U.config_drift(upd, entries)
+    rep.inventory = coverage(repo, comps) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
     job_ids = {j.id for j in upd.jobs}
     for c in comps:
         if c.updated_by != "manual" and c.updated_by not in job_ids:
             rep.inventory.append(f"harness/versions.yml: {c.id} updated_by {c.updated_by} is not a job in updates.yml or manual")
 
-    since = now - timedelta(days=int(cfg.get("max_days_since_update_run", 8)))
+    since = now - timedelta(days=_run_limit(cfg, upd))
     runs, runs_error = None, ""
     try:
         runs = dependabot_runs(lk.gh_get, repo_name, since)
@@ -697,6 +740,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
     rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd))
 
     usage = scan_usage(repo)
+    cfg = {**cfg, "pr_open_warn_days": _pr_warn(cfg, upd)}
     for c in comps:
         # Pending pull requests are looked for among the component's own update job only.
         mine = [p for p in prs or [] if (pr_job(p, upd.jobs) or U.UpdateJob("", "", "", [])).id == c.updated_by]
@@ -734,8 +778,6 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
             reasons.append("security_fix_waiting")
         if rep.inventory:
             reasons.append("inventory_drift")
-        if any(r in rep.tokens for r in fails):
-            reasons.append("token_rejected")
         detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + infra_note
         o = Outcome("FAIL", "+".join(reasons) or "versions_need_action", passed, total, new_findings=new,
                     backlog_findings=len(warns), detail=detail)

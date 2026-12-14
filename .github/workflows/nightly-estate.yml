@@ -17,11 +17,17 @@
 # pipeline) is NOT here: it runs Azure-native from azure-monitoring/, so GitHub never holds a
 # directory-read identity.
 #
-# Tokens: the job token cannot read every repo setting. For Dependabot alerts the job asks for
-# `vulnerability-alerts: read` (it works on the public sample repo; VERIFY on a private repo;
-# the repo must have Dependabot alerts on). Without a token that can read them, EST-07 and GH-BASELINE report
-# INFRA, which is expected and is shown as such, never as PASS. The optional BASELINE_TOKEN and
-# ESTATE_READER_TOKEN secrets fill the gaps; HX-VERSIONS warns 14 days before either expires.
+# Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot
+# alerts the job asks for `vulnerability-alerts: read` (it works on the public sample repo; VERIFY
+# on a private repo; the repo must have Dependabot alerts on). Without a token that can read them,
+# EST-07 and GH-BASELINE report INFRA, which is expected and is shown as such, never as PASS.
+# ONE reader token is enough: a fine-grained personal access token (or a GitHub App) on this repo
+# with read-only Administration, Variables, Secret scanning alerts, Dependabot alerts and Code
+# scanning alerts, stored as BASELINE_TOKEN (or ESTATE_READER_TOKEN). Each reader takes the first
+# that is set (harnesslib/tokens.py): EST-07 ESTATE_READER_TOKEN, BASELINE_TOKEN, job token;
+# GH-BASELINE BASELINE_TOKEN, ESTATE_READER_TOKEN, job token. Surrounding whitespace in a secret
+# (a pasted newline) is removed; a secret GitHub still rejects is INFRA with what to do.
+# HX-VERSIONS warns 14 days before either secret expires.
 name: nightly-estate
 
 on:
@@ -45,7 +51,7 @@ jobs:
       actions: read            # AW-HEARTBEAT and HX-VERSIONS read workflow runs (Dependabot "dynamic" runs too)
       pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age
       security-events: read    # EST-07 code scanning alerts (Tier 1)
-      vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; ESTATE_READER_TOKEN is the fallback)
+      vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
       deployments: read        # EST-05 deployment records
       id-token: write          # azure/login with OIDC, only when the Azure variables are set
     env:
@@ -136,23 +142,39 @@ jobs:
       - name: EST-07 GitHub security alerts
         if: always()
         env:
-          # Dependabot alerts need a token with "Dependabot alerts: read" (VERIFY whether the job
-          # token can). Without ESTATE_READER_TOKEN this check may report INFRA.
-          GH_API_TOKEN: ${{ secrets.ESTATE_READER_TOKEN || github.token }}
+          # harnesslib picks ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token, after
+          # removing surrounding whitespace. Secret scanning alerts need one of the secrets.
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib estate EST-07
       - name: GH-BASELINE repo-baseline verify
         if: always()
         env:
-          # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read). With
-          # the job token some rows are INFRA by design ("could not read", never "fine").
-          GH_TOKEN: ${{ secrets.BASELINE_TOKEN || github.token }}
+          # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read), else
+          # ESTATE_READER_TOKEN when it is the one reader token. With the job token some rows are
+          # INFRA by design ("could not read", never "fine").
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
         run: |
           # The tier comes from baseline.toml, not from the HARNESS_* variables: verify checks
           # those variables against the tier, so reading the tier from them would hide drift.
           python -m harnesslib start GH-BASELINE
-          python harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
-            verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
-            --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
+          # token-check records INFRA with a plain message (and skips verify) when the secret is
+          # rejected. gh gets the same token with whitespace removed: a pasted newline made gh fail
+          # with "invalid header field value".
+          if python -m harnesslib token-check --check GH-BASELINE; then
+            GH_TOKEN=""
+            for t in "$BASELINE_TOKEN" "$ESTATE_READER_TOKEN" "$GH_API_TOKEN"; do
+              t="${t//[[:space:]]/}"
+              if [ -n "$t" ]; then GH_TOKEN="$t"; break; fi
+            done
+            export GH_TOKEN
+            python harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+              verify --repo "$GITHUB_REPOSITORY" --check-id GH-BASELINE \
+              --result-file "$HARNESS_RESULTS_DIR/GH-BASELINE.result" || true
+          fi
       - name: AW-HEARTBEAT advisory watch ran in the last 10 hours
         if: always()
         env:
@@ -162,7 +184,8 @@ jobs:
         if: always()
         env:
           GH_API_TOKEN: ${{ github.token }}
-          # Only to read each token's expiry header; never used for anything else here.
+          # Only to read each token's expiry header (whitespace removed first); never used for
+          # anything else here.
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
         run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json

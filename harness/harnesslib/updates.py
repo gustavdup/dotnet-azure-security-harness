@@ -5,14 +5,23 @@ not in workflow expressions:
 
 - only a pull request opened by Dependabot;
 - only when the update job's `auto_merge` allows the update type (patch, or patch and minor);
-- NEVER a semver-major update, or one whose update type is missing or unknown;
+- NEVER a semver-major update, or one whose update type is missing or unknown. A grouped pull
+  request is judged by every dependency in it (fetch-metadata's updated-dependencies-json), not
+  only by the aggregate update type, and a `<job>-major` group is never taken;
 - NEVER the docker ecosystem (the scanner images): a new scanner can change what the gate finds;
 - NEVER when `verdict` is not a required status check on the base branch, because
   `gh pr merge --auto` on a branch without required checks merges at once.
+
+The `schedule` in updates.yml is the one place the team sets how often version updates arrive.
+Dependabot only reads .github/dependabot.yml, so `schedule_drift` checks that every entry there
+repeats it and has the three groups (`<job>-security`, `<job>-minor-patch`, `<job>-major`).
+WF-01 and HX-VERSIONS report the mismatches.
 """
 from __future__ import annotations
 
 import fnmatch
+import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +32,14 @@ SEMGREP_RULES = ("live", "vendored")
 NEVER_AUTO_MERGE_ECOSYSTEMS = {"docker"}
 DEPENDABOT_LOGIN = "dependabot[bot]"
 REQUIRED_CHECK = "verdict"
+INTERVALS = ("daily", "weekly", "monthly")
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# Group kinds, in the order dependabot.yml lists them. The group name is "<job id>-<kind>".
+GROUP_KINDS = ("security", "minor-patch", "major")
+# How long a job may go without a successful Dependabot run before HX-VERSIONS fails, and how long
+# an update pull request may stay open before it warns, when estate.yml does not say.
+RUN_LIMIT_DAYS = {"daily": 2, "weekly": 8, "monthly": 32}
+PR_OPEN_WARN_DAYS = {"daily": 7, "weekly": 14, "monthly": 35}
 
 
 # Dependabot's internal package manager names (run titles, branch names, fetch-metadata) that
@@ -74,9 +91,27 @@ class UpdateJob:
 
 
 @dataclass
+class Schedule:
+    """updates.yml `schedule`: the one setting every dependabot.yml entry repeats."""
+    interval: str = "weekly"
+    day: str = "monday"
+    time: str = "06:00"
+    timezone: str = "Africa/Johannesburg"
+    cooldown_days: int = 7
+    open_pull_requests_limit: int = 5
+
+    def run_limit_days(self) -> int:
+        return RUN_LIMIT_DAYS[self.interval]
+
+    def pr_open_warn_days(self) -> int:
+        return PR_OPEN_WARN_DAYS[self.interval]
+
+
+@dataclass
 class UpdatesConfig:
     semgrep_rules: str = "live"
     jobs: list[UpdateJob] = field(default_factory=list)
+    schedule: Schedule = field(default_factory=Schedule)
 
     def find(self, ecosystem: str, directory: str) -> UpdateJob | None:
         eco = norm_ecosystem(ecosystem)
@@ -96,8 +131,35 @@ def _auto_merge_value(raw, where: str) -> str:
     return v
 
 
+def _schedule(raw, where: str) -> Schedule:
+    if raw is None:
+        return Schedule()
+    if not isinstance(raw, dict):
+        raise PolicyError(f"{where}: schedule must be a mapping (interval, day, time, timezone)")
+    d = Schedule()
+    interval = str(raw.get("interval", d.interval)).strip().lower()
+    if interval not in INTERVALS:
+        raise PolicyError(f"{where}: schedule.interval must be one of {', '.join(INTERVALS)}, not {raw.get('interval')!r}")
+    day = str(raw.get("day", d.day)).strip().lower()
+    if interval == "weekly" and day not in WEEKDAYS:
+        raise PolicyError(f"{where}: schedule.day must be a weekday name (monday to sunday), not {raw.get('day')!r}")
+    time = str(raw.get("time", d.time)).strip()
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time):
+        raise PolicyError(f"{where}: schedule.time must be HH:MM (24-hour, quoted), not {raw.get('time')!r}")
+    try:
+        cooldown = int(raw.get("cooldown_days", d.cooldown_days))
+        limit = int(raw.get("open_pull_requests_limit", d.open_pull_requests_limit))
+    except (TypeError, ValueError):
+        raise PolicyError(f"{where}: schedule.cooldown_days and schedule.open_pull_requests_limit must be whole numbers") from None
+    if cooldown < 0 or limit < 0:
+        raise PolicyError(f"{where}: schedule.cooldown_days and schedule.open_pull_requests_limit cannot be negative")
+    return Schedule(interval=interval, day=day if interval == "weekly" else "", time=time,
+                    timezone=str(raw.get("timezone", d.timezone)).strip(), cooldown_days=cooldown, open_pull_requests_limit=limit)
+
+
 def load_updates(path: Path) -> UpdatesConfig:
     data = load_yaml(path)
+    schedule = _schedule(data.get("schedule"), str(path))
     rules = str(data.get("semgrep_rules", "live")).strip().lower()
     if rules not in SEMGREP_RULES:
         raise PolicyError(f"{path}: semgrep_rules must be live or vendored, not {data.get('semgrep_rules')!r}")
@@ -116,7 +178,7 @@ def load_updates(path: Path) -> UpdatesConfig:
             raise PolicyError(f"{path}: job {jid}: the {job.ecosystem} ecosystem (scanner images) is never auto-merged; "
                               "auto_merge must be off")
         jobs.append(job)
-    return UpdatesConfig(semgrep_rules=rules, jobs=jobs)
+    return UpdatesConfig(semgrep_rules=rules, jobs=jobs, schedule=schedule)
 
 
 def dependabot_entries(path: Path) -> list[tuple[str, list[str]]]:
@@ -142,6 +204,90 @@ def config_drift(cfg: UpdatesConfig, entries: list[tuple[str, list[str]]]) -> li
     return problems
 
 
+def expected_groups(job_id: str) -> dict[str, dict]:
+    """The groups every dependabot.yml entry carries, named after its updates.yml job."""
+    return {
+        f"{job_id}-security": {"applies-to": "security-updates", "patterns": ["*"]},
+        f"{job_id}-minor-patch": {"applies-to": "version-updates", "update-types": ["minor", "patch"], "patterns": ["*"]},
+        f"{job_id}-major": {"applies-to": "version-updates", "update-types": ["major"], "patterns": ["*"]},
+    }
+
+
+def _norm_group(g) -> dict:
+    g = dict(g or {})
+    g.setdefault("applies-to", "version-updates")
+    if "update-types" in g:
+        g["update-types"] = sorted(str(t) for t in g["update-types"] or [])
+    return g
+
+
+def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
+    """Problems when a dependabot.yml entry does not repeat the updates.yml schedule or lacks its
+    three groups. Each message says what to set, so the fix is one edit."""
+    data = load_yaml(dependabot_yml)
+    s = cfg.schedule
+    fix = ("every entry in .github/dependabot.yml repeats the `schedule` in harness/config/updates.yml; "
+           "edit dependabot.yml to match (or change updates.yml if the team meant the new value)")
+    want_sched = {"interval": s.interval, "time": s.time, "timezone": s.timezone}
+    if s.interval == "weekly":
+        want_sched["day"] = s.day
+    problems = []
+    for u in data.get("updates") or []:
+        eco = norm_ecosystem(u.get("package-ecosystem", ""))
+        dirs = [norm_dir(d) for d in (u.get("directories") or ([u["directory"]] if u.get("directory") else []))]
+        jobs = [j for j in cfg.jobs if j.ecosystem == eco and sorted(j.directories) == sorted(dirs)]
+        if not jobs:
+            continue  # config_drift reports it
+        job = jobs[0]
+        where = f".github/dependabot.yml entry {eco} {', '.join(dirs)} (job {job.id})"
+        have = u.get("schedule") or {}
+        for key, want in want_sched.items():
+            got = str(have.get(key, "")).strip().lower() if key in ("interval", "day") else str(have.get(key, "")).strip()
+            if got != want:
+                problems.append(f"{where}: schedule.{key} is {got or 'missing'}, updates.yml says {want}. Set `{key}: {want}`; {fix}")
+        if s.interval != "weekly" and "day" in have:
+            problems.append(f"{where}: schedule.day is set but updates.yml schedule.interval is {s.interval}. Remove `day`; {fix}")
+        cd = (u.get("cooldown") or {}).get("default-days")
+        if cd != s.cooldown_days:
+            problems.append(f"{where}: cooldown.default-days is {cd if cd is not None else 'missing'}, updates.yml says "
+                            f"{s.cooldown_days}. Set `default-days: {s.cooldown_days}`; {fix}")
+        lim = u.get("open-pull-requests-limit")
+        if lim != s.open_pull_requests_limit:
+            problems.append(f"{where}: open-pull-requests-limit is {lim if lim is not None else 'missing'}, updates.yml says "
+                            f"{s.open_pull_requests_limit}. Set `open-pull-requests-limit: {s.open_pull_requests_limit}`; {fix}")
+        groups = u.get("groups") or {}
+        want_groups = expected_groups(job.id)
+        for name, want in want_groups.items():
+            if name not in groups:
+                problems.append(f"{where}: group {name} is missing. Add it as {json.dumps(want)} "
+                                "(harness/README.md, \"Versions and updates\")")
+            elif _norm_group(groups[name]) != _norm_group(want):
+                problems.append(f"{where}: group {name} is {json.dumps(groups[name])}, expected {json.dumps(want)}")
+        for name in groups:
+            if name not in want_groups:
+                problems.append(f"{where}: group {name} is not one of {', '.join(want_groups)}. Remove it: one security, "
+                                "one minor-and-patch and one major group per job is the agreed shape")
+    return problems
+
+
+def sync_problems(updates_yml: Path, dependabot_yml: Path) -> list[str]:
+    """Everything that keeps the two files out of step: jobs, schedule and groups."""
+    try:
+        cfg = load_updates(updates_yml)
+        entries = dependabot_entries(dependabot_yml)
+        return config_drift(cfg, entries) + schedule_drift(cfg, dependabot_yml)
+    except PolicyError as exc:
+        return [str(exc)]
+
+
+def group_kind(group: str) -> str:
+    """'npm-web-minor-patch' -> 'minor-patch'; '' when the name is not one of the agreed groups."""
+    for kind in GROUP_KINDS:
+        if str(group or "").endswith("-" + kind):
+            return kind
+    return ""
+
+
 # --------------------------------------------------------------------------- auto-merge
 
 
@@ -161,9 +307,28 @@ def update_level(update_type: str) -> str:
     return ""
 
 
+def dependency_levels(updated_dependencies_json: str) -> list[str] | None:
+    """Update level of every dependency in fetch-metadata's updated-dependencies-json ('' for an
+    unknown one). None when the JSON is absent; ['?'] when it is unreadable."""
+    raw = str(updated_dependencies_json or "").strip()
+    if not raw:
+        return None
+    try:
+        deps = json.loads(raw)
+    except ValueError:
+        return ["?"]
+    if not isinstance(deps, list) or not deps:
+        return ["?"]
+    return [update_level((d or {}).get("updateType", "")) if isinstance(d, dict) else "" for d in deps]
+
+
 def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, update_type: str,
-           required_checks: set[str] | None) -> Decision:
-    """Whether to turn on auto-merge for one Dependabot pull request. Every 'no' has a reason."""
+           required_checks: set[str] | None, dependency_group: str = "", updated_dependencies_json: str = "") -> Decision:
+    """Whether to turn on auto-merge for one Dependabot pull request. Every 'no' has a reason.
+
+    A grouped pull request (dependency_group set) is allowed only when EVERY dependency in it is an
+    allowed patch or minor update: fetch-metadata's update-type is the highest in the group, and the
+    per-dependency list is checked as well, so a group with one major or one unknown update waits."""
     if author != DEPENDABOT_LOGIN:
         return Decision(False, f"not a Dependabot pull request (author {author or '?'})")
     eco = norm_ecosystem(ecosystem)
@@ -172,11 +337,23 @@ def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, upda
     job = cfg.find(eco, directory)
     if job is None:
         return Decision(False, f"no single update job in updates.yml matches {eco} {directory or '?'}")
+    if group_kind(dependency_group) == "major":
+        return Decision(False, f"group {dependency_group} holds major updates; never auto-merged", job.id)
     level = update_level(update_type)
     if level == "major":
         return Decision(False, "semver-major updates are never auto-merged", job.id)
     if not level:
         return Decision(False, f"update type {update_type or 'missing'!s} is not patch or minor", job.id)
+    levels = dependency_levels(updated_dependencies_json)
+    if dependency_group and levels is None:
+        return Decision(False, f"group {dependency_group}: the list of updated dependencies is missing; refusing", job.id)
+    if levels is not None:
+        if "major" in levels:
+            return Decision(False, "the group contains a semver-major update; never auto-merged", job.id)
+        if any(lv not in ("patch", "minor") for lv in levels):
+            return Decision(False, "the group contains an update whose type is not patch or minor", job.id)
+        if "minor" in levels:
+            level = "minor"
     allowed = {"off": set(), "patch": {"patch"}, "patch-and-minor": {"patch", "minor"}}[job.auto_merge]
     if level not in allowed:
         return Decision(False, f"job {job.id} auto_merge is {job.auto_merge}; a {level} update waits for a person", job.id)

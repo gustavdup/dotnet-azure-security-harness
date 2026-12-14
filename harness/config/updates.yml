@@ -1,8 +1,26 @@
 # Update settings (harness/README.md section "Versions and updates"). Owned by CODEOWNERS:
 # changing a value here is a reviewed change.
 #
+# schedule: how often version updates arrive. The ONE place the team changes it.
+#   interval: daily | weekly | monthly     default weekly
+#   day:      monday ... sunday            weekly only
+#   time, timezone                         when Dependabot looks
+#   cooldown_days                          a release must be this many days old (version updates)
+#   open_pull_requests_limit               open version update pull requests per job
+#   Dependabot only reads .github/dependabot.yml, so every entry there repeats these values. They
+#   are checked, not generated: WF-01 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
+#   differs and say which value to set. To change the schedule, edit it here AND in every entry
+#   of dependabot.yml in the same pull request.
+#   Security updates do not follow the schedule or the cooldown: Dependabot opens them as soon as
+#   an alert has a fix, one grouped pull request per job (<job>-security).
+#   HX-VERSIONS derives its limits from the interval unless estate.yml sets them: a job with no
+#   successful run in 2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns
+#   (daily / weekly / monthly).
+#
 # jobs: one entry per Dependabot update job in .github/dependabot.yml, matched on ecosystem and
-# directories. HX-VERSIONS fails when the two files disagree.
+# directories. HX-VERSIONS fails when the two files disagree. Each dependabot.yml entry has three
+# groups named after its job id: <job>-security, <job>-minor-patch and <job>-major, so a job opens
+# at most one security, one minor-and-patch and one major pull request at a time.
 #
 #   auto_merge: off | patch | patch-and-minor      default off for every job
 #     off              every update pull request waits for a person
@@ -10,6 +28,8 @@
 #     patch-and-minor  semver-patch and semver-minor updates merge on their own once `verdict` passes
 #   Never auto-merged, whatever this file says (enforced in harnesslib/updates.py, tested):
 #     - a semver-major update, or one whose update type Dependabot cannot tell;
+#     - a grouped pull request with ANY major or unknown update in it, and every <job>-major group
+#       (each dependency in the group is checked, not only the highest type);
 #     - the docker ecosystem (scanner images): a new scanner can change what the gate finds.
 #       auto_merge other than off on a docker job is a configuration error;
 #     - a pull request not opened by Dependabot.
@@ -25,6 +45,14 @@
 version: 1
 
 semgrep_rules: live
+
+schedule:
+  interval: weekly
+  day: monday
+  time: "06:00"
+  timezone: Africa/Johannesburg
+  cooldown_days: 7
+  open_pull_requests_limit: 5
 
 jobs:
   nuget:

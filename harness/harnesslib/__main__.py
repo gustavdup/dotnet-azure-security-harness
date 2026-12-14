@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from . import aggregate as A
-from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners, updates, versions
+from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners, tokens, updates, versions
 
 REPO = Path(os.environ.get("HARNESS_REPO_ROOT", ".")).resolve()
 CONFIG = REPO / "harness" / "config"
@@ -73,13 +73,20 @@ def _with_start(check_id: str, fn) -> int:
     result.start(RESULTS, check_id)
     try:
         o = fn()
+    except tokens.TokenRejected as exc:  # a token secret GitHub refuses: say what to do, not an exception name
+        o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
     except Exception as exc:  # anything unexpected: the check stays INFRA, never PASS
         o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
     return _finish(check_id, o)
 
 
-def gh_get(path: str):
-    token = os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
+def gh_get(path: str, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON) for one GitHub API GET. token_from is (name, token) from tokens.pick;
+    without it, GH_API_TOKEN (the job token). Raises tokens.TokenRejected when a token SECRET is
+    refused or unusable, so the check reports what to do instead of HTTP 401 or an exception."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
     req = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         **({"Authorization": f"Bearer {token}"} if token else {})})
@@ -87,13 +94,21 @@ def gh_get(path: str):
         with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
             return r.status, json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
         return exc.code, None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+    except ValueError:  # http.client refuses the header; its message would hold the token
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
         return 0, None
 
 
 def gh_probe(token: str):
-    """(status, lower-case headers) for one cheap API call with this token: the expiry header."""
+    """(status, lower-case headers) for one cheap API call with this token: the expiry header.
+    Raises tokens.TokenRejected (never the header text) when the token cannot be sent at all."""
+    token = tokens.clean(token)
+    if not tokens.header_safe(token):
+        raise tokens.TokenRejected("cannot be sent as a header")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     req = urllib.request.Request("https://api.github.com/" + (f"repos/{repo}" if repo else "rate_limit"), headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Authorization": f"Bearer {token}"})
@@ -102,6 +117,8 @@ def gh_probe(token: str):
             return r.status, {k.lower(): v for k, v in r.headers.items()}
     except urllib.error.HTTPError as exc:
         return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}
+    except ValueError:
+        raise tokens.TokenRejected("cannot be sent as a header") from None
 
 
 def http_json(url: str):
@@ -240,7 +257,8 @@ def cmd_bicep_guard(a):
 
 def cmd_wf_guard(a):
     files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
-    return _with_start("WF-01", lambda: guards.workflow_hardening(files))
+    sync = updates.sync_problems(CONFIG / "updates.yml", REPO / ".github" / "dependabot.yml")
+    return _with_start("WF-01", lambda: guards.with_dependabot_sync(guards.workflow_hardening(files), sync))
 
 
 def cmd_currency(a):
@@ -269,7 +287,10 @@ def cmd_estate(a):
     elif a.check == "EST-07":
         def run():
             sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
-            return estate.github_alerts(gh_get, repo, tiers, now, cfg.get("github_alerts") or {}, {s.finding for s in sup.active})
+            reader = tokens.pick(os.environ, "EST-07")
+            print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
+            return estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
+                                        {s.finding for s in sup.active})
     elif a.check == "AW-HEARTBEAT":
         def run():
             return estate.watch_heartbeat(gh_get, repo, now, cfg.get("advisory_watch_heartbeat") or {})
@@ -279,7 +300,7 @@ def cmd_estate(a):
     elif a.check == "HX-VERSIONS":
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
-                                          tokens={k: os.environ.get(k, "") for k in ("ESTATE_READER_TOKEN", "BASELINE_TOKEN")})
+                                          tokens={k: os.environ.get(k, "") for k in tokens.SECRET_NAMES})
             if a.versions_out:
                 Path(a.versions_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.versions_out).write_text(rep.to_json(), encoding="utf-8")
@@ -315,6 +336,31 @@ def cmd_semgrep_rules(a):
     return 0
 
 
+def cmd_token_check(a):
+    """For a check that hands the token to another tool (GH-BASELINE runs repo-baseline, which calls
+    `gh`): exit 1 and record INFRA with a plain message when the token secret it would use is
+    refused or unusable, so the tool never runs with it. The job token is not probed (exit 0)."""
+    name, tok = tokens.pick(os.environ, a.check)
+    if name == tokens.JOB_TOKEN:
+        print(f"{a.check}: no token secret set; using the job token", file=sys.stderr)
+        return 0
+    msg = ""
+    try:
+        code, _ = gh_probe(tok)
+        if code == 401:
+            msg = tokens.rejected_message(name)
+    except tokens.TokenRejected:
+        msg = tokens.unusable_message(name)
+    except (urllib.error.URLError, TimeoutError):
+        print(f"{a.check}: could not reach GitHub to probe {name}; the check runs and reports what it can", file=sys.stderr)
+        return 0
+    if msg:
+        _finish(a.check, scanners.Outcome("INFRA", "token_rejected", detail=msg))
+        return 1
+    print(f"{a.check}: using {name}", file=sys.stderr)
+    return 0
+
+
 def cmd_automerge(a):
     """Auto-merge for one Dependabot pull request. Prints key=value lines for $GITHUB_OUTPUT.
     --config-only: just say whether any update job has auto-merge on (all off: nothing else runs)."""
@@ -327,7 +373,8 @@ def cmd_automerge(a):
         return 0
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     req = updates.required_checks(gh_get, repo, a.base) if repo and a.base else None
-    d = updates.decide(cfg, a.author, a.ecosystem, a.directory, a.update_type, req)
+    d = updates.decide(cfg, a.author, a.ecosystem, a.directory, a.update_type, req, dependency_group=a.dependency_group,
+                       updated_dependencies_json=os.environ.get("UPDATED_DEPENDENCIES_JSON", ""))
     print(f"allow={'true' if d.allow else 'false'}")
     print(f"auto-merge {'ON' if d.allow else 'not turned on'}: {d.reason}", file=sys.stderr)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -532,7 +579,13 @@ def main(argv=None) -> int:
     s = sub.add_parser("automerge", help="decide whether to turn on auto-merge for a Dependabot pull request")
     s.add_argument("--config-only", action="store_true"); s.add_argument("--author", default="")
     s.add_argument("--ecosystem", default=""); s.add_argument("--directory", default=""); s.add_argument("--update-type", default="")
-    s.add_argument("--base", default=""); s.set_defaults(fn=cmd_automerge)
+    s.add_argument("--base", default="")
+    s.add_argument("--dependency-group", default="", help="fetch-metadata dependency-group; the updated-dependencies-json "
+                   "is read from the UPDATED_DEPENDENCIES_JSON environment variable")
+    s.set_defaults(fn=cmd_automerge)
+    s = sub.add_parser("token-check", help="probe the reader token a check will use; INFRA with a plain message when "
+                       "GitHub rejects a token secret (exit 1), else exit 0")
+    s.add_argument("--check", required=True); s.set_defaults(fn=cmd_token_check)
     s = sub.add_parser("pr-comment", help="post or update the fix-it comment on a pull request (job summary on forks)")
     s.add_argument("--verdict", required=True); s.add_argument("--pr", type=int, required=True)
     s.add_argument("--author", default=""); s.add_argument("--head-repo", default="")

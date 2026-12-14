@@ -7,7 +7,9 @@
 # the ruleset asks for. The 7-day cooldown in dependabot.yml means the release is a week old.
 # Never auto-merged, enforced in harnesslib/updates.py and tested: semver-major, an unknown update
 # type, the docker ecosystem (scanner images), a pull request not opened by Dependabot, and any
-# base branch where `verdict` is not a required status check.
+# base branch where `verdict` is not a required status check. Dependabot pull requests are grouped
+# (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
+# a group keeps the whole pull request waiting, and a <job>-major group is never taken.
 #
 # Needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) only when a job is switched on.
 # The decision code and settings come from the BASE commit, so a pull request cannot switch
@@ -69,10 +71,12 @@ jobs:
           ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
           DIRECTORY: ${{ steps.meta.outputs.directory }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          GROUP: ${{ steps.meta.outputs.dependency-group }}
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           python -m harnesslib automerge --author "$AUTHOR" --ecosystem "$ECOSYSTEM" --directory "$DIRECTORY" \
-            --update-type "$UPDATE_TYPE" --base "$BASE" >> "$GITHUB_OUTPUT"
+            --update-type "$UPDATE_TYPE" --dependency-group "$GROUP" --base "$BASE" >> "$GITHUB_OUTPUT"
       - name: gh pr merge --auto --squash
         if: steps.decide.outputs.allow == 'true'
         env:
