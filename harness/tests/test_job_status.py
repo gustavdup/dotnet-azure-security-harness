@@ -280,3 +280,31 @@ def test_job_status_command_exit_code_and_summary(tmp_path, monkeypatch, capsys)
     assert code == 1
     assert "::error file=test/App.SecurityTests/T01.cs,line=12,title=PR-06-SEC::test failed: T01.T01a_x" in out
     assert "PR-06-SEC findings (blocking)" in summary.read_text()
+
+
+def test_test_findings_use_the_first_stack_frame_inside_the_repo(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "test" / "App.SecurityTests").mkdir(parents=True)
+    (repo / "test" / "App.SecurityTests" / "T03.cs").write_text("// test")
+    monkeypatch.setattr(M, "REPO", repo)
+    monkeypatch.setattr(M, "RESULTS", tmp_path / "out" / "results")
+    monkeypatch.setattr(M, "FINDINGS", tmp_path / "out" / "findings")
+    st = ("   at Shouldly.ShouldBe() in /_/src/Shouldly/ShouldBe.cs:line 12\n"
+          "   at T03.T03a() in /_/test/App.SecurityTests/T03.cs:line 40\n")
+    row = (f'<UnitTestResult testName="App.SecurityTests.T03.T03a" outcome="Failed"><Output><ErrorInfo>'
+           f'<StackTrace>{st}</StackTrace></ErrorInfo></Output></UnitTestResult>'
+           '<UnitTestResult testName="App.SecurityTests.T03.T03b" outcome="Failed"><Output><ErrorInfo>'
+           '<StackTrace>   at Lib.X() in /_/src/Lib/X.cs:line 1</StackTrace></ErrorInfo></Output></UnitTestResult>')
+    (tmp_path / "a.trx").write_text(TRX.format(row))
+    M._finish("PR-06-SEC", S.parse_trx([tmp_path / "a.trx"]))
+    got = R.read_findings(tmp_path / "out" / "findings", "PR-06-SEC")
+    assert got[0] == {"file": "test/App.SecurityTests/T03.cs", "line": 40, "message": "test failed: T03.T03a"}
+    assert got[1] == {"file": None, "line": None, "message": "test failed: T03.T03b"}  # no frame in the repo
+
+
+def test_checkov_findings_are_repo_relative(tmp_path):
+    rep = [{"summary": {"passed": 1, "failed": 1, "parsing_errors": 0}, "results": {"failed_checks": [
+        {"check_id": "CKV_AZURE_44", "check_name": "TLS", "file_path": "/main.bicep", "file_line_range": [18, 30], "resource": "s"}]}}]
+    (tmp_path / "c.json").write_text(json.dumps(rep))
+    assert S.parse_checkov(tmp_path / "c.json", scan_dir="infra").findings[0]["file"] == "infra/main.bicep"
+    assert S.parse_checkov(tmp_path / "c.json").findings[0]["file"] == "main.bicep"

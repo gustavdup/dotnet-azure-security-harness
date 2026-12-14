@@ -72,18 +72,19 @@ jobs:
         env:
           LOG_OPTS: ${{ steps.range.outputs.log_opts }}
         run: |
-          mkdir -p harness-out/gitleaks
+          # Reports go outside the checkout: dir mode must not scan the git mode report.
+          mkdir -p "$RUNNER_TEMP/gitleaks"
           # Git mode reads the commits in the range. It does not report binary files, so dir mode
           # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
-          docker run --rm -v "$PWD":/repo -v "$PWD/harness-out/gitleaks":/out "$GITLEAKS_IMAGE" \
+          docker run --rm -v "$PWD":/repo -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
             git /repo --config /repo/harness/config/gitleaks.toml --log-opts="$LOG_OPTS" \
             --report-format json --report-path /out/git.json --redact --exit-code 0 --no-banner
-          docker run --rm -v "$PWD":/repo -v "$PWD/harness-out/gitleaks":/out "$GITLEAKS_IMAGE" \
+          docker run --rm -v "$PWD":/repo -v "$RUNNER_TEMP/gitleaks":/out "$GITLEAKS_IMAGE" \
             dir /repo --config /repo/harness/config/gitleaks.toml \
             --report-format json --report-path /out/dir.json --redact --exit-code 0 --no-banner
       - name: Record PR-04
         if: always()
-        run: python -m harnesslib parse-gitleaks --report git=harness-out/gitleaks/git.json --report dir=harness-out/gitleaks/dir.json
+        run: python -m harnesslib parse-gitleaks --report "git=$RUNNER_TEMP/gitleaks/git.json" --report "dir=$RUNNER_TEMP/gitleaks/dir.json"
       - name: Key container files (PR-04-KEYS)
         if: always()
         run: python -m harnesslib keyfiles
@@ -324,7 +325,7 @@ jobs:
             --external-checks-dir harness/config/checkov --compact --soft-fail -o json > harness-out/checkov/checkov.json
       - name: Record PR-07
         if: always()
-        run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline harness/config/baselines/checkov.baseline.json
+        run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline harness/config/baselines/checkov.baseline.json --dir infra
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib bicep-guard

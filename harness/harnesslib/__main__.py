@@ -27,21 +27,42 @@ RESULTS = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
 FINDINGS = Path(os.environ.get("HARNESS_FINDINGS_DIR") or RESULTS.parent / "findings")
 
 
-def _repo_path(file) -> str | None:
-    """A repo-relative path for an annotation, or None for a path outside the repo."""
+def _repo_path(file, must_exist: bool = False) -> str | None:
+    """A repo-relative path for an annotation, or None for a path outside the repo.
+
+    Deterministic .NET builds write source paths as /_/<repo-relative path>."""
     if not file:
         return None
-    p = Path(str(file).replace("\\", "/"))
-    if not p.is_absolute():
-        return p.as_posix().removeprefix("./")
-    try:
-        return p.resolve().relative_to(REPO).as_posix()
-    except (ValueError, OSError):
+    text = str(file).replace("\\", "/")
+    if text.startswith("/_/"):
+        rel = text[3:]
+    else:
+        p = Path(text)
+        if not p.is_absolute():
+            rel = p.as_posix().removeprefix("./")
+        else:
+            try:
+                rel = p.resolve().relative_to(REPO).as_posix()
+            except (ValueError, OSError):
+                return None
+    if must_exist and not (REPO / rel).is_file():
         return None
+    return rel
+
+
+def _locate(f: dict) -> dict:
+    """File and line for one finding. For a test, the first stack frame that is a file in the repo."""
+    if f.get("frames"):
+        for file, line in f["frames"]:
+            rel = _repo_path(file, must_exist=True)
+            if rel:
+                return {**f, "file": rel, "line": line}
+        return {**f, "file": None, "line": None}
+    return {**f, "file": _repo_path(f.get("file"))}
 
 
 def _finish(check_id: str, o: scanners.Outcome) -> int:
-    found = [{**f, "file": _repo_path(f.get("file"))} for f in o.findings]
+    found = [_locate(f) for f in o.findings]
     result.write_findings(FINDINGS, check_id, found)
     r = result.finish(RESULTS, check_id, **o.finish_kwargs())
     print(f"{check_id}: {r.status} {r.reason} {r.passed}/{r.total} new={r.new_findings} backlog={r.backlog_findings} {r.detail[:200]}")
@@ -198,7 +219,7 @@ def cmd_parse_semgrep(a):
 
 def cmd_parse_checkov(a):
     keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys))
+    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir))
 
 
 def cmd_bicep_guard(a):
@@ -403,7 +424,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("keyfiles"); s.set_defaults(fn=cmd_keyfiles)
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
     s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
-    s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_checkov)
+    s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
+    s.add_argument("--dir", default="infra", help="the folder Checkov scanned (-d), for repo-relative finding paths")
+    s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
