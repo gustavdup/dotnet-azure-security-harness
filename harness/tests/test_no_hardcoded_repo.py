@@ -8,6 +8,10 @@ of the repo it was built in.
 
 Scanned: code, config, workflows and the generated dashboard under `.github/` and `harness/`.
 Exempt: Markdown docs, test fixtures, and lines marked `# TEST REPO` (sample-repo test values).
+
+Alert contacts are always asked for at setup (harness/azure/setup.sh writes them to the ignored
+setup.env), never shipped: no phone number (countrycode:number or +digits) and no e-mail address
+other than placeholders anywhere under .github/ and harness/, Markdown included.
 """
 from __future__ import annotations
 
@@ -108,6 +112,41 @@ def test_no_subscription_id_or_resource_group():
     assert not bad, "hard-coded Azure subscription id or resource group (use parameters):\n" + "\n".join(bad)
 
 
+PHONE = re.compile(r"(?<![\w:.-])(?:\+\d[\d ()-]{7,}\d|\d{1,3}:\d{6,14})(?![\w:])")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+PLACEHOLDER_MAIL_DOMAINS = ("example.com", "example.org", "example.net", "example.invalid", "example", "invalid", "test",
+                            "users.noreply.github.com", "noreply.github.com", "anthropic.com")
+
+
+def _all_lines():
+    """Like _lines(), plus Markdown: contacts must not appear in docs either."""
+    for d in SCAN_DIRS:
+        for p in sorted((ROOT / d).rglob("*")):
+            if not p.is_file() or p.resolve() == THIS or SKIP_PARTS & set(p.relative_to(ROOT).parts):
+                continue
+            if p.suffix not in SUFFIXES | {".md"} and p.name not in {"repo-baseline", "CODEOWNERS"}:
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                yield f"{p.relative_to(ROOT)}:{n}", line
+
+
+def _placeholder_mail(domain: str) -> bool:
+    d = domain.lower()
+    return any(d == p or d.endswith("." + p) for p in PLACEHOLDER_MAIL_DOMAINS)
+
+
+def test_no_phone_numbers_or_real_email_addresses():
+    bad = []
+    for where, line in _all_lines():
+        bad += [f"{where}: phone number" for _ in PHONE.findall(line)]
+        bad += [f"{where}: e-mail at {d}" for d in EMAIL.findall(line) if not _placeholder_mail(d)]
+    assert not bad, "alert contacts are asked for at setup, never committed:\n" + "\n".join(bad)
+
+
 def test_the_scan_sees_the_files_that_matter():
     seen = {str(p.relative_to(ROOT)) for p in _files()}
     for must in (".github/workflows/pr-gate.yml", "harness/config/checks.yml", "harness/harnesslib/prcomment.py",
@@ -125,3 +164,8 @@ def test_the_patterns_catch_what_they_should():
     assert SUBSCRIPTION.search(f'"subscription": "{guid}"') and SUBSCRIPTION.search(f"subscriptionId: '{guid}'")
     assert SUBSCRIPTION.search(f"/subscriptions/{ZERO_GUID}").group(2) == ZERO_GUID  # the placeholder, filtered out
     assert RESOURCE_GROUP.findall("rg-" + "prod-west") == ["rg-prod-west"]
+    num = "27" + ":" + "8" + "4" * 8
+    assert PHONE.findall(f"PAGE_SMS='{num}'") and PHONE.findall("call +" + "1 555 010 9999")
+    assert not PHONE.findall("27:XXXXXXXXX") and not PHONE.findall("12:30") and not PHONE.findall("sha256:" + "1" * 12)
+    assert EMAIL.findall("ops" + "@" + "acme.co.za") == ["acme.co.za"] and not _placeholder_mail("acme.co.za")
+    assert _placeholder_mail("example.invalid") and _placeholder_mail("users.noreply.github.com")
