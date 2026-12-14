@@ -1,0 +1,424 @@
+{
+  "commit": "b97183c387776e66a64c241e696150c3da0e68b4",
+  "errors": [],
+  "event": "pull_request",
+  "exit_code": 1,
+  "expiring_soon": [],
+  "generated_at": "2026-12-14T16:46:51Z",
+  "harness_version": "1.0.0",
+  "not_configured": [],
+  "overall": "FAIL",
+  "policy_errors": [],
+  "rows": [
+    {
+      "backlog_findings": 0,
+      "card": "vulnerable-dependency",
+      "check_id": "PR-01",
+      "days_left": null,
+      "detail": "Microsoft.Bcl.Cryptography 11.0.0 GHSA-jhxf-6qff-p2jg",
+      "findings": [
+        {
+          "file": null,
+          "line": null,
+          "message": "vulnerable package Microsoft.Bcl.Cryptography 11.0.0 GHSA-jhxf-6qff-p2jg"
+        }
+      ],
+      "mode": "block",
+      "name": "Build and NuGet Audit (High, Critical)",
+      "new_findings": 1,
+      "outcome": "BLOCK",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 0,
+      "reason": "nuget_audit_high_or_critical",
+      "severity": "high",
+      "status": "FAIL",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "code-finding",
+      "check_id": "PR-01-CA",
+      "days_left": 28,
+      "detail": "",
+      "findings": [],
+      "mode": "warn-until:2027-01-11",
+      "name": ".NET security analysers",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "vulnerable-dependency",
+      "check_id": "PR-01-MED",
+      "days_left": 28,
+      "detail": "",
+      "findings": [],
+      "mode": "warn-until:2027-01-11",
+      "name": "NuGet Audit (Moderate)",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "code-finding",
+      "check_id": "PR-02",
+      "days_left": 28,
+      "detail": "",
+      "findings": [],
+      "mode": "block-new (backlog blocks from 2027-01-11)",
+      "name": "Semgrep CE (p/csharp, p/secrets, custom)",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok_diff_aware",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "vulnerable-dependency",
+      "check_id": "PR-03",
+      "days_left": null,
+      "detail": "see the dependency-review step",
+      "findings": [],
+      "mode": "block",
+      "name": "Dependency review",
+      "new_findings": 1,
+      "outcome": "BLOCK",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 0,
+      "reason": "dependency_review_failed",
+      "severity": "high",
+      "status": "FAIL",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "secret-found",
+      "check_id": "PR-04",
+      "days_left": null,
+      "detail": "",
+      "findings": [],
+      "mode": "block",
+      "name": "Gitleaks (commit range and tree)",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 2,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 2
+    },
+    {
+      "backlog_findings": 0,
+      "card": "secret-found",
+      "check_id": "PR-04-KEYS",
+      "days_left": null,
+      "detail": "",
+      "findings": [],
+      "mode": "block",
+      "name": "Key container files in the tree",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "code-finding",
+      "check_id": "PR-05",
+      "days_left": 14,
+      "detail": "",
+      "findings": [],
+      "mode": "block-new (backlog blocks from 2026-12-28)",
+      "name": "ABP guard rules",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok_diff_aware",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "test-failure",
+      "check_id": "PR-06",
+      "days_left": null,
+      "detail": "no test results were produced",
+      "findings": [],
+      "mode": "block",
+      "name": "xUnit unit tests (all test projects except the security tests)",
+      "new_findings": 0,
+      "outcome": "INFRA",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 0,
+      "reason": "no_trx_files",
+      "severity": "high",
+      "status": "INFRA",
+      "total": 0
+    },
+    {
+      "backlog_findings": 0,
+      "card": "test-failure",
+      "check_id": "PR-06-SEC",
+      "days_left": null,
+      "detail": "T04_production_host_is_up; T04_swagger_is_not_mapped_in_production(path: \"/swagger\"); T04_hangfire_dashboard_is_not_mapped_in_production(path: \"/hangfire\"); T04_hangfire_dashboard_is_not_mapped_in_production(path: \"/hangfire/stats\"); T04_swagger_is_not_mapped_in_production(path: \"/swagger/index.html\"); T04_swagger_is_not_mapped_in_production(path: \"/swagger/v1/swagger.json\"); T03c_seeded_admin_use",
+      "findings": [
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_production_host_is_up"
+        },
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_swagger_is_not_mapped_in_production(path: \"/swagger\")"
+        },
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_hangfire_dashboard_is_not_mapped_in_production(path: \"/hangfire\")"
+        },
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_hangfire_dashboard_is_not_mapped_in_production(path: \"/hangfire/stats\")"
+        },
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_swagger_is_not_mapped_in_production(path: \"/swagger/index.html\")"
+        },
+        {
+          "file": "src/HarnessSample.Web.Host/Startup/Startup.cs",
+          "line": 105,
+          "message": "test failed: T04_ProductionExposureTests.T04_swagger_is_not_mapped_in_production(path: \"/swagger/v1/swagger.json\")"
+        },
+        {
+          "file": "test/HarnessSample.Tests/HarnessSampleTestBase.cs",
+          "line": 27,
+          "message": "test failed: T03_ConfigGuardTests.T03c_seeded_admin_users_do_not_use_the_template_password"
+        },
+        {
+          "file": "test/HarnessSample.Tests/HarnessSampleTestBase.cs",
+          "line": 27,
+          "message": "test failed: T03_ConfigGuardTests.T03a_no_committed_appsettings_has_a_jwt_security_key"
+        },
+        {
+          "file": "test/HarnessSample.Tests/HarnessSampleTestBase.cs",
+          "line": 27,
+          "message": "test failed: T03_ConfigGuardTests.T03b_pass_phrase_is_not_a_template_default_or_hard_coded"
+        },
+        {
+          "file": "test/HarnessSample.Tests/HarnessSampleTestBase.cs",
+          "line": 27,
+          "message": "test failed: T02_TenantIsolationTests.T02_tenant_A_Get_by_id_cannot_load_tenant_B_user"
+        },
+        {
+          "file": "test/HarnessSample.Tests/HarnessSampleTestBase.cs",
+          "line": 27,
+          "message": "test failed: T02_TenantIsolationTests.T02_tenant_A_GetAll_does_not_return_tenant_B_users"
+        }
+      ],
+      "mode": "block",
+      "name": "Security tests (T01-T04 and yours)",
+      "new_findings": 11,
+      "outcome": "BLOCK",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 2,
+      "reason": "tests_failed",
+      "severity": "high",
+      "status": "FAIL",
+      "total": 13
+    },
+    {
+      "backlog_findings": 0,
+      "card": "iac-finding",
+      "check_id": "PR-07",
+      "days_left": 28,
+      "detail": "",
+      "findings": [],
+      "mode": "block-new (backlog blocks from 2027-01-11)",
+      "name": "Checkov and Bicep checks on infra/",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    },
+    {
+      "backlog_findings": 0,
+      "card": "iac-finding",
+      "check_id": "PR-07-BASICAUTH",
+      "days_left": 14,
+      "detail": "infra/main.bicep:66 functionApp: no basicPublishingCredentialsPolicies 'scm' with allow: false; infra/main.bicep:66 functionApp: no basicPublishingCredentialsPolicies 'ftp' with allow: false",
+      "findings": [
+        {
+          "file": "infra/main.bicep",
+          "line": 66,
+          "message": "functionApp: no basicPublishingCredentialsPolicies 'scm' with allow: false"
+        },
+        {
+          "file": "infra/main.bicep",
+          "line": 66,
+          "message": "functionApp: no basicPublishingCredentialsPolicies 'ftp' with allow: false"
+        }
+      ],
+      "mode": "warn-until:2026-12-28",
+      "name": "Basic-auth publishing disabled on web apps (infra/)",
+      "new_findings": 2,
+      "outcome": "WARN",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 0,
+      "reason": "basic_auth_publishing_enabled",
+      "severity": "high",
+      "status": "FAIL",
+      "total": 2
+    },
+    {
+      "backlog_findings": 0,
+      "card": "runtime-behind",
+      "check_id": "PR-09",
+      "days_left": null,
+      "detail": "SDK 10.0.405, channel 10.0",
+      "findings": [],
+      "mode": "block-new",
+      "name": ".NET SDK currency (global.json)",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 3,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 3
+    },
+    {
+      "backlog_findings": 0,
+      "card": "gate-drift",
+      "check_id": "WF-01",
+      "days_left": null,
+      "detail": "",
+      "findings": [],
+      "mode": "block",
+      "name": "Workflow hardening guard",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Dev lead]",
+      "page": false,
+      "passed": 5,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 5
+    },
+    {
+      "backlog_findings": 0,
+      "card": "gate-drift",
+      "check_id": "HX-POLICY",
+      "days_left": null,
+      "detail": "",
+      "findings": [],
+      "mode": "block",
+      "name": "Suppressions, baselines and skip allowlist",
+      "new_findings": 0,
+      "outcome": "PASS",
+      "owner": "[Security owner]",
+      "page": false,
+      "passed": 1,
+      "reason": "ok",
+      "severity": "high",
+      "status": "PASS",
+      "total": 1
+    }
+  ],
+  "run_id": "49338933504-1",
+  "tiers": {
+    "code_security": true,
+    "secret_protection": false
+  },
+  "today": "2026-12-14",
+  "unexpected": [],
+  "warn_gates": [
+    {
+      "check_id": "PR-01-CA",
+      "days_left": 28,
+      "flip_date": "2027-01-11",
+      "mode": "warn-until:2027-01-11",
+      "owner": "[Dev lead]"
+    },
+    {
+      "check_id": "PR-01-MED",
+      "days_left": 28,
+      "flip_date": "2027-01-11",
+      "mode": "warn-until:2027-01-11",
+      "owner": "[Dev lead]"
+    },
+    {
+      "check_id": "PR-02",
+      "days_left": 28,
+      "flip_date": "2027-01-11",
+      "mode": "block-new (backlog blocks from 2027-01-11)",
+      "owner": "[Security owner]"
+    },
+    {
+      "check_id": "PR-05",
+      "days_left": 14,
+      "flip_date": "2026-12-28",
+      "mode": "block-new (backlog blocks from 2026-12-28)",
+      "owner": "[Security owner]"
+    },
+    {
+      "check_id": "PR-07",
+      "days_left": 28,
+      "flip_date": "2027-01-11",
+      "mode": "block-new (backlog blocks from 2027-01-11)",
+      "owner": "[Dev lead]"
+    },
+    {
+      "check_id": "PR-07-BASICAUTH",
+      "days_left": 14,
+      "flip_date": "2026-12-28",
+      "mode": "warn-until:2026-12-28",
+      "owner": "[Dev lead]"
+    }
+  ],
+  "workflow": "pr-gate"
+}

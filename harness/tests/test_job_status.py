@@ -132,12 +132,13 @@ def test_parsers_fill_findings(tmp_path):
     log = ("/w/src/R.cs(29,13): warning CA2100: Review SQL queries for security vulnerabilities [/w/src/X.csproj]\n"
            "/w/src/R.cs(29,13): warning CA2100: Review SQL queries for security vulnerabilities [/w/src/Y.csproj]\n")
     ca = S.parse_dotnet_log(log, 0, r"^CA2100$")["PR-01-CA"]
-    assert ca.findings == [{"file": "/w/src/R.cs", "line": 29, "message": "CA2100: Review SQL queries for security vulnerabilities"}]
+    assert ca.findings == [{"file": "/w/src/R.cs", "line": 29, "message": "CA2100: Review SQL queries for security vulnerabilities",
+                            "rule": "CA2100"}]
     semgrep = {"results": [{"check_id": "x.csharp-sqli", "path": "src/R.cs", "start": {"line": 29},
                             "extra": {"lines": "SELECT secret", "message": "m"}}], "errors": []}
     (tmp_path / "s.json").write_text(json.dumps(semgrep))
     f = S.parse_semgrep(tmp_path / "s.json", True, set(), set())["PR-02"].findings
-    assert f == [{"file": "src/R.cs", "line": 29, "message": "csharp-sqli"}]  # never the matched lines
+    assert f == [{"file": "src/R.cs", "line": 29, "message": "csharp-sqli", "rule": "csharp-sqli"}]  # never the matched lines
     (tmp_path / "g.json").write_text(json.dumps([{"RuleID": "r", "File": "/repo/a.json", "StartLine": 3, "Secret": "REDACTED"}]))
     g = S.parse_gitleaks({"git": tmp_path / "g.json"}).findings
     assert g[0]["file"] == "a.json" and g[0]["line"] == 3 and "REDACTED" not in g[0]["message"]
@@ -298,8 +299,8 @@ def test_test_findings_use_the_first_stack_frame_inside_the_repo(tmp_path, monke
     (tmp_path / "a.trx").write_text(TRX.format(row))
     M._finish("PR-06-SEC", S.parse_trx([tmp_path / "a.trx"]))
     got = R.read_findings(tmp_path / "out" / "findings", "PR-06-SEC")
-    assert got[0] == {"file": "test/App.SecurityTests/T03.cs", "line": 40, "message": "test failed: T03.T03a"}
-    assert got[1] == {"file": None, "line": None, "message": "test failed: T03.T03b"}  # no frame in the repo
+    assert got[0] == {"file": "test/App.SecurityTests/T03.cs", "line": 40, "message": "test failed: T03.T03a", "test": "T03.T03a"}
+    assert got[1] == {"file": None, "line": None, "message": "test failed: T03.T03b", "test": "T03.T03b"}  # no frame in the repo
 
 
 def test_checkov_findings_are_repo_relative(tmp_path):
