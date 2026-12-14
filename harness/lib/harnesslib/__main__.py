@@ -161,6 +161,15 @@ def cmd_nuget_props(a):
     return 0
 
 
+def cmd_dependency_review_allow(a):
+    """GHSA ids from active PR-03 suppressions, comma-separated, for the dependency review action's
+    allow-ghsas input. An expired entry is not active, so the advisory blocks again."""
+    sup = policy.load_suppressions(CONFIG / "suppressions.yml", _today())
+    ids = sorted({s.finding for s in sup.active if s.check == "PR-03" and s.finding.upper().startswith("GHSA-")})
+    print(",".join(ids))
+    return 0
+
+
 def cmd_parse_dotnet(a):
     text = Path(a.log).read_text(encoding="utf-8", errors="replace") if Path(a.log).exists() else ""
     guard = policy.load_yaml(CONFIG / "guard.yml")
@@ -631,6 +640,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/github/advisory-watch/stack-manifest.yml")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
+    s = sub.add_parser("dependency-review-allow", help="GHSA ids of active PR-03 suppressions, comma-separated"); s.set_defaults(fn=cmd_dependency_review_allow)
     s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from harness/config/app.yml"); s.set_defaults(fn=cmd_app_env)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")
     s.set_defaults(fn=cmd_image_pins)

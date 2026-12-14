@@ -140,3 +140,23 @@ def test_the_guard_sees_what_it_should():
     assert HARD_CODED.search('docker run checkov -d infra --framework bicep')
     assert HARD_CODED.search("grep -qx 'global.json'")
     assert not HARD_CODED.search('-d "$APP_INFRA_DIR"')
+
+
+# --------------------------------------------------------------------------- PR-03 accepted advisories
+
+def test_dependency_review_allow_takes_only_active_pr03_ghsas(tmp_path, monkeypatch, capsys):
+    cfg = tmp_path / "harness" / "config"
+    cfg.mkdir(parents=True)
+    rows = [
+        {"id": "EX-1", "check": "PR-03", "finding": "GHSA-aaaa-bbbb-cccc", "reason": "r", "owner": "[Dev lead]",
+         "approved_by": "[Security owner]", "severity": "high", "created": "2026-12-14", "expires": "2027-01-13"},
+        {"id": "EX-2", "check": "PR-03", "finding": "GHSA-dddd-eeee-ffff", "reason": "r", "owner": "[Dev lead]",
+         "approved_by": "[Security owner]", "expires": "2026-12-01"},             # expired: not passed on
+        {"id": "EX-3", "check": "PR-01", "finding": "GHSA-gggg-hhhh-iiii", "reason": "r", "owner": "[Dev lead]",
+         "approved_by": "[Security owner]", "expires": "2027-01-13"},             # another check
+    ]
+    (cfg / "suppressions.yml").write_text(yaml.safe_dump({"version": 1, "suppressions": rows}))
+    monkeypatch.setattr(M, "CONFIG", cfg)
+    monkeypatch.setattr(M, "_today", lambda: __import__("datetime").date(2026, 12, 15))
+    M.cmd_dependency_review_allow(None)
+    assert capsys.readouterr().out.strip() == "GHSA-aaaa-bbbb-cccc"

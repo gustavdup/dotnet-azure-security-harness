@@ -26,6 +26,11 @@ the solution, `global.json`, `infra/` and the test projects sit at the repo root
   through `pinned_in: "app:global_json"`.
 - New self-test `tests/test_app.py`, including a guard that fails when workflows, actions, harness
   code or config name the app's location outside `app.yml` (lines marked `# TEST REPO` excepted).
+- PR-03 honours `suppressions.yml`: active entries with `check: PR-03` and a GHSA id are passed
+  to the dependency review action's `allow-ghsas` (`python -m harnesslib dependency-review-allow`),
+  so they stop applying on their expiry date. This repo accepts GHSA-grv7-fg5c-xmjg (braces 2.3.2
+  in the sample app's yarn.lock, already on main before the move) as EX-2026-005 until 2027-01-13.
+- `harness-setup` takes `app: "false"` for a job without the app files (the PR comment job).
 - This repo: the sample application moved into `sample-app/` (`root: sample-app`, marked
   `# TEST REPO`), with the NuGet Dependabot directory, `updates.yml`, CODEOWNERS, `.gitignore` and
   `baseline.toml` updated to match.

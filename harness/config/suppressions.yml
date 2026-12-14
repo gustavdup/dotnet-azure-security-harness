@@ -10,6 +10,8 @@
 # - Tool-level suppressions (NuGetAuditSuppress, nosemgrep, checkov:skip, gitleaks allowlist)
 #   must cite an entry id here. NuGet suppressions are generated from this file
 #   (harnesslib nuget-props), so an expired entry also stops suppressing the advisory.
+# - PR-03 (dependency review): an active entry whose finding is a GHSA id is passed to the
+#   action's allow-ghsas (harnesslib dependency-review-allow), so it stops applying on expiry too.
 version: 1
 
 suppressions:
@@ -61,3 +63,15 @@ suppressions:
     approved_by: "[Security owner]"
     created: 2026-12-14
     expires: 2027-03-31
+  # braces 2.3.2 (high) comes in through micromatch 3 and chokidar 2 in the sample app's MVC
+  # front-end tooling; 2.x has no fix. Already on main before the app moved folder: dependency
+  # review saw the moved yarn.lock as new. TEST REPO: sample app only.
+  - id: EX-2026-005
+    check: PR-03
+    finding: GHSA-grv7-fg5c-xmjg
+    severity: high
+    reason: Sample application only; lock file moved, not changed; the sample app leaves this repository in the central-repo step.
+    owner: "[Dev lead]"
+    approved_by: gustavdup  # TEST REPO
+    created: 2026-12-14
+    expires: 2027-01-13

@@ -130,7 +130,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 2. Add an entry:
 
    ```yaml
-   - id: EX-2026-005              # next free number
+   - id: EX-2026-006              # next free number
      check: PR-01                 # the check id from the verdict table
      finding: GHSA-xxxx-xxxx-xxxx # the advisory, rule id or fingerprint
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 only
@@ -145,7 +145,9 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
 4. The gate reads the file on every run. For NuGet advisories it also writes the
-   `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date.
+   `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date. For
+   dependency review (PR-03, `check: PR-03`, `finding: GHSA-...`) it passes the active GHSA ids
+   to the action's `allow-ghsas`, with the same effect.
 5. Fourteen days before expiry the entry appears under "Suppressions expiring soon" in the
    summary, the dashboard and the Azure dashboard. On the expiry date the verdict fails.
 

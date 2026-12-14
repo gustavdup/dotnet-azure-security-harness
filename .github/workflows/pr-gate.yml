@@ -487,12 +487,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/harness-setup
       - run: python -m harnesslib start PR-03
+      - name: Accepted advisories (active PR-03 entries in harness/config/suppressions.yml)
+        id: allow
+        run: |
+          ghsas=$(python -m harnesslib dependency-review-allow) || exit 3
+          echo "Allowed: ${ghsas:-none}"
+          echo "ghsas=$ghsas" >> "$GITHUB_OUTPUT"
       - id: review
         continue-on-error: true
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           comment-summary-in-pr: never
+          allow-ghsas: ${{ steps.allow.outputs.ghsas }}
       - name: Record PR-03
         if: always()
         env:
