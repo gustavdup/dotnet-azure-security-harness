@@ -1,5 +1,5 @@
-# Shared setup for harness jobs: Python 3.12, the hash-pinned harness dependencies and the
-# scanner image pins. Needs a checkout first (local actions are read from the workspace).
+# Shared setup for harness jobs: Python 3.12, the hash-pinned harness dependencies, the
+# scanner image pins and where the app lives (harness/config/app.yml). Needs a checkout first (local actions are read from the workspace).
 name: harness-setup
 description: Python 3.12, harness dependencies installed with --require-hashes, and the scanner image pins
 runs:
@@ -25,3 +25,10 @@ runs:
         pins=$(python -m harnesslib image-pins) || exit 3
         echo "$pins"
         echo "$pins" >> "$GITHUB_ENV"
+    - name: Where the app lives (harness/config/app.yml)
+      shell: bash
+      run: |
+        # APP_ROOT, APP_SOLUTION (relative to APP_ROOT), APP_GLOBAL_JSON, APP_INFRA_DIR.
+        app=$(python -m harnesslib app-env) || exit 3
+        echo "$app"
+        echo "$app" >> "$GITHUB_ENV"

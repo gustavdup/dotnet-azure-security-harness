@@ -1,4 +1,12 @@
+Sample application used to test the harness. Do not copy into your repo.
+
 # HarnessSample: test target for the GitHub Actions security harness
+
+This folder is the sample application only. The harness is `../harness/` and `../.github/`; it finds
+this folder through `../harness/config/app.yml` (`root: sample-app`). Its tests, including the
+example security tests T01 to T04, were written for this sample app; do not copy them. Write your
+own for your app: see
+[Add your own security tests](../harness/github/pr-gate/PR-06-SEC-security-tests/README.md).
 
 > **Warning.** This repository is a test target. Every secret, password, key and certificate on the
 > `planted` branch is fake, generated for this repository and worthless. Never put real data,
@@ -32,7 +40,7 @@ against (9.0.23).
 | Branch | Meaning |
 | --- | --- |
 | `main` | Clean. Passes every gate: build, all tests, gitleaks, semgrep, trivy and checkov. |
-| `planted` | `main` plus one commit per planted defect (P01 to P12). Every gate that targets a plant must fail. |
+| `planted` | `main` plus one commit per planted defect (P01 to P12). Every gate that targets a plant must fail. It still has the app at the repo root (the layout before `sample-app/`). |
 
 Each plant is its own commit, so you can revert it or cherry-pick it onto `main` on its own.
 Plants are labelled in code with `HARNESS-PLANT Pxx` comments, except where the comment itself would
@@ -69,7 +77,7 @@ The template ships defaults that are real risks. On `main` they are replaced:
 
 ## Build and test with Docker
 
-No .NET SDK is needed on the host. From the repository root:
+No .NET SDK is needed on the host. From this folder (`sample-app/`):
 
 ```sh
 docker run --rm -v "$PWD":/src -v harness-nuget:/root/.nuget/packages -w /src \

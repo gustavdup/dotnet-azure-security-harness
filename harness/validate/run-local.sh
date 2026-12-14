@@ -21,6 +21,9 @@ pins=$(cd "$REPO" && "$PY" -m harnesslib image-pins) || { echo "scanner image pi
 eval "$(printf '%s\n' "$pins" | sed -n 's/^\([A-Z_]*_IMAGE\)=\(.*\)$/\1="\2"/p')"
 rm -rf "$OUT/results" "$OUT/findings"; mkdir -p "$OUT/results" "$OUT/archive" "$OUT/tools"
 h() { (cd "$REPO" && "$PY" -m harnesslib "$@"); }
+# Where the app lives: APP_ROOT, APP_SOLUTION (relative to APP_ROOT), APP_GLOBAL_JSON, APP_INFRA_DIR.
+app=$(h app-env) || { echo "harness/config/app.yml: configuration error" >&2; exit 3; }
+eval "$(printf '%s\n' "$app" | sed -n 's/^\(APP_[A-Z_]*\)=\(.*\)$/\1="\2"/p')"
 
 echo "== PR-04 gitleaks"
 h start PR-04; h start PR-04-KEYS
@@ -47,17 +50,17 @@ CUSTOM=harness/github/pr-gate/PR-07-checkov/custom-checks
 docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -f harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep \
   --framework bicep --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$OUT/tools/checkov-canary.json" 2>/dev/null
 if h checkov-canary --report "$OUT/tools/checkov-canary.json"; then
-  docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -d infra --framework bicep --external-checks-dir "$CUSTOM" \
+  docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep --external-checks-dir "$CUSTOM" \
     --compact --soft-fail -o json > "$OUT/tools/checkov.json" 2>/dev/null
 else
   rm -f "$OUT/tools/checkov.json"   # PR-07 records INFRA (report unreadable), never PASS
 fi
-h parse-checkov --report "$OUT/tools/checkov.json" --baseline harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
+h parse-checkov --report "$OUT/tools/checkov.json" --baseline harness/github/pr-gate/PR-07-checkov/checkov.baseline.json --dir "$APP_INFRA_DIR"
 h bicep-guard
 
 echo "== PR-09 currency, WF-01"
 changed=()
-if [ -n "$BASE" ] && git -C "$REPO" diff --name-only "$BASE...HEAD" | grep -qx global.json; then changed=(--changed); fi
+if [ -n "$BASE" ] && git -C "$REPO" diff --name-only "$BASE...HEAD" | grep -qxF "$APP_GLOBAL_JSON"; then changed=(--changed); fi
 h currency --check PR-09 ${changed[@]+"${changed[@]}"}
 h wf-guard
 
@@ -65,11 +68,12 @@ if [ "${SKIP_DOTNET:-0}" != "1" ]; then
   echo "== PR-01, PR-06 build and unit tests, PR-06-SEC security tests (Docker SDK image)"
   for c in PR-01 PR-01-CA PR-01-MED PR-06 PR-06-SEC; do h start "$c"; done
   h nuget-props --out "$OUT/tools/harness-nuget-audit.props"
-  h test-projects --kind unit > "$OUT/tools/unit-projects.txt"
-  h test-projects --kind security > "$OUT/tools/security-projects.txt"
-  docker run --rm -e CI=true -v "$REPO":/src -v "$OUT/tools":/props -v harness-nuget:/root/.nuget/packages -w /src \
-    "$DOTNET_IMAGE" sh -c 'dotnet restore HarnessSample.sln -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props > /props/restore.log 2>&1; echo $? > /props/restore.exit;
-      dotnet build HarnessSample.sln -c Release -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props -p:NuGetAudit=false > /props/build.log 2>&1; echo $? > /props/build.exit;
+  h test-projects --kind unit --from-root > "$OUT/tools/unit-projects.txt"
+  h test-projects --kind security --from-root > "$OUT/tools/security-projects.txt"
+  # dotnet runs inside APP_ROOT so the app's global.json applies.
+  docker run --rm -e CI=true -e SLN="$APP_SOLUTION" -v "$REPO":/src -v "$OUT/tools":/props -v harness-nuget:/root/.nuget/packages -w "/src/$APP_ROOT" \
+    "$DOTNET_IMAGE" sh -c 'dotnet restore "$SLN" -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props > /props/restore.log 2>&1; echo $? > /props/restore.exit;
+      dotnet build "$SLN" -c Release -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props -p:NuGetAudit=false > /props/build.log 2>&1; echo $? > /props/build.exit;
       if [ "$(cat /props/build.exit)" = 0 ]; then
         while read -r p; do dotnet test "$p" -c Release --no-build --logger "trx;LogFileName=$(basename "$p" .csproj).trx" --results-directory /props/trx < /dev/null; done < /props/unit-projects.txt > /props/test.log 2>&1
       fi

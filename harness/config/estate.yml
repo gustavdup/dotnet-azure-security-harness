@@ -18,8 +18,8 @@ dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
   grace_days: 0                       # the design allows up to 14 days after a security release; set here
   eol_warn_days: 60
 
-dependency_rescan:                    # EST-06: default-branch restore with NuGet Audit in all mode
-  solution: HarnessSample.sln
+# EST-06 (default-branch restore with NuGet Audit in all mode) restores the solution in
+# harness/config/app.yml.
 
 github_alerts:                        # EST-07
   max_age_days_high: 7                # an open High or Critical Dependabot alert older than this fails

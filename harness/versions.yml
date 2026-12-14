@@ -15,7 +15,7 @@
 #   type         action | scanner-image | python-requirements | python-tool | runtime | runner | tool | rules | azure-api
 #   pinned_in    where the real pin is read from:
 #                  workflows                  the `# vX.Y.Z` comment after the SHA in .github/
-#                  harness/images/<tool>/Dockerfile, <path>/requirements.txt, global.json
+#                  harness/images/<tool>/Dockerfile, <path>/requirements.txt, app:global_json (app.yml)
 #   pinned       the pin, only when no file holds it
 #   updated_by   an update job id from harness/config/updates.yml, or manual
 #   latest_from  how HX-VERSIONS finds the newest release:
@@ -85,7 +85,7 @@ components:
       reason: "Minor version pin in .github/actions/harness-setup; setup-python installs the newest 3.12 patch each run" }
 
   # ---------------------------------------------------------------- .NET, runner, tools
-  - { id: dotnet-sdk, name: .NET SDK (global.json), type: runtime, pinned_in: global.json, updated_by: manual,
+  - { id: dotnet-sdk, name: .NET SDK (global.json), type: runtime, pinned_in: "app:global_json", updated_by: manual,
       latest_from: dotnet, reason: "Dependabot does not update global.json; EST-02 and PR-09 check it too" }
   - { id: ubuntu-24.04, name: Runner image, type: runner, pinned: ubuntu-24.04, updated_by: manual, latest_from: none,
       reason: "A label, not a version. GitHub updates the image weekly. Move to the next LTS label by hand" }

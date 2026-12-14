@@ -88,7 +88,11 @@ post marked `[PAGE]`, and someone has to be watching Teams.
    rsync -a --exclude __pycache__ --exclude .pytest_cache --exclude report/dashboard-mockup.html "$STAGING/harness/" harness/
    ```
    `harness/azure/alerts/` is deployed from your machine (part 2). You can keep it in the repo too,
-   for review; Actions never runs it.
+   for review; Actions never runs it. Do not copy `sample-app/`: it is the sample application
+   this repo tests the harness against.
+   If your solution, `global.json` and `infra/` are not at the repo root, set `root` (and any
+   other path) in `harness/config/app.yml`; with the app at the root, set `root: .` and the
+   NuGet `directory` in `.github/dependabot.yml` and `harness/config/updates.yml` to `/`.
 3. Replace `@CHANGE-ME-org/...` in `.github/CODEOWNERS` with your real teams. Each team needs at
    least two people.
 4. Run the unit tests:
@@ -110,7 +114,7 @@ Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and y
 check PR-06-SEC. The four tests were written for the sample app. Port them or write your own
 before you rely on that job: see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`. To add a security test, put it in
 any test project whose name ends in `.SecurityTests`, or add your own name pattern to
-`security_test_projects` in `harness/config/guard.yml`.
+`security_test_projects` in `harness/config/app.yml`.
 
 Do not merge yet. Finish 1.2 to 1.6 first, then open the pull request (1.9).
 
@@ -888,7 +892,10 @@ Do this on a test repo first (the sample repo is ideal), then once on the real r
 
 1. Open a pull request from `planted` to `main` (do not merge it).
 2. Or, to see one plant at a time: `git switch -c drill/p06 main && git cherry-pick <P06 commit>`
-   (commit ids are in the sample app's `PLANTS.md`), push, open a pull request.
+   (commit ids are in `sample-app/PLANTS.md`), push, open a pull request.
+3. The `planted` branch still has the app at the repo root (before `sample-app/`). Until it is
+   rebuilt on the new layout, apply its changes under `sample-app/` instead:
+   `git diff <planted base>..planted -- . ':!harness' ':!.github' | git apply --directory=sample-app`.
 
 Expected result per plant (each one alone on top of `main`):
 
@@ -1125,7 +1132,7 @@ compile error or a failed locked restore does. The security tests job builds on 
 NuGet Audit off, so a red build job never hides the security tests.
 
 FAIL "no_security_tests_found": no test project in the solution has a name that matches
-`security_test_projects` in `harness/config/guard.yml` (default `*.SecurityTests` and
+`security_test_projects` in `harness/config/app.yml` (default `*.SecurityTests` and
 `*.ProductionExposureTests`). Rename your security test project or add its pattern there. This
 is never a pass. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 

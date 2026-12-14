@@ -209,7 +209,7 @@ expect_default_subject_template = true
 owners = ["@gustavdup"]  # TEST REPO
 paths = [
   "/.github/",
-  "/infra/",
+  "/sample-app/infra/",  # TEST REPO: the app's infra folder (app.yml root + infra_dir)
   "/harness/",
   "/tools/repo-baseline/",
 ]
@@ -222,7 +222,7 @@ timezone = "Africa/Johannesburg"
 # Folder Dependabot scans for NuGet projects. The ASP.NET Zero and Boilerplate
 # templates keep the solution under aspnet-core/, so "/" may find nothing.
 # Set this to the folder holding the .sln. # VERIFY against the real repo layout
-nuget_directory = "/"
+nuget_directory = "/sample-app"  # TEST REPO: the app root (harness/config/app.yml)
 open_pull_requests_limit = 10
 
 [labels]

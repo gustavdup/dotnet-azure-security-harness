@@ -57,7 +57,6 @@ jobs:
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
-      SOLUTION: HarnessSample.sln
       HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
       HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
@@ -136,7 +135,7 @@ jobs:
           python -m harnesslib start EST-06
           python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
           set +e
-          dotnet restore "$SOLUTION" -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" 2>&1 | tee harness-out/restore.log
+          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props") 2>&1 | tee harness-out/restore.log
           code=${PIPESTATUS[0]}
           python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --only PR-01 --rename PR-01=EST-06
       - name: EST-07 GitHub security alerts

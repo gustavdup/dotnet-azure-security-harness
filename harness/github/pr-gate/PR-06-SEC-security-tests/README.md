@@ -10,9 +10,9 @@ Your app is ASP.NET Zero, not the free template the sample uses. Project names, 
 
 The security tests run in their own PR gate job, **"Security tests (T01-T04 and yours)"**, as check **PR-06-SEC**. The rule is simple:
 
-**To add a security test, put it in any test project whose name ends in `.SecurityTests`, or add your pattern to `harness/config/guard.yml`.**
+**To add a security test, put it in any test project whose name ends in `.SecurityTests`, or add your pattern to `security_test_projects` in `harness/config/app.yml`.**
 
-- The job runs every test project in the solution whose name (the `.csproj` file name) matches a pattern in `security_test_projects` in `harness/config/guard.yml`. The defaults are `*.SecurityTests` and `*.ProductionExposureTests`. Matching ignores case.
+- The job runs every test project in the solution whose name (the `.csproj` file name) matches a pattern in `security_test_projects` in `harness/config/app.yml`. The defaults are `*.SecurityTests` and `*.ProductionExposureTests`. Matching ignores case.
 - Every xUnit test in those projects counts. There is no list to register a test in.
 - All other test projects run in the build job as **PR-06** (unit tests).
 - Any failed test fails PR-06-SEC. The job turns red and PR-06-SEC fails the `verdict`.
