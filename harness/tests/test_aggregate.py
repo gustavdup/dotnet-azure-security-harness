@@ -165,3 +165,11 @@ def test_always_warn_gate_stays_listed_and_never_blocks(tmp_path, config_dir):
     gate = next(g for g in v.warn_gates if g["check_id"] == "PR-01-CA")
     assert row.outcome == "WARN" and gate["flip_date"] == "" and gate["days_left"] is None
     assert next(r for r in v.rows if r.check_id == "PR-01-CA").outcome != "BLOCK"
+
+
+def test_tier_off_check_is_listed_not_dropped(tmp_path, config_dir):
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i != "PR-03"])
+    v = run(tmp_path, config_dir, tiers={"code_security": False, "secret_protection": False})
+    row = next(r for r in v.rows if r.check_id == "PR-03")
+    assert row.outcome == "NOT_CONFIGURED" and row.reason == "needs_tier:code_security"
+    assert v.exit_code == 0 and any(s.startswith("PR-03") for s in v.not_configured)

@@ -45,7 +45,7 @@ CHECK_JOB = {
     "PR-06-SEC": "Security tests (T01-T04 and yours)",
     "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
     "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
-    "PR-03": "Dependency review (Code Security)",
+    "PR-03": "Dependency review (needs Code Security, skipped when off)",
     "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
@@ -264,6 +264,21 @@ def _block_date(r: dict, warn_gates: list) -> str:
     return f"blocks from {m.group(0)}" if m else "warn only"
 
 
+TIER_TEXT = {
+    "code_security": ("GitHub Code Security is off for this repository (HARNESS_CODE_SECURITY)",
+                      "Buy Code Security for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
+    "secret_protection": ("GitHub Secret Protection is off for this repository (HARNESS_SECRET_PROTECTION)",
+                          "Buy Secret Protection for the organisation, set `tier` in baseline.toml, run `repo-baseline plan --apply`"),
+}
+
+
+def _why_not_running(r: dict) -> tuple[str, str]:
+    reason = str(r.get("reason") or "")
+    if reason.startswith("needs_tier:"):
+        return TIER_TEXT.get(reason.split(":", 1)[1], (esc(reason, 120), "See harness/README.md"))
+    return ("Switched off or not set up for this repository", "See harness/README.md")
+
+
 def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines = [MARKER]
     if not verdict:
@@ -276,6 +291,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     infra = [r for r in rows if r.get("outcome") == "INFRA"]
     warn = [r for r in rows if r.get("outcome") == "WARN"]
     passed = [r for r in rows if r.get("outcome") == "PASS"]
+    not_running = [r for r in rows if r.get("outcome") == "NOT_CONFIGURED"]
     overall = verdict.get("overall", "")
     head = {
         "PASS": "PASS: nothing blocks this pull request",
@@ -313,6 +329,13 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
             for i, row in enumerate(_row_lines(r, hints, ctx)):
                 cells = row.split(" | ", 1)
                 lines.append(f"{cells[0]} | {_block_date(r, verdict.get('warn_gates') or []) if i == 0 else ''} | {cells[1]}")
+        lines += ["", "</details>", ""]
+    if not_running:
+        lines += [f"<details><summary>Not running in this repo ({len(not_running)})</summary>", "",
+                  "These checks did not run, so they are not a pass. Turn them on to get their protection.", "",
+                  "| Check | What it checks | Why it did not run | How to turn it on |", "|---|---|---|---|"]
+        lines += [f"| {esc(r['check_id'], 20)} | {esc(r.get('name', ''), 80)} | {_why_not_running(r)[0]} | {_why_not_running(r)[1]} |"
+                  for r in not_running]
         lines += ["", "</details>", ""]
     if passed:
         lines += [f"<details><summary>Passed ({len(passed)})</summary>", "", "| Check | What it checks |", "|---|---|"]

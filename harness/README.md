@@ -42,7 +42,7 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Security tests (T01-T04 and yours) | PR-06-SEC |
 | Checkov and Bicep guard (infra/) | PR-07, PR-07-BASICAUTH |
 | SDK currency and workflow hardening | PR-09, WF-01 |
-| Dependency review (Code Security) | PR-03 (Tier 1 only) |
+| Dependency review (needs Code Security, skipped when off) | PR-03 (Tier 1 only) |
 
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the

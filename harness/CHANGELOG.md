@@ -7,6 +7,16 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 1.5.0 (14 Dec 2026)
+
+- **Checks that do not run because a paid feature is off are now listed.** Before, a check that
+  needs Code Security or Secret Protection was dropped from the verdict when that feature was off,
+  so nothing showed it. It now appears as NOT_CONFIGURED (never a pass, never blocks) with the
+  reason, and the PR comment has a "Not running in this repo" table saying why and how to turn
+  it on. A job that runs such a check anyway is still a configuration error.
+- `mode: warn` rollout mode: always warns, never blocks; needs a note; not for PR-04 or PR-04-KEYS.
+- PR comment: the Passed list is a table.
+
 ## 1.4.0 (14 Dec 2026)
 
 - **Grafana dashboard replaces the Workbook.** The Azure dashboard is now an Azure Monitor

@@ -257,7 +257,7 @@ from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
 | Nothing, but the repo is public | `tier = "free"` is enough: with "auto", both are `true`, because these features are free on public repos |
 
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (Code Security)` jobs run instead of showing as skipped.
+`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped.
 
 ### 1.6 Rollout dates
 

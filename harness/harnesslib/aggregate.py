@@ -129,6 +129,7 @@ def aggregate(
         sup = P.load_suppressions(config_dir / "suppressions.yml", today)
         baseline_errors = P.check_baselines(P.load_yaml(config_dir / "rollout.yml"), today, repo_root or config_dir.parent.parent)
         expected = registry.expected(workflow, event, tiers)
+        off_by_tier = registry.off_by_tier(workflow, event, tiers)
     except P.PolicyError as exc:
         v.errors.append(str(exc))
         return v
@@ -165,6 +166,13 @@ def aggregate(
                                  "days_left": gate.days_left(today), "owner": gate.owner or c.owner})
 
     # The harness's own policy check.
+    # A check whose paid tier is off does not run. It is listed, never silently dropped, and never a pass.
+    for c in off_by_tier:
+        v.rows.append(Row(check_id=c.id, name=c.name, owner=c.owner, card=c.card, status="NOT_RUN",
+                          outcome="NOT_CONFIGURED", reason=f"needs_tier:{c.requires}", mode="off (tier)",
+                          severity=c.severity))
+        v.not_configured.append(f"{c.id} ({c.name})")
+
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
         check_id=POLICY_CHECK, name="Suppressions, baselines and skip allowlist", owner="[Security owner]",
@@ -222,7 +230,8 @@ def job_status(
     if v.overall == "CONFIG_ERROR":
         js.exit_code, js.errors = EXIT_CONFIG, list(v.errors)
         return js
-    by_id = {r.check_id: r for r in v.rows}
+    # Tier-off rows are listed for people, but a job that runs such a check is still misconfigured.
+    by_id = {r.check_id: r for r in v.rows if not r.reason.startswith("needs_tier:")}
     for cid in check_ids:
         if cid not in by_id or cid in (POLICY_CHECK, RESULTS_CHECK):
             js.errors.append(f"{cid} is not a {workflow} check for event {event} (checks.yml)")
