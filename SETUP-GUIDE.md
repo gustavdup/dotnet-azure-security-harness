@@ -53,7 +53,9 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 - `git`, `gh` (GitHub CLI, signed in as a repo admin)
 - Python 3.12
 - Docker (for the local run and for Bicep builds)
-- Azure CLI 2.60 or later, with `az bicep install` (Parts 2 to 4)
+- Azure CLI 2.60 or later, with the Bicep CLI at the version in `harness/versions.yml`:
+  `az bicep install --version v0.49.2` (Parts 2 to 4). The nightly check HX-VERSIONS tells you
+  when a newer Bicep CLI is out; raise the value in `versions.yml` when you move to it.
 
 ### 0.5 Time
 
@@ -138,14 +140,28 @@ Secrets go on the `harness-main` environment, so a pull request job can never re
 
 The two tokens (optional but recommended): GitHub > your avatar > Settings > Developer settings >
 Fine-grained tokens > Generate. Resource owner: the org. Repository access: only this repo.
-Expiry: 90 days (put a reminder in the calendar).
+Expiry: 90 days.
 
 - `BASELINE_TOKEN`: Repository permissions > Administration: **Read**, Metadata: Read.
 - `ESTATE_READER_TOKEN`: Dependabot alerts: **Read**, Code scanning alerts: Read, Secret
   scanning alerts: Read, Metadata: Read.
 
-Without them those checks report INFRA ("could not read"), never PASS. The job token
-(`GITHUB_TOKEN`) probably cannot read Dependabot alerts (VERIFY).
+Without them those checks report INFRA ("could not read"), never PASS. The nightly job asks for
+`vulnerability-alerts: read` on the job token (`GITHUB_TOKEN`), so EST-07 may read Dependabot
+alerts without `ESTATE_READER_TOKEN` (VERIFY on your repo: if EST-07 still says HTTP 403, add the
+token). Dependabot alerts must be switched on for the repo either way (1.4).
+
+**Token expiry.** HX-VERSIONS reads the expiry date GitHub sends back for each token and warns
+14 days before it. A rejected token (expired or revoked) fails HX-VERSIONS. Rotate it before the
+date: generate a new token with the same permissions and replace the secret.
+
+**For a team, prefer a GitHub App to a personal token.** A personal token belongs to one person:
+it stops working when that person leaves or loses access, and it acts as them. A GitHub App owned
+by the org, installed on this repo only, with the same read permissions, has no personal owner.
+Its installation tokens last one hour and are created per run (for example with
+`actions/create-github-app-token`, which you would add to `harness/versions.yml`). The harness
+ships with the token secrets because they are quicker to set up; moving to an App is a change to
+the nightly workflow, not to the checks.
 
 **Check:** Settings > Environments > harness-main shows the secrets you set and the `main` rule.
 
@@ -186,15 +202,31 @@ admin bypass.
 
 **Where:** the repo. **Who:** repo admin.
 
-1. `.github/dependabot.yml` is already copied in. It covers NuGet at the solution root, GitHub
-   Actions (workflows and the two local actions) and pip for `harness/`.
-2. repo-baseline (1.3) switched on Dependabot alerts and security updates.
+1. `.github/dependabot.yml` is already copied in. Five update jobs: NuGet at the solution root,
+   GitHub Actions (workflows and the two local actions), pip for `harness/`, pip for the advisory
+   watch, and docker for the scanner images in `harness/images/*/Dockerfile`. Each runs weekly on
+   Monday at 06:00 SAST, with a 7-day cooldown (a release must be a week old). Each has a matching
+   entry in `harness/config/updates.yml`.
+2. repo-baseline (1.3) switched on Dependabot alerts and security updates. **Dependabot alerts
+   must be on**: EST-07 reads them. Check Settings > Code security > Dependabot alerts.
+3. Auto-merge is **off** for every update job. Leave it off unless the team decides otherwise.
+   To switch it on for an update job:
+   1. Set `auto_merge: patch` or `patch-and-minor` for that job in `harness/config/updates.yml`.
+      Majors and the docker job (scanner images) are never auto-merged, whatever you set.
+   2. Settings > General > Pull Requests > tick **Allow auto-merge**, and set
+      `allow_auto_merge = true` under `[repo]` in `harness/tools/repo-baseline/baseline.toml`, so
+      GH-BASELINE does not report drift.
+   3. Make sure `verdict` is a required check on `main` (1.8). The workflow refuses to turn on
+      auto-merge without it.
+   Leave "Allow auto-merge" off while every job is off.
 
-**Check:** after merge, Insights > Dependency graph > Dependabot shows three ecosystems with
-"Last checked" times. Security tab > Dependabot shows any open alerts.
+**Check:** after merge, Insights > Dependency graph > Dependabot shows five update jobs with
+"Last checked" times. Security tab > Dependabot shows any open alerts. The next nightly's
+HX-VERSIONS row lists each update job with its last successful run.
 
-Dependabot does not update the scanner images pinned by digest in `pr-gate.yml`. Bump those by
-hand each quarter.
+Scanner images: Dependabot opens a pull request when a new image tag is out. To bump one by hand,
+change the one line in `harness/images/<tool>/Dockerfile` (`FROM image:tag@sha256:digest`), and
+run the fire drill (5.1) on the pull request.
 
 ### 1.5 Tier switches
 
@@ -780,7 +812,8 @@ Pull request jobs are refused on purpose.
 
 ### 7.3 INFRA from missing token permissions
 
-EST-07 says `HTTP 403` or `404` for Dependabot alerts: add `ESTATE_READER_TOKEN` (1.2).
+EST-07 says `HTTP 403` or `404` for Dependabot alerts: check that Dependabot alerts are on (1.4),
+then add `ESTATE_READER_TOKEN` (1.2).
 GH-BASELINE rows say "could not read": add `BASELINE_TOKEN`. AW-HEARTBEAT says `403`: the
 nightly job needs `actions: read` (it has it; check nobody removed it).
 
@@ -848,7 +881,9 @@ Part 1, GitHub
 - [ ] Environment `harness-main` created, deployment branch `main` only
 - [ ] Secrets set on `harness-main` (Teams, heartbeats, optional tokens)
 - [ ] repo-baseline `plan` reviewed, `--apply` run, `verify` all ok
-- [ ] Dependabot alerts and updates on; `dependabot.yml` merged
+- [ ] Dependabot alerts and updates on; `dependabot.yml` merged; five update jobs ran
+- [ ] Auto-merge left off in `updates.yml` (or, if chosen: "Allow auto-merge" on and in baseline.toml)
+- [ ] Reader token expiry dates noted; GitHub App considered for the team
 - [ ] Tier variables set to match what was bought
 - [ ] Rollout dates set from the real backlog counts
 - [ ] Harness pull request merged, `verdict` green on `main`
@@ -901,8 +936,8 @@ Part 5, Fire drill
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly GH-BASELINE | Fine-grained token, Administration: Read |
-| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly EST-07 | Fine-grained token, Dependabot, code and secret scanning alerts: Read |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly GH-BASELINE; HX-VERSIONS reads its expiry | Fine-grained token, Administration: Read |
+| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly EST-07; HX-VERSIONS reads its expiry | Fine-grained token, Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
 Azure deployment parameters (not GitHub settings): see `azure-monitoring/main.parameters.example.json`

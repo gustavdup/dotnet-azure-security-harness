@@ -152,6 +152,14 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                     f"visibility={visibility}" + ("" if visibility == cfg["expected_visibility"]
                                                   else f" (want {cfg['expected_visibility']})")))
 
+    want_am = cfg["repo"]["allow_auto_merge"]
+    have_am = m.get("allow_auto_merge")
+    if have_am is None:
+        rows.append(Row("repo.allow_auto_merge", INFRA, "allow_auto_merge not returned: needs push or admin access"))
+    else:
+        rows.append(Row("repo.allow_auto_merge", PASS if have_am is want_am else FAIL,
+                        f"allow_auto_merge={have_am}" + ("" if have_am is want_am else f" (want {want_am})")))
+
     # Security features -------------------------------------------------------
     if sec["dependabot_alerts"]:
         k, w = classify(runner.get(f"{base}/vulnerability-alerts"), admin)

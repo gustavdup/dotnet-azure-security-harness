@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from . import harness_version
 from . import policy as P
 from .result import Result, read_dir, read_findings
 
@@ -76,6 +77,7 @@ class Verdict:
     run_id: str = ""
     commit: str = ""
     generated_at: str = ""
+    harness_version: str = field(default_factory=harness_version)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True, default=str)

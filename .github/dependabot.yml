@@ -1,5 +1,13 @@
 # Dependabot version updates (security updates are switched on in the repo settings by
 # tools/repo-baseline). Owned by CODEOWNERS.
+#
+# Every entry has a 7-day cooldown: a new release must be 7 days old before Dependabot opens a
+# pull request for it. Most bad releases are pulled or fixed within days. Docker and
+# GitHub Actions accept only default-days (no semver-*-days). Security updates ignore cooldown.
+#
+# Every entry here must have a matching job in harness/config/updates.yml (names, auto-merge
+# setting). The nightly check HX-VERSIONS fails when an entry has not run successfully in 8 days.
+# The inventory of everything the harness runs is harness/versions.yml.
 version: 2
 updates:
   # NuGet: HarnessSample.sln and Directory.Build.props sit at the repo root; every project and its
@@ -11,6 +19,8 @@ updates:
       day: monday
       time: "06:00"
       timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     groups:
       abp:
@@ -30,6 +40,8 @@ updates:
       day: monday
       time: "06:00"
       timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -43,7 +55,35 @@ updates:
       day: monday
       time: "06:00"
       timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
     labels: [dependencies, harness]
 
-# Not covered by Dependabot: the scanner images pinned by digest in pr-gate.yml (Gitleaks,
-# Semgrep, Checkov). Bump them by hand, quarterly (see SETUP-GUIDE.md section 6), and re-run the fire drill.
+  # The advisory watch's own requirements.txt. repo-baseline is not listed: it uses the Python
+  # standard library only and has no requirements file, so a pip job there would fail every week.
+  - package-ecosystem: pip
+    directory: "/harness/tools/advisory-watch"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
+    labels: [dependencies, harness]
+
+  # Scanner images: one-line Dockerfiles (FROM image:tag@sha256:digest) under harness/images/.
+  # The workflows read the pin from there (harness-setup exports GITLEAKS_IMAGE and the rest), so
+  # a Dependabot pull request here changes the image the gate runs. Never auto-merged
+  # (enforced in harnesslib/updates.py): a scanner update can change what the gate finds.
+  - package-ecosystem: docker
+    directories:
+      - "/harness/images/*"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
+    labels: [dependencies, scanner-images]

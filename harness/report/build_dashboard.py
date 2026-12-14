@@ -26,12 +26,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from harnesslib import harness_version  # noqa: E402
 from harnesslib.result import read_dir  # noqa: E402
 
 E = html.escape
 WATCH_LIMIT_HOURS = 10  # the advisory watch runs every 4 hours (cron 17 */4 * * *)
 COLOUR = {"PASS": "ok", "WARN": "warn", "BLOCK": "err", "FAIL": "err", "INFRA": "err", "NOT_CONFIGURED": "unknown",
-          "NOT_RUN": "unknown", "SKIPPED": "err", "MISSING": "err", "CONFIG_ERROR": "err"}
+          "NOT_RUN": "unknown", "SKIPPED": "err", "MISSING": "err", "CONFIG_ERROR": "err", "BEHIND": "info",
+          "NOT_TRACKED": "unknown"}
 
 
 def _ts(s: str) -> datetime | None:
@@ -199,6 +201,64 @@ def tile_warn(history: list[dict]) -> str:
             f"<tbody>{rows or '<tr><td colspan=5>No gate in warn mode</td></tr>'}</tbody></table>")
 
 
+def _num(v) -> str:
+    return "-" if v is None or v == "" else E(str(v))
+
+
+def tile_versions(history: list[dict]) -> str:
+    """Versions and updates (HX-VERSIONS): tiles, update jobs and pinned components."""
+    ver = None
+    for rec in reversed(history):
+        if isinstance(rec.get("versions"), dict):
+            ver, when = rec["versions"], rec.get("timestamp", "")
+            break
+    installed = harness_version()
+    if ver is None:
+        return (f"<div class=tiles><div class='tile info'><div class=t-title>Harness version</div><div class=t-big>v{E(installed)}</div>"
+                "<div class=t-sub>CHANGELOG.md</div></div></div>"
+                "<p class=desc>No HX-VERSIONS data yet: it is written by the nightly-estate run.</p>")
+    sm = ver.get("summary") or {}
+    comps, jobs, tokens = ver.get("components") or [], ver.get("jobs") or [], ver.get("tokens") or []
+    sec = [c for c in comps if c.get("state") == "FAIL"]
+    jobs_ok = sum(1 for j in jobs if j.get("state") in ("PASS", "WARN"))
+    tiles = [
+        ("info", "Harness version", f"v{installed}", f"HX-VERSIONS ran on v{ver.get('harness_version', '?')}, {str(when)[:16]} UTC"),
+        ("warn" if sm.get("behind") else "ok", "Components behind", str(sm.get("behind", 0)), f"of {sm.get('tracked', 0)} tracked components"),
+        ("err" if sec else "ok", "Security update waiting", str(len(sec)), sec[0]["name"] if sec else "none"),
+        ("ok" if jobs and jobs_ok == len(jobs) else "err", "Update jobs ran", f"{jobs_ok} of {len(jobs)}", "a successful run in the last 8 days"),
+    ]
+    tiles_html = "<div class=tiles>" + "".join(
+        f"<div class='tile {c}'><div class=t-title>{E(t)}</div><div class=t-big>{E(b)}</div><div class=t-sub>{E(sub)}</div></div>"
+        for c, t, b, sub in tiles) + "</div>"
+    jrows = "".join(
+        f"<tr><td>{E(j.get('name', ''))}</td><td>{E(j.get('covers', ''))}</td><td>{E(j.get('schedule', ''))}</td>"
+        f"<td>{E(j.get('last_success') or 'never')}</td><td class=num>{_num(j.get('open_prs'))}</td><td>{E(j.get('auto_merge', ''))}</td>"
+        f"<td>{pill(j.get('state'))} {E(j.get('note', ''))}</td></tr>" for j in jobs)
+    crows = "".join(
+        f"<tr data-state='{E(c.get('state', ''))}'><td>{E(c.get('name', ''))}"
+        + (f"<div class=desc>{E(c.get('note'))}</div>" if c.get("note") else "")
+        + f"</td><td>{E(c.get('type', ''))}</td><td><code>{E(c.get('pinned', ''))}</code></td><td><code>{E(c.get('latest') or '-')}</code></td>"
+        f"<td class=num>{_num(c.get('days_behind'))}</td><td>{E(c.get('updated_by', ''))}</td><td>{E(c.get('pending_pr') or '-')}</td>"
+        f"<td>{pill(c.get('state'))}</td></tr>" for c in comps)
+    trows = "".join(f"<tr><td>{E(t.get('name', ''))}</td><td>{E(t.get('expires') or '-')}</td><td class=num>{_num(t.get('days_left'))}</td>"
+                    f"<td>{pill(t.get('state'))} {E(t.get('note', ''))}</td></tr>" for t in tokens)
+    inv = "".join(f"<li>{E(p)}</li>" for p in ver.get("inventory") or [])
+    return (tiles_html
+            + "<h3>Update jobs</h3><p class=desc>Dependabot must run every week: a missed run is a failure, not silence. "
+              "Auto-merge is a choice per update job in harness/config/updates.yml (off unless switched on).</p>"
+            + "<table><thead><tr><th>Update job</th><th>Covers</th><th>Schedule</th><th>Last successful run (UTC)</th><th>Open PRs</th>"
+              f"<th>Auto-merge</th><th>State</th></tr></thead><tbody>{jrows or '<tr><td colspan=7>No update jobs</td></tr>'}</tbody></table>"
+            + "<h3>Pinned components</h3><p class=desc>Everything the harness runs, from harness/versions.yml. "
+              "BEHIND: a newer release exists. NOT_TRACKED: no lookup source (the note says why).</p>"
+            + "<div class=params>Show: <select id=verSel><option value=attention selected>Needs attention</option>"
+              "<option value=all>All</option></select></div>"
+            + "<table id=verGrid><thead><tr><th>Component</th><th>Type</th><th>Pinned</th><th>Latest</th><th>Days behind</th>"
+              f"<th>Updated by</th><th>Pending PR</th><th>State</th></tr></thead><tbody>{crows or '<tr><td colspan=8>None</td></tr>'}</tbody></table>"
+            + (f"<h3>Reader tokens</h3><table><thead><tr><th>Secret</th><th>Expires</th><th>Days left</th><th>State</th></tr></thead>"
+               f"<tbody>{trows}</tbody></table>" if tokens else "")
+            + (f"<h3>Inventory drift</h3><ul>{inv}</ul>" if inv else ""))
+
+
 CSS = """
 :root{--bar:#1b1a19;--page:#fff;--step:#fff;--text:#323130;--line:#edebe9;--accent:#0078d4;--ok:#107c10;--err:#d13438;
 --warn:#c19c00;--unknown:#8a8886;--none:#f3f2f1}
@@ -215,12 +275,19 @@ table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--li
 .heat td.cell{width:14px;height:14px;padding:0;border:1px solid var(--page)}.cell.ok{background:var(--ok)}.cell.err{background:var(--err)}
 .cell.warn{background:var(--warn)}.cell.unknown{background:var(--unknown)}.cell.none{background:var(--none)}.day{font-weight:400;font-size:10px;padding:0 1px}
 .sev-critical,.sev-high{color:var(--err);font-weight:600}.sev-medium{color:var(--warn)}.params{margin:4px 0}
-footer{padding:8px 16px;opacity:.7;font-size:12px}
+footer{padding:8px 16px;opacity:.7;font-size:12px}h3{font-size:13px;margin:12px 0 4px}
+.pill.info{background:var(--accent)}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:8px}
+.tile{border:1px solid var(--line);border-left:4px solid var(--unknown);padding:6px 10px}.tile.ok{border-left-color:var(--ok)}
+.tile.err{border-left-color:var(--err)}.tile.warn{border-left-color:var(--warn)}.tile.info{border-left-color:var(--accent)}
+.t-title{font-size:12px;opacity:.8}.t-big{font-size:22px;font-weight:600}.t-sub{font-size:11px;opacity:.8}
 """
 
 JS = """document.querySelectorAll('.stf').forEach(function(c){c.addEventListener('change',f)});
 function f(){var on=[].slice.call(document.querySelectorAll('.stf:checked')).map(function(c){return c.value});
-document.querySelectorAll('#alerts tbody tr[data-state]').forEach(function(r){r.style.display=on.indexOf(r.dataset.state)<0?'none':''})}f();"""
+document.querySelectorAll('#alerts tbody tr[data-state]').forEach(function(r){r.style.display=on.indexOf(r.dataset.state)<0?'none':''})}f();
+var vs=document.getElementById('verSel');function v(){var all=vs&&vs.value==='all';
+document.querySelectorAll('#verGrid tbody tr[data-state]').forEach(function(r){var ok=['PASS','BEHIND','NOT_TRACKED'].indexOf(r.dataset.state)>=0;
+r.style.display=(all||!ok)?'':'none'})}if(vs){vs.addEventListener('change',v);v();}"""
 
 
 def build(results_dir: Path | None, history_paths: list[str], now: datetime | None = None, title: str = "Security harness") -> str:
@@ -235,13 +302,14 @@ def build(results_dir: Path | None, history_paths: list[str], now: datetime | No
         ("wide", "Alerts, pages and delivery records", tile_alerts(history)),
         ("", "Suppressions expiring in the next 14 days", tile_expiring(history)),
         ("", "Gates in warn mode", tile_warn(history)),
+        ("wide", "Versions and updates", tile_versions(history)),
     ]
     body = "".join(f"<section class='{c}'><h2>{E(t)}</h2>{h}</section>" for c, t, h in sections)
     return (f"<!DOCTYPE html><html lang=en-GB><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'\">"
-            f"<title>{E(title)}</title><style>{CSS}</style></head><body><div class=topbar>{E(title)} dashboard</div>"
+            f"<title>{E(title)}</title><style>{CSS}</style></head><body><div class=topbar>{E(title)} dashboard, harness v{E(harness_version())}</div>"
             f"<main>{body}</main><footer>Generated {now:%Y-%m-%d %H:%M} UTC from {len(history)} run records and "
-            f"{len(results)} result files. Self-contained: no external requests. Do not publish with GitHub Pages.</footer>"
+            f"{len(results)} result files. Harness v{E(harness_version())}. Self-contained: no external requests. Do not publish with GitHub Pages.</footer>"
             f"<script>{JS}</script></body></html>")
 
 

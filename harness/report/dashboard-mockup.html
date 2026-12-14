@@ -138,6 +138,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
     <button class="tab" role="tab" aria-selected="false" data-p="gates">PR gates</button>
     <button class="tab" role="tab" aria-selected="false" data-p="adv">Advisories</button>
     <button class="tab" role="tab" aria-selected="false" data-p="identity">Identity (Azure alerts)</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="versions">Versions and updates</button>
   </div>
 
   <!-- OVERVIEW -->
@@ -225,6 +226,33 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
     </div>
   </div>
 
+  <!-- VERSIONS -->
+  <div class="panel" id="p-versions" hidden>
+    <div class="steps">
+      <section class="step">
+        <h3>Harness version</h3><p class="desc">Installed harness release and update health</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="tiles" id="verTiles"></div>
+      </section>
+      <section class="step">
+        <h3>Update jobs</h3><p class="desc">Dependabot must run every week. A missed run is a failure, not silence. Auto-merge is a choice per update job in harness/config/updates.yml (off unless switched on).</p>
+        <button class="more" title="Step menu">⋯</button>
+        <table class="grid" id="depGrid"><thead><tr><th>Update job</th><th>Covers</th><th>Schedule</th><th>Last run</th><th>Open PRs</th><th>Auto-merge</th><th>State</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="step">
+        <h3>Pinned components</h3><p class="desc">Everything the harness runs, from harness/versions.yml. Behind = a newer release exists.</p>
+        <button class="more" title="Step menu">⋯</button>
+        <div class="params" style="padding:0 0 8px">
+          <div class="param"><label for="verSel">Show</label>
+            <select id="verSel" class="dropdown" style="appearance:none">
+              <option value="attention" selected>Needs attention</option><option value="All">All</option></select></div>
+        </div>
+        <table class="grid" id="verGrid"><thead><tr><th>Component</th><th>Type</th><th>Pinned</th><th>Latest</th><th class="num">Days behind</th><th>Updated by</th><th>Pending PR</th><th>State</th></tr></thead><tbody></tbody></table>
+        <div class="qinfo">HarnessResults_CL | where CheckId == "HX-VERSIONS" | summarize arg_max(TimeGenerated, *) by Component</div>
+      </section>
+    </div>
+  </div>
+
   <!-- IDENTITY -->
   <div class="panel" id="p-identity" hidden>
     <div class="steps">
@@ -265,7 +293,7 @@ const about = {
   'PR-SAST': 'Reads the C# code for unsafe patterns, such as SQL built from user input or app services without [AbpAuthorize].',
   'PR-NUGET': 'Checks every NuGet package against known vulnerabilities. High and critical block the PR.',
   'PR-IAC': 'Checks the Bicep in infra/ for unsafe Azure settings, such as public storage or old TLS.',
-  'PR-SECTESTS': 'Runs the app\'s own security tests: login required, tenants kept apart, no default keys, no Swagger in production.',
+  'PR-SECTESTS': 'Runs your app\'s own security tests, written as normal xUnit tests, in their own PR gate job "Security tests (T01-T04 and yours)" (check PR-06-SEC). Ships with 4 examples from the sample app (login required, tenants kept apart, no default keys, no Swagger in production) that your team ports and extends. To add a security test, put it in any test project whose name ends in .SecurityTests, or add your pattern to harness/config/guard.yml. No matching project is a FAIL, never a pass. See harness/SECURITY-TESTS.md.',
   'AW-FEEDS': 'Every 4 hours, reads CISA, Fortinet, Microsoft, .NET and GitHub advisories and matches them to your stack list.',
   'EST-KEV': 'Nightly: is anything you run on the list of vulnerabilities attackers are actively exploiting?',
   'EST-DOTNET': 'Nightly: is the .NET version you build with behind the latest security patch?',
@@ -391,6 +419,44 @@ fill('idGrid', [
   ['New user or guest','Sev 2'],['Subscription or RG role assignment','Sev 1'],['Key Vault access change','Sev 1'],
   ['Deploy by non-pipeline identity','Sev 0'],['Diagnostic settings changed','Sev 0'],
 ].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="num">-</td><td>-</td><td>${st('NOT_CONFIGURED')}</td></tr>`));
+
+// ---------- Versions and updates ----------
+$('verTiles').innerHTML = [
+  ['sel-info', ICONS.INFO, 'Harness version', 'v1.2.0', 'Installed 2026-12-01 · CHANGELOG.md'],
+  ['sel-warn', ICONS.WARN, 'Components behind', '3', 'of 24 pinned components'],
+  ['sel-err', ICONS.FAIL, 'Security update waiting', '1', 'Gitleaks v8.30.2 fixes a missed rule'],
+  ['sel-ok', ICONS.PASS, 'Update jobs', '5 of 5', 'All ran in the last 7 days'],
+].map(t => `<div class="tile ${t[0]}"><div class="t-title">${t[1]}${t[2]}</div><div class="t-big">${t[3]}</div><div class="t-sub">${t[4]}</div></div>`).join('');
+fill('depGrid', [
+  ['NuGet (app)', 'App packages', 'Weekly, Mon 06:00', '2026-12-14 06:02', 2, 'Patch only', 'PASS'],
+  ['GitHub Actions', 'Workflow actions', 'Weekly, Mon 06:00', '2026-12-14 06:03', 1, 'Patch and minor', 'PASS'],
+  ['pip (harness)', 'Harness engine', 'Weekly, Mon 06:00', '2026-12-14 06:03', 0, 'Patch and minor', 'PASS'],
+  ['pip (tools)', 'Advisory watch, repo baseline', 'Weekly, Mon 06:00', '2026-12-14 06:04', 0, 'Patch and minor', 'PASS'],
+  ['Docker (scanners)', 'Gitleaks, Semgrep, Checkov, actionlint, Azure CLI', 'Weekly, Mon 06:00', '2026-12-14 06:04', 1, 'Off: needs review', 'PASS'],
+].map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td class="num">${r[4]}</td><td>${r[5]}</td><td>${st(r[6])}</td></tr>`));
+const comps = [
+  ['Gitleaks', 'Scanner image', 'v8.30.1', 'v8.30.2', 6, 'Dependabot (Docker)', '#51, gate passed', 'FAIL', 'Security fix'],
+  ['Semgrep CE', 'Scanner image', '1.188.0', '1.192.0', 41, 'Dependabot (Docker)', '#49, waiting 9 days', 'WARN', ''],
+  ['Checkov', 'Scanner image', '3.4.15', '3.4.15', 0, 'Dependabot (Docker)', '-', 'PASS', ''],
+  ['actionlint', 'Scanner image', '1.7.9', '1.7.9', 0, 'Dependabot (Docker)', '-', 'PASS', ''],
+  ['Bicep CLI', 'Tool', '0.39.26', '0.40.2', 63, 'Nightly check only', '-', 'WARN', 'No Dependabot support'],
+  ['.NET SDK (global.json)', 'Runtime', '10.0.405', '10.0.405', 0, 'Nightly check (EST-02)', '-', 'PASS', ''],
+  ['Runner image', 'Runner', 'ubuntu-24.04', 'ubuntu-24.04', 0, 'Manual, yearly', '-', 'PASS', ''],
+  ['actions/checkout', 'Action', 'v6.0.1', 'v6.0.1', 0, 'Dependabot (Actions)', '-', 'PASS', ''],
+  ['actions/upload-artifact', 'Action', 'v5.0.0', 'v5.0.0', 0, 'Dependabot (Actions)', '-', 'PASS', ''],
+  ['azure/login', 'Action', 'v2.3.0', 'v2.3.0', 0, 'Dependabot (Actions)', '-', 'PASS', ''],
+  ['PyYAML', 'Python package', '6.0.3', '6.0.3', 0, 'Dependabot (pip)', '-', 'PASS', ''],
+  ['requests', 'Python package', '2.32.5', '2.32.5', 0, 'Dependabot (pip)', '-', 'PASS', ''],
+  ['Semgrep rule packs', 'Rules', 'p/csharp (latest)', 'Fetched each run', null, 'Not pinned', '-', 'NOT_CONFIGURED', 'Changes without a PR'],
+  ['Bicep API versions', 'Azure', '2023-09-01 to 2024-11-01', 'Linter', null, 'Bicep linter warns', '-', 'PASS', ''],
+];
+function renderVersions() {
+  const all = $('verSel').value === 'All';
+  const rows = comps.filter(c => all || c[7] !== 'PASS');
+  fill('verGrid', rows.map(c => `<tr><td>${c[0]}${c[8] ? `<div style="color:var(--text-2);font-size:12px">${c[8]}</div>` : ''}</td><td>${c[1]}</td><td><code>${c[2]}</code></td><td><code>${c[3]}</code></td><td class="num">${c[4] === null ? '-' : c[4]}</td><td>${c[5]}</td><td>${c[6]}</td><td>${st(c[7])}</td></tr>`));
+}
+$('verSel').addEventListener('change', renderVersions);
+renderVersions();
 
 // ---------- Tabs and theme ----------
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {

@@ -223,7 +223,8 @@ class PlannerTests(unittest.TestCase):
         steps = PL.build_plan(base_cfg(), ctx())
         writes = [s for s in steps if s.kind == "write"]
         skips = [s.why for s in steps if s.kind == "skip"]
-        self.assertFalse(any(s.method == "PATCH" and s.path == "repos/o/r" for s in writes))
+        self.assertFalse(any(s.method == "PATCH" and s.path == "repos/o/r" and "security_and_analysis" in (s.body or {})
+                             for s in writes))
         self.assertTrue(any("Secret scanning" in w for w in skips))
         self.assertTrue(any("Code scanning" in w for w in skips))
         self.assertTrue(any("required reviewers" in w for w in skips))
@@ -310,7 +311,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     prod = cfg["environments"]["prod"]
     r = {
         b: Response(200, {"permissions": {"admin": admin}, "visibility": visibility, "default_branch": "main",
-                          "owner": {"type": "Organization"},
+                          "owner": {"type": "Organization"}, "allow_auto_merge": cfg["repo"]["allow_auto_merge"],
                           "security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                                     "secret_scanning_push_protection": {"status": "enabled"},
                                                     "code_security": {"status": "enabled"}}}),
@@ -384,6 +385,22 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(status["actions.default_token_permissions"], "FAIL")
         self.assertEqual(status["actions.can_approve_pull_requests"], "FAIL")
         self.assertEqual(V.summarise(rows)["exit"], 1)
+
+    def test_allow_auto_merge(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data["allow_auto_merge"] = True
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.FAIL)
+        routes["repos/o/r"].data.pop("allow_auto_merge")
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
+        step = next(s for s in PL.build_plan(cfg, ctx()) if s.body == {"allow_auto_merge": False})
+        self.assertEqual((step.method, step.path), ("PATCH", "repos/o/r"))
+        bad = copy.deepcopy(cfg)
+        bad["repo"]["allow_auto_merge"] = "yes"
+        with self.assertRaises(C.ConfigError):
+            C.validate(bad)
 
     def test_status_check_drift(self):
         cfg = self.cfg()
@@ -632,7 +649,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Stopped", err)
         self.assertEqual(RecordingGh.writes[-1][1], "repos/o/r/automated-security-fixes")
-        self.assertEqual(len(RecordingGh.writes), 2)
+        self.assertEqual(len(RecordingGh.writes), 3)  # allow_auto_merge, alerts, security fixes
 
     def test_code_security_switch(self):
         cfg = base_cfg()

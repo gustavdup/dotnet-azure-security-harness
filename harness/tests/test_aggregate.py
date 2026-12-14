@@ -9,7 +9,7 @@ from harnesslib import result as R
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
 PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
           "PR-07-BASICAUTH", "PR-09", "WF-01"]
-NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT"]
+NIGHTLY_REQUIRED = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]
 
 
 def _all_pass(d: Path, ids):

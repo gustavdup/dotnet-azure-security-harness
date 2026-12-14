@@ -169,8 +169,8 @@ No pull request job reads any secret. The workflow guard (WF-01) fails if one do
 ## 6. VERIFY items left
 
 GitHub
-1. The job token (`GITHUB_TOKEN`) cannot read Dependabot alerts, so EST-07 needs
-   `ESTATE_READER_TOKEN` (locally, unauthenticated access returned 404).
+1. Whether the job token (`GITHUB_TOKEN`) reads Dependabot alerts with
+   `vulnerability-alerts: read` (section 7). If not, EST-07 needs `ESTATE_READER_TOKEN`.
 2. All four workflows on GitHub-hosted runners: none has run on GitHub yet. Run the fire drill.
 3. `actions/cache` save and restore across runs (state, notify state, history) and the 7-day
    eviction behaviour on a quiet repo.
@@ -208,3 +208,82 @@ Azure
 
 Not testable here at all: anything that needs a real tenant, subscription, phone or Teams
 channel. Those are proven only by the fire drill in `SETUP-GUIDE.md` part 5.
+
+## 7. Versioning and self-update (harness 1.0.0, 14 Dec 2026)
+
+Branch `versioning`. What was added:
+
+- `harness/VERSION` (1.0.0) and `harness/CHANGELOG.md`. The version is in every job summary,
+  `verdict.json`, history record, Workbook row and dashboard.
+- `harness/versions.yml`: inventory of 30 component rows (10 actions, 5 scanner images, 8 Python
+  packages from two requirements files, repo-baseline, Python, .NET SDK, runner label, Bicep CLI,
+  Semgrep rule packs, Bicep API versions). Pins that Dependabot updates are read from their file
+  (`pinned_in`), not repeated, so a Dependabot pull request never makes the inventory stale.
+- Scanner images moved from `pr-gate.yml` into `harness/images/<tool>/Dockerfile` (one `FROM`
+  line each). `harness-setup` exports `<TOOL>_IMAGE` from them through `harnesslib image-pins`,
+  which refuses a pin without a digest. `run-local.sh` reads the same files. actionlint and the
+  Azure CLI image (used by hand for validation) are pinned there too, so Dependabot tracks them.
+- `dependabot.yml`: docker (`directories: ["/harness/images/*"]`) and pip for
+  `harness/tools/advisory-watch` added; `cooldown: default-days: 7` on every entry.
+- HX-VERSIONS in the nightly (`harnesslib/versions.py`, rollout `block-new`): see
+  `harness/README.md` section 10. The nightly job gets `pull-requests: read` (open Dependabot
+  pull requests) and `vulnerability-alerts: read` (EST-07).
+- `harness/config/updates.yml` and `.github/workflows/dependabot-auto-merge.yml`
+  (`dependabot/fetch-metadata` v3.1.0 pinned by SHA). Decision code in `harnesslib/updates.py`.
+- repo-baseline: `[repo] allow_auto_merge` (default false) in config, plan and verify;
+  `dependabot/fetch-metadata@*` added to the allowed actions list.
+- Dashboard and Workbook: "Versions and updates" page. `harness/azure/main.bicep` gains the
+  columns the new rows use (`harness_version`, `component_type`, `pinned`, `latest`,
+  `days_behind`, `updated_by`, `pending_pr`, `schedule`, `last_run`, `open_prs`, `auto_merge`).
+  Redeploy `harness/azure/main.bicep` to get them; until then Azure drops the extra fields.
+- The staging `dashboard-mockup.html` copied over the stale sample-app copy.
+
+Deviations, with reasons:
+
+1. **repo-baseline has no Dependabot pip job.** It uses the Python standard library only and has
+   no requirements file (its tests use `unittest`). A pip job there would fail every week and
+   HX-VERSIONS would fail with it. It is listed in `versions.yml` as "standard library only".
+2. **`semgrep_rules: vendored` is not implemented.** Vendoring needs a registry export and a
+   monthly workflow that opens pull requests (contents and pull-requests write). Choosing it
+   stops the Semgrep job with a configuration error (`harnesslib semgrep-rules`), so PR-02 and
+   PR-05 report INFRA, never PASS.
+3. **The nightly checks out the ref it runs on**, not always `main`. A scheduled run is `main`
+   anyway. A manual run on a branch now tests that branch's harness. The workflow file already
+   came from that ref, so the old `ref: main` gave no protection.
+4. **HX-VERSIONS uses `block-new`, not a new "warn" mode.** Hard findings are new (block), soft
+   ones are backlog (warn), with no `backlog_blocks_from`. No change to the rollout code.
+5. **Latest versions come from GitHub releases and PyPI**, not registry tags. Scanner images are
+   compared with their project's releases (gitleaks/gitleaks, semgrep/semgrep,
+   bridgecrewio/checkov, rhysd/actionlint, Azure/azure-cli). An image tag can lag a release by
+   hours. Security fixes come from the GitHub Advisory Database (`GET /advisories?affects=`),
+   never from release-note keywords. The Bicep CLI has no advisory source: "not detectable".
+6. **Docker auto-merge is refused at load time** as well as in the decision: `auto_merge` other
+   than off on the docker job is a configuration error.
+7. **The auto-merge workflow checks that `verdict` is a required check** on the base branch
+   (rulesets and classic protection) before `gh pr merge --auto`. Without one, auto-merge would
+   merge at once.
+8. **The unit tests are not run by the pr-gate.** The inventory test (`test_versions.py`) runs
+   locally; HX-VERSIONS runs the same coverage check every night.
+
+Validation (this build): see the pull request description for the run links.
+
+- actionlint (Docker `rhysd/actionlint` 1.7.12, by digest): one finding, `unknown permission
+  scope "vulnerability-alerts"` in `nightly-estate.yml`. actionlint 1.7.12 does not know the
+  scope yet; GitHub documents it. Proven on GitHub by the nightly dispatch (VERIFY below).
+- Harness tests, repo-baseline tests and advisory-watch tests: all pass.
+- WF-01 on the shipped workflows (now five): PASS.
+- Bicep build and lint of `harness/azure/main.bicep` with Bicep v0.49.2: clean.
+- HX-VERSIONS run locally against the live APIs before push: the three existing update jobs
+  PASS; `pip-tools` and `docker-scanners` FAIL until Dependabot runs them from `main` (they only
+  exist on this branch); Semgrep 1.188.0 BEHIND (1.189.0 is 4 days old).
+
+VERIFY (new):
+
+21. `vulnerability-alerts: read` on the job token lets EST-07 read Dependabot alerts.
+22. Dependabot's docker updater refreshes the digest in `FROM image:tag@sha256:...` when it
+    bumps the tag (third-party sources say yes; check the first docker pull request).
+23. The Dependabot run title format (`<ecosystem> in <dirs> - Update #<n>`, with ` for <deps>`
+    on security updates) is undocumented. An unreadable title gives INFRA, not PASS.
+24. `github-authentication-token-expiration` is sent for fine-grained tokens with an expiry;
+    tested here only with fakes (no reader token is set on the sample repo).
+25. `dependabot-auto-merge` has not run with a job switched on (all off by design).

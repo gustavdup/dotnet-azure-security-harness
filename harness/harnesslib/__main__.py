@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 from . import aggregate as A
-from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners
+from . import dotnet_currency, estate, guards, notify, policy, report, result, scanners, updates, versions
 
 REPO = Path(os.environ.get("HARNESS_REPO_ROOT", ".")).resolve()
 CONFIG = REPO / "harness" / "config"
@@ -90,6 +90,18 @@ def gh_get(path: str):
         return exc.code, None
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
         return 0, None
+
+
+def gh_probe(token: str):
+    """(status, lower-case headers) for one cheap API call with this token: the expiry header."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    req = urllib.request.Request("https://api.github.com/" + (f"repos/{repo}" if repo else "rate_limit"), headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status, {k.lower(): v for k, v in r.headers.items()}
+    except urllib.error.HTTPError as exc:
+        return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}
 
 
 def http_json(url: str):
@@ -264,6 +276,14 @@ def cmd_estate(a):
     elif a.check == "EST-05":
         def run():
             return estate.deployed_runtime(cfg.get("deployed_runtime") or {}, az, gh_get, repo, _azure_creds())
+    elif a.check == "HX-VERSIONS":
+        def run():
+            o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
+                                          tokens={k: os.environ.get(k, "") for k in ("ESTATE_READER_TOKEN", "BASELINE_TOKEN")})
+            if a.versions_out:
+                Path(a.versions_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.versions_out).write_text(rep.to_json(), encoding="utf-8")
+            return o
     elif a.check == "EST-04":
         def run():
             fc = cfg.get("fortigate_diff") or {}
@@ -276,6 +296,45 @@ def cmd_estate(a):
         print(f"unknown estate check {a.check}", file=sys.stderr)
         return 3
     return _with_start(a.check, run)
+
+
+def cmd_image_pins(a):
+    """NAME_IMAGE=image:tag@sha256:... lines for $GITHUB_ENV, from harness/images/<tool>/Dockerfile."""
+    pins = versions.image_pins(REPO / "harness" / "images")
+    print("\n".join(f"{k}={v}" for k, v in sorted(pins.items())))
+    return 0
+
+
+def cmd_semgrep_rules(a):
+    err = updates.semgrep_rules_error(updates.load_updates(CONFIG / "updates.yml"))
+    if err:
+        print(report.annotation("error", err, title="harness configuration"))
+        print(f"harness configuration error: {err}", file=sys.stderr)
+        return 3
+    print("semgrep_rules: live (registry packs fetched this run)")
+    return 0
+
+
+def cmd_automerge(a):
+    """Auto-merge for one Dependabot pull request. Prints key=value lines for $GITHUB_OUTPUT.
+    --config-only: just say whether any update job has auto-merge on (all off: nothing else runs)."""
+    cfg = updates.load_updates(CONFIG / "updates.yml")
+    if a.config_only:
+        on = updates.any_enabled(cfg)
+        print(f"enabled={'true' if on else 'false'}")
+        print(("auto-merge is on for: " + ", ".join(f"{j.id} ({j.auto_merge})" for j in cfg.jobs if j.auto_merge != "off"))
+              if on else "auto-merge is off for every update job (harness/config/updates.yml): nothing to do", file=sys.stderr)
+        return 0
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    req = updates.required_checks(gh_get, repo, a.base) if repo and a.base else None
+    d = updates.decide(cfg, a.author, a.ecosystem, a.directory, a.update_type, req)
+    print(f"allow={'true' if d.allow else 'false'}")
+    print(f"auto-merge {'ON' if d.allow else 'not turned on'}: {d.reason}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write(f"### Dependabot auto-merge: {'on' if d.allow else 'not turned on'}\n\n{d.reason}\n")
+    return 0
 
 
 def cmd_job_status(a):
@@ -338,11 +397,30 @@ def _dashboard_rows(v: dict) -> list[dict]:
     """Rows for the Workbook tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
-             "backlog_findings": r["backlog_findings"], "overall": v["overall"]} for r in v.get("rows") or []]
+             "backlog_findings": r["backlog_findings"], "overall": v["overall"],
+             "harness_version": v.get("harness_version", "")} for r in v.get("rows") or []]
     rows += [{"RecordType": "warn_gate", "check_id": g["check_id"], "mode": g["mode"], "flip_date": g["flip_date"],
               "days_left": g["days_left"], "owner": g["owner"]} for g in v.get("warn_gates") or []]
     rows += [{"RecordType": "suppression_expiring", "check_id": s["check"], "suppression_id": s["id"], "finding": s["finding"],
               "expires": s["expires"], "days_left": s["days_left"], "owner": s["owner"]} for s in v.get("expiring_soon") or []]
+    return rows
+
+
+def _versions_rows(ver: dict) -> list[dict]:
+    """Workbook rows for the Versions and updates page, from HX-VERSIONS' versions.json."""
+    hv = ver.get("harness_version", "")
+    rows = [{"RecordType": "version_component", "check_id": "HX-VERSIONS", "component_id": c.get("id"), "title": c.get("name"),
+             "component_type": c.get("type"), "pinned": c.get("pinned"), "latest": c.get("latest"),
+             "days_behind": c.get("days_behind"), "updated_by": c.get("updated_by"), "pending_pr": c.get("pending_pr"),
+             "status": c.get("state"), "summary": str(c.get("note") or "")[:300], "harness_version": hv}
+            for c in ver.get("components") or []]
+    rows += [{"RecordType": "update_job", "check_id": "HX-VERSIONS", "component_id": j.get("id"), "title": j.get("name"),
+              "summary": j.get("covers"), "schedule": j.get("schedule"), "last_run": j.get("last_success") or j.get("last_run"),
+              "open_prs": j.get("open_prs"), "auto_merge": j.get("auto_merge"), "status": j.get("state"),
+              "reason": str(j.get("note") or "")[:300], "harness_version": hv} for j in ver.get("jobs") or []]
+    rows += [{"RecordType": "token_expiry", "check_id": "HX-VERSIONS", "title": t.get("name"), "expires": t.get("expires"),
+              "days_left": t.get("days_left"), "status": t.get("state"), "summary": t.get("note"), "harness_version": hv}
+             for t in ver.get("tokens") or []]
     return rows
 
 
@@ -360,6 +438,9 @@ def cmd_notify(a):
     # rows are not sent as payloads (the advisory watch sends per-advisory payloads instead).
     rows_src = a.verdict or a.rows_verdict
     rows = _dashboard_rows(json.loads(Path(rows_src).read_text(encoding="utf-8"))) if rows_src and Path(rows_src).exists() else []
+    ver = Path(a.archive) / "versions.json"
+    if ver.exists():
+        rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(f"notify: {len(payloads)} payloads, sent {run.sent}, pending retry {run.pending}, final failures {run.failed_final}; "
           f"teams {run.teams}; azure {run.azure}")
@@ -385,11 +466,14 @@ def cmd_history(a):
         return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
     keep = ("check_id", "source", "severity", "status", "title", "component_id", "advisory_id", "dedup_key", "page", "state", "route", "timestamp")
     rec = {"workflow": v["workflow"], "event": v["event"], "run_id": v["run_id"], "commit": v["commit"], "timestamp": v["generated_at"],
-           "overall": v["overall"], "exit_code": v["exit_code"],
+           "overall": v["overall"], "exit_code": v["exit_code"], "harness_version": v.get("harness_version", ""),
            "checks": [{"check_id": r["check_id"], "name": r["name"], "outcome": r["outcome"], "status": r["status"], "reason": r["reason"],
                        "owner": r["owner"], "new": r["new_findings"], "backlog": r["backlog_findings"]} for r in v["rows"]],
            "warn_gates": v["warn_gates"], "expiring_soon": v["expiring_soon"], "not_configured": v["not_configured"],
            "alerts": [{k: e.get(k) for k in keep} for e in jl("payloads.jsonl") if e.get("RecordType") != "result"],
+           # Versions and updates page (HX-VERSIONS writes it in the nightly only; the dashboard
+           # shows the newest record that carries it).
+           **({"versions": json.loads((arch / "versions.json").read_text(encoding="utf-8"))} if (arch / "versions.json").exists() else {}),
            "deliveries": [{k: d.get(k) for k in ("dedup_key", "channel", "outcome", "http_status", "retry_count", "timestamp")} for d in jl("deliveries.jsonl")]}
     hist = report.append_history(Path(a.history), rec, a.keep_days)
     print(f"history: {len(hist)} records in {a.history}")
@@ -431,7 +515,16 @@ def main(argv=None) -> int:
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/tools/advisory-watch/stack-manifest.yml")
+    s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
+    s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")
+    s.set_defaults(fn=cmd_image_pins)
+    s = sub.add_parser("semgrep-rules", help="exit 3 with a configuration error unless updates.yml semgrep_rules is usable")
+    s.set_defaults(fn=cmd_semgrep_rules)
+    s = sub.add_parser("automerge", help="decide whether to turn on auto-merge for a Dependabot pull request")
+    s.add_argument("--config-only", action="store_true"); s.add_argument("--author", default="")
+    s.add_argument("--ecosystem", default=""); s.add_argument("--directory", default=""); s.add_argument("--update-type", default="")
+    s.add_argument("--base", default=""); s.set_defaults(fn=cmd_automerge)
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
     s.add_argument("--findings", help="findings sidecar folder (display only)")
