@@ -104,3 +104,15 @@ def test_checkov_canary_detects_a_wrong_checks_dir(tmp_path):
     assert "HX_AZURE_1" in S.checkov_canary_problems(wrong, custom)[0]
     assert S.checkov_canary_problems(tmp_path / "missing.json", custom)
     assert S.checkov_canary_problems(ok, tmp_path)  # no custom checks at all
+
+
+def test_setup_names_the_federated_credential_per_repo_and_environment():
+    """3.0.0 named it github-<environment>: a second repo sharing the identity overwrote the first."""
+    import re
+    import subprocess
+    text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
+    fn = re.search(r"^fic_name\(\) \{.*?^\}", text, re.M | re.S).group(0)
+    out = subprocess.run(["bash", "-c", fn + '\nfic_name "Some-Owner/my.repo" "harness-main"'],
+                         capture_output=True, text=True, check=True).stdout
+    assert out == "github-Some-Owner-my-repo-harness-main"
+    assert '--name "$fic"' in text and '--name "github-$ENVN"' not in text

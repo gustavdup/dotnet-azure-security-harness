@@ -10,19 +10,19 @@
 #                          PR-04 or PR-04-KEYS. Shown on every run, the PR comment and the dashboard.
 # PR-04, PR-04-KEYS and HX-SUPPRESS always block: any other mode for them (or the default) is ignored.
 #
-# The dates below are SUGGESTIONS (2 to 4 weeks from switch-on, 14 Dec 2026).
-# Item 0A.2: size the backlog on the real repo first, then set these from the counts.
+# The dates below are examples. Size the backlog on your repo first (the first runs show the counts),
+# then set each date 2 to 4 weeks after your switch-on day. A date in the past simply blocks.
 version: 1
 timezone_offset_hours: 2     # SAST. "Today" for every date in this file and in suppressions.yml
 default: block               # any gate not listed blocks
 
 gates:
-  # pr-gate
+  # pr-gate. CodeQL (the codeql.yml caller) reports to code scanning, not to this verdict, so it
+  # has no gate here.
   PR-01:     { mode: block, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
   PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
   PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
   PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
-  PR-02-CQL: { mode: block-new, owner: "[Security owner]", note: "CodeQL (Tier 1); gated by the code scanning ruleset rule" }
   PR-03:     { mode: block, owner: "[Dev lead]", note: "Dependency review (Tier 1)" }
   PR-04:     { mode: block, owner: "[Security owner]", note: "Gitleaks; secrets are never excepted" }
   PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key container files (.pfx, .p12, .key, .pem, .publishsettings)" }
@@ -52,7 +52,7 @@ gates:
   HX-VERSIONS: { mode: block-new, owner: "[Dev lead]", note: "Versions and updates" }
 
 # Dated backlog baselines: a bulk exception with one shared expiry. An expired or missing
-# baseline fails HX-POLICY. The sample app is clean, so both start empty.
+# baseline fails HX-POLICY. Both start empty; fill them only from the first runs' backlog counts.
 baselines:
   checkov:
     file: .harness/baselines/checkov.baseline.json

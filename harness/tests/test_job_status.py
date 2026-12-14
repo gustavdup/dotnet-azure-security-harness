@@ -318,3 +318,21 @@ def test_findings_at_the_same_place_share_one_annotation(tmp_path, config_dir):
     lines = report.job_annotations(s, found)
     assert len(lines) == 3
     assert lines[1] == "::error file=src/M.cs,line=99,title=PR-06-SEC::2 findings here: test failed: T04a; test failed: T04b"
+
+
+SLNX = '''﻿<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/App.Core/App.Core.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test\\App.Tests\\App.Tests.csproj" />
+    <Project Type="Classic C#" Path="test/App.SecurityTests/App.SecurityTests.csproj" Id="x" />
+  </Folder>
+</Solution>
+'''
+
+
+def test_slnx_solutions_are_read_too():
+    sec, unit = S.test_projects(SLNX, _read, S.DEFAULT_SECURITY_TEST_PATTERNS)
+    assert sec == ["test/App.SecurityTests/App.SecurityTests.csproj"]
+    assert unit == ["test/App.Tests/App.Tests.csproj"]

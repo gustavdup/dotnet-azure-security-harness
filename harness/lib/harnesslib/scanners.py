@@ -300,18 +300,21 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
 
 DEFAULT_SECURITY_TEST_PATTERNS = ("*.SecurityTests", "*.ProductionExposureTests")
 _SLN_PROJECT = re.compile(r'^Project\("\{[^}]+\}"\)\s*=\s*"(?P<name>[^"]+)",\s*"(?P<path>[^"]+\.csproj)"', re.M)
+# .slnx (the XML solution format): <Project Path="src/App/App.csproj" />, at any depth under <Folder>.
+_SLNX_PROJECT = re.compile(r'<Project\b[^>]*?\bPath\s*=\s*"(?P<path>[^"]+\.csproj)"', re.I)
 _TEST_SDK = re.compile(r"Microsoft\.NET\.Test\.Sdk|<IsTestProject>\s*true\s*</IsTestProject>", re.I)
 
 
 def test_projects(sln_text: str, read_text, patterns) -> tuple[list[str], list[str]]:
-    """Split the solution's test projects into (security, unit) by project name.
+    """Split the solution's test projects (.sln or .slnx) into (security, unit) by project name.
 
     A test project references Microsoft.NET.Test.Sdk or sets IsTestProject. It is a security
     test project when its name (the .csproj file name without the extension) matches one of
     the shell-style patterns, case-insensitively. Paths are returned with forward slashes."""
     security, unit = [], []
     pats = [str(p).lower() for p in patterns]
-    for m in _SLN_PROJECT.finditer(sln_text):
+    rx = _SLNX_PROJECT if sln_text.lstrip("\ufeff \r\n\t").startswith("<") else _SLN_PROJECT
+    for m in rx.finditer(sln_text):
         path = m.group("path").replace("\\", "/")
         if not _TEST_SDK.search(read_text(path) or ""):
             continue

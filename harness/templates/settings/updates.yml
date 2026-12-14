@@ -24,6 +24,15 @@ jobs:
     app_version_updates: "off"   # off | weekly | monthly
     app_security_updates: "on"
     auto_merge: "off"
+  npm:
+    name: npm (app)
+    covers: Every package.json and lock file in the repo (nothing to do when there is none)
+    kind: app
+    ecosystem: npm
+    directories: ["**/*"]
+    app_version_updates: "off"   # off | weekly | monthly
+    app_security_updates: "on"
+    auto_merge: "off"
   github-actions:
     name: GitHub Actions (harness release pin)
     covers: The harness callers in .github/workflows (the central harness release SHA)

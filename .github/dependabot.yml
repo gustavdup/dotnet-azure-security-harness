@@ -175,7 +175,7 @@ updates:
     labels: [dependencies, harness]
 
   # Scanner images: one-line Dockerfiles (FROM image:tag@sha256:digest) under harness/images/.
-  # The workflows read the pin from there (harness-setup exports GITLEAKS_IMAGE and the rest), so
+  # The workflows read the pin from there (harness/bin/setup-job.sh exports GITLEAKS_IMAGE and the rest), so
   # a Dependabot pull request here changes the image the gate runs. Never auto-merged
   # (enforced in harnesslib/updates.py): a scanner update can change what the gate finds.
   - package-ecosystem: docker

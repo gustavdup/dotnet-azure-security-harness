@@ -493,7 +493,7 @@ Bicep CLI, and the runner label. The Semgrep rule packs and Bicep API versions a
 reason and shown as NOT_TRACKED.
 
 **Scanner images.** Each image is one line in `harness/images/<tool>/Dockerfile`
-(`FROM image:tag@sha256:digest`). `harness-setup` exports `GITLEAKS_IMAGE`, `SEMGREP_IMAGE`,
+(`FROM image:tag@sha256:digest`). `harness/bin/setup-job.sh` exports `GITLEAKS_IMAGE`, `SEMGREP_IMAGE`,
 `CHECKOV_IMAGE` and the rest from those files, and stops the job if a pin has no digest. To bump an
 image by hand, change that one line. No workflow pins an image itself.
 

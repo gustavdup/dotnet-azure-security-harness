@@ -3,7 +3,7 @@
 Every path in app.yml is relative to `root`, and `root` is relative to the repo root. The default
 for everything is the repo root, so a repo whose solution, global.json and infra/ sit at the top
 needs no app.yml at all. Workflows read the values through `python -m harnesslib app-env`
-(harness-setup writes them to $GITHUB_ENV); harness code reads them through load().
+(harness/bin/setup-job.sh writes them to $GITHUB_ENV); harness code reads them through load().
 """
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from .policy import PolicyError, load_yaml
 
 DEFAULTS = {
     "root": ".",
-    "solution": "",            # empty: the only *.sln in root
+    "solution": "",            # empty: the only *.sln or *.slnx in root
     "global_json": "global.json",
     "nuget_config": "",        # empty: NuGet's own search (root and its parents)
-    "infra_dir": "infra",
+    "infra_dir": "infra",      # "none": no infrastructure code here (PR-07 and PR-07-BASICAUTH NOT_CONFIGURED)
     "test_globs": ["**/*.csproj"],
     "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
     "anonymous_allowlist_file": "",
@@ -31,7 +31,7 @@ class App:
     solution: str               # repo-relative
     global_json: str            # repo-relative
     nuget_config: str           # repo-relative or ""
-    infra_dir: str              # repo-relative
+    infra_dir: str              # repo-relative; "" when app.yml says infra_dir: none
     test_globs: list = field(default_factory=list)            # relative to root
     security_test_projects: list = field(default_factory=list)
     anonymous_allowlist_file: str = ""                         # repo-relative or ""
@@ -83,9 +83,10 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
         raise PolicyError(f"harness/config/app.yml: root {root!r} is not a folder in the repo")
     sln = str(data["solution"] or "")
     if not sln:
-        found = sorted(p.name for p in (repo / root).glob("*.sln"))
+        found = sorted(p.name for p in (repo / root).iterdir() if p.is_file() and p.suffix.lower() in (".sln", ".slnx"))
         if len(found) != 1:
-            raise PolicyError(f"harness/config/app.yml: set solution; {root!r} holds {len(found)} .sln files")
+            raise PolicyError(f"app.yml (.harness/ in a product repo, harness/config in the harness repo): set solution; "
+                              f"{root!r} holds {len(found)} .sln/.slnx files")
         sln = found[0]
     sln = _join(root, _clean("solution", sln))
     if not (repo / sln).is_file():
@@ -102,7 +103,8 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),
                nuget_config=_join(root, nuget) if nuget else "",
-               infra_dir=_join(root, _clean("infra_dir", data["infra_dir"])),
+               infra_dir="" if str(data["infra_dir"]).strip().lower() == "none"
+               else _join(root, _clean("infra_dir", data["infra_dir"])),
                test_globs=[str(g) for g in globs], security_test_projects=[str(p) for p in pats],
                anonymous_allowlist_file=_join(root, allow) if allow else "")
 
@@ -111,4 +113,4 @@ def env_lines(app: App) -> list[str]:
     """NAME=value lines for $GITHUB_ENV. APP_SOLUTION is relative to APP_ROOT: run dotnet from
     inside APP_ROOT so the app's global.json (found from the working directory up) applies."""
     return [f"APP_ROOT={app.root}", f"APP_SOLUTION={app.from_root(app.solution)}",
-            f"APP_GLOBAL_JSON={app.global_json}", f"APP_INFRA_DIR={app.infra_dir}"]
+            f"APP_GLOBAL_JSON={app.global_json}", f"APP_INFRA_DIR={app.infra_dir or 'none'}"]

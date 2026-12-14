@@ -424,6 +424,22 @@ def test_app_job_with_version_updates_on_is_checked(tmp_path, monkeypatch):
     assert next(r for r in rows if r["id"] == "npm")["state"] == "NOT_TRACKED"
 
 
+def test_an_app_job_for_an_ecosystem_the_repo_does_not_use_is_not_a_finding(tmp_path, monkeypatch):
+    """npm version updates on, but no package.json: Dependabot has nothing to run, not a missed job."""
+    from harnesslib import updates as U
+    import yaml
+    _dotnet(monkeypatch)
+    data = yaml.safe_load((REPO / "harness/config/updates.yml").read_text())
+    data["jobs"]["npm"]["app_version_updates"] = "weekly"
+    p = tmp_path / "u.yml"
+    p.write_text(yaml.safe_dump(data))
+    upd = U.load_updates(p)
+    npm = next(r for r in V._job_rows(upd, [], "", [], "", NOW, {}, {}, {"nuget"}) if r["id"] == "npm")
+    assert npm["state"] == "NOT_TRACKED" and "no npm manifest" in npm["note"]
+    npm = next(r for r in V._job_rows(upd, [], "", [], "", NOW, {}, {}, {"nuget", "npm"}) if r["id"] == "npm")
+    assert npm["state"] == "FAIL"
+
+
 def test_replaced_group_pr_keeps_its_age(monkeypatch):
     # Dependabot closes a group pull request and opens a new one when the set of updates changes
     # (seen on this repo: #3 microsoft-b764464ffa closed 6 s after #21 microsoft-93c0522545 opened).
