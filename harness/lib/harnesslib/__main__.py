@@ -185,9 +185,21 @@ def cmd_dependency_review_allow(a):
 def cmd_parse_dotnet(a):
     text = Path(a.log).read_text(encoding="utf-8", errors="replace") if Path(a.log).exists() else ""
     guard = _guard()
-    outs = scanners.parse_dotnet_log(text, a.exit_code, guard["ca_security_rule_pattern"])
+    vulnerable, missing = None, ""
+    if a.vulnerable:
+        try:
+            vulnerable = json.loads(Path(a.vulnerable).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            missing = f"dotnet list package --vulnerable gave no report: {str(exc)[:150]}"
+    urls = {s.nuget_advisory_url for s in policy.load_suppressions(S("suppressions.yml"), _today()).active if s.nuget_advisory_url}
+    outs = scanners.parse_dotnet_log(text, a.exit_code, guard["ca_security_rule_pattern"], vulnerable, urls)
     if not text:
         outs = {k: scanners.Outcome("INFRA", "no_build_log") for k in outs}
+    elif missing:
+        # The independent package listing did not run: PR-01 and PR-01-MED cannot be a pass.
+        for k in ("PR-01", "PR-01-MED"):
+            if outs[k].status == "PASS":
+                outs[k] = scanners.Outcome("INFRA", "vulnerable_package_list_missing", detail=missing)
     ids = a.only or list(outs)
     for cid in ids:
         target = a.rename.get(cid, cid) if a.rename else cid
@@ -367,7 +379,18 @@ def _tracked_files() -> list[str]:
 
 def cmd_suppression_audit(a):
     """HX-SUPPRESS: scanner ignore files and other ways around a check outside suppressions.yml."""
-    return _with_start("HX-SUPPRESS", lambda: guards.suppression_audit(_tracked_files()))
+    def run():
+        files = _tracked_files()
+        urls = {s.nuget_advisory_url for s in policy.load_suppressions(S("suppressions.yml"), _today()).active if s.nuget_advisory_url}
+        msbuild = {}
+        for f in files:
+            if f.lower().endswith(guards.MSBUILD_FILES):
+                try:
+                    msbuild[f] = (REPO / f).read_text(encoding="utf-8", errors="replace")[:500000]
+                except OSError:
+                    continue
+        return guards.suppression_audit(files, guards.nuget_audit_problems(msbuild, urls))
+    return _with_start("HX-SUPPRESS", run)
 
 
 def cmd_semgrep_excludes(a):
@@ -726,6 +749,7 @@ def main(argv=None) -> int:
     s.add_argument("--detail"); s.set_defaults(fn=cmd_finish)
     s = sub.add_parser("nuget-props"); s.add_argument("--out", required=True); s.set_defaults(fn=cmd_nuget_props)
     s = sub.add_parser("parse-dotnet"); s.add_argument("--log", required=True); s.add_argument("--exit-code", type=int, required=True)
+    s.add_argument("--vulnerable", help="dotnet list package --vulnerable --include-transitive --format json output")
     s.add_argument("--only", action="append"); s.add_argument("--rename", type=lambda x: dict(p.split("=") for p in x.split(",")))
     s.set_defaults(fn=cmd_parse_dotnet)
     s = sub.add_parser("parse-trx"); s.add_argument("--check", default="PR-06"); s.add_argument("--glob", action="append", required=True)

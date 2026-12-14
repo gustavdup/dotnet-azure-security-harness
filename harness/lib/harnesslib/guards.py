@@ -228,3 +228,43 @@ def suppression_audit(files: list[str], extra_problems: list[str] | None = None)
         return Outcome("FAIL", "scanner_suppression_outside_suppressions_yml", 0, total, new_findings=len(problems),
                        detail="; ".join(problems[:6]), findings=_findings(problems))
     return Outcome("PASS", "ok", 1, 1)
+
+
+# NuGet Audit switched off, narrowed or suppressed in MSBuild files (HX-SUPPRESS). The gate forces
+# NuGet Audit on with global properties and cross-checks with `dotnet list package --vulnerable`;
+# this static audit names the setting, so the fix is clear and nothing relies on one layer.
+MSBUILD_FILES = (".csproj", ".vbproj", ".fsproj", ".props", ".targets", ".rsp")
+_NUGET_RULES = (
+    (re.compile(r"<NuGetAudit\b[^>]*>\s*false\s*<", re.I), "sets NuGetAudit to false"),
+    (re.compile(r"<NuGetAuditMode\b[^>]*>\s*direct\s*<", re.I), "sets NuGetAuditMode to direct (transitive packages unchecked)"),
+    (re.compile(r"<NuGetAuditLevel\b[^>]*>\s*(moderate|high|critical)\s*<", re.I), "raises NuGetAuditLevel"),
+    (re.compile(r"<NoWarn\b[^>]*>[^<]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in NoWarn"),
+    (re.compile(r"\bNoWarn\s*=\s*\"[^\"]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in a NoWarn attribute"),
+    (re.compile(r"<WarningsNotAsErrors\b[^>]*>[^<]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in WarningsNotAsErrors"),
+    (re.compile(r"TreatAsLocalProperty\s*=\s*\"[^\"]*(NuGetAudit|NoWarn|WarningsAsErrors|WarningsNotAsErrors|"
+                r"CustomAfterMicrosoftCommonProps)", re.I), "overrides the harness's global NuGet Audit properties (TreatAsLocalProperty)"),
+)
+_RSP = re.compile(r"(NuGetAudit|nowarn|NoWarn|WarningsNotAsErrors|CustomAfterMicrosoftCommonProps)", re.I)
+_SUPPRESS = re.compile(r"<NuGetAuditSuppress\b[^>]*\bInclude\s*=\s*\"([^\"]+)\"", re.I)
+
+
+def nuget_audit_problems(files: dict[str, str], active_urls: set) -> list[str]:
+    """path:line problems for NuGet Audit settings that a product must not set itself. A
+    NuGetAuditSuppress item passes only when its URL is an active suppressions.yml entry's
+    nuget_advisory_url (the gate generates those itself)."""
+    out = []
+    for path, text in sorted(files.items()):
+        def line(pos):
+            return text.count("\n", 0, pos) + 1
+        if path.lower().endswith(".rsp"):
+            for m in _RSP.finditer(text):
+                out.append(f"{path}:{line(m.start())} sets {m.group(1)} on every build from a response file")
+            continue
+        for rx, what in _NUGET_RULES:
+            for m in rx.finditer(text):
+                out.append(f"{path}:{line(m.start())} {what}")
+        for m in _SUPPRESS.finditer(text):
+            if m.group(1).strip() not in active_urls:
+                out.append(f"{path}:{line(m.start())} suppresses {m.group(1).strip()} without an active suppressions.yml entry "
+                           f"(nuget_advisory_url)")
+    return out

@@ -254,10 +254,22 @@ jobs:
       - *harness
       - name: Start results
         run: for c in PR-01 PR-01-CA PR-01-MED PR-06; do python -m harnesslib start "$c"; done
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - &dotnet-fallback
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          # Not global-json-file: an out-of-date pin is PR-09's finding, and must not stop the build.
           dotnet-version: "10.0.x"
+      - &global-json
+        name: The app's global.json SDK (when it has one)
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - &dotnet-pinned
+        # The SDK global.json pins. An out-of-date or missing pin is PR-09's finding and must not
+        # stop the build: this step may fail, and the 10.0.x SDK above is the fallback.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
       - name: NuGet Audit settings from suppressions.yml
         run: python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
       - name: Restore with NuGet Audit (all mode, NU1903/NU1904 as errors)
@@ -265,9 +277,16 @@ jobs:
           set +e
           out="$GITHUB_WORKSPACE/harness-out"
           cd "$APP_ROOT"
-          dotnet restore "$APP_SOLUTION" -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+          # Global properties win over the project's own (NuGetAudit=false, NoWarn, a lower level);
+          # -noAutoResponse ignores a Directory.Build.rsp. HX-SUPPRESS names any such setting.
+          dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors= \
             2>&1 | tee "$out/restore.log"
           echo "RESTORE_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+          # A second, independent listing: it ignores NoWarn and NuGetAuditSuppress in project files
+          # (PR-01 applies only suppressions.yml entries to it).
+          dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json > "$out/vulnerable.json" 2> "$out/vulnerable.err"
+          echo "dotnet list package --vulnerable: exit $?"
       - name: Build with the security analysers
         run: |
           # Audit already ran in the restore step. It is off here so that a vulnerable package
@@ -285,7 +304,7 @@ jobs:
           cat harness-out/restore.log harness-out/build.log > harness-out/dotnet.log 2>/dev/null
           code=0
           if [ "${RESTORE_EXIT:-1}" != "0" ] || [ "${BUILD_EXIT:-1}" != "0" ]; then code=1; fi
-          python -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code"
+          python -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
       - name: Unit tests (every test project except the security tests)
         if: env.BUILD_EXIT == '0'
         run: |
@@ -344,9 +363,9 @@ jobs:
       - *harness
       - name: Start results
         run: python -m harnesslib start PR-06-SEC
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
+      - *dotnet-fallback
+      - *global-json
+      - *dotnet-pinned
       - name: Build and run each security test project
         run: |
           set +e
