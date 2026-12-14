@@ -257,6 +257,8 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
 def _block_date(r: dict, warn_gates: list) -> str:
     for g in warn_gates:
         if g.get("check_id") == r["check_id"]:
+            if not g.get("flip_date"):
+                return "always warns (never blocks)"
             return f"blocks from {g.get('flip_date')} ({g.get('days_left')} days)"
     m = re.search(r"\d{4}-\d{2}-\d{2}", str(r.get("mode", "")))
     return f"blocks from {m.group(0)}" if m else "warn only"
@@ -313,8 +315,9 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                 lines.append(f"{cells[0]} | {_block_date(r, verdict.get('warn_gates') or []) if i == 0 else ''} | {cells[1]}")
         lines += ["", "</details>", ""]
     if passed:
-        lines += [f"<details><summary>Passed ({len(passed)})</summary>", "",
-                  ", ".join(f"{r['check_id']} {esc(r.get('name', ''), 80)}" for r in passed), "", "</details>", ""]
+        lines += [f"<details><summary>Passed ({len(passed)})</summary>", "", "| Check | What it checks |", "|---|---|"]
+        lines += [f"| {esc(r['check_id'], 20)} | {esc(r.get('name', ''), 80)} |" for r in passed]
+        lines += ["", "</details>", ""]
     lines.append("This comment is updated on every push. Anyone with Copilot can also use \"Explain error\" on a failed job.")
     body = "\n".join(lines) + "\n"
     if len(body) > MAX_BODY:
