@@ -1,4 +1,4 @@
-"""Command line for the harness. Run from the repo root with PYTHONPATH=harness:
+"""Command line for the harness. Run from the repo root with PYTHONPATH=harness/lib:
 
     python -m harnesslib <command> [options]
 
@@ -251,6 +251,15 @@ def cmd_parse_checkov(a):
     return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir))
 
 
+def cmd_checkov_canary(a):
+    problems = scanners.checkov_canary_problems(Path(a.report), REPO / scanners.CHECKOV_CUSTOM_DIR)
+    for p in problems:
+        print(f"::error title=PR-07 custom checks::{p}")
+    if not problems:
+        print("PR-07 custom checks loaded: " + ", ".join(scanners.custom_check_ids(REPO / scanners.CHECKOV_CUSTOM_DIR)))
+    return 3 if problems else 0
+
+
 def cmd_bicep_guard(a):
     return _with_start("PR-07-BASICAUTH", lambda: guards.bicep_basic_auth(guards.read_tree(REPO, "infra/**/*.bicep")))
 
@@ -311,7 +320,7 @@ def cmd_estate(a):
             work = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "fortigate"
             work.mkdir(parents=True, exist_ok=True)
             src = estate.AzBlobSource(az, fc.get("storage_account", ""), fc.get("container", ""), fc.get("prefix", ""), work)
-            approved = estate.approved_change_keys(REPO / fc.get("approved_changes_dir", "harness/estate/approved-changes/fortigate"), _today())
+            approved = estate.approved_change_keys(REPO / fc.get("approved_changes_dir", "harness/github/nightly-estate/EST-04-fortigate-diff/approved-changes"), _today())
             return estate.fortigate_diff(fc, src, now, approved, _azure_creds())
     else:
         print(f"unknown estate check {a.check}", file=sys.stderr)
@@ -566,10 +575,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
     s.add_argument("--dir", default="infra", help="the folder Checkov scanned (-d), for repo-relative finding paths")
     s.set_defaults(fn=cmd_parse_checkov)
+    s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
+    s.add_argument("--report", required=True); s.set_defaults(fn=cmd_checkov_canary)
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
-    s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/tools/advisory-watch/stack-manifest.yml")
+    s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="harness/github/advisory-watch/stack-manifest.yml")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")

@@ -1,4 +1,4 @@
-# azure-monitoring: Azure-native identity and control-plane alerting
+# Azure alert rules (harness/azure/alerts): Azure-native identity and control-plane alerting
 
 This package is **not** run by GitHub Actions. You deploy it once into Azure, and Azure Monitor
 runs the rules every `evaluationFrequencyMinutes` (5, 10 or 15; 15 is the cheaper choice). It replaces the identity and control-plane parts of the old
@@ -19,7 +19,7 @@ Why it is in Azure and not in GitHub:
 > **Exporting Entra ID AuditLogs to Log Analytics works on Entra ID Free** (tested on a Free
 > tenant). **SignInLogs need Entra ID P1 or P2** (a Free tenant is refused as "non-premium"); no
 > rule here uses them. The export needs Security Administrator or Global Administrator.
-> Create it with the `az rest` PUT in `SETUP-GUIDE.md` 2.5 or in the Entra portal:
+> Create it with the `az rest` PUT in `harness/docs/SETUP-GUIDE.md` 2.5 or in the Entra portal:
 > `entra-diagnostics.bicep` deploys at tenant scope, which also needs rights at the tenant root
 > ("/") and otherwise fails with `AuthorizationFailed`. Without the export, deploy `main.bicep`
 > with `enableEntraRules=false`; the Activity Log rules (W-3, W-4, N-5, N-6) work without it.
@@ -36,10 +36,10 @@ Why it is in Azure and not in GitHub:
 | `activity-log.bicep` | Subscription | The subscription Activity Log to the workspace (table `AzureActivity`). One per subscription. |
 | `main.bicep` | Resource group of the workspace | Action groups, alert rules, optional Teams Logic App, optional escalation Logic App, optional App Insights tests |
 | `modules/` | | Role assignments used by `main.bicep` |
-| `snippets/disable-basic-auth.bicep` | | Guidance for `infra/`: basic-auth publishing off |
+| `harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep` | | Guidance for `infra/`: basic-auth publishing off |
 | `main.parameters.example.json` | | Example parameters. Copy, fill in, keep out of git if it holds phone numbers. |
 
-Deployment steps, roles and checks are in `SETUP-GUIDE.md` section 2.
+Deployment steps, roles and checks are in `harness/docs/SETUP-GUIDE.md` section 2.
 
 ## Rules, routes, owners and response cards
 
@@ -66,7 +66,7 @@ Acknowledged) or in the Azure mobile app (Alerts).
 
 Where to see them: the Grafana dashboard `security-harness` (portal > Monitor > Dashboards with
 Grafana; deployed from `harness/azure/`), row "Identity (Azure alerts)": every `harness-*` alert of
-the last 30 days, with its state, next to the GitHub results. `SETUP-GUIDE.md` 3.1.
+the last 30 days, with its state, next to the GitHub results. `harness/docs/SETUP-GUIDE.md` 3.1.
 
 ## How the rules avoid missing late rows
 
@@ -131,7 +131,7 @@ Activity Log (VERIFY), so rule W-3 cannot tell it from a pipeline deploy. Before
 
 1. Set `basicPublishingCredentialsPolicies` `scm` and `ftp` to `allow: false` on every App
    Service and Function App, including slots. Copy the two child resources from
-   `snippets/disable-basic-auth.bicep` into `infra/`.
+   `harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep` into `infra/`.
 2. The PR gate check `PR-07-BASICAUTH` fails when a `Microsoft.Web/sites` resource in `infra/`
    lacks either policy. It warns until 28 Dec 2026, then blocks.
 3. Rule W-3 also alerts when anyone turns basic auth back on
@@ -153,5 +153,5 @@ AzureActivity
 
 ```sh
 docker run --rm -v "$PWD":/w -w /w mcr.microsoft.com/azure-cli sh -c \
-  'az bicep install && for f in azure-monitoring/*.bicep azure-monitoring/snippets/*.bicep; do az bicep build -f "$f" --stdout >/dev/null && az bicep lint -f "$f"; done'
+  'az bicep install && for f in harness/azure/alerts/*.bicep harness/azure/alerts/modules/*.bicep harness/azure/results/main.bicep harness/azure/grafana/dashboard.bicep harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep; do az bicep build -f "$f" --stdout >/dev/null && az bicep lint -f "$f"; done'
 ```

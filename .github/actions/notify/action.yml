@@ -1,4 +1,4 @@
-# The shared notify step (harness/README.md section 6). Checks never talk to a channel directly.
+# The shared notify step (harness/README.md#alert-routes). Checks never talk to a channel directly.
 # Routes each payload page / teams / summary (harness/config/alert-routes.yml), writes delivery
 # records, keeps alert state (Open, Resolved), appends the run to the rolling history and builds
 # the self-contained dashboard. Never used by pull_request jobs (they hold no secrets).

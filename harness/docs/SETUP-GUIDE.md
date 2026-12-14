@@ -87,7 +87,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
    rsync -a --exclude __pycache__ --exclude .pytest_cache "$STAGING/.github/" .github/
    rsync -a --exclude __pycache__ --exclude .pytest_cache --exclude report/dashboard-mockup.html "$STAGING/harness/" harness/
    ```
-   `azure-monitoring/` is deployed from your machine (part 2). You can keep it in the repo too,
+   `harness/azure/alerts/` is deployed from your machine (part 2). You can keep it in the repo too,
    for review; Actions never runs it.
 3. Replace `@CHANGE-ME-org/...` in `.github/CODEOWNERS` with your real teams. Each team needs at
    least two people.
@@ -108,7 +108,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 
 Security tests (T01 to T04) run in their own job, "Security tests (T01-T04 and yours)", as
 check PR-06-SEC. The four tests were written for the sample app. Port them or write your own
-before you rely on that job: see `harness/SECURITY-TESTS.md`. To add a security test, put it in
+before you rely on that job: see `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`. To add a security test, put it in
 any test project whose name ends in `.SecurityTests`, or add your own name pattern to
 `security_test_projects` in `harness/config/guard.yml`.
 
@@ -139,8 +139,8 @@ Secrets go on the `harness-main` environment, so a pull request job can never re
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 
-One token serves every reader (optional but recommended; full table in `harness/README.md`
-section 10, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
+One token serves every reader (optional but recommended; full table in
+`harness/README.md#versions-and-updates`, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
 tokens > Generate. Resource owner: the org. Repository access: only this repo. Expiry: 90 days.
 
 - `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, and EST-07): Repository permissions, all
@@ -178,7 +178,7 @@ the nightly workflow, not to the checks.
 
 1. Dry run, changes nothing:
    ```sh
-   python3.12 harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+   python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
      plan --repo gustavdup/harness-sample --resolve
    ```
 2. Read the plan. It lists every API call: the `main` ruleset with `verdict` as the required check
@@ -188,17 +188,17 @@ the nightly workflow, not to the checks.
    puts on its pull requests (every label used in `.github/dependabot.yml`, plus `[labels]` in
    `baseline.toml`; without them Dependabot says "labels could not be found"), and Tier 1 settings
    when `tier = "ghas"` (or `--tier ghas`). Before `--apply`, replace the `CHANGE-ME` values in
-   `harness/tools/repo-baseline/baseline.toml` (prod reviewers, code owners).
+   `harness/github/repo-baseline/baseline.toml` (prod reviewers, code owners).
 3. Apply:
    ```sh
-   python3.12 harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+   python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
      plan --repo gustavdup/harness-sample --apply
    ```
    Type the repo name when asked.
 
 **Check:**
 ```sh
-python3.12 harness/tools/repo-baseline/repo-baseline --config harness/tools/repo-baseline/baseline.toml \
+python3.12 harness/github/repo-baseline/repo-baseline --config harness/github/repo-baseline/baseline.toml \
   verify --repo gustavdup/harness-sample
 ```
 Every row should say `ok`. Rows that say "could not read" need an admin token (that is what
@@ -219,7 +219,7 @@ admin bypass.
    scanner images in `harness/images/*/Dockerfile`. Each has a matching entry in
    `harness/config/updates.yml`. Harness updates (Actions, pip, scanner images) arrive weekly as
    grouped pull requests. App version updates (NuGet, npm) are off by default; app security
-   updates arrive at once, grouped. See `harness/README.md` section 10, "Who updates what".
+   updates arrive at once, grouped. See `harness/README.md#versions-and-updates`, "Who updates what".
 2. repo-baseline (1.3) switched on Dependabot alerts and security updates. **Dependabot alerts
    must be on**: EST-07 reads them. Check Settings > Code security > Dependabot alerts.
 3. Auto-merge is **off** for every update job. Leave it off unless the team decides otherwise.
@@ -227,7 +227,7 @@ admin bypass.
    1. Set `auto_merge: patch` or `patch-and-minor` for that job in `harness/config/updates.yml`.
       Majors and the docker job (scanner images) are never auto-merged, whatever you set.
    2. Settings > General > Pull Requests > tick **Allow auto-merge**, and set
-      `allow_auto_merge = true` under `[repo]` in `harness/tools/repo-baseline/baseline.toml`, so
+      `allow_auto_merge = true` under `[repo]` in `harness/github/repo-baseline/baseline.toml`, so
       GH-BASELINE does not report drift.
    3. Make sure `verdict` is a required check on `main` (1.8). The workflow refuses to turn on
       auto-merge without it.
@@ -243,7 +243,7 @@ run the fire drill (5.1) on the pull request.
 
 ### 1.5 Tier switches
 
-**Where:** `harness/tools/repo-baseline/baseline.toml`, then repo-baseline (1.3). **Who:** repo
+**Where:** `harness/github/repo-baseline/baseline.toml`, then repo-baseline (1.3). **Who:** repo
 admin, after the org owner has bought the add-on.
 
 repo-baseline sets the two variables `HARNESS_CODE_SECURITY` and `HARNESS_SECRET_PROTECTION`
@@ -372,7 +372,7 @@ two ways to do it, and both do the same stages in the same order:
 | A | Resource group and Log Analytics workspace | 2.3 |
 | B1 | Activity Log export (subscription) | 2.4 |
 | B2 | Entra audit log export (tenant) | 2.5 |
-| C | Action groups and identity and control-plane alert rules (`azure-monitoring/`) | 2.6 |
+| C | Action groups and identity and control-plane alert rules (`harness/azure/alerts/`) | 2.6 |
 | E1 | Managed identity for GitHub Actions and its federated credential | 2.7 |
 | D | Table `HarnessResults_CL`, data collection rule, Grafana dashboard, harness alert rules, role on the DCR | 2.8 |
 | C2 | Escalation Logic App (optional) | 2.9 |
@@ -483,7 +483,7 @@ Export Activity Logs > Add diagnostic setting > all categories > Send to `law-ha
 
 ```sh
 az deployment sub create --subscription $SUB -n harness-activity-log -l $LOC \
-  -f azure-monitoring/activity-log.bicep -p workspaceId=$WS_ID
+  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID
 ```
 
 Repeat for every subscription that hosts your apps.
@@ -510,7 +510,7 @@ az rest --method put --body @/tmp/harness-entra.json \
   --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01"
 ```
 
-`azure-monitoring/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
+`harness/azure/alerts/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
 tenant-scope deployment also needs rights at the tenant root ("/"), which normally means
 elevating a Global Administrator. Without that it fails with `AuthorizationFailed`. Prefer the
 PUT. `az rest` has no `--subscription`: this setting belongs to the tenant, not a subscription.
@@ -524,7 +524,7 @@ the Entra rules with `enableEntraRules=false` in 2.6.
 
 1. Copy the example parameters, then fill in the copy:
    ```sh
-   cp azure-monitoring/main.parameters.example.json ~/harness-monitoring.parameters.json
+   cp harness/azure/alerts/main.parameters.example.json ~/harness-monitoring.parameters.json
    ```
    - `workspaceName`: `law-harness`.
    - `pageSmsReceivers`, `pageVoiceReceivers`: the primary on-call person. `countryCode` without
@@ -533,7 +533,7 @@ the Entra rules with `enableEntraRules=false` in 2.6.
    - `backupSmsReceivers`, `backupVoiceReceivers`: the backup person, or `[]`.
    - `emailReceivers`: the alert mailbox.
    - `pipelineCallerIds`: the deploy pipeline's identity as it appears in the Activity Log
-     (see `azure-monitoring/README.md`, "Pipeline identities"), or `[]` (then every App Service
+     (see `harness/azure/alerts/README.md`, "Pipeline identities"), or `[]` (then every App Service
      deploy pages).
    - `enableEntraRules`: `false` if 2.5 is not done.
    - `enableEscalation`: `false` for now (2.9).
@@ -543,7 +543,7 @@ the Entra rules with `enableEntraRules=false` in 2.6.
 2. Deploy. The Teams URL is passed on the command line so it never lands in a file:
    ```sh
    read -rs TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
-   az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f azure-monitoring/main.bicep \
+   az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f harness/azure/alerts/main.bicep \
      -p @$HOME/harness-monitoring.parameters.json -p teamsWebhookUrl="$TEAMS_URL"
    PAGE_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)
    NOTIFY_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)
@@ -553,7 +553,7 @@ the Entra rules with `enableEntraRules=false` in 2.6.
 from the subscription Activity Log. A change to the **Entra** diagnostic setting
 (`microsoft.aadiam`) is a tenant-level operation and is not in any subscription's Activity Log, so
 W-4 cannot see it. Protect that setting with Entra roles (few Security Administrators) and check
-it in the monthly review; see `azure-monitoring/README.md`.
+it in the monthly review; see `harness/azure/alerts/README.md`.
 
 **Check:** portal > Monitor > Alerts > **Alert rules**: the `harness-*` rules are Enabled.
 Monitor > Alerts > **Action groups**: `ag-harness-page`, `ag-harness-page-backup`,
@@ -568,7 +568,7 @@ REPO=<owner>/<repo>
 az identity create --subscription $SUB -g $RG -n id-harness-github -l $LOC
 CLIENT_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --query clientId -o tsv)
 PRINCIPAL_ID=$(az identity show --subscription $SUB -g $RG -n id-harness-github --query principalId -o tsv)
-SUBJECT=$(harness/tools/repo-baseline/repo-baseline oidc --repo $REPO --environment harness-main --subject-only)
+SUBJECT=$(harness/github/repo-baseline/repo-baseline oidc --repo $REPO --environment harness-main --subject-only)
 echo "$SUBJECT"
 az identity federated-credential create --subscription $SUB -g $RG --identity-name id-harness-github \
   --name github-harness-main --issuer https://token.actions.githubusercontent.com \
@@ -611,11 +611,11 @@ Contributor on the subscription; it is done once per subscription.
    (`$PAGE_AG`), `notifyActionGroupId` (`$NOTIFY_AG`), `evaluationFrequencyMinutes`. Leave
    `harnessPrincipalId` empty (the role is granted in step 3).
    ```sh
-   cp harness/azure/main.parameters.example.json ~/harness.parameters.json
+   cp harness/azure/results/main.parameters.example.json ~/harness.parameters.json
    ```
 2. Deploy:
    ```sh
-   az deployment group create --subscription $SUB -g $RG -n harness-results -f harness/azure/main.bicep \
+   az deployment group create --subscription $SUB -g $RG -n harness-results -f harness/azure/results/main.bicep \
      -p @$HOME/harness.parameters.json
    DCR_ENDPOINT=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv)
    DCR_IMMUTABLE_ID=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv)
@@ -715,7 +715,7 @@ Workflows template expects a card and may reject it (VERIFY).
 **Where:** `infra/*.bicep` in the app repo. **Who:** the infra owner (whoever owns `infra/`).
 
 1. For every App Service and Function App, and every slot, add the two child resources from
-   `azure-monitoring/snippets/disable-basic-auth.bicep` (`scm` and `ftp`, `allow: false`).
+   `harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep` (`scm` and `ftp`, `allow: false`).
 2. Open a pull request. `PR-07-BASICAUTH` turns green.
 3. Deploy through the pipeline.
 
@@ -738,7 +738,7 @@ service you do not need). Each dashboard is an Azure resource (`Microsoft.Dashbo
 in your resource group; stage D (2.8) deploys it as `security-harness`.
 
 Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or the link that
-`setup.sh` prints at the end). Layout, as in `harness/report/dashboard-mockup.html`:
+`setup.sh` prints at the end). Layout, as in `harness/docs/dashboard-mockup.html`:
 
 | Where | Shows |
 | --- | --- |
@@ -872,7 +872,7 @@ Never publish it with GitHub Pages: on the Team plan, Pages from a private repo 
 
 ## 4. Azure alerts and GitHub results together
 
-The azure-monitoring rules read `AuditLogs` and `AzureActivity` in the same workspace, and the
+The Azure alert rules (`harness/azure/alerts/`) read `AuditLogs` and `AzureActivity` in the same workspace, and the
 escalation writes its rows into `HarnessResults_CL`. The Grafana dashboard shows both. Once 2.11 passes
 there is nothing more to connect. Part 5 tests every path.
 
@@ -915,7 +915,7 @@ In the pull request's checks list, these jobs turn red on the full set of plants
 "Security tests (T01-T04 and yours)", "Checkov and Bicep guard (infra/)" and "SDK currency and
 workflow hardening". `verdict` fails. Each failed security test is listed by name under
 PR-06-SEC in the verdict summary, and as an annotation on the security tests job. See
-`harness/SECURITY-TESTS.md` for what each test checks.
+`harness/github/pr-gate/PR-06-SEC-security-tests/README.md` for what each test checks.
 
 What a pass on `main` looks like: `verdict` green; PASS for PR-01, PR-01-MED, PR-02, PR-04,
 PR-04-KEYS, PR-05, PR-06 (5 of 5 unit tests), PR-06-SEC (13 of 13 security tests), PR-07, PR-09,
@@ -941,7 +941,7 @@ cannot run the scheduled jobs). **Who:** any developer.
 
 1. Make a copy of the watch config with a broken KEV URL:
    ```sh
-   AW=harness/tools/advisory-watch; mkdir -p /tmp/drill
+   AW=harness/github/advisory-watch; mkdir -p /tmp/drill
    python3.12 -c "import yaml,sys; c=yaml.safe_load(open('$AW/config.yml')); c['feeds']['cisa_kev']['options']['url']='https://kev.example.invalid/feed.json'; yaml.safe_dump(c,open('/tmp/drill/config.yml','w'))"
    ```
 2. Run only that feed:
@@ -974,7 +974,7 @@ agreement. This sends a real post.
 
 ```sh
 read -rs TEAMS_WEBHOOK_URL; export TEAMS_WEBHOOK_URL   # paste, Enter; keeps it out of shell history
-PYTHONPATH=harness python3.12 -m harnesslib notify --workflow drill --event workflow_dispatch \
+PYTHONPATH=harness/lib python3.12 -m harnesslib notify --workflow drill --event workflow_dispatch \
   --payloads harness/tests/fixtures/drill-alert.jsonl --archive /tmp/drill-teams --state /tmp/drill-teams/state.json
 unset TEAMS_WEBHOOK_URL
 ```
@@ -1024,7 +1024,7 @@ Enable the workflow again.
 
 ### 6.1 Add a suppression
 
-Follow `harness/README.md` section 3. Pull request, security owner approves, at most 30 days for
+Follow `harness/README.md#suppressions`. Pull request, security owner approves, at most 30 days for
 High and 7 days for Critical. Secrets are never suppressed.
 
 ### 6.2 Change rollout dates
@@ -1034,7 +1034,7 @@ extension per gate.
 
 ### 6.3 Add a component to the watch
 
-1. Edit `harness/tools/advisory-watch/stack-manifest.yml`: add the component, its version, and
+1. Edit `harness/github/advisory-watch/stack-manifest.yml`: add the component, its version, and
    whether it is internet facing (internet-facing KEV matches page).
 2. Pull request and merge.
 3. Run advisory-watch by hand with "Seed the state" ticked, so existing advisories for the new
@@ -1071,7 +1071,7 @@ Without Azure: change the UptimeRobot SMS contact.
 The OIDC subject does not match. The job must run in the `harness-main` environment on `main`.
 Check the federated credential's subject (2.7) is exactly what GitHub sends. GitHub may use the
 immutable form `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`; print it with
-`harness/tools/repo-baseline/repo-baseline oidc --repo <owner>/<repo> --environment harness-main --subject-only`
+`harness/github/repo-baseline/repo-baseline oidc --repo <owner>/<repo> --environment harness-main --subject-only`
 (case matters).
 Pull request jobs are refused on purpose.
 
@@ -1082,7 +1082,7 @@ Pull request jobs are refused on purpose.
 - It says `404`: `AZURE_MONITOR_DCR_ID` must be the immutable id (`dcr-...`), not the resource id.
 - It says `not_configured`: one of the five variables in 2.10 is empty.
 - It says `400` with "invalid or reserved" columns: a custom table refuses the names `title` and
-  `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/main.bicep`
+  `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/results/main.bicep`
   from this version so the table and the DCR use the same names.
 - The first rows into a new table can take 15 minutes or more.
 
@@ -1127,7 +1127,7 @@ NuGet Audit off, so a red build job never hides the security tests.
 FAIL "no_security_tests_found": no test project in the solution has a name that matches
 `security_test_projects` in `harness/config/guard.yml` (default `*.SecurityTests` and
 `*.ProductionExposureTests`). Rename your security test project or add its pattern there. This
-is never a pass. See `harness/SECURITY-TESTS.md`.
+is never a pass. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
 ### 7.9 PR-01 fails with NU1004 or "lock file out of date"
 
@@ -1146,7 +1146,7 @@ the workflow > Enable. AW-HEARTBEAT and the UptimeRobot heartbeat tell you when 
 ### 7.12 Rule W-3 fires for every pipeline deploy
 
 `pipelineCallerIds` does not match what the Activity Log records. Run the KQL in
-`azure-monitoring/README.md` ("Pipeline identities") after one pipeline deploy and use that value.
+`harness/azure/alerts/README.md` ("Pipeline identities") after one pipeline deploy and use that value.
 
 ---
 
@@ -1215,6 +1215,6 @@ Part 5, Fire drill
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
 Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`
-(from `setup.env.example`), or by hand copies of `azure-monitoring/main.parameters.example.json`
-and `harness/azure/main.parameters.example.json`. All three real files are gitignored. The Teams
+(from `setup.env.example`), or by hand copies of `harness/azure/alerts/main.parameters.example.json`
+and `harness/azure/results/main.parameters.example.json`. All three real files are gitignored. The Teams
 webhook URL for Azure is asked for hidden or passed on the command line (2.6), never stored in a file.

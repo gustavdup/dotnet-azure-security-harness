@@ -1,6 +1,6 @@
 # stack-manifest.yml: what the team runs that Dependabot cannot see.
 # Example values. Fill in real versions and owners before switching the watch on
-# (SETUP-GUIDE.md section 1.7). Owners are placeholders.
+# (harness/docs/SETUP-GUIDE.md section 1.7). Owners are placeholders.
 #
 # Fields per component:
 #   id               lower-case, hyphens; part of every dedup key, so do not rename casually

@@ -1,6 +1,6 @@
-# advisory-watch: changes in the OUTSIDE WORLD (harness/README.md section 1). Every 4 hours it reads the
+# advisory-watch: changes in the OUTSIDE WORLD (harness/README.md#what-runs-when). Every 4 hours it reads the
 # public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
-# Database) and matches them against harness/tools/advisory-watch/stack-manifest.yml.
+# Database) and matches them against harness/github/advisory-watch/stack-manifest.yml.
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
 # Cadence: ONE value, the cron below (17 */4 * * *: 00:17, 04:17, ... UTC, 6 runs a day).
@@ -87,7 +87,7 @@ jobs:
                 --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
                 --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")
           if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
-          cd harness/tools/advisory-watch
+          cd harness/github/advisory-watch
           set +e
           python -m advisory_watch "${args[@]}"
           echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"

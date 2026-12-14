@@ -1,4 +1,4 @@
-"""The result-file contract (harness/README.md section 2).
+"""The result-file contract (harness/README.md#reading-the-results).
 
 Every check writes one small KEY=VALUE file. It is the only thing the aggregator trusts.
 

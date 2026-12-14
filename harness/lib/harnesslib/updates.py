@@ -213,7 +213,7 @@ def load_updates(path: Path) -> UpdatesConfig:
             raise PolicyError(f"{path}: job {jid}: app_security_updates: off cannot be done per ecosystem. Dependabot "
                               "security updates are a repository setting and dependabot.yml has no per-ecosystem switch for "
                               "them (GitHub's options reference). Keep it on (one grouped pull request per ecosystem, never "
-                              "auto-merged), or turn security updates off for the whole repo in tools/repo-baseline")
+                              "auto-merged), or turn security updates off for the whole repo in harness/github/repo-baseline")
         job = UpdateJob(id=str(jid), name=str(j.get("name") or jid), ecosystem=norm_ecosystem(j["ecosystem"]),
                         directories=[norm_dir(d) for d in j["directories"]],
                         auto_merge=_auto_merge_value(j.get("auto_merge", "off"), f"{path}: job {jid}"),

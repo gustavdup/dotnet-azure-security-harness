@@ -382,6 +382,35 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
 # --------------------------------------------------------------------------- checkov
 
 
+CHECKOV_CUSTOM_DIR = "harness/github/pr-gate/PR-07-checkov/custom-checks"
+CHECKOV_CANARY = "harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep"
+
+
+def custom_check_ids(custom_dir: Path) -> list[str]:
+    """The ids of the harness custom Checkov checks (id="HX_..." in the check classes)."""
+    ids = []
+    for p in sorted(Path(custom_dir).glob("*.py")):
+        ids += re.findall(r'\bid\s*=\s*"(HX_[A-Z0-9_]+)"', p.read_text(encoding="utf-8"))
+    return ids
+
+
+def checkov_canary_problems(report: Path, custom_dir: Path) -> list[str]:
+    """Checkov does not fail when --external-checks-dir is wrong or empty: the custom checks just
+    do not run and PR-07 passes. The iac job scans a canary file that every custom check must fail
+    on; anything missing here is a configuration error (exit 3), never a pass."""
+    ids = custom_check_ids(custom_dir)
+    if not ids:
+        return [f"no custom Checkov checks (id=\"HX_...\") found in {custom_dir}"]
+    try:
+        data = json.loads(Path(report).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"canary report unreadable: {str(exc)[:200]}"]
+    failed = {c.get("check_id") for run in (data if isinstance(data, list) else [data]) if isinstance(run, dict)
+              for c in (run.get("results") or {}).get("failed_checks") or []}
+    return [f"custom check {i} did not run on the canary: is --external-checks-dir {custom_dir} right?"
+            for i in ids if i not in failed]
+
+
 def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | None = None, scan_dir: str = "") -> Outcome:
     """PR-07. The baseline is applied here, not with checkov --baseline: Checkov 3.4.15 writes an
     empty report (no summary) when --baseline is given and nothing fails, which reads as

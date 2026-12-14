@@ -18,10 +18,12 @@ def _all_pass(d: Path, ids):
 
 
 def _baselines(config_dir):
+    """Create the baseline files rollout.yml names (wherever they live), empty."""
     root = config_dir.parent.parent
-    (root / "harness/config/baselines").mkdir(parents=True, exist_ok=True)
-    for f in ("checkov.baseline.json", "semgrep.baseline.json"):
-        (root / "harness/config/baselines" / f).write_text("{}")
+    rollout = yaml.safe_load((config_dir / "rollout.yml").read_text()) or {}
+    for b in (rollout.get("baselines") or {}).values():
+        (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
+        (root / b["file"]).write_text("{}")
     return root
 
 

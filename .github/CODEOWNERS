@@ -1,6 +1,6 @@
 # Code owners for the security harness. A change to any path below needs a review from an owner
 # (enforced by the main ruleset's "require review from code owners" rule, applied by
-# tools/repo-baseline). Each owner team needs at least two people, or its only member cannot get
+# harness/github/repo-baseline). Each owner team needs at least two people, or its only member cannot get
 # their own change merged.
 #
 # Replace @CHANGE-ME-org/... with the real teams before switching on the ruleset.
@@ -11,11 +11,11 @@
 /harness/                         @CHANGE-ME-org/harness-owners
 /harness/config/rollout.yml       @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/suppressions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/config/baselines/        @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/**/*.baseline.json      @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 # Infrastructure as code
 /infra/                           @CHANGE-ME-org/harness-owners
-# Azure monitoring (Entra and control-plane alerts)
-/azure-monitoring/                @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-# Role assignment scripts, if present (see harness/README.md section 2)
+# Azure alert rules (Entra and control-plane). Must stay after /harness/ (later lines win).
+/harness/azure/alerts/            @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+# Role assignment scripts, if present (see harness/README.md#reading-the-results)
 /**/assign-roles-*.sh             @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners

@@ -1,5 +1,5 @@
 // Subscription Activity Log -> Log Analytics (table AzureActivity). One per subscription.
-//   az deployment sub create -l <region> -f azure-monitoring/activity-log.bicep -p workspaceId=<workspace resource id>
+//   az deployment sub create -l <region> -f harness/azure/alerts/activity-log.bicep -p workspaceId=<workspace resource id>
 targetScope = 'subscription'
 
 @description('Resource id of the Log Analytics workspace.')

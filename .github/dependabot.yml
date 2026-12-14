@@ -1,5 +1,5 @@
 # Dependabot (version and security updates). Security updates are switched on in the repo
-# settings by tools/repo-baseline. Owned by CODEOWNERS.
+# settings by harness/github/repo-baseline. Owned by CODEOWNERS.
 #
 # Who updates what (harness/config/updates.yml `kind`; harness/README.md "Who updates what"):
 #   app entries (nuget, npm): the team's own packages. Version updates are OFF by default
@@ -152,7 +152,7 @@ updates:
   # The advisory watch's own requirements.txt. repo-baseline is not listed: it uses the Python
   # standard library only and has no requirements file, so a pip job there would fail every week.
   - package-ecosystem: pip
-    directory: "/harness/tools/advisory-watch"
+    directory: "/harness/github/advisory-watch"
     schedule:
       interval: weekly
       day: monday

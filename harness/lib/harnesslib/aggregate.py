@@ -1,6 +1,6 @@
 """The aggregator: one verdict from many result files.
 
-Rules (harness/README.md section 2):
+Rules (harness/README.md#reading-the-results):
 
 - An expected result that is missing is a blocking failure (the job crashed, was cancelled,
   or was switched off without a reviewed change).

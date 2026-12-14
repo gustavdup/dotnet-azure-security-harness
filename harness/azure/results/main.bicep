@@ -1,18 +1,18 @@
 // Harness results in Azure Monitor: the HarnessResults_CL table, a Direct-kind data collection
 // rule (no data collection endpoint needed; VERIFY in the target region), the Monitoring Metrics
 // Publisher role on that DCR for the harness identity, the harness dashboard (Azure Monitor
-// dashboards with Grafana, module grafana/dashboard.bicep), and alert rules on the harness rows
+// dashboards with Grafana, module ../grafana/dashboard.bicep), and alert rules on the harness rows
 // (wake-up item W-6 and the missed-run alerts).
 //
 // Deploy into the resource group that holds the Log Analytics workspace. harness/azure/setup.sh
 // does it for you; by hand (copy the example parameters first, never edit the committed file):
-//   cp harness/azure/main.parameters.example.json ~/harness.parameters.json
-//   az deployment group create --subscription <sub> -g <rg> -f harness/azure/main.bicep -p @$HOME/harness.parameters.json
+//   cp harness/azure/results/main.parameters.example.json ~/harness.parameters.json
+//   az deployment group create --subscription <sub> -g <rg> -f harness/azure/results/main.bicep -p @$HOME/harness.parameters.json
 // Nothing here is deployed by GitHub Actions.
 
 targetScope = 'resourceGroup'
 
-@description('Name of the existing Log Analytics workspace (same one azure-monitoring/ sends to).')
+@description('Name of the existing Log Analytics workspace (same one harness/azure/alerts/ sends to).')
 param workspaceName string
 
 @description('Region for the DCR, dashboard and alert rules. Must match the workspace region.')
@@ -21,10 +21,10 @@ param location string = resourceGroup().location
 @description('Principal (object) id of the user-assigned managed identity that GitHub Actions logs in as. Empty: no role assignment.')
 param harnessPrincipalId string = ''
 
-@description('Resource id of ag-harness-page (from azure-monitoring/). Empty: the W-6 page rule is not created.')
+@description('Resource id of ag-harness-page (from harness/azure/alerts/). Empty: the W-6 page rule is not created.')
 param pageActionGroupId string = ''
 
-@description('Resource id of ag-harness-notify (from azure-monitoring/). Empty: the notify rules are not created.')
+@description('Resource id of ag-harness-notify (from harness/azure/alerts/). Empty: the notify rules are not created.')
 param notifyActionGroupId string = ''
 
 @description('Days to keep HarnessResults_CL rows. 30 days of retention are included in the ingestion price; longer costs extra.')
@@ -39,7 +39,7 @@ var tableName = 'HarnessResults_CL'
 var streamName = 'Custom-${tableName}'
 var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 
-// Columns: the alert payload schema 1.0 (tools/advisory-watch/alert-payload.schema.json), the
+// Columns: the alert payload schema 1.0 (harness/github/advisory-watch/alert-payload.schema.json), the
 // envelope (RecordType, state, route, workflow, run_id, repo, commit), delivery records and the
 // dashboard rows (check, warn_gate, suppression_expiring, version_component, update_job, token_expiry).
 // Reserved names: custom tables refuse 'title' and 'latest' ("invalid or reserved"), and the
@@ -157,7 +157,7 @@ resource publisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!e
 }
 
 // Needs the Microsoft.Dashboard resource provider registered in the subscription (setup.sh does it).
-module dashboard 'grafana/dashboard.bicep' = {
+module dashboard '../grafana/dashboard.bicep' = {
   name: 'harness-dashboard'
   params: {
     workspaceName: workspaceName

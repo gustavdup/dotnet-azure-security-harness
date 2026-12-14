@@ -4,7 +4,7 @@ An hourly watcher for new vulnerabilities in the parts of the stack that
 Dependabot cannot see: the FortiGate, the .NET runtime that App Service and
 Functions supply, ASP.NET Boilerplate and ASP.NET Zero, Azure platform services,
 Entra ID and GitHub Actions. It is part of the preventive security harness
-(harness/README.md section 1). Dependabot stays responsible for the NuGet
+(harness/README.md#what-runs-when). Dependabot stays responsible for the NuGet
 packages in the repo.
 
 Each run:

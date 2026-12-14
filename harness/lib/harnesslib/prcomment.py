@@ -1,4 +1,4 @@
-"""The fix-it pull request comment (harness/README.md section 2).
+"""The fix-it pull request comment (harness/README.md#reading-the-results).
 
 One sticky comment per pull request, found by the hidden marker MARKER and edited in place. It
 is rendered from the verdict job's verdict.json only (rows, findings, warn gates), so it never
@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from . import doclinks
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
@@ -445,7 +446,7 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
     fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
     ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
                   dependabot=author == "dependabot[bot]", fork=fork,
-                  readme_url=f"{server}/{repo}/blob/main/harness/README.md#2-reading-the-verdict" if repo else "harness/README.md")
+                  readme_url=doclinks.url("reading-the-results", server, repo))
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
     body = render(verdict, hints, ctx)

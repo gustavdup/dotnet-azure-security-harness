@@ -15,7 +15,7 @@ REPO=$(cd "$1" && pwd); OUT=$(mkdir -p "$2" && cd "$2" && pwd); BASE=${3:-}
 PY=${PYTHON:-python3.12}
 DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 
-export PYTHONPATH="$REPO/harness" HARNESS_REPO_ROOT="$REPO" HARNESS_RESULTS_DIR="$OUT/results" HARNESS_FINDINGS_DIR="$OUT/findings"
+export PYTHONPATH="$REPO/harness/lib" HARNESS_REPO_ROOT="$REPO" HARNESS_RESULTS_DIR="$OUT/results" HARNESS_FINDINGS_DIR="$OUT/findings"
 # Scanner images: the same pins as the workflows, from harness/images/<tool>/Dockerfile.
 pins=$(cd "$REPO" && "$PY" -m harnesslib image-pins) || { echo "scanner image pins unreadable" >&2; exit 3; }
 eval "$(printf '%s\n' "$pins" | sed -n 's/^\([A-Z_]*_IMAGE\)=\(.*\)$/\1="\2"/p')"
@@ -25,9 +25,9 @@ h() { (cd "$REPO" && "$PY" -m harnesslib "$@"); }
 echo "== PR-04 gitleaks"
 h start PR-04; h start PR-04-KEYS
 range=${BASE:+$BASE..HEAD}; range=${range:-HEAD}
-docker run --rm -v "$REPO":/repo -v "$OUT/tools":/out "$GITLEAKS_IMAGE" git /repo --config /repo/harness/config/gitleaks.toml \
+docker run --rm -v "$REPO":/repo -v "$OUT/tools":/out "$GITLEAKS_IMAGE" git /repo --config /repo/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml \
   --log-opts="$range" --report-format json --report-path /out/gitleaks-git.json --redact --exit-code 0 --no-banner >/dev/null 2>&1
-docker run --rm -v "$REPO":/repo -v "$OUT/tools":/out "$GITLEAKS_IMAGE" dir /repo --config /repo/harness/config/gitleaks.toml \
+docker run --rm -v "$REPO":/repo -v "$OUT/tools":/out "$GITLEAKS_IMAGE" dir /repo --config /repo/harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml \
   --report-format json --report-path /out/gitleaks-dir.json --redact --exit-code 0 --no-banner >/dev/null 2>&1
 h parse-gitleaks --report git="$OUT/tools/gitleaks-git.json" --report dir="$OUT/tools/gitleaks-dir.json"
 h keyfiles
@@ -37,15 +37,22 @@ h start PR-02; h start PR-05
 extra=(); diff=()
 if [ -n "$BASE" ]; then extra=(--baseline-commit "$(git -C "$REPO" rev-parse "$BASE")"); diff=(--diff-aware); fi
 docker run --rm -v "$REPO":/src -v "$OUT/tools":/out -w /src "$SEMGREP_IMAGE" sh -c \
-  'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets --config harness/config/semgrep \
+  'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets --config harness/github/pr-gate/PR-02-semgrep/rules --config harness/github/pr-gate/PR-05-abp-guard/rules \
    --metrics=off --quiet --json --output /out/semgrep.json --exclude harness "$@"' semgrep ${extra[@]+"${extra[@]}"} >/dev/null 2>&1
-h parse-semgrep --report "$OUT/tools/semgrep.json" ${diff[@]+"${diff[@]}"} --baseline harness/config/baselines/semgrep.baseline.json
+h parse-semgrep --report "$OUT/tools/semgrep.json" ${diff[@]+"${diff[@]}"} --baseline harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
 
 echo "== PR-07 checkov, PR-07-BASICAUTH"
 h start PR-07; h start PR-07-BASICAUTH
-docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -d infra --framework bicep --external-checks-dir harness/config/checkov \
-  --compact --soft-fail -o json > "$OUT/tools/checkov.json" 2>/dev/null
-h parse-checkov --report "$OUT/tools/checkov.json" --baseline harness/config/baselines/checkov.baseline.json
+CUSTOM=harness/github/pr-gate/PR-07-checkov/custom-checks
+docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -f harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep \
+  --framework bicep --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$OUT/tools/checkov-canary.json" 2>/dev/null
+if h checkov-canary --report "$OUT/tools/checkov-canary.json"; then
+  docker run --rm -v "$REPO":/repo -w /repo "$CHECKOV_IMAGE" -d infra --framework bicep --external-checks-dir "$CUSTOM" \
+    --compact --soft-fail -o json > "$OUT/tools/checkov.json" 2>/dev/null
+else
+  rm -f "$OUT/tools/checkov.json"   # PR-07 records INFRA (report unreadable), never PASS
+fi
+h parse-checkov --report "$OUT/tools/checkov.json" --baseline harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
 h bicep-guard
 
 echo "== PR-09 currency, WF-01"

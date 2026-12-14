@@ -3,8 +3,8 @@
 - bicep_basic_auth (PR-07-BASICAUTH): every App Service and Function App (Microsoft.Web/sites)
   in infra/ must declare basicPublishingCredentialsPolicies `scm` and `ftp` with allow: false.
   A deploy with a publish profile (basic auth) may not show a caller identity in the Activity
-  Log, so the azure-monitoring rule for deploys outside the pipeline could miss it (Verify).
-- workflow_hardening (WF-01, harness/README.md section 7, gate-drift): top-level `permissions: {}`, no pull_request_target,
+  Log, so the Azure alert rule for deploys outside the pipeline could miss it (Verify).
+- workflow_hardening (WF-01, harness/README.md#response-cards, gate-drift): top-level `permissions: {}`, no pull_request_target,
   third-party actions pinned to a full commit SHA, checkout with persist-credentials: false,
   timeouts on every job, no secrets referenced in jobs that run on pull_request.
 """

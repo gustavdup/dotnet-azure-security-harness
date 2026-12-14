@@ -103,7 +103,7 @@ def test_never_without_verdict_as_a_required_check(tmp_path):
 
 def test_job_matching_by_directory(tmp_path):
     cfg = _cfg(tmp_path, pip_tools="patch")
-    assert U.decide(cfg, BOT, "pip", "/harness/tools/advisory-watch", PATCH, GATED).allow
+    assert U.decide(cfg, BOT, "pip", "/harness/github/advisory-watch", PATCH, GATED).allow
     assert not U.decide(cfg, BOT, "pip", "/harness", PATCH, GATED).allow          # pip-harness is still off
     assert U.decide(cfg, BOT, "pip", "/somewhere/else", PATCH, GATED).reason.startswith("no single update job")
     cfg = _cfg(tmp_path, github_actions="patch")

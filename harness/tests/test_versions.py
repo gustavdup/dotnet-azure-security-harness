@@ -168,7 +168,7 @@ def _pypi_current():
     """Every pinned package is the newest release (read from the shipped requirements)."""
     import re
     out = {}
-    for req in ("harness/requirements.txt", "harness/tools/advisory-watch/requirements.txt"):
+    for req in ("harness/requirements.txt", "harness/github/advisory-watch/requirements.txt"):
         for m in re.finditer(r"^([A-Za-z0-9._-]+)==(\S+)", (REPO / req).read_text(), re.M):
             out[m.group(1).lower()] = {"releases": {m.group(2): [{"upload_time_iso_8601": _iso(30)}]}}
     return out
@@ -191,7 +191,7 @@ def _ok_runs():
     return [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1), "updated_at": _iso(1),
              "display_title": t} for t in (
         "nuget in /. - Update #1", "github_actions in /., /.github/actions/* - Update #2", "pip in /harness - Update #3",
-        "pip in /harness/tools/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
+        "pip in /harness/github/advisory-watch - Update #4", "docker in /harness/images/* - Update #5",
         "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6")]
 
 
@@ -364,7 +364,7 @@ def test_group_branches_map_to_their_job():
     cases = {
         "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-security-1a2b3c4d5e": "npm",
         "dependabot/nuget/src/HarnessSample.EntityFrameworkCore/nuget-minor-patch-93c0522545": "nuget",
-        "dependabot/pip/harness/tools/advisory-watch/pip-tools-major-0123456789": "pip-tools",
+        "dependabot/pip/harness/github/advisory-watch/pip-tools-major-0123456789": "pip-tools",
         "dependabot/pip/harness/pip-harness-minor-patch-0123456789": "pip-harness",
         "dependabot/github_actions/github-actions-minor-patch-abcdef0123": "github-actions",
         "dependabot/docker/harness/images/docker-scanners-major-abcdef0123": "docker-scanners",
@@ -451,7 +451,7 @@ def test_manifest_coverage(tmp_path):
     (tmp_path / ".github" / "dependabot.yml").write_text(shipped)
     files = ["src/Acme.Web.Mvc/package.json", "src/Acme.Web.Mvc/yarn.lock", "angular/package-lock.json",
              "src/Acme.Core/Acme.Core.csproj", "Directory.Packages.props", "harness/requirements.txt",
-             "harness/tools/advisory-watch/requirements.txt", "harness/images/gitleaks/Dockerfile",
+             "harness/github/advisory-watch/requirements.txt", "harness/images/gitleaks/Dockerfile",
              "src/Acme.Web.Mvc/node_modules/x/package.json", "src/Acme.Web.Mvc/wwwroot/lib/y/package.json",
              "src/Acme.Web.Mvc/bin/Debug/z.csproj"]
     for f in files:

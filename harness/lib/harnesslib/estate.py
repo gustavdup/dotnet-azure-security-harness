@@ -18,7 +18,7 @@ from pathlib import Path
 from .scanners import Outcome
 
 HERE = Path(__file__).resolve().parent
-AW = HERE.parent / "tools" / "advisory-watch"
+AW = HERE.parents[1] / "github" / "advisory-watch"
 if str(AW) not in sys.path:
     sys.path.insert(0, str(AW))
 

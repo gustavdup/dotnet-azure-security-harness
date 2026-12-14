@@ -2,7 +2,7 @@
 
 Only GET calls. Each setting becomes one row: PASS, FAIL, INFRA or SKIPPED.
 INFRA means "could not read it", never "it is fine". The overall status and
-the result file follow the harness result-file contract (harness/harnesslib/result.py).
+the result file follow the harness result-file contract (harness/lib/harnesslib/result.py).
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def classify(resp, admin: bool, path: str = "") -> tuple[str, str]:
                              "Check 'plan' in baseline.toml"
         perm = permission_for(path or getattr(resp, "path", "") or "")
         return "infra", (f"HTTP {s}: the token cannot read this; give it the fine-grained permission "
-                         f"'{perm}' (BASELINE_TOKEN, SETUP-GUIDE.md 1.2). {msg}").strip()
+                         f"'{perm}' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). {msg}").strip()
     if s == 404:
         if admin:
             return "absent", "HTTP 404"

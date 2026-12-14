@@ -20,7 +20,7 @@ The security tests run in their own PR gate job, **"Security tests (T01-T04 and 
 - If no project matches the patterns, PR-06-SEC fails with `no_security_tests_found`. It never passes with no security tests.
 - The job builds the security test projects itself, with NuGet Audit off. So a vulnerable package (PR-01) or a red build job never stops the security tests.
 - Each failed test shows as an annotation on the job, with the file and line from the stack trace. The verdict summary lists every failed test under PR-06-SEC. Annotations and the summary name the test only.
-- The pull request comment shows each failed test with its name, the first 300 characters of its assertion message, and the file and line. Values that look like secrets are replaced with `[redacted]` (see `harness/README.md` section 2).
+- The pull request comment shows each failed test with its name, the first 300 characters of its assertion message, and the file and line. Values that look like secrets are replaced with `[redacted]` (see `harness/README.md#reading-the-results`).
 - So give tests names that say what went wrong (for example `T02_tenant_A_cannot_load_tenant_B_invoice`), and write the assertion message as the fix instruction (next section).
 
 ## Write the assertion message as the fix
@@ -76,7 +76,7 @@ So adding a check is the same as adding any unit or integration test. Keep secur
 - **What it catches:** developer tools reachable in production: Swagger, the Hangfire dashboard.
 - **How it works:** starts the web host in memory in `Production` mode and requests each path. Anything other than 401, 403 or 404 fails.
 - **To port:** use your host's startup. Add your extra paths: health checks UI, GraphQL (if used), any admin or diagnostics pages.
-- **After deploy:** this is the before-deploy layer. An UptimeRobot keyword monitor on production is the after-deploy layer (see `SETUP-GUIDE.md` section 1.11 and `harness/README.md` section 6).
+- **After deploy:** this is the before-deploy layer. An UptimeRobot keyword monitor on production is the after-deploy layer (see `harness/docs/SETUP-GUIDE.md` section 1.11 and `harness/README.md#alert-routes`).
 
 ## Porting estimate
 

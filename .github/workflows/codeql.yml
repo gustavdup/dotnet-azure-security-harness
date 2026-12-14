@@ -1,10 +1,10 @@
-# CodeQL for C# (Tier 1, harness/README.md section 4). Runs only when the repo variable
+# CodeQL for C# (Tier 1, harness/README.md#tier-switches). Runs only when the repo variable
 # HARNESS_CODE_SECURITY is 'true' (GitHub Code Security bought). With it off, the job is skipped
 # and Semgrep CE (pr-gate PR-02) carries static analysis.
 #
 # build-mode: none needs no build and skips generated code. Results go to the Security tab.
 # Blocking: add the "Code scanning results" rule (high or higher) to the main ruleset
-# (tools/repo-baseline tier = ghas). CodeQL is not one of the verdict's inputs because a
+# (harness/github/repo-baseline tier = ghas). CodeQL is not one of the verdict's inputs because a
 # separate workflow's result cannot be read reliably from inside pr-gate.
 name: codeql
 

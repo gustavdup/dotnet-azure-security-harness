@@ -33,7 +33,7 @@ expected_visibility = "public"  # TEST REPO: public while testing; set back to "
 default_branch_fallback = "main"
 
 # Path of this file inside the target repo, for CODEOWNERS.
-config_path_in_repo = "tools/repo-baseline/baseline.toml"
+config_path_in_repo = "harness/github/repo-baseline/baseline.toml"
 
 # CHECK_ID written to the harness result file by verify.
 check_id = "GH-BASELINE"

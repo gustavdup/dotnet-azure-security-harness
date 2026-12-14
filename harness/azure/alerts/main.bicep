@@ -1,6 +1,6 @@
-// azure-monitoring: Azure-native, near-real-time alerting on identity and control-plane changes.
+// Azure alert rules (harness/azure/alerts): Azure-native, near-real-time alerting on identity and control-plane changes.
 // Standalone package. GitHub Actions never deploys or runs it, and GitHub holds no identity
-// that can read the directory (see BUILD-NOTES.md, "Why identity monitoring left the nightly").
+// that can read the directory (see harness/docs/BUILD-NOTES.md, "Why identity monitoring left the nightly").
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
 //   - action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify;
@@ -12,7 +12,7 @@
 //   - activity-log.bicep   (subscription scope)
 //   - entra-diagnostics.bicep (tenant scope; AuditLogs work on Entra ID Free, SignInLogs need P1)
 //
-// Build only here: az bicep build -f azure-monitoring/main.bicep
+// Build only here: az bicep build -f harness/azure/alerts/main.bicep
 
 targetScope = 'resourceGroup'
 
@@ -677,7 +677,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
   location: location
   properties: {
     displayName: r.display
-    description: '${r.item}: see azure-monitoring/README.md for the owner and the response card.'
+    description: '${r.item}: see harness/azure/alerts/README.md for the owner and the response card.'
     severity: r.severity
     enabled: true
     scopes: [ ws ]

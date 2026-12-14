@@ -38,7 +38,7 @@ Actions with OIDC.
 ## Usage
 
 ```sh
-cd tools/repo-baseline
+cd harness/github/repo-baseline
 
 # Dry run, offline. Visibility and default branch come from the config.
 ./repo-baseline plan --repo owner/name
@@ -102,7 +102,7 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
 - A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
   **FAIL**, with a hint to check `plan` in the config: the state is known and the
   baseline cannot hold.
-- The result file follows the harness result-file contract (harness/harnesslib/result.py). `STATUS=INFRA REASON=check_started` is
+- The result file follows the harness result-file contract (harness/lib/harnesslib/result.py). `STATUS=INFRA REASON=check_started` is
   written before the first API call and overwritten only at the end. `PASS` is
   refused unless `PASSED == TOTAL` and `TOTAL > 0`. `NEW_FINDINGS` is the FAIL count.
   `RUN_ID` and `COMMIT` come from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and

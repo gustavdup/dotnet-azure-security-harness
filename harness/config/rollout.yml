@@ -1,4 +1,4 @@
-# Gate rollout modes (harness/README.md section 5). Owned by CODEOWNERS: changing a date is a
+# Gate rollout modes (harness/README.md#rollout-dates). Owned by CODEOWNERS: changing a date is a
 # reviewed change approved by [Dev lead] and [Security owner]. One extension per gate.
 #
 # Modes:
@@ -29,7 +29,7 @@ gates:
   PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit unit tests (every test project that is not a security test project)" }
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests T01 to T04 and yours (guard.yml security_test_projects)" }
   PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
-  PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (azure-monitoring W-3 prerequisite)" }
+  PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow hardening guard" }
 
@@ -53,10 +53,10 @@ gates:
 # baseline fails HX-POLICY. The sample app is clean, so both start empty.
 baselines:
   checkov:
-    file: harness/config/baselines/checkov.baseline.json
+    file: harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
     expires: 2027-01-11
     owner: "[Dev lead]"
   semgrep:
-    file: harness/config/baselines/semgrep.baseline.json
+    file: harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
     expires: 2027-01-11
     owner: "[Security owner]"

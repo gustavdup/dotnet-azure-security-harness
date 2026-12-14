@@ -1,8 +1,8 @@
-"""The shared notify step (harness/README.md section 6).
+"""The shared notify step (harness/README.md#alert-routes).
 
 Every workflow reports through this module. Checks never talk to a channel directly.
 
-- Payloads follow the contract in harness/tools/advisory-watch/alert-payload.schema.json
+- Payloads follow the contract in harness/github/advisory-watch/alert-payload.schema.json
   (schema 1.0) and are validated with that tool's own validator before any send.
 - Each payload is routed page / teams / summary by harness/config/alert-routes.yml.
 - Alert state: Open when a FAIL or INFRA alert is first sent, Resolved automatically when the
@@ -32,7 +32,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 HERE = Path(__file__).resolve().parent
-AW = HERE.parent / "tools" / "advisory-watch"
+AW = HERE.parents[1] / "github" / "advisory-watch"
 if str(AW) not in sys.path:
     sys.path.insert(0, str(AW))
 
@@ -46,7 +46,7 @@ STREAM = "Custom-HarnessResults_CL"
 INGEST_API_VERSION = "2023-01-01"
 # Azure custom tables reserve some column names ("Columns 'title;latest' are invalid or
 # reserved"). The payload contract and the run archive keep their own names; only the rows sent
-# to HarnessResults_CL use these. harness/azure/main.bicep declares the same names.
+# to HarnessResults_CL use these. harness/azure/results/main.bicep declares the same names.
 AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version"}
 STATES = ("Open", "Acknowledged", "Resolved")
 

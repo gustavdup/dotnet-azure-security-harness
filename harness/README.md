@@ -1,8 +1,11 @@
 # Security harness: operator guide
 
-This folder and `.github/` hold the GitHub side of the security harness. `azure-monitoring/`
-(at the repo root of the staging folder, not copied into the app repo) holds the Azure side.
-Setting it all up step by step is in `SETUP-GUIDE.md`. This page is for running it day to day.
+This folder and `.github/` hold the security harness. What GitHub Actions runs is in `.github/`
+and `harness/github/`; what is deployed to Azure is in `harness/azure/` (alert rules in
+`harness/azure/alerts/`, the results table and its rules in `harness/azure/results/`).
+Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is for running it day to day.
+
+<a id="what-runs-when"></a>
 
 ## 1. What runs when
 
@@ -10,10 +13,10 @@ Setting it all up step by step is in `SETUP-GUIDE.md`. This page is for running 
 | --- | --- | --- | --- |
 | `pr-gate` | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
-| `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/tools/advisory-watch/stack-manifest.yml` | No |
+| `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
-| `azure-monitoring/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
+| `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
 change it, change `max_hours_since_success` in `harness/config/estate.yml` and the UptimeRobot
@@ -27,7 +30,9 @@ NVD asks clients not to poll more often than every 2 hours. At every 4 hours the
 that without any extra throttling.
 
 Identity and Azure control-plane changes are not checked by GitHub. They are alerted in Azure,
-within minutes, by `azure-monitoring/`. GitHub holds no identity that can read the directory.
+within minutes, by `harness/azure/alerts/`. GitHub holds no identity that can read the directory.
+
+<a id="reading-the-results"></a>
 
 ## 2. Reading the verdict
 
@@ -63,7 +68,7 @@ that passed. It never decides anything: `verdict` does.
   Add a hint there (a reviewed change, like any harness config).
 - Failed tests (PR-06, PR-06-SEC) show the test name, the first 300 characters of the assertion
   message and the file and line from the stack trace. No hint is needed for your own tests:
-  write the assertion message as the fix instruction (`harness/SECURITY-TESTS.md`).
+  write the assertion message as the fix instruction (`harness/github/pr-gate/PR-06-SEC-security-tests/README.md`).
 - No secret values: Gitleaks findings show the rule and file:line only. Values in assertion
   messages that look like secrets (after `password`, `key`, `secret`, `token`; quoted values
   with letters and digits; long opaque strings) are replaced with `[redacted]`.
@@ -92,7 +97,7 @@ of every check that did not pass (for example each failed security test under PR
 | **PASS** | The check ran and found nothing it blocks on. | Nothing. |
 | **BLOCK** (bold FAIL) | The check found something, and its gate is in blocking mode. | Fix it, or add a suppression (section 3). The response card for the check is in section 7. |
 | WARN | The check found something, but its gate is still in warn mode. The table shows the date it starts blocking. | Fix it before that date. |
-| **INFRA** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `SETUP-GUIDE.md` section 7. |
+| **INFRA** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
 The pull request's own copy of `harness/config/` and `.github/` decides how it is checked. So a
@@ -114,6 +119,8 @@ Every run also uploads a **run archive** artefact named
 (file, line and rule per finding; display only, they never decide), the verdict as JSON, the
 report, and, for the nightly and the watch, the alert payloads, the delivery records and
 `dashboard/dashboard.html`.
+
+<a id="suppressions"></a>
 
 ## 3. Adding a suppression
 
@@ -142,6 +149,8 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 5. Fourteen days before expiry the entry appears under "Suppressions expiring soon" in the
    summary, the dashboard and the Azure dashboard. On the expiry date the verdict fails.
 
+<a id="tier-switches"></a>
+
 ## 4. Tier switches
 
 Two repository variables (Settings > Secrets and variables > Actions > Variables):
@@ -157,6 +166,8 @@ Do not set these by hand. repo-baseline sets them from `tier` in `baseline.toml`
 (`[harness_variables]`, default "auto"): `ghas` turns both on, `free` turns both off, and on a
 public repo both are on, because secret scanning, push protection, CodeQL and dependency review
 are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
+
+<a id="rollout-dates"></a>
 
 ## 5. Rollout dates
 
@@ -184,6 +195,8 @@ Current dates (set 14 Dec 2026; suggestions until the backlog is sized on the re
 | PR-02, PR-07 backlog | block-new | 11 Jan 2027 |
 | Everything else | block | now |
 
+<a id="alert-routes"></a>
+
 ## 6. Alert owners and routes
 
 The single list is `harness/config/alert-routes.yml`. This table is a copy for reading; the
@@ -198,7 +211,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 
 | Id | What | Source | Owner | First step |
 | --- | --- | --- | --- | --- |
-| W-1 | Privileged directory role added | azure-monitoring rule `harness-w1-priv-role-added` | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
+| W-1 | Privileged directory role added | Azure alert rule `harness-w1-priv-role-added` | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
 | W-2 | Credential, secret or certificate added to a service principal or app | `harness-w2-sp-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
 | W-3 | App Service or Function deploy or config change by a non-pipeline identity | `harness-w3-app-change-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
 | W-4 | Diagnostic settings or monitoring changed or deleted | `harness-w4-diagnostic-settings-changed` | [Security owner] | Restore from Bicep, then find who changed it. Treat as an incident until explained. |
@@ -252,9 +265,11 @@ Teams only, never a page.
   (`https://<prod>/swagger/index.html`, `https://<prod>/hangfire`), keyword `swagger-ui` and
   `Hangfire Dashboard`, alert type **"keyword exists"**. Send its alerts to the Teams channel
   only.
-- **After deploy, Azure alternative:** `azure-monitoring/main.bicep` parameter `exposureUrls`
+- **After deploy, Azure alternative:** `harness/azure/alerts/main.bicep` parameter `exposureUrls`
   creates App Insights standard tests that expect 404 (Swagger) or 401 (Hangfire) and fail if
   the page text appears. They route to `ag-harness-notify`.
+
+<a id="response-cards"></a>
 
 ## 7. Response cards
 
@@ -279,10 +294,10 @@ not a flaky test: T01 (anonymous endpoints), T02 (tenant filter), T03 (ABP defau
 (production exposure). Skipped tests also fail: skip is not pass. To add a security test, put it
 in any test project whose name ends in `.SecurityTests`, or add your pattern to
 `security_test_projects` in `harness/config/guard.yml`. If no project matches, PR-06-SEC fails
-with `no_security_tests_found`. See `harness/SECURITY-TESTS.md`.
+with `no_security_tests_found`. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
 **iac-finding** (PR-07, PR-07-BASICAUTH). Fix the Bicep in `infra/`. For PR-07-BASICAUTH add
-the two `basicPublishingCredentialsPolicies` children (`azure-monitoring/snippets/disable-basic-auth.bicep`).
+the two `basicPublishingCredentialsPolicies` children (`harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep`).
 
 **runtime-behind** (PR-09, EST-02). Raise `global.json` to the newest SDK in the same feature
 band that includes the latest security release, or move off an out-of-support channel. PR-09
@@ -311,11 +326,13 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 `harness/images/<tool>/Dockerfile`). Inventory drift: list the new action, runner or image in
 `harness/versions.yml`. A token expiring: rotate it before the date (SETUP-GUIDE 1.2).
 
+<a id="dashboards"></a>
+
 ## 8. Dashboards
 
 - **With Azure:** the Grafana dashboard `security-harness` (Azure Monitor dashboards with Grafana,
-  free in the portal; deployed by `harness/azure/main.bicep`) shows `HarnessResults_CL` and the
-  Azure alert tables together. See `SETUP-GUIDE.md` parts 2 and 3.
+  free in the portal; deployed by `harness/azure/results/main.bicep`) shows `HarnessResults_CL` and the
+  Azure alert tables together. See `harness/docs/SETUP-GUIDE.md` parts 2 and 3.
 - **Without Azure:** each nightly and watch run uploads `dashboard/dashboard.html` inside its run
   archive. The job summary links the artefact. Download it and open it in a browser: it is one
   self-contained file with no external requests, built from the run's results plus 30 days of
@@ -324,6 +341,8 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
   public.
 
 Both show the harness version (`harness/VERSION`) and a "Versions and updates" page (section 10).
+
+<a id="files"></a>
 
 ## 9. Files
 
@@ -340,15 +359,15 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/VERSION`, `harness/CHANGELOG.md` | The harness version (semver) and what changed in each version |
 | `harness/versions.yml` | Inventory of every component the harness runs, how it is pinned and what updates it |
 | `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
-| `harness/config/gitleaks.toml`, `semgrep/`, `checkov/` | Custom scanner rules |
-| `harness/config/baselines/` | Dated backlog baselines (Checkov, Semgrep) |
-| `harness/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
-| `harness/SECURITY-TESTS.md` | The security tests T01 to T04, and how to add your own |
+| `harness/github/pr-gate/<ID>-<slug>/` | Files one check owns: Gitleaks config (PR-04), Semgrep rules (PR-02, PR-05), Checkov custom checks (PR-07), the basic-auth snippet (PR-07-BASICAUTH), the security tests guide (PR-06-SEC), and the dated baselines (`*.baseline.json`: Semgrep in PR-02, Checkov in PR-07) |
+| `harness/lib/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
+| `harness/github/pr-gate/PR-06-SEC-security-tests/README.md` | The security tests T01 to T04, and how to add your own |
 | `harness/report/build_dashboard.py` | Offline dashboard |
-| `harness/azure/` | Table, DCR, Grafana dashboard (`grafana/`) and harness alert rules (Bicep) |
-| `harness/tools/` | Vendored `advisory-watch` and `repo-baseline` |
+| `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (dashboard) |
+| `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate locally with Docker |
 | `harness/tests/` | Unit tests (`pytest`) |
+| `harness/docs/` | `SETUP-GUIDE.md`, `BUILD-NOTES.md`, the dashboard layout mockup |
 
 Run the unit tests locally:
 
@@ -357,6 +376,8 @@ python3.12 -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r harness/requirements.txt -r harness/requirements-dev.txt
 cd harness && python -m pytest -q
 ```
+
+<a id="versions-and-updates"></a>
 
 ## 10. Versions and updates
 
@@ -381,7 +402,7 @@ action, runner or image that is not listed.
 | `npm` | app | Every `package.json` and lock file in the repo (`**/*`, no project paths). No pr-gate check reads `yarn.lock` yet | Off by default (team setting) | On, one grouped pull request, never auto-merged |
 | `github-actions` | harness | Workflow actions and the two composite actions (SHA pins) | Always on | On |
 | `pip-harness` | harness | `harness/requirements.txt` | Always on | On |
-| `pip-tools` | harness | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) | Always on | On |
+| `pip-tools` | harness | `harness/github/advisory-watch/requirements.txt` (repo-baseline has no dependencies) | Always on | On |
 | `docker-scanners` | harness | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI | Always on | On |
 
 - **Harness updates** keep the harness's own pins current. That is the harness's job, so they are
@@ -488,7 +509,7 @@ highest update type: one major or unknown update keeps the whole group waiting, 
 `<job>-major` group is never taken. An app job's `<job>-security` group is never taken either; a
 harness job's security group of patch or minor fixes follows the job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
-`harness/tools/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
+`harness/github/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
 applies: with one required approval, someone must still approve each pull request.
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal

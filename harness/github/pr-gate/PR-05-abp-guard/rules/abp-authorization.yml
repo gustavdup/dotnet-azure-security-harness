@@ -1,4 +1,4 @@
-# Harness guard rule ABP-04 (harness/README.md section 7): ABP turns every public method of an application
+# Harness guard rule ABP-04 (harness/README.md#response-cards): ABP turns every public method of an application
 # service into an API endpoint. Each one needs [AbpAuthorize] or [Authorize] on the method or
 # the class, or [AbpAllowAnonymous]/[AllowAnonymous] on purpose, or a line in the reviewed
 # anonymous allowlist (the T01 allowlist when the repo has one; see harness/config/guard.yml).
