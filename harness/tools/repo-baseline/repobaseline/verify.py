@@ -2,7 +2,7 @@
 
 Only GET calls. Each setting becomes one row: PASS, FAIL, INFRA or SKIPPED.
 INFRA means "could not read it", never "it is fine". The overall status and
-the result file follow PLAN.md section 3.4.
+the result file follow the harness result-file contract (harness/harnesslib/result.py).
 """
 
 from __future__ import annotations
@@ -478,7 +478,7 @@ def run_id() -> str:
 
 def write_result(path: Path, check_id: str, status: str, reason: str,
                  passed: int = 0, total: int = 0, new_findings: int = 0) -> None:
-    """Write the PLAN.md 3.4 key-value result file. Refuses PASS unless PASSED == TOTAL > 0."""
+    """Write the harness key-value result file. Refuses PASS unless PASSED == TOTAL > 0."""
     if status == PASS and (passed != total or total == 0):
         status, reason = INFRA, "pass_refused_passed_not_equal_total"
     path.parent.mkdir(parents=True, exist_ok=True)

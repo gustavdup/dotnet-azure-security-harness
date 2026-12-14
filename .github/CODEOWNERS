@@ -17,5 +17,5 @@
 /infra/                           @CHANGE-ME-org/harness-owners
 # Azure monitoring (Entra and control-plane alerts)
 /azure-monitoring/                @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-# Role assignment scripts, if present (PLAN.md 3.5)
+# Role assignment scripts, if present (see harness/README.md section 2)
 /**/assign-roles-*.sh             @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners

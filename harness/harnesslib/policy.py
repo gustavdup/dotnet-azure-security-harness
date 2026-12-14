@@ -25,7 +25,7 @@ import yaml
 MAX_LIFE_DAYS = {"critical": 7, "high": 30}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
-SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (PLAN.md section 8)
+SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md section 3)
 
 
 class PolicyError(ValueError):

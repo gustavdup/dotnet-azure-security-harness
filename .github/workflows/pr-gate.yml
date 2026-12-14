@@ -1,7 +1,12 @@
 # pr-gate: the blocking checks for every pull request to main and every push to main
-# (PLAN.md 3.5). `verdict` is the ONLY required status check. Each job writes INFRA
-# check_started before its tool runs and uploads its result files even when it fails, so a
+# (harness/README.md section 1). `verdict` is the ONLY required status check. Each job writes
+# INFRA check_started before its tool runs and uploads its result files even when it fails, so a
 # crash shows as INFRA and a missing job as a missing result (FAIL), never as PASS.
+#
+# Each scan job ends with `harnesslib job-status`: the verdict's own rules applied to that job's
+# checks. The job turns red when one of its checks would block the verdict (or could not finish),
+# and stays green with a warning when the check's gate is still in warn mode. Findings show as
+# annotations with file and line. `verdict` reads only the result files, never job conclusions.
 #
 # Pull request jobs get no secrets and no cloud identity. The `notify` job (Teams, Azure
 # Monitor) runs only on push to main.
@@ -89,6 +94,17 @@ jobs:
           name: harness-results-secrets
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-secrets
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-04, PR-04-KEYS)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-04, PR-04-KEYS" --check PR-04 --check PR-04-KEYS
 
   # ------------------------------------------------------------------ PR-02, PR-05
   semgrep:
@@ -134,8 +150,19 @@ jobs:
           name: harness-results-semgrep
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-semgrep
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-02, PR-05)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-02, PR-05" --check PR-02 --check PR-05
 
-  # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06
+  # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests)
   build-test:
     name: Build, NuGet Audit, analysers and tests
     runs-on: ubuntu-24.04
@@ -168,7 +195,8 @@ jobs:
       - name: Build with the security analysers
         run: |
           # Audit already ran in the restore step. It is off here so that a vulnerable package
-          # (PR-01) does not stop the build and hide test failures (PR-06) behind it.
+          # (PR-01) does not stop the build and hide unit test failures (PR-06) behind it. The
+          # security tests (PR-06-SEC) build and run in their own job for the same reason.
           set +e
           dotnet build "$SOLUTION" -c Release -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
             -p:NuGetAudit=false 2>&1 | tee harness-out/build.log
@@ -180,17 +208,21 @@ jobs:
           code=0
           if [ "${RESTORE_EXIT:-1}" != "0" ] || [ "${BUILD_EXIT:-1}" != "0" ]; then code=1; fi
           python -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code"
-      - name: Test (all projects, including the security tests T01 to T04)
+      - name: Unit tests (every test project except the security tests)
         if: env.BUILD_EXIT == '0'
         run: |
           set +e
-          dotnet test "$SOLUTION" -c Release --no-build --logger "trx" --results-directory harness-out/trx
-          echo "TEST_EXIT=$?" >> "$GITHUB_ENV"
+          python -m harnesslib test-projects --kind unit > harness-out/unit-projects.txt
+          mapfile -t projects < harness-out/unit-projects.txt
+          echo "Unit test projects: ${projects[*]:-none}"
+          for proj in "${projects[@]}"; do
+            dotnet test "$proj" -c Release --no-build --logger "trx;LogFileName=$(basename "$proj" .csproj).trx" \
+              --results-directory harness-out/trx < /dev/null
+          done
+          true   # the job-status step decides; PR-06 reads the TRX files
       - name: Record PR-06
         if: always()
-        run: |
-          python -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' \
-            --expect HarnessSample.SecurityTests --expect HarnessSample.ProductionExposureTests
+        run: python -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -198,6 +230,76 @@ jobs:
           name: harness-results-build-test
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-build-test
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-01, PR-01-CA, PR-01-MED, PR-06)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-01, PR-01-CA, PR-01-MED, PR-06" --check PR-01 --check PR-01-CA --check PR-01-MED --check PR-06
+
+  # ------------------------------------------------------------------ PR-06-SEC
+  # Test projects named like guard.yml `security_test_projects` (default *.SecurityTests and
+  # *.ProductionExposureTests). Own build, not the build job's output: a NuGet Audit failure, a
+  # red build job or a cancelled one must never stop the security tests. See harness/SECURITY-TESTS.md.
+  security-tests:
+    name: Security tests (T01-T04 and yours)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/harness-setup
+      - name: Start results
+        run: python -m harnesslib start PR-06-SEC
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build and run each security test project
+        run: |
+          set +e
+          python -m harnesslib test-projects --kind security > harness-out/security-projects.txt
+          mapfile -t projects < harness-out/security-projects.txt
+          echo "Security test projects: ${projects[*]:-none}"
+          for proj in "${projects[@]}"; do
+            # NuGet Audit is PR-01's job (build job). Off here, so a vulnerable package cannot
+            # stop the restore and hide the security tests behind it.
+            dotnet test "$proj" -c Release -p:NuGetAudit=false \
+              --logger "trx;LogFileName=$(basename "$proj" .csproj).trx" --results-directory harness-out/trx-security < /dev/null
+          done
+          true   # the job-status step decides; PR-06-SEC reads the TRX files
+      - name: Record PR-06-SEC
+        if: always()
+        run: python -m harnesslib parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-results-security-tests
+          path: harness-out/results/
+          retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-security-tests
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-06-SEC)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-06-SEC" --check PR-06-SEC
 
   # ------------------------------------------------------------------ PR-07, PR-07-BASICAUTH
   iac:
@@ -233,6 +335,17 @@ jobs:
           name: harness-results-iac
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-iac
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-07, PR-07-BASICAUTH)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
 
   # ------------------------------------------------------------------ PR-09, WF-01
   policy:
@@ -271,6 +384,17 @@ jobs:
           name: harness-results-policy
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-policy
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-09, WF-01)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-09, WF-01" --check PR-09 --check WF-01
 
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
@@ -309,12 +433,25 @@ jobs:
           name: harness-results-dependency-review
           path: harness-out/results/
           retention-days: 30
+      - name: Upload findings (display only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-findings-dependency-review
+          path: harness-out/findings/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Job status (the verdict's rules for PR-03)
+        if: always()
+        run: python -m harnesslib job-status --job "PR-03" --check PR-03
 
   # ------------------------------------------------------------------ PR-99: the single required check
   verdict:
     name: verdict
     if: always()
-    needs: [secrets, semgrep, build-test, iac, policy, dependency-review]
+    # always(): runs when a scan job failed, was skipped or was cancelled. It reads result files
+    # only, never the needs' conclusions, so a red scan job cannot skip or pass the verdict.
+    needs: [secrets, semgrep, build-test, security-tests, iac, policy, dependency-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -330,12 +467,19 @@ jobs:
           pattern: harness-results-*
           path: harness-out/results
           merge-multiple: true
+      - name: Collect findings (display only)
+        continue-on-error: true          # findings only add detail to the report; they never decide
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: harness-findings-*
+          path: harness-out/findings
+          merge-multiple: true
       - name: Aggregate
         env:
           EVENT: ${{ github.event_name }}
         run: |
           set +e
-          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive
+          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Run archive
         if: always()
@@ -344,6 +488,7 @@ jobs:
           name: harness-run-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             harness-out/results/
+            harness-out/findings/
             harness-out/archive/
           retention-days: 90
       - name: Verdict

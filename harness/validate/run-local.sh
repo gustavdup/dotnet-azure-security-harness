@@ -18,8 +18,8 @@ SEMGREP_IMAGE=semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff
 CHECKOV_IMAGE=bridgecrew/checkov:3.4.15@sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc
 DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 
-export PYTHONPATH="$REPO/harness" HARNESS_REPO_ROOT="$REPO" HARNESS_RESULTS_DIR="$OUT/results"
-rm -rf "$OUT/results"; mkdir -p "$OUT/results" "$OUT/archive" "$OUT/tools"
+export PYTHONPATH="$REPO/harness" HARNESS_REPO_ROOT="$REPO" HARNESS_RESULTS_DIR="$OUT/results" HARNESS_FINDINGS_DIR="$OUT/findings"
+rm -rf "$OUT/results" "$OUT/findings"; mkdir -p "$OUT/results" "$OUT/archive" "$OUT/tools"
 h() { (cd "$REPO" && "$PY" -m harnesslib "$@"); }
 
 echo "== PR-04 gitleaks"
@@ -55,21 +55,29 @@ h currency --check PR-09 ${changed[@]+"${changed[@]}"}
 h wf-guard
 
 if [ "${SKIP_DOTNET:-0}" != "1" ]; then
-  echo "== PR-01, PR-06 build and tests (Docker SDK image)"
-  for c in PR-01 PR-01-CA PR-01-MED PR-06; do h start "$c"; done
+  echo "== PR-01, PR-06 build and unit tests, PR-06-SEC security tests (Docker SDK image)"
+  for c in PR-01 PR-01-CA PR-01-MED PR-06 PR-06-SEC; do h start "$c"; done
   h nuget-props --out "$OUT/tools/harness-nuget-audit.props"
+  h test-projects --kind unit > "$OUT/tools/unit-projects.txt"
+  h test-projects --kind security > "$OUT/tools/security-projects.txt"
   docker run --rm -e CI=true -v "$REPO":/src -v "$OUT/tools":/props -v harness-nuget:/root/.nuget/packages -w /src \
     "$DOTNET_IMAGE" sh -c 'dotnet restore HarnessSample.sln -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props > /props/restore.log 2>&1; echo $? > /props/restore.exit;
       dotnet build HarnessSample.sln -c Release -p:CustomAfterMicrosoftCommonProps=/props/harness-nuget-audit.props -p:NuGetAudit=false > /props/build.log 2>&1; echo $? > /props/build.exit;
-      if [ "$(cat /props/build.exit)" = 0 ]; then dotnet test HarnessSample.sln -c Release --no-build --logger trx --results-directory /props/trx > /props/test.log 2>&1; fi; true'
+      if [ "$(cat /props/build.exit)" = 0 ]; then
+        while read -r p; do dotnet test "$p" -c Release --no-build --logger "trx;LogFileName=$(basename "$p" .csproj).trx" --results-directory /props/trx < /dev/null; done < /props/unit-projects.txt > /props/test.log 2>&1
+      fi
+      # Security tests: their own restore and build with NuGet Audit off, as in the security-tests job.
+      while read -r p; do dotnet test "$p" -c Release -p:NuGetAudit=false --logger "trx;LogFileName=$(basename "$p" .csproj).trx" --results-directory /props/trx-security < /dev/null; done < /props/security-projects.txt > /props/security-test.log 2>&1
+      true'
   cat "$OUT/tools/restore.log" "$OUT/tools/build.log" > "$OUT/tools/dotnet.log" 2>/dev/null
   code=0; [ "$(cat "$OUT/tools/restore.exit" 2>/dev/null)" = 0 ] && [ "$(cat "$OUT/tools/build.exit" 2>/dev/null)" = 0 ] || code=1
   h parse-dotnet --log "$OUT/tools/dotnet.log" --exit-code "$code"
-  h parse-trx --check PR-06 --glob "$OUT/tools/trx/*.trx" --expect HarnessSample.SecurityTests --expect HarnessSample.ProductionExposureTests
+  h parse-trx --check PR-06 --glob "$OUT/tools/trx/*.trx" --projects unit
+  h parse-trx --check PR-06-SEC --glob "$OUT/tools/trx-security/*.trx" --projects security
 fi
 
 echo "== verdict"
-h aggregate --workflow pr-gate --event "${EVENT:-pull_request}" --results "$OUT/results" --out-dir "$OUT/archive" > /dev/null
+h aggregate --workflow pr-gate --event "${EVENT:-pull_request}" --results "$OUT/results" --findings "$OUT/findings" --out-dir "$OUT/archive" > /dev/null
 code=$?
 echo "verdict exit code $code; report: $OUT/archive/report.md"
 exit $code

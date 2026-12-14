@@ -1,4 +1,4 @@
-# Nightly estate check settings (PLAN.md section 5, as changed on 14 Dec 2026).
+# Nightly estate check settings (harness/README.md section 1, as changed on 14 Dec 2026).
 #
 # Identity and Azure control-plane monitoring (Entra diff, RBAC diff, Key Vault and identity
 # inventory, deploy outside the pipeline) moved out of GitHub Actions into azure-monitoring/
@@ -15,7 +15,7 @@ kev:                                  # EST-01
   min_entries: 1000                   # a sudden drop means the format changed or the feed broke
 
 dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
-  grace_days: 0                       # PLAN.md allows up to 14 days after a security release; set here
+  grace_days: 0                       # the design allows up to 14 days after a security release; set here
   eol_warn_days: 60
 
 dependency_rescan:                    # EST-06: default-branch restore with NuGet Audit in all mode

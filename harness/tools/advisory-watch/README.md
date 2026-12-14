@@ -4,7 +4,7 @@ An hourly watcher for new vulnerabilities in the parts of the stack that
 Dependabot cannot see: the FortiGate, the .NET runtime that App Service and
 Functions supply, ASP.NET Boilerplate and ASP.NET Zero, Azure platform services,
 Entra ID and GitHub Actions. It is part of the preventive security harness
-(PLAN.md section 14, layer 2). Dependabot stays responsible for the NuGet
+(harness/README.md section 1). Dependabot stays responsible for the NuGet
 packages in the repo.
 
 Each run:
@@ -234,7 +234,7 @@ the baseline would record.
 
 ## Known limits
 
-- **Prototype language.** PLAN.md assumes PowerShell 7 for harness glue and "no
+- **Prototype language.** The original design assumed PowerShell 7 for harness glue and "no
   Python toolchain". This was built in Python 3.12 on request; the team should
   decide whether to keep it or port it.
 - **Versions are mostly unknown.** With `unknown` versions most matches are

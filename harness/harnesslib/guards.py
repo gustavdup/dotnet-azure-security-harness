@@ -4,7 +4,7 @@
   in infra/ must declare basicPublishingCredentialsPolicies `scm` and `ftp` with allow: false.
   A deploy with a publish profile (basic auth) may not show a caller identity in the Activity
   Log, so the azure-monitoring rule for deploys outside the pipeline could miss it (Verify).
-- workflow_hardening (WF-01, PLAN.md 3.8): top-level `permissions: {}`, no pull_request_target,
+- workflow_hardening (WF-01, harness/README.md section 7, gate-drift): top-level `permissions: {}`, no pull_request_target,
   third-party actions pinned to a full commit SHA, checkout with persist-credentials: false,
   timeouts on every job, no secrets referenced in jobs that run on pull_request.
 """
@@ -16,6 +16,19 @@ from pathlib import Path
 import yaml
 
 from .scanners import Outcome
+
+_PROBLEM = re.compile(r"^(?P<file>[^:\s]+)(?::(?P<line>\d+))?[: ]\s*(?P<msg>.*)$")
+
+
+def _findings(problems: list[str]) -> list[dict]:
+    """File and line (when the problem text starts with path:line) for annotations."""
+    out = []
+    for p in problems:
+        m = _PROBLEM.match(p)
+        out.append({"file": m.group("file"), "line": int(m.group("line")) if m.group("line") else None, "message": m.group("msg")}
+                   if m else {"file": None, "line": None, "message": p})
+    return out
+
 
 _RES = re.compile(r"^\s*resource\s+(\w+)\s+'([^'@]+)@[^']*'\s*(?:existing\s*)?=\s*(?:if\s*\([^)]*\)\s*)?\{", re.M)
 
@@ -63,7 +76,7 @@ def bicep_basic_auth(files: dict[str, str]) -> Outcome:
     total = max(1, 2 * len(sites))
     if problems:
         return Outcome("FAIL", "basic_auth_publishing_enabled", max(0, total - len(problems)), total,
-                       new_findings=len(problems), detail="; ".join(problems[:6]))
+                       new_findings=len(problems), detail="; ".join(problems[:6]), findings=_findings(problems))
     return Outcome("PASS", "ok" if sites else "no_web_sites_in_infra", total, total)
 
 
@@ -127,7 +140,8 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
                     problems.append(f"{path}:{jname}: actions/checkout without persist-credentials: false")
     n = max(1, len(files))
     if problems:
-        return Outcome("FAIL", "workflow_hardening", 0, n, new_findings=len(problems), detail="; ".join(problems[:8]))
+        return Outcome("FAIL", "workflow_hardening", 0, n, new_findings=len(problems), detail="; ".join(problems[:8]),
+                       findings=_findings(problems))
     return Outcome("PASS", "ok", n, n)
 
 

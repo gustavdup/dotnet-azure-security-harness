@@ -1,4 +1,4 @@
-# advisory-watch: changes in the OUTSIDE WORLD (PLAN.md section 14). Every 4 hours it reads the
+# advisory-watch: changes in the OUTSIDE WORLD (harness/README.md section 1). Every 4 hours it reads the
 # public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
 # Database) and matches them against harness/tools/advisory-watch/stack-manifest.yml.
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.

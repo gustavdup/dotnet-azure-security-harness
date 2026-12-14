@@ -1,4 +1,4 @@
-"""The shared notify step (PLAN.md section 13.1).
+"""The shared notify step (harness/README.md section 6).
 
 Every workflow reports through this module. Checks never talk to a channel directly.
 
