@@ -164,8 +164,8 @@
     "name": "status",
     "label": "Status",
     "type": "custom",
-    "query": "PASS,WARN,BLOCK,FAIL,INFRA,NOT_CONFIGURED",
     "multi": true,
+    "query": "PASS,WARN,BLOCK,FAIL,ERROR : INFRA,NOT_CONFIGURED",
     "includeAll": true,
     "allValue": "all",
     "options": [
@@ -190,7 +190,7 @@
       "selected": false
      },
      {
-      "text": "INFRA",
+      "text": "ERROR",
       "value": "INFRA",
       "selected": false
      },
@@ -213,8 +213,8 @@
     "name": "state",
     "label": "State",
     "type": "custom",
-    "query": "Open,Acknowledged,Resolved,All",
     "multi": false,
+    "query": "Open,Acknowledged,Resolved,All",
     "includeAll": false,
     "options": [
      {
@@ -247,8 +247,8 @@
     "name": "show",
     "label": "Show",
     "type": "custom",
-    "query": "Needs attention,All",
     "multi": false,
+    "query": "Needs attention,All",
     "includeAll": false,
     "options": [
      {
@@ -294,7 +294,7 @@
      },
      "options": {
       "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **INFRA** | The check could not run or finish (a tool, network or permission problem). Never a pass: fix it and re-run. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
      }
     }
    ]
@@ -394,7 +394,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -498,7 +499,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -510,8 +512,8 @@
   {
    "id": 5,
    "type": "stat",
-   "title": "Checks INFRA",
-   "description": "Checks that could not finish on their latest run. INFRA is never a pass. Click: the run of an INFRA check.",
+   "title": "Checks in ERROR",
+   "description": "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -602,7 +604,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -706,7 +709,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -810,7 +814,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -914,7 +919,8 @@
       "lastNotNull"
      ],
      "fields": "/^Value$/",
-     "values": false
+     "values": true,
+     "limit": 1
     },
     "colorMode": "background",
     "graphMode": "none",
@@ -989,7 +995,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -1115,7 +1122,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -1322,7 +1329,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -1448,7 +1456,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -1611,7 +1619,7 @@
    "id": 11,
    "type": "timeseries",
    "title": "Check results over time",
-   "description": "Check results per status per day.",
+   "description": "Check results per status per day. ERROR is stored as INFRA.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1631,7 +1639,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| where $__contains(outcome, $status)\n| summarize Results = count() by bin(TimeGenerated, 1d), outcome\n| order by TimeGenerated asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| where $__contains(outcome, $status)\n| extend outcome = iff(outcome == \"INFRA\", \"ERROR\", outcome)\n| summarize Results = count() by bin(TimeGenerated, 1d), outcome\n| order by TimeGenerated asc",
       "resources": [
        "$workspace"
       ],
@@ -1654,7 +1662,8 @@
      },
      "color": {
       "mode": "palette-classic"
-     }
+     },
+     "displayName": "${__field.labels.outcome}"
     },
     "overrides": [
      {
@@ -1671,8 +1680,8 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/PASS/"
+       "id": "byName",
+       "options": "PASS"
       },
       "properties": [
        {
@@ -1686,8 +1695,8 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/FAIL/"
+       "id": "byName",
+       "options": "FAIL"
       },
       "properties": [
        {
@@ -1701,8 +1710,8 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/BLOCK/"
+       "id": "byName",
+       "options": "BLOCK"
       },
       "properties": [
        {
@@ -1716,8 +1725,8 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/INFRA/"
+       "id": "byName",
+       "options": "ERROR"
       },
       "properties": [
        {
@@ -1731,8 +1740,8 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/WARN/"
+       "id": "byName",
+       "options": "WARN"
       },
       "properties": [
        {
@@ -1746,15 +1755,15 @@
      },
      {
       "matcher": {
-       "id": "byRegexp",
-       "options": "/NOT_CONFIGURED/"
+       "id": "byName",
+       "options": "NOT_CONFIGURED"
       },
       "properties": [
        {
         "id": "color",
         "value": {
          "mode": "fixed",
-         "fixedColor": "gray"
+         "fixedColor": "text"
         }
        }
       ]
@@ -1777,8 +1786,8 @@
   {
    "id": 12,
    "type": "table",
-   "title": "Heartbeat: last successful run per workflow",
-   "description": "LATE: no completed run within the expected interval. Click Workflow for its run history, Overall for the latest run.",
+   "title": "Heartbeat: latest run and last success per workflow",
+   "description": "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). Last success: the newest run whose overall result is PASS. LATE: no completed run (PASS or FAIL) within the expected interval. Click Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1798,7 +1807,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")),\n    Overall = take_anyif(overall, isnotempty(overall)), arg_max(TimeGenerated, repo, run_id, run_url) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, Overall, [\"Last success\"] = LastCompleted, [\"Hours since\"] = HoursSince,\n    [\"Expected every (h)\"] = ExpectedHours, Freshness, [\"Heartbeat outcome\"] = outcome,\n    link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, repo, run_url), Overall = take_anyif(overall, isnotempty(overall)) by workflow, run_id\n| summarize arg_max(TimeGenerated, run_id, Overall, repo, run_url),\n    LastSuccess = maxif(TimeGenerated, Overall == \"PASS\"), LastCompleted = maxif(TimeGenerated, Overall in (\"PASS\", \"FAIL\")) by workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| extend HoursSince = round((now() - LastCompleted) / 1h, 1)\n| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow\n| project Workflow = workflow, [\"Latest run\"] = TimeGenerated, [\"Latest result\"] = Overall, [\"Last success\"] = LastSuccess,\n    [\"Hours since last completed run\"] = HoursSince, [\"Expected every (h)\"] = ExpectedHours, Freshness,\n    [\"Heartbeat outcome\"] = outcome, link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"),\n    link_success = iff(isnotnull(LastSuccess), strcat(iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), \"?query=is%3Asuccess\"), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -1840,7 +1849,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -1966,7 +1976,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -2034,7 +2044,7 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "Overall"
+       "options": "Latest run"
       },
       "properties": [
        {
@@ -2043,6 +2053,42 @@
          {
           "title": "GitHub Actions run",
           "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Latest result"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last success"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Successful runs",
+          "url": "${__data.fields.link_success}",
           "targetBlank": true
          }
         ]
@@ -2150,7 +2196,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -2276,7 +2323,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -2441,7 +2488,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -2567,7 +2615,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -2732,7 +2780,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -2858,7 +2907,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -3078,7 +3127,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -3204,7 +3254,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -3333,7 +3383,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -3459,7 +3510,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -3606,7 +3657,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -3732,7 +3784,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -3965,7 +4017,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -4091,7 +4144,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -4281,96 +4334,6 @@
         "value": []
        }
       ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/PASS/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "green"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/FAIL/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "red"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/BLOCK/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "red"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/INFRA/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "orange"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/WARN/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "yellow"
-        }
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byRegexp",
-       "options": "/NOT_CONFIGURED/"
-      },
-      "properties": [
-       {
-        "id": "color",
-        "value": {
-         "mode": "fixed",
-         "fixedColor": "gray"
-        }
-       }
-      ]
      }
     ]
    },
@@ -4417,7 +4380,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "AzureActivity\n| where $__timeFilter(TimeGenerated)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller\n| project Operation, Caller, Count, Last = TimeGenerated,\n    link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@/resource\", _ResourceId, \"/eventlogs\"), \"\")\n| order by Last desc",
+      "query": "AzureActivity\n| where $__timeFilter(TimeGenerated)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue in~ (\"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE\", \"MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE\",\n    \"MICROSOFT.KEYVAULT/VAULTS/ACCESSPOLICIES/WRITE\", \"MICROSOFT.KEYVAULT/VAULTS/WRITE\", \"MICROSOFT.WEB/SITES/WRITE\",\n    \"MICROSOFT.WEB/SITES/CONFIG/WRITE\", \"MICROSOFT.WEB/SITES/EXTENSIONS/WRITE\", \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE\",\n    \"MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE\", \"MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE\", \"MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE\")\n| summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller\n| project Operation, Caller, Count, Last = TimeGenerated,\n    link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@/resource\", _ResourceId, \"/eventlogs\"), \"https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/ActivityLogBlade\")\n| order by Last desc",
       "resources": [
        "$workspace"
       ],
@@ -4459,7 +4422,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -4585,7 +4549,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -4702,7 +4666,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,\n    link_alert = iff(dedup_key startswith \"/subscriptions/\", strcat(\"https://portal.azure.com/#@/resource\", dedup_key), \"\")\n| order by Time desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"delivery\" and channel == \"escalation\"\n| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,\n    link_alert = iff(dedup_key startswith \"/subscriptions/\", strcat(\"https://portal.azure.com/#@/resource\", dedup_key), \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\")\n| order by Time desc",
       "resources": [
        "$workspace"
       ],
@@ -4744,7 +4708,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -4870,7 +4835,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -5009,7 +4974,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType in (\"version_component\", \"update_job\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by RecordType, component_id\n| summarize [\"Harness version\"] = take_any(harness_version),\n    [\"Components behind\"] = countif(RecordType == \"version_component\" and status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)),\n    Tracked = countif(RecordType == \"version_component\" and status != \"NOT_TRACKED\"),\n    [\"Security update waiting\"] = countif(RecordType == \"version_component\" and status == \"FAIL\"),\n    [\"Update jobs ran\"] = countif(RecordType == \"update_job\" and status in (\"PASS\", \"WARN\")),\n    [\"Update jobs\"] = countif(RecordType == \"update_job\"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow)\n| project [\"Harness version\"], [\"Components behind\"], Tracked, [\"Security update waiting\"], [\"Update jobs ran\"], [\"Update jobs\"],\n    link_changelog = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/CHANGELOG.md\"), \"\"), link_prs = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"), \"\"),\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType in (\"version_component\", \"update_job\")\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by RecordType, component_id\n| summarize\n    [\"Components behind\"] = countif(RecordType == \"version_component\" and status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)),\n    Tracked = countif(RecordType == \"version_component\" and status != \"NOT_TRACKED\"),\n    [\"Security update waiting\"] = countif(RecordType == \"version_component\" and status == \"FAIL\"),\n    [\"Update jobs ran\"] = countif(RecordType == \"update_job\" and status in (\"PASS\", \"WARN\")),\n    [\"Update jobs\"] = countif(RecordType == \"update_job\"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow, harness_version)\n| project [\"Harness version\"] = harness_version, [\"Components behind\"], Tracked, [\"Security update waiting\"], [\"Update jobs ran\"], [\"Update jobs\"],\n    link_changelog = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/CHANGELOG.md\"), \"\"), link_prs = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"), \"\"),\n    link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -5051,7 +5016,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -5177,7 +5143,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -5378,7 +5344,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -5504,7 +5471,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {
@@ -5651,7 +5618,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"$show\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary,\n    link_release = case(isnotempty(url), url, component_type == \"action\", strcat(\"https://github.com/\", component_id, \"/releases\"), component_type == \"python-requirements\", strcat(\"https://pypi.org/project/\", tostring(split(component_id, \":\")[1]), \"/\"), iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")), link_pr = iff(isnotempty(repo) and pending_pr matches regex @\"#[0-9]+\", strcat(\"https://github.com/\", repo, \"/pull/\", extract(@\"#([0-9]+)\", 1, pending_pr)), \"\"), link_inventory = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")\n| order by State asc, Component asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by component_id\n| where \"$show\" == \"All\" or status !in (\"PASS\", \"BEHIND\", \"NOT_TRACKED\")\n| project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, [\"Days behind\"] = days_behind,\n    [\"Updated by\"] = updated_by, [\"Pending PR\"] = pending_pr, State = status, Note = summary,\n    link_release = case(isnotempty(url), url, component_type == \"action\", strcat(\"https://github.com/\", component_id, \"/releases\"), component_type == \"python-requirements\", strcat(\"https://pypi.org/project/\", tostring(split(component_id, \":\")[1]), \"/\"), iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")), link_pr = iff(isempty(pending_pr), \"\", coalesce(iff(isnotempty(repo) and pending_pr matches regex @\"#[0-9]+\", strcat(\"https://github.com/\", repo, \"/pull/\", extract(@\"#([0-9]+)\", 1, pending_pr)), \"\"), strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))), link_inventory = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/\", iff(isnotempty(commit), commit, \"HEAD\"), \"/harness/versions.yml\"), \"\")\n| order by State asc, Component asc",
       "resources": [
        "$workspace"
       ],
@@ -5693,7 +5660,8 @@
         },
         "INFRA": {
          "color": "orange",
-         "index": 6
+         "index": 6,
+         "text": "ERROR"
         },
         "WARN": {
          "color": "yellow",
@@ -5819,7 +5787,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
       },
       "properties": [
        {

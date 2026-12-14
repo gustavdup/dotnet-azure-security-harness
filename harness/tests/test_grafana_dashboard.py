@@ -201,3 +201,27 @@ def test_queries_mode_fills_every_macro():
     assert len(out) >= 20
     for title, kind, q in out:
         assert not re.search(r"\$[A-Za-z_]", q), (title, q)
+
+
+def test_outcome_chart_series_have_fixed_colours_and_error_label():
+    p = next(p for p in all_panels(DASH["panels"]) if p["title"] == "Check results over time")
+    assert p["fieldConfig"]["defaults"]["displayName"] == "${__field.labels.outcome}"
+    colours = {o["matcher"]["options"]: o["properties"][0]["value"]["fixedColor"]
+               for o in p["fieldConfig"]["overrides"][1:]}
+    assert colours == {"PASS": "green", "FAIL": "red", "BLOCK": "red", "ERROR": "orange", "WARN": "yellow",
+                       "NOT_CONFIGURED": "text"}
+    assert '"INFRA", "ERROR"' in p["targets"][0]["azureLogAnalytics"]["query"]
+
+
+def test_infra_is_shown_as_error():
+    assert B.STATUS_MAPPINGS[0]["options"]["INFRA"]["text"] == "ERROR"
+    status = next(v for v in DASH["templating"]["list"] if v["name"] == "status")
+    assert {"text": "ERROR", "value": "INFRA", "selected": False} in status["options"]
+    assert "ERROR** (stored as INFRA)" in B.GLOSSARY
+
+
+def test_heartbeat_takes_result_from_the_latest_run():
+    p = next(p for p in all_panels(DASH["panels"]) if p["title"].startswith("Heartbeat"))
+    q = p["targets"][0]["azureLogAnalytics"]["query"]
+    assert "by workflow, run_id" in q and "arg_max(TimeGenerated, run_id, Overall" in q
+    assert 'LastSuccess = maxif(TimeGenerated, Overall == "PASS")' in q

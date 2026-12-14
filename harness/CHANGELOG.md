@@ -32,6 +32,10 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - Colours are set per word (Sev0 red to Sev4 grey; New red, Acknowledged orange, Closed green); an
   unlisted word is no longer green. Identity alerts: State is the current state of the newest
   alert of the rule; "Still new" replaces "Not acknowledged".
+- The dashboard shows INFRA as **ERROR** (orange; the stored value stays INFRA): the check could
+  not run, never a pass. Heartbeat: "Latest result" is the overall result of the newest run (it
+  could come from an older run before), "Last success" the newest PASS run; the hours column is
+  filled again.
 - "All" in Repository, Workflow and Status now means no filter (it was the list of values, which
   dropped rows with an empty value).
 - `build_dashboard.py --layout tabs` writes the same panels as Grafana tabs (schema v2). The

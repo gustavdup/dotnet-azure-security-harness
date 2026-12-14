@@ -146,11 +146,15 @@ STATUS_COLOURS = {
     # delivery and escalation outcomes
     "sent": "green", "failed": "red", "pending": "orange", "skipped": "text", "cancelled": "text",
 }
+# Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
+# not run (permission, outage, timeout, no results); never a pass.
+DISPLAY = {"INFRA": "ERROR"}
 STATUS_MAPPINGS = [{"type": "value", "options": {
-    k: {"color": c, "index": i} for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
-STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Overall|Severity|Heartbeat outcome|Outcome)$/"
+    k: {"color": c, "index": i, **({"text": DISPLAY[k]} if k in DISPLAY else {})}
+    for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
+STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
 LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation)$/"
-TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success")
+TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run")
 
 
 def no_source_links() -> dict:
@@ -242,22 +246,32 @@ def stat(title: str, kql: str, grid: dict, description: str, link_title: str, wa
                                          "thresholds": {"mode": "absolute", "steps": [
                                              {"color": "green", "value": None}, {"color": colour, "value": warn_at}]}},
                             "overrides": [no_source_links(), data_link("Value", "link_value", link_title)]},
-            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^Value$/", "values": False},
+            "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "/^Value$/", "values": True, "limit": 1},
                         "colorMode": "background", "graphMode": "none", "justifyMode": "center",
                         "textMode": "value", "orientation": "auto"}}
 
 
+# Series of a chart of check results: the shown name (DISPLAY applied in the query) and its colour.
+OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("WARN", "yellow"),
+                  ("NOT_CONFIGURED", "text")]
+
+
+def series_colour(name: str, colour: str) -> dict:
+    return {"matcher": {"id": "byName", "options": name},
+            "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": colour}}]}
+
+
 def bars(title: str, kql: str, grid: dict, description: str = "", stacked: bool = True,
-         header_links: list[tuple[str, str]] | None = None) -> dict:
+         header_links: list[tuple[str, str]] | None = None, series: str | None = None) -> dict:
+    """Stacked bars. series: the label column that names each series (check outcomes are coloured)."""
     return {"id": next(_ids), "type": "timeseries", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [la_target(kql, fmt="time_series")],
             "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 80, "lineWidth": 1,
                                                     "stacking": {"mode": "normal" if stacked else "none", "group": "A"}},
-                                         "color": {"mode": "palette-classic"}},
-                            "overrides": [no_source_links()] + [{"matcher": {"id": "byRegexp", "options": f"/{k}/"},
-                                           "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
-                                          for k, c in (("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"),
-                                                       ("INFRA", "orange"), ("WARN", "yellow"), ("NOT_CONFIGURED", "gray"))]},
+                                         "color": {"mode": "palette-classic"},
+                                         **({"displayName": f"${{__field.labels.{series}}}"} if series else {})},
+                            "overrides": [no_source_links()] + ([series_colour(k, c) for k, c in OUTCOME_SERIES]
+                                                                if series else [])},
             "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
                         "tooltip": {"mode": "multi", "sort": "desc"}}, "links": panel_links(header_links)}
 
@@ -302,7 +316,7 @@ TILES = [
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
          pos(4, 0, 4, 4), "Checks whose latest run failed (FAIL or BLOCK). Click: the run of a failing check.",
          "GitHub Actions run"),
-    stat("Checks INFRA", f"""{LAST_ROW}
+    stat("Checks in ERROR", f"""{LAST_ROW}
 {T}
 {F_TIME}
 | where RecordType == "check"
@@ -311,8 +325,8 @@ TILES = [
 | where outcome == "INFRA"
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
-         pos(8, 0, 4, 4), "Checks that could not finish on their latest run. INFRA is never a pass. Click: the run "
-         "of an INFRA check.", "GitHub Actions run", colour="orange"),
+         pos(8, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
+         "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.", "GitHub Actions run", colour="orange"),
     stat("Warn gates due in 14 days", f"""{LAST_ROW}
 {T}
 {F_TIME}
@@ -395,23 +409,31 @@ OVERVIEW = [
 | where RecordType == "check"
 {F_ALL}
 {F_STATUS}
+| extend outcome = iff(outcome == "INFRA", "ERROR", outcome)
 | summarize Results = count() by bin(TimeGenerated, 1d), outcome
-| order by TimeGenerated asc""", pos(0, 23, 14, 8), "Check results per status per day."),
-    table("Heartbeat: last successful run per workflow", f"""{T}
+| order by TimeGenerated asc""", pos(0, 23, 14, 8), "Check results per status per day. ERROR is stored as INFRA.",
+         series="outcome"),
+    table("Heartbeat: latest run and last success per workflow", f"""{T}
 {F_TIME}
-| where RecordType == "check"
+| where RecordType == "check" and isnotempty(run_id)
 {F_ALL}
-| summarize LastRun = max(TimeGenerated), LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")),
-    Overall = take_anyif(overall, isnotempty(overall)), arg_max(TimeGenerated, repo, run_id, run_url) by workflow
+| summarize arg_max(TimeGenerated, repo, run_url), Overall = take_anyif(overall, isnotempty(overall)) by workflow, run_id
+| summarize arg_max(TimeGenerated, run_id, Overall, repo, run_url),
+    LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in ("PASS", "FAIL")) by workflow
 | extend ExpectedHours = iff(workflow == "advisory-watch", 10, 26)
-| extend HoursSince = round(datetime_diff('minute', now(), LastCompleted) / 60.0, 1)
+| extend HoursSince = round((now() - LastCompleted) / 1h, 1)
 | extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
 | join kind=leftouter ({T} {F_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow
-| project Workflow = workflow, Overall, ["Last success"] = LastCompleted, ["Hours since"] = HoursSince,
-    ["Expected every (h)"] = ExpectedHours, Freshness, ["Heartbeat outcome"] = outcome,
-    link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL}""", pos(14, 23, 10, 8),
-          "LATE: no completed run within the expected interval. Click Workflow for its run history, Overall for the "
-          "latest run.", links={"Workflow": ("link_workflow", "Workflow runs"), "Overall": RUN_LINK}),
+| project Workflow = workflow, ["Latest run"] = TimeGenerated, ["Latest result"] = Overall, ["Last success"] = LastSuccess,
+    ["Hours since last completed run"] = HoursSince, ["Expected every (h)"] = ExpectedHours, Freshness,
+    ["Heartbeat outcome"] = outcome, link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL},
+    link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")""", pos(14, 23, 10, 8),
+          "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). Last "
+          "success: the newest run whose overall result is PASS. LATE: no completed run (PASS or FAIL) within the "
+          "expected interval. Click Workflow for its run history, Latest run or Latest result for that run, Last "
+          "success for its successful runs.",
+          links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
+                 "Last success": ("link_success", "Successful runs")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- PR gates
@@ -532,7 +554,7 @@ alertsmanagementresources
     "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE", "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE", "MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE")
 | summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller
 | project Operation, Caller, Count, Last = TimeGenerated,
-    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/eventlogs"), "")
+    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/eventlogs"), "{ACTIVITY_LOG_URL}")
 | order by Last desc""", pos(12, 11, 12, 8), "Needs the Activity Log export (setup stage B). Click Operation for the "
           "Activity log of the newest resource it changed.",
           links={"Operation": ("link_resource", "Activity log of the resource")},
@@ -541,7 +563,7 @@ alertsmanagementresources
 {F_TIME}
 | where RecordType == "delivery" and channel == "escalation"
 | project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,
-    link_alert = iff(dedup_key startswith "/subscriptions/", strcat("{AZURE_RESOURCE}", dedup_key), "")
+    link_alert = iff(dedup_key startswith "/subscriptions/", strcat("{AZURE_RESOURCE}", dedup_key), "{ALERTS_URL}")
 | order by Time desc""", pos(0, 19, 24, 6),
           "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert "
           "for the Azure alert.", links={"Alert": ("link_alert", "Azure alert")}),
@@ -559,13 +581,13 @@ VERSIONS = [
 | where RecordType in ("version_component", "update_job")
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by RecordType, component_id
-| summarize ["Harness version"] = take_any(harness_version),
+| summarize
     ["Components behind"] = countif(RecordType == "version_component" and status in ("BEHIND", "WARN", "FAIL") and isnotnull(days_behind)),
     Tracked = countif(RecordType == "version_component" and status != "NOT_TRACKED"),
     ["Security update waiting"] = countif(RecordType == "version_component" and status == "FAIL"),
     ["Update jobs ran"] = countif(RecordType == "update_job" and status in ("PASS", "WARN")),
-    ["Update jobs"] = countif(RecordType == "update_job"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow)
-| project ["Harness version"], ["Components behind"], Tracked, ["Security update waiting"], ["Update jobs ran"], ["Update jobs"],
+    ["Update jobs"] = countif(RecordType == "update_job"), arg_max(TimeGenerated, repo, commit, run_id, run_url, workflow, harness_version)
+| project ["Harness version"] = harness_version, ["Components behind"], Tracked, ["Security update waiting"], ["Update jobs ran"], ["Update jobs"],
     link_changelog = {doc_url("", "harness/CHANGELOG.md")}, link_prs = iff(isnotempty(repo), {DEPENDABOT_PRS}, ""),
     link_run = {RUN_URL}""", pos(0, 3, 24, 4),
           "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran "
@@ -592,7 +614,7 @@ VERSIONS = [
 | where "$show" == "All" or status !in ("PASS", "BEHIND", "NOT_TRACKED")
 | project Component = alert_title, Type = component_type, Pinned = pinned, Latest = latest_version, ["Days behind"] = days_behind,
     ["Updated by"] = updated_by, ["Pending PR"] = pending_pr, State = status, Note = summary,
-    link_release = {RELEASE_URL}, link_pr = {PENDING_PR_URL}, link_inventory = {doc_url("", "harness/versions.yml")}
+    link_release = {RELEASE_URL}, link_pr = iff(isempty(pending_pr), "", coalesce({PENDING_PR_URL}, {DEPENDABOT_PRS})), link_inventory = {doc_url("", "harness/versions.yml")}
 | order by State asc, Component asc""", pos(0, 15, 24, 10), "Show variable: Needs attention (default) or All. Click "
           "Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
           links={"Component": ("link_release", "Releases"), "Latest": ("link_release", "Releases"),
@@ -604,7 +626,7 @@ GLOSSARY = """\
 | --- | --- |
 | **PASS** | The check ran and found nothing that blocks. |
 | **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |
-| **INFRA** | The check could not run or finish (a tool, network or permission problem). Never a pass: fix it and re-run. |
+| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |
 | **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date ("Flips on"). |
 | **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
 | **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |
@@ -655,10 +677,13 @@ def la_var(name: str, label: str, kql: str) -> dict:
                       "azureLogAnalytics": {"query": kql, "resources": ["$workspace"], "resultFormat": "table"}}}
 
 
-def custom_var(name: str, label: str, values: list[str], default: str | None, multi: bool = False) -> dict:
-    v = {"name": name, "label": label, "type": "custom", "query": ",".join(values), "multi": multi,
+def custom_var(name: str, label: str, values: list[str], default: str | None, multi: bool = False,
+               labels: dict | None = None) -> dict:
+    labels = labels or {}
+    v = {"name": name, "label": label, "type": "custom", "multi": multi,
+         "query": ",".join(f"{labels[x]} : {x}" if x in labels else x for x in values),
          "includeAll": multi, **({"allValue": ALL} if multi else {}),
-         "options": [{"text": x, "value": x, "selected": x == default} for x in values]}
+         "options": [{"text": labels.get(x, x), "value": x, "selected": x == default} for x in values]}
     v["current"] = {"text": ["All"], "value": ["$__all"]} if default is None else {"text": default, "value": default}
     return v
 
@@ -674,7 +699,8 @@ VARIABLES = [
      "query": {"refId": "A", "datasource": DS, "queryType": "Azure Workspaces", "subscription": "$sub"}},
     la_var("repository", "Repository", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(repo) | distinct repo | order by repo asc"),
     la_var("workflow", "Workflow", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(workflow) | distinct workflow | order by workflow asc"),
-    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "INFRA", "NOT_CONFIGURED"], None, multi=True),
+    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "INFRA", "NOT_CONFIGURED"], None, multi=True,
+               labels=DISPLAY),
     custom_var("state", "State", ["Open", "Acknowledged", "Resolved", "All"], "Open"),
     custom_var("show", "Show", ["Needs attention", "All"], "Needs attention"),
 ]

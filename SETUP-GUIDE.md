@@ -744,7 +744,7 @@ Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or
 | --- | --- |
 | Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, Workflow, Status, State (default Open), Show |
 | Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, new findings and backlog, KEV, GHSA, the check id prefixes |
-| Tiles | Open page alerts, checks failing, checks INFRA, warn gates due in 14 days, components behind, security update waiting |
+| Tiles | Open page alerts, checks failing, checks in ERROR, warn gates due in 14 days, components behind, security update waiting |
 | Recent important alerts | Last 7 days, most urgent first, filtered by State. **Sent to**: one entry per channel |
 | Latest status per check | Every check with its colour; then check results over time and the heartbeat per workflow |
 | Row: PR gates | Gates in warn mode, suppressions expiring in 14 days, pr-gate verdicts (newest first) |
@@ -767,8 +767,9 @@ script) and redeploy.
 
 | Click | Opens |
 | --- | --- |
-| A tile | Failing or INFRA: the run of such a check; warn gates: the rollout dates; versions: open Dependabot pull requests; page alerts: Azure Monitor alerts |
-| Run, Name, Status, Last run, When | The GitHub Actions run (job logs). Rows without a run id open the workflow's runs |
+| A tile | Failing or ERROR: the run of such a check; warn gates: the rollout dates; versions: open Dependabot pull requests; page alerts: Azure Monitor alerts |
+| Run, Name, Status, Last run, When, Latest run, Latest result | The GitHub Actions run (job logs). Rows without a run id open the workflow's runs |
+| Heartbeat: Last success | The workflow's successful runs |
 | Check, Gate, Source | The response cards in `harness/README.md` at the commit that ran |
 | Commit, Repository, Workflow | The commit, the repository, the workflow's run history |
 | Alert, Title, Advisories | The advisory (its own URL, GitHub Advisory Database for GHSA ids, NVD for CVE ids), else the run |
@@ -777,8 +778,15 @@ script) and redeploy.
 | Identity: Rule, Last fired, State, Alert | The alert rule, or the newest alert itself in the portal (acknowledge or close it there) |
 | Identity: Operation | The Activity log of the resource that changed |
 
-The data source's own "View in Azure Portal" links (they open the query, not the thing) are
-switched off on every panel.
+Nothing else is clickable: the data source's own "View in Azure Portal" links (they open the
+query, not the thing) are switched off on every field of every panel, and a column not in this
+table has no link.
+
+**ERROR** is what the dashboard shows for a check result stored as `INFRA`: the check could not
+run (permission, outage, timeout, no results). It is never a pass; fix the setup, not the code.
+The Status filter lists it as ERROR. **Heartbeat** shows each workflow's latest run with its
+overall result, the newest run whose result is PASS ("Last success"), and the hours since the
+last completed run (PASS or FAIL).
 
 **Tables.** Each table pages at the bottom and scrolls inside its panel. Click a column header to
 sort; tables with a time column open newest first ("Recent important alerts" stays most urgent
@@ -789,7 +797,7 @@ never by threshold, so a word that is not listed stays uncoloured instead of gre
 | --- | --- |
 | Red | FAIL, BLOCK, LATE, CONFIG_ERROR, Open, New (nobody acknowledged it), Sev0, high, failed |
 | Dark red | critical |
-| Orange | INFRA, Acknowledged, Sev1, medium, pending |
+| Orange | ERROR (stored as INFRA), Acknowledged, Sev1, medium, pending |
 | Yellow | WARN, Sev2 |
 | Blue | BEHIND, Sev3, low |
 | Green | PASS, OK, Resolved, Closed, sent |
