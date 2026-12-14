@@ -50,9 +50,11 @@ The template ships defaults that are real risks. On `main` they are replaced:
 * **SimpleStringCipher pass phrase.** `HarnessSampleConsts.DefaultPassPhrase` reads the
   `HARNESSSAMPLE_PASSPHRASE` environment variable (a Key Vault reference). Production refuses to start
   without it, or with a template value.
-* **Admin password.** No default password. The seeders and tenant creation use
+* **Admin password.** No shared default password. The seeders and tenant creation use
   `App__AdminSeedPassword` (Key Vault); if it is not set, a random password nobody knows is used and
   the admin must set one through password reset. `User.DefaultPassword` (`123qwe`) is gone.
+  Limitation: ABP module-zero has no "must change password at next login" flag, so nothing forces
+  the admin to change a supplied seed password after first sign-in.
 * **Swagger** is registered only outside Production. Hangfire is not wired up at all.
 * **Connection strings with passwords** (`appsettings.Staging.json`, `docker/mvc/docker-compose.yml`)
   were removed. The committed connection string uses integrated security for local development only.

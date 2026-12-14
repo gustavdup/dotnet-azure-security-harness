@@ -2,14 +2,15 @@
 # Everything else trivy reports is a real finding.
 
 # AutoMapper 14.0.0 is pinned by Abp.AutoMapper 10.5.2 (latest ABP). The fixed AutoMapper releases
-# (15.1.4 / 16.3.0) change the MapperConfiguration API that ABP calls, and need a commercial licence.
+# (15.1.4 / 16.3.0) are major versions with API changes ABP 10.5.2 was not built against, and are
+# under AutoMapper's newer commercial licence terms. Not tried here; expected to need an ABP release.
 # Risk: denial of service through deep recursion when mapping attacker-shaped object graphs.
 # Review: 2027-03-31, or as soon as ABP ships a release on a fixed AutoMapper.
 CVE-2026-128081 exp:2027-03-31
 CVE-2026-128082 exp:2027-03-31
 CVE-2026-32933 exp:2027-03-31
 
-# summernote 0.8.20 (via abp-web-resources in the MVC UI). No fixed version is published.
-# Risk: stored XSS in the rich-text editor; the template UI does not use summernote.
+# summernote 0.8.20 (transitive via admin-lte in the MVC UI). No fixed version is published.
+# Risk: stored XSS in the rich-text editor; no view or script in the MVC UI references summernote.
 # Review: 2027-03-31.
 CVE-2024-37629 exp:2027-03-31
