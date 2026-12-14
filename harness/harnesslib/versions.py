@@ -437,6 +437,43 @@ def pr_group(pr: dict) -> str:
     return m.group("group") if m else ""
 
 
+def dependabot_closed_prs(gh_get, repo: str) -> list[dict]:
+    """The most recently updated closed Dependabot pull requests (one page): the earlier pull
+    requests of a group that Dependabot replaced."""
+    code, body = gh_get(f"/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
+    if code != 200 or not isinstance(body, list):
+        raise LookupFailed(f"closed pull requests: HTTP {code}")
+    return [p for p in body if ((p.get("user") or {}).get("login")) == U.DEPENDABOT_LOGIN]
+
+
+REPLACED_WITHIN = timedelta(hours=2)
+
+
+def waiting_since(pr: dict, closed: list[dict]) -> datetime | None:
+    """When the update this pull request carries first waited for a person. A group pull request is
+    closed and opened again (new branch digest) whenever its set of updates changes, so its own age
+    restarts every run. Follow the chain back: an unmerged closed pull request of the same group
+    (same branch apart from the digest) closed within two hours of this one opening is its
+    predecessor."""
+    start = _ts(pr.get("created_at"))
+    group = pr_group(pr)
+    if not group or start is None:
+        return start
+    stem = str(((pr.get("head") or {}).get("ref")) or "").rsplit("-", 1)[0]
+    prior = [c for c in closed if not c.get("merged_at") and pr_group(c) == group
+             and str(((c.get("head") or {}).get("ref")) or "").rsplit("-", 1)[0] == stem]
+    used = {pr.get("number")}
+    while True:
+        prev = [c for c in prior if c.get("number") not in used and _ts(c.get("closed_at"))
+                and abs(_ts(c.get("closed_at")) - start) <= REPLACED_WITHIN and _ts(c.get("created_at"))
+                and _ts(c.get("created_at")) < start]
+        if not prev:
+            return start
+        c = min(prev, key=lambda x: _ts(x.get("created_at")))
+        used.add(c.get("number"))
+        start = _ts(c.get("created_at"))
+
+
 def pr_job(pr: dict, jobs: list[U.UpdateJob]) -> U.UpdateJob | None:
     """The update job a Dependabot pull request belongs to. A grouped one names its job in the group
     (<job>-security, <job>-minor-patch, <job>-major). Otherwise, from the branch
@@ -579,7 +616,7 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
     for pr in prs or []:
         text = f"{pr.get('title', '')}\n{pr.get('body') or ''}".lower()
         if needle and needle in text:
-            opened = _ts(pr.get("created_at"))
+            opened = pr.get("_waiting_since") or _ts(pr.get("created_at"))
             age = int((now - opened).total_seconds() // 86400) if opened else 0
             group = pr_group(pr)
             row["pending_pr"] = f"#{pr.get('number')}" + (f" ({group})" if group else "") + f", open {age} days"
@@ -630,8 +667,6 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
 
 def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error: str, prs: list[dict] | None,
               prs_error: str, now: datetime, cfg: dict, schedule: dict[str, str]) -> list[dict]:
-    limit = _run_limit(cfg, cfg_updates)
-    pr_warn = _pr_warn(cfg, cfg_updates)
     parsed, unparsed = [], 0
     for r in runs or []:
         p = parse_run_title(r.get("display_title") or r.get("name") or "")
@@ -641,6 +676,8 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             parsed.append((p, r))
     rows = []
     for j in cfg_updates.jobs:
+        limit = _run_limit(cfg, cfg_updates, j)
+        pr_warn = _pr_warn(cfg, cfg_updates, j)
         same_eco = [j2 for j2 in cfg_updates.jobs if j2.ecosystem == j.ecosystem]
         mine = [r for (eco, dirs), r in parsed
                 if eco == j.ecosystem and (j.matches(eco, dirs) or len(same_eco) == 1)]
@@ -648,8 +685,10 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
         last_any = max((r.get("created_at", "") for r in mine), default="")
         last_ok = max((r.get("updated_at") or r.get("created_at", "") for r in ok), default="")
         my_prs = [p for p in prs or [] if pr_job(p, cfg_updates.jobs) is j]
-        ages = [int((now - _ts(p["created_at"])).total_seconds() // 86400) for p in my_prs if _ts(p.get("created_at"))]
-        oldest = min(my_prs, key=lambda p: p.get("created_at") or "~") if my_prs else None
+        since = {id(p): p.get("_waiting_since") or _ts(p.get("created_at")) for p in my_prs}
+        ages = [int((now - t).total_seconds() // 86400) for t in since.values() if t]
+        dated = [p for p in my_prs if since[id(p)]]
+        oldest = min(dated, key=lambda p: since[id(p)]) if dated else None
         kinds = {}
         for p in my_prs:
             k = U.group_kind(pr_group(p)) or "single package"
@@ -661,8 +700,15 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
                "open_pr_kinds": ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())),
                "auto_merge": "Off: never (scanner images)" if j.ecosystem in U.NEVER_AUTO_MERGE_ECOSYSTEMS else
                {"off": "Off", "patch": "Patch only", "patch-and-minor": "Patch and minor"}[j.auto_merge],
+               "kind": j.kind, "version_updates": j.version_updates,
                "state": "PASS", "note": ""}
-        if runs is None:
+        if j.kind == "app" and not j.versions_on:
+            # The team's choice: no version update pull requests, so no run is expected. Security
+            # updates (grouped, never auto-merged) and alerts (EST-07, NuGet Audit) still come.
+            if not ok:
+                row.update(state="NOT_TRACKED", note="app version updates off (team setting, updates.yml); "
+                                                     "security updates and alerts still on")
+        elif runs is None:
             row.update(state="INFRA", note=runs_error)
         elif not ok:
             if unparsed and not mine:
@@ -678,16 +724,23 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
     return rows
 
 
-def _run_limit(cfg: dict, upd: U.UpdatesConfig) -> int:
-    """estate.yml max_days_since_update_run, else from the updates.yml schedule (weekly: 8)."""
+def _run_limit(cfg: dict, upd: U.UpdatesConfig, job: U.UpdateJob | None = None) -> int:
+    """estate.yml max_days_since_update_run, else from the job's interval (weekly: 8). Without a
+    job: the longest of all jobs (how far back to read runs)."""
     v = cfg.get("max_days_since_update_run")
-    return int(v) if v is not None else upd.schedule.run_limit_days()
+    if v is not None:
+        return int(v)
+    if job is not None:
+        return U.run_limit_days(job, upd.schedule)
+    return max([upd.schedule.run_limit_days()] + [U.run_limit_days(j, upd.schedule) for j in upd.jobs])
 
 
-def _pr_warn(cfg: dict, upd: U.UpdatesConfig) -> int:
-    """estate.yml pr_open_warn_days, else from the updates.yml schedule (weekly: 14)."""
+def _pr_warn(cfg: dict, upd: U.UpdatesConfig, job: U.UpdateJob | None = None) -> int:
+    """estate.yml pr_open_warn_days, else from the job's interval (weekly: 14)."""
     v = cfg.get("pr_open_warn_days")
-    return int(v) if v is not None else upd.schedule.pr_open_warn_days()
+    if v is not None:
+        return int(v)
+    return U.pr_open_warn_days(job, upd.schedule) if job is not None else upd.schedule.pr_open_warn_days()
 
 
 def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, str]:
@@ -707,7 +760,7 @@ def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, 
             text += f", cooldown {cd} days"
         for j in cfg_updates.jobs:
             if j.ecosystem == eco and sorted(j.directories) == sorted(dirs):
-                out[j.id] = text
+                out[j.id] = text if j.versions_on else "Security updates only (app version updates off)"
     return out
 
 
@@ -720,7 +773,8 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
     except PolicyError as exc:
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep
-    rep.inventory = coverage(repo, comps) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
+    rep.inventory = (coverage(repo, comps) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
+                     + U.manifest_coverage(repo, repo / ".github" / "dependabot.yml"))
     job_ids = {j.id for j in upd.jobs}
     for c in comps:
         if c.updated_by != "manual" and c.updated_by not in job_ids:
@@ -737,6 +791,13 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         prs = dependabot_prs(lk.gh_get, repo_name)
     except LookupFailed as exc:
         prs_error = str(exc)
+    if prs:
+        try:
+            closed = dependabot_closed_prs(lk.gh_get, repo_name)
+        except LookupFailed:
+            closed = []  # ages then count from each pull request's own opening: never older than true
+        for p in prs:
+            p["_waiting_since"] = waiting_since(p, closed)
     rep.jobs = _job_rows(upd, runs, runs_error, prs, prs_error, now, cfg, _schedules(repo / ".github" / "dependabot.yml", upd))
 
     usage = scan_usage(repo)

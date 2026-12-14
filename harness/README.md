@@ -371,26 +371,62 @@ Dependabot updates, the file names where the pin lives instead of repeating it, 
 stale. A test (`harness/tests/test_versions.py`) and HX-VERSIONS fail when a workflow uses an
 action, runner or image that is not listed.
 
-| Update job (`.github/dependabot.yml`) | Covers |
-| --- | --- |
-| `nuget` | App packages |
-| `npm-web` | The MVC app's JavaScript packages (`src/HarnessSample.Web.Mvc`, `yarn.lock`). No pr-gate check covers them yet |
-| `github-actions` | Workflow actions and the two composite actions (SHA pins) |
-| `pip-harness` | `harness/requirements.txt` |
-| `pip-tools` | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) |
-| `docker-scanners` | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI |
+**Who updates what.** Two kinds of update job (`kind` in `harness/config/updates.yml`):
 
-**Grouped pull requests.** Every job has three groups, named after the job id:
+| Update job (`.github/dependabot.yml`) | Kind | Covers | Version updates | Security updates |
+| --- | --- | --- | --- | --- |
+| `nuget` | app | Every project, found from the solution at the repo root | Off by default (team setting) | On, one grouped pull request, never auto-merged |
+| `npm` | app | Every `package.json` and lock file in the repo (`**/*`, no project paths). No pr-gate check reads `yarn.lock` yet | Off by default (team setting) | On, one grouped pull request, never auto-merged |
+| `github-actions` | harness | Workflow actions and the two composite actions (SHA pins) | Always on | On |
+| `pip-harness` | harness | `harness/requirements.txt` | Always on | On |
+| `pip-tools` | harness | `harness/tools/advisory-watch/requirements.txt` (repo-baseline has no dependencies) | Always on | On |
+| `docker-scanners` | harness | `harness/images/*/Dockerfile`: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI | Always on | On |
+
+- **Harness updates** keep the harness's own pins current. That is the harness's job, so they are
+  always on.
+- **App updates** are the team's choice, per ecosystem, because a version update can break the
+  app. In `updates.yml`, set `app_version_updates: off | weekly | monthly` (default `off`) on the
+  `nuget` or `npm` job, and set `open-pull-requests-limit` and the interval in that
+  `dependabot.yml` entry to match (WF-01 says what to set). `off` is
+  `open-pull-requests-limit: 0`, which GitHub documents as the way to prevent version updates for
+  one ecosystem. Security updates still arrive.
+- `app_security_updates` is `on`: one grouped pull request per ecosystem as soon as a fix exists.
+  These are never auto-merged, because a person checks the app. Setting it to `off` is refused:
+  dependabot.yml has no per-ecosystem switch for security updates, only the repo-wide setting.
+- **Vulnerability reporting does not depend on Dependabot pull requests.**
+  - NuGet Audit (PR-01) blocks a pull request that brings in a package with a known High or
+    Critical vulnerability.
+  - EST-07 reports open Dependabot alerts every night.
+  - Dependabot alerts are raised whether or not any update pull request is open.
+
+**Installing the harness in your repo.** Check that `.github/dependabot.yml` covers your projects.
+The app entries need no project paths: `nuget` reads from `/` (the solution, `Directory.Build.props`
+and `Directory.Packages.props` with central package management), and `npm` uses `**/*` with
+`exclude-paths` for `node_modules` and `wwwroot/lib`. The nightly tells you if anything is missed.
+HX-VERSIONS looks for every manifest in the repo and FAILs on any file that no entry covers, with
+the directory to add or the exclude-paths line to write. It skips `node_modules`, `bin`, `obj` and
+`wwwroot/lib`. The manifests it looks for:
+
+- `package.json`, `yarn.lock`, `package-lock.json`, `pnpm-lock.yaml`
+- `*.csproj`, `Directory.Packages.props`, `packages.config`
+- `requirements*.txt`
+- `harness/images/*/Dockerfile`
+
+App Dockerfiles are not checked; they have no update job yet.
+
+**Grouped pull requests.** Every job has three groups, named after the job id. Version groups
+apply to app jobs only once the team switches their version updates on:
 
 | Group | What | When |
 | --- | --- | --- |
-| `<job>-security` | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown |
+| `<job>-security` | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown. App jobs: never auto-merged |
 | `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule (weekly, Monday 06:00 SAST) |
 | `<job>-major` | Version updates, major, one separate pull request | On the schedule; never auto-merged |
 
 So a job has at most one security, one minor-and-patch and one major pull request open, instead of
-one per package. `open-pull-requests-limit: 5` caps version update pull requests per job; GitHub
-caps open security update pull requests at 10 per repo, whatever the file says.
+one per package. `open-pull-requests-limit: 5` caps version update pull requests per harness job (0 on
+an app job while its version updates are off); GitHub caps open security update pull requests at 10
+per repo, whatever the file says.
 
 **The schedule (one place).** `schedule` in `harness/config/updates.yml` sets how often version
 updates arrive: `interval` daily, weekly (default, with `day`) or monthly, plus `time`,
@@ -419,15 +455,18 @@ image by hand, change that one line. No workflow pins an image itself.
 
 | Finding | Result |
 | --- | --- |
-| An update job with no successful Dependabot run in 8 days (weekly schedule) | FAIL (the nightly turns red) |
+| An update job with no successful Dependabot run in 8 days (weekly schedule). Not for an app job whose version updates are off: shown as NOT_TRACKED | FAIL (the nightly turns red) |
 | A newer release fixes a GitHub advisory that affects the pinned version (.NET: a newer security release) | FAIL |
-| A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree (jobs, schedule, groups) | FAIL |
+| A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree (jobs, schedule, groups, app settings); a manifest in the repo that no `dependabot.yml` entry covers | FAIL |
 | More than 60 days behind the first newer release; a Dependabot pull request (single or grouped) open more than 14 days; a reader token expiring within 14 days | WARN |
 | A lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be read, or `ESTATE_READER_TOKEN` / `BASELINE_TOKEN` rejected by GitHub | INFRA, never PASS |
 
 The update jobs view shows, per job, how many pull requests are open and of which kind (for
 example "1 minor-patch, 1 security"); a grouped pull request is tied to its job by its group name.
-A component's pending pull request names its group.
+A component's pending pull request names its group. Dependabot closes a group pull request and opens
+a new one (new branch digest) when the set of updates in it changes. The age therefore counts from
+the first pull request in that chain: an unmerged closed pull request of the same group, closed
+within two hours of the next one opening.
 
 Dependabot runs are read from `GET /repos/{owner}/{repo}/actions/runs?event=dynamic`. Their titles
 (`pip in /harness - Update #123`) are not a documented format: a title the check cannot read makes
@@ -444,8 +483,8 @@ updates, unknown update types, the docker ecosystem (scanner images), pull reque
 Dependabot, and any `main` where `verdict` is not a required check. A grouped pull request is
 judged by every dependency in it (fetch-metadata's `updated-dependencies-json`), not only by the
 highest update type: one major or unknown update keeps the whole group waiting, and a
-`<job>-major` group is never taken. A `<job>-security` group of patch or minor fixes follows the
-job's setting like any other. Turning it on also needs the
+`<job>-major` group is never taken. An app job's `<job>-security` group is never taken either; a
+harness job's security group of patch or minor fixes follows the job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
 `harness/tools/repo-baseline/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still
 applies: with one required approval, someone must still approve each pull request.

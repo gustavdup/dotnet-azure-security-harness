@@ -19,6 +19,13 @@ history record and dashboard shows it. Add an entry here with every change, newe
   group with any major or unknown update, is never auto-merged.
 - HX-VERSIONS ties group pull requests to their job by group name, shows the kinds of open pull
   requests per job, and takes its run and pull request age limits from the schedule.
+- Harness updates vs app updates: harness jobs (Actions, harness pip, scanner images) always on;
+  app jobs (nuget, npm) are `kind: app` with `app_version_updates: off` by default
+  (`open-pull-requests-limit: 0`) and grouped security updates that are never auto-merged.
+  HX-VERSIONS does not report a missed run for an app job whose version updates are off.
+- The npm job (was `npm-web`) covers `**/*` with exclude-paths, so it needs no project paths.
+  HX-VERSIONS fails when a manifest in the repo is covered by no dependabot.yml entry.
+- A replaced group pull request keeps its age (HX-VERSIONS follows the chain of closed ones).
 - Reader tokens: EST-07 also uses `BASELINE_TOKEN` (one token serves every reader); whitespace
   around a token secret is removed; a rejected secret is INFRA with what to do (HX-VERSIONS
   token rows were FAIL), never an exception name.

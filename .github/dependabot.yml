@@ -1,6 +1,13 @@
 # Dependabot (version and security updates). Security updates are switched on in the repo
 # settings by tools/repo-baseline. Owned by CODEOWNERS.
 #
+# Who updates what (harness/config/updates.yml `kind`; harness/README.md "Who updates what"):
+#   app entries (nuget, npm): the team's own packages. Version updates are OFF by default
+#   (open-pull-requests-limit: 0, GitHub's documented way to stop version updates for one
+#   ecosystem); app_version_updates in updates.yml switches them to weekly or monthly. Security
+#   updates still come, grouped, and are never auto-merged.
+#   harness entries (github-actions, pip x2, docker): the harness's own pins, always on.
+#
 # Shape: every entry below is one update job, and each job opens at most three kinds of pull
 # request, each one grouped:
 #   <job>-security     security updates, all packages of the job in ONE pull request. They do not
@@ -13,7 +20,8 @@
 # <job> is the job id in harness/config/updates.yml. The group names are how the harness ties a
 # pull request to its job, and auto-merge never takes a <job>-major pull request.
 #
-# The schedule is set in ONE place: harness/config/updates.yml `schedule` (weekly by default).
+# The schedule is set in ONE place: harness/config/updates.yml `schedule` (weekly by default;
+# for an app entry with version updates on, app_version_updates sets the interval).
 # Dependabot only reads this file, so every entry repeats it, and the harness checks that they
 # match: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL with the value to set when the
 # two files disagree (harness/README.md, "Versions and updates").
@@ -21,15 +29,16 @@
 # Every entry has a 7-day cooldown: a new release must be 7 days old before Dependabot opens a
 # version update for it. Most bad releases are pulled or fixed within days. Docker and GitHub
 # Actions accept only default-days (no semver-*-days). open-pull-requests-limit: 5 caps open
-# version update pull requests per job.
+# version update pull requests per harness job (0 on an app entry while its version updates are off).
 #
 # Every entry here must have a matching job in harness/config/updates.yml (names, auto-merge
 # setting). The nightly check HX-VERSIONS fails when an entry has not run successfully in time.
 # The inventory of everything the harness runs is harness/versions.yml.
 version: 2
 updates:
-  # NuGet: HarnessSample.sln and Directory.Build.props sit at the repo root; every project and its
-  # packages.lock.json is found from there.
+  # NuGet: from the repo root Dependabot finds the solution, Directory.Build.props (and
+  # Directory.Packages.props with central package management) and every project and its
+  # packages.lock.json below it, whatever the project paths are.
   - package-ecosystem: nuget
     directory: "/"
     schedule:
@@ -39,7 +48,7 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
     groups:
       nuget-security:
         applies-to: security-updates
@@ -54,10 +63,17 @@ updates:
         patterns: ["*"]
     labels: [dependencies, nuget]
 
-  # npm: the MVC app's JavaScript packages (package.json and yarn.lock). Dependabot alerts cover
-  # them, but no pr-gate check does yet: NuGet Audit only reads NuGet (BUILD-NOTES section 7).
+  # npm: every package.json (with yarn.lock or package-lock.json) in the repo, wherever the
+  # projects live, so the file works unchanged in another repo. "**/*" is the documented globstar
+  # form (every directory, recursively). Vendored copies are left out with exclude-paths. Dependabot
+  # alerts cover these packages, but no pr-gate check does yet: NuGet Audit only reads NuGet
+  # (BUILD-NOTES section 7). HX-VERSIONS fails when a manifest is covered by no entry.
   - package-ecosystem: npm
-    directory: "/src/HarnessSample.Web.Mvc"
+    directories:
+      - "**/*"
+    exclude-paths:
+      - "**/node_modules/**"
+      - "**/wwwroot/lib/**"
     schedule:
       interval: weekly
       day: monday
@@ -65,16 +81,16 @@ updates:
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
     groups:
-      npm-web-security:
+      npm-security:
         applies-to: security-updates
         patterns: ["*"]
-      npm-web-minor-patch:
+      npm-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
         patterns: ["*"]
-      npm-web-major:
+      npm-major:
         applies-to: version-updates
         update-types: [major]
         patterns: ["*"]

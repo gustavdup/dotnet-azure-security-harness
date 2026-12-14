@@ -228,9 +228,9 @@ def test_missed_update_job_fails(monkeypatch):
 def test_failed_run_does_not_count(monkeypatch):
     _dotnet(monkeypatch)
     runs = _ok_runs()
-    runs[0]["conclusion"] = "failure"
+    runs[1]["conclusion"] = "failure"
     o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
-    assert next(j for j in rep.jobs if j["id"] == "nuget")["state"] == "FAIL"
+    assert next(j for j in rep.jobs if j["id"] == "github-actions")["state"] == "FAIL"
 
 
 def test_unreadable_titles_are_infra_not_fail(monkeypatch):
@@ -238,7 +238,7 @@ def test_unreadable_titles_are_infra_not_fail(monkeypatch):
     runs = [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1),
              "display_title": "Something new"}]
     o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
-    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs)
+    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs if j["kind"] == "harness")
 
 
 def test_security_fix_waiting_fails(monkeypatch):
@@ -296,7 +296,7 @@ def test_lookup_failure_is_infra_never_pass(monkeypatch):
     assert next(c for c in rep.components if c["id"] == "gitleaks")["state"] == "INFRA"
     assert o.status == "INFRA"
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"actions/runs"}))
-    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs)
+    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs if j["kind"] == "harness")
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"/advisories?"}))
     assert o.status == "INFRA"
 
@@ -362,30 +362,30 @@ def test_group_branches_map_to_their_job():
     from harnesslib import updates as U
     jobs = U.load_updates(REPO / "harness" / "config" / "updates.yml").jobs
     cases = {
-        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-security-1a2b3c4d5e": "npm-web",
+        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-security-1a2b3c4d5e": "npm",
         "dependabot/nuget/src/HarnessSample.EntityFrameworkCore/nuget-minor-patch-93c0522545": "nuget",
         "dependabot/pip/harness/tools/advisory-watch/pip-tools-major-0123456789": "pip-tools",
         "dependabot/pip/harness/pip-harness-minor-patch-0123456789": "pip-harness",
         "dependabot/github_actions/github-actions-minor-patch-abcdef0123": "github-actions",
         "dependabot/docker/harness/images/docker-scanners-major-abcdef0123": "docker-scanners",
         # single-package branches still map by directory (today's open pull requests)
-        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/cross-spawn-7.1.2": "npm-web",
+        "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/cross-spawn-7.1.2": "npm",
         "dependabot/nuget/src/HarnessSample.Core/Castle.Windsor.MsDependencyInjection-6.0.0": "nuget",
     }
     for ref, job in cases.items():
         assert V.pr_job({"head": {"ref": ref}}, jobs).id == job, ref
-    assert V.pr_group({"head": {"ref": "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-major-1a2b3c4d5e"}}) == "npm-web-major"
+    assert V.pr_group({"head": {"ref": "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-major-1a2b3c4d5e"}}) == "npm-major"
     assert V.pr_group({"head": {"ref": "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/qs-6.17.2"}}) == ""
 
 
 def test_old_group_pr_warns_with_its_group(monkeypatch):
     _dotnet(monkeypatch)
-    prs = [_pr(40, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-minor-patch-1a2b3c4d5e", 20),
-           _pr(41, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-web-security-1a2b3c4d5e", 1)]
+    prs = [_pr(40, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-minor-patch-1a2b3c4d5e", 20),
+           _pr(41, "dependabot/npm_and_yarn/src/HarnessSample.Web.Mvc/npm-security-1a2b3c4d5e", 1)]
     o, rep = _run(Fake(runs=_ok_runs(), prs=prs, releases=_current_releases(), pypi=_pypi_current()))
-    row = next(r for r in rep.jobs if r["id"] == "npm-web")
+    row = next(r for r in rep.jobs if r["id"] == "npm")
     assert row["open_prs"] == 2 and row["open_pr_kinds"] == "1 minor-patch, 1 security"
-    assert row["state"] == "WARN" and "#40 (npm-web-minor-patch) open 20 days" in row["note"]
+    assert row["state"] == "WARN" and "#40 (npm-minor-patch) open 20 days" in row["note"]
 
 
 def test_run_limit_follows_the_schedule(tmp_path):
@@ -395,3 +395,84 @@ def test_run_limit_follows_the_schedule(tmp_path):
     upd.schedule.interval = "monthly"
     assert V._run_limit({}, upd) == 32 and V._pr_warn({}, upd) == 35
     assert V._run_limit({"max_days_since_update_run": 3}, upd) == 3
+
+
+def test_app_jobs_with_version_updates_off_never_miss(monkeypatch):
+    _dotnet(monkeypatch)
+    runs = [r for r in _ok_runs() if not r["display_title"].startswith(("nuget", "npm"))]
+    o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
+    for jid in ("nuget", "npm"):
+        row = next(j for j in rep.jobs if j["id"] == jid)
+        assert row["state"] == "NOT_TRACKED" and "app version updates off" in row["note"] and row["kind"] == "app"
+    assert "update_job_missed" not in o.reason
+
+
+def test_app_job_with_version_updates_on_is_checked(tmp_path, monkeypatch):
+    from harnesslib import updates as U
+    import yaml
+    _dotnet(monkeypatch)
+    data = yaml.safe_load((REPO / "harness/config/updates.yml").read_text())
+    data["jobs"]["nuget"]["app_version_updates"] = "monthly"
+    p = tmp_path / "u.yml"
+    p.write_text(yaml.safe_dump(data))
+    upd = U.load_updates(p)
+    rows = V._job_rows(upd, [], "", [], "", NOW, {}, {})
+    nuget = next(r for r in rows if r["id"] == "nuget")
+    assert nuget["state"] == "FAIL" and "32 days" in nuget["note"]   # monthly: 32-day limit
+    assert next(r for r in rows if r["id"] == "npm")["state"] == "NOT_TRACKED"
+
+
+def test_replaced_group_pr_keeps_its_age(monkeypatch):
+    # Dependabot closes a group pull request and opens a new one when the set of updates changes
+    # (seen on this repo: #3 microsoft-b764464ffa closed 6 s after #21 microsoft-93c0522545 opened).
+    _dotnet(monkeypatch)
+    base = "dependabot/github_actions/github-actions-minor-patch-"
+    old1 = {**_pr(50, base + "aaaaaaaaaa", 30), "closed_at": _iso(23), "merged_at": None}
+    old2 = {**_pr(51, base + "bbbbbbbbbb", 23), "closed_at": _iso(9), "merged_at": None}
+    other = {**_pr(52, "dependabot/github_actions/github-actions-major-cccccccccc", 40), "closed_at": _iso(9), "merged_at": None}
+    new = _pr(53, base + "dddddddddd", 9)
+    assert V.waiting_since(new, [old1, old2, other]) == V._ts(old1["created_at"])
+    assert V.waiting_since(new, [{**old2, "merged_at": _iso(9)}]) == V._ts(new["created_at"])  # merged: a new wait
+
+    class F(Fake):
+        def gh_get(self, path):
+            if "/pulls?state=closed" in path:
+                return 200, [old1, old2, other]
+            return super().gh_get(path)
+    o, rep = _run(F(runs=_ok_runs(), prs=[new], releases=_current_releases(), pypi=_pypi_current()))
+    row = next(j for j in rep.jobs if j["id"] == "github-actions")
+    assert row["state"] == "WARN" and "open 30 days" in row["note"]
+
+
+def test_manifest_coverage(tmp_path):
+    from harnesslib import updates as U
+    shipped = (REPO / ".github" / "dependabot.yml").read_text()
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "dependabot.yml").write_text(shipped)
+    files = ["src/Acme.Web.Mvc/package.json", "src/Acme.Web.Mvc/yarn.lock", "angular/package-lock.json",
+             "src/Acme.Core/Acme.Core.csproj", "Directory.Packages.props", "harness/requirements.txt",
+             "harness/tools/advisory-watch/requirements.txt", "harness/images/gitleaks/Dockerfile",
+             "src/Acme.Web.Mvc/node_modules/x/package.json", "src/Acme.Web.Mvc/wwwroot/lib/y/package.json",
+             "src/Acme.Web.Mvc/bin/Debug/z.csproj"]
+    for f in files:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x")
+    found = dict((f, e) for e, f in U.find_manifests(tmp_path))
+    assert "src/Acme.Web.Mvc/node_modules/x/package.json" not in found and "src/Acme.Web.Mvc/bin/Debug/z.csproj" not in found
+    assert found["angular/package-lock.json"] == "npm" and found["Directory.Packages.props"] == "nuget"
+    # another repo's paths: the shipped file covers them all, with no edit
+    assert U.manifest_coverage(tmp_path, tmp_path / ".github" / "dependabot.yml") == []
+    # a pip project the harness entries do not know about, and an npm entry pinned to one path
+    (tmp_path / "tools" / "x").mkdir(parents=True)
+    (tmp_path / "tools" / "x" / "requirements.txt").write_text("x")
+    narrowed = shipped.replace('      - "**/*"\n', '      - "/src/Acme.Web.Mvc"\n')
+    (tmp_path / ".github" / "dependabot.yml").write_text(narrowed)
+    problems = U.manifest_coverage(tmp_path, tmp_path / ".github" / "dependabot.yml")
+    assert any(p.startswith("tools/x/requirements.txt (pip) is not covered") and 'add "/tools/x"' in p for p in problems)
+    assert any(p.startswith("angular/package-lock.json (npm) is not covered") for p in problems)
+    assert not any("src/Acme.Web.Mvc/package.json" in p for p in problems)
+
+
+def test_shipped_repo_manifests_are_all_covered():
+    from harnesslib import updates as U
+    assert U.manifest_coverage(REPO, REPO / ".github" / "dependabot.yml") == []

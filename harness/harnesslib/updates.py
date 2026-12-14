@@ -33,6 +33,9 @@ NEVER_AUTO_MERGE_ECOSYSTEMS = {"docker"}
 DEPENDABOT_LOGIN = "dependabot[bot]"
 REQUIRED_CHECK = "verdict"
 INTERVALS = ("daily", "weekly", "monthly")
+KINDS = ("harness", "app")
+APP_VERSION_UPDATES = ("off", "weekly", "monthly")
+APP_SECURITY_UPDATES = ("on", "off")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 # Group kinds, in the order dependabot.yml lists them. The group name is "<job id>-<kind>".
 GROUP_KINDS = ("security", "minor-patch", "major")
@@ -85,6 +88,18 @@ class UpdateJob:
     directories: list[str]
     auto_merge: str = "off"
     covers: str = ""
+    kind: str = "harness"              # harness: always on | app: the team's own packages
+    version_updates: str = "on"        # harness: on. app: off | weekly | monthly (app_version_updates)
+    security_updates: str = "on"       # app_security_updates; only on is possible (see load_updates)
+
+    @property
+    def versions_on(self) -> bool:
+        return self.version_updates != "off"
+
+    def interval(self, schedule: "Schedule") -> str:
+        """The Dependabot schedule interval for this job: the updates.yml schedule for harness jobs,
+        app_version_updates for app jobs (the shared schedule when version updates are off)."""
+        return self.version_updates if self.kind == "app" and self.versions_on else schedule.interval
 
     def matches(self, ecosystem: str, directories: list[str]) -> bool:
         return norm_ecosystem(ecosystem) == self.ecosystem and dirs_match([norm_dir(d) for d in directories], self.directories)
@@ -120,6 +135,15 @@ class UpdatesConfig:
         if len(hits) == 1:
             return hits[0]
         return None
+
+
+def _onoff(raw) -> str:
+    """YAML 1.1 reads bare on/off as true/false."""
+    if raw is True:
+        return "on"
+    if raw is False or raw is None:
+        return "off"
+    return str(raw).strip().lower()
 
 
 def _auto_merge_value(raw, where: str) -> str:
@@ -170,10 +194,32 @@ def load_updates(path: Path) -> UpdatesConfig:
     for jid, j in raw_jobs.items():
         if not isinstance(j, dict) or not j.get("ecosystem") or not j.get("directories"):
             raise PolicyError(f"{path}: job {jid} needs ecosystem and directories")
+        kind = str(j.get("kind", "harness")).strip().lower()
+        if kind not in KINDS:
+            raise PolicyError(f"{path}: job {jid}: kind must be harness or app, not {j.get('kind')!r}")
+        if kind == "harness" and ("app_version_updates" in j or "app_security_updates" in j):
+            raise PolicyError(f"{path}: job {jid}: app_version_updates and app_security_updates are for kind: app jobs; "
+                              "harness updates are always on")
+        vu = "on"
+        if kind == "app":
+            vu = _onoff(j.get("app_version_updates", "off"))
+            if vu not in APP_VERSION_UPDATES:
+                raise PolicyError(f"{path}: job {jid}: app_version_updates must be one of {', '.join(APP_VERSION_UPDATES)}, "
+                                  f"not {j.get('app_version_updates')!r}")
+        su = _onoff(j.get("app_security_updates", "on")) if kind == "app" else "on"
+        if su not in APP_SECURITY_UPDATES:
+            raise PolicyError(f"{path}: job {jid}: app_security_updates must be on or off, not {j.get('app_security_updates')!r}")
+        if su == "off":
+            raise PolicyError(f"{path}: job {jid}: app_security_updates: off cannot be done per ecosystem. Dependabot "
+                              "security updates are a repository setting and dependabot.yml has no per-ecosystem switch for "
+                              "them (GitHub's options reference). Keep it on (one grouped pull request per ecosystem, never "
+                              "auto-merged), or turn security updates off for the whole repo in tools/repo-baseline")
         job = UpdateJob(id=str(jid), name=str(j.get("name") or jid), ecosystem=norm_ecosystem(j["ecosystem"]),
                         directories=[norm_dir(d) for d in j["directories"]],
                         auto_merge=_auto_merge_value(j.get("auto_merge", "off"), f"{path}: job {jid}"),
-                        covers=str(j.get("covers") or ""))
+                        covers=str(j.get("covers") or ""), kind=kind, version_updates=vu, security_updates=su)
+        if kind == "app" and job.ecosystem in NEVER_AUTO_MERGE_ECOSYSTEMS:
+            raise PolicyError(f"{path}: job {jid}: the {job.ecosystem} ecosystem holds the harness scanner images; kind must be harness")
         if job.ecosystem in NEVER_AUTO_MERGE_ECOSYSTEMS and job.auto_merge != "off":
             raise PolicyError(f"{path}: job {jid}: the {job.ecosystem} ecosystem (scanner images) is never auto-merged; "
                               "auto_merge must be off")
@@ -223,14 +269,12 @@ def _norm_group(g) -> dict:
 
 def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
     """Problems when a dependabot.yml entry does not repeat the updates.yml schedule or lacks its
-    three groups. Each message says what to set, so the fix is one edit."""
+    three groups. Each message says what to set, so the fix is one edit. App jobs: the interval is
+    app_version_updates, and open-pull-requests-limit is 0 while app version updates are off."""
     data = load_yaml(dependabot_yml)
     s = cfg.schedule
     fix = ("every entry in .github/dependabot.yml repeats the `schedule` in harness/config/updates.yml; "
            "edit dependabot.yml to match (or change updates.yml if the team meant the new value)")
-    want_sched = {"interval": s.interval, "time": s.time, "timezone": s.timezone}
-    if s.interval == "weekly":
-        want_sched["day"] = s.day
     problems = []
     for u in data.get("updates") or []:
         eco = norm_ecosystem(u.get("package-ecosystem", ""))
@@ -240,21 +284,29 @@ def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
             continue  # config_drift reports it
         job = jobs[0]
         where = f".github/dependabot.yml entry {eco} {', '.join(dirs)} (job {job.id})"
+        interval = job.interval(s)
+        src = (f"app_version_updates: {job.version_updates}" if job.kind == "app" and job.versions_on else "the schedule")
+        want_sched = {"interval": interval, "time": s.time, "timezone": s.timezone}
+        if interval == "weekly":
+            want_sched["day"] = s.day
         have = u.get("schedule") or {}
         for key, want in want_sched.items():
             got = str(have.get(key, "")).strip().lower() if key in ("interval", "day") else str(have.get(key, "")).strip()
             if got != want:
-                problems.append(f"{where}: schedule.{key} is {got or 'missing'}, updates.yml says {want}. Set `{key}: {want}`; {fix}")
-        if s.interval != "weekly" and "day" in have:
-            problems.append(f"{where}: schedule.day is set but updates.yml schedule.interval is {s.interval}. Remove `day`; {fix}")
+                problems.append(f"{where}: schedule.{key} is {got or 'missing'}, updates.yml says {want} ({src}). "
+                                f"Set `{key}: {want}`; {fix}")
+        if interval != "weekly" and "day" in have:
+            problems.append(f"{where}: schedule.day is set but the interval is {interval} ({src}). Remove `day`; {fix}")
         cd = (u.get("cooldown") or {}).get("default-days")
         if cd != s.cooldown_days:
             problems.append(f"{where}: cooldown.default-days is {cd if cd is not None else 'missing'}, updates.yml says "
                             f"{s.cooldown_days}. Set `default-days: {s.cooldown_days}`; {fix}")
         lim = u.get("open-pull-requests-limit")
-        if lim != s.open_pull_requests_limit:
+        want_lim = s.open_pull_requests_limit if job.versions_on else 0
+        why = "" if job.versions_on else " (app_version_updates: off; 0 stops version updates, security updates still come)"
+        if lim != want_lim:
             problems.append(f"{where}: open-pull-requests-limit is {lim if lim is not None else 'missing'}, updates.yml says "
-                            f"{s.open_pull_requests_limit}. Set `open-pull-requests-limit: {s.open_pull_requests_limit}`; {fix}")
+                            f"{want_lim}{why}. Set `open-pull-requests-limit: {want_lim}`; {fix}")
         groups = u.get("groups") or {}
         want_groups = expected_groups(job.id)
         for name, want in want_groups.items():
@@ -280,8 +332,107 @@ def sync_problems(updates_yml: Path, dependabot_yml: Path) -> list[str]:
         return [str(exc)]
 
 
+# --------------------------------------------------------------------------- manifest coverage
+
+# Files that mean "this directory has dependencies Dependabot should update", per ecosystem.
+# Scanner images are only the harness's own (harness/images); app Dockerfiles are not checked.
+MANIFESTS = {
+    "npm": ("package.json", "yarn.lock", "package-lock.json", "pnpm-lock.yaml"),
+    "nuget": ("*.csproj", "*.fsproj", "*.vbproj", "Directory.Packages.props", "packages.config"),
+    "pip": ("requirements*.txt",),
+    "docker": ("harness/images/*/Dockerfile",),
+}
+# Never walked: generated, installed or vendored trees, and the harness's own output.
+SKIP_DIRS = {".git", "node_modules", "bin", "obj", "harness-out", "harness-state", ".venv", "venv", "__pycache__",
+             ".pytest_cache"}
+SKIP_PATHS = ("wwwroot/lib",)
+
+
+def _glob_re(pattern: str) -> re.Pattern:
+    """A dependabot.yml directory or exclude-paths glob as a regex over repo paths ('/a/b').
+    `**` matches any depth (also none), `*` one path segment."""
+    p = "/" + pattern.strip().lstrip("/")
+    out, i = "", 0
+    while i < len(p):
+        if p.startswith("/**/", i):
+            out += "(?:/.*)?/"
+            i += 4
+        elif p.startswith("/**", i) and i + 3 == len(p):
+            out += "(?:/.*)?"
+            i += 3
+        elif p.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif p[i] == "*":
+            out += "[^/]*"
+            i += 1
+        else:
+            out += re.escape(p[i])
+            i += 1
+    return re.compile("^" + out + "$")
+
+
+def _dir_matches(pattern: str, d: str) -> bool:
+    pat = norm_dir(pattern)
+    if pat == d:
+        return True
+    # "/**/*" is documented as "the current layer and below": its regex matches the root too.
+    return "*" in pat and bool(_glob_re(pat).match(d))
+
+
+def find_manifests(repo: Path) -> list[tuple[str, str]]:
+    """(ecosystem, repo-relative file) for every dependency manifest in the repo."""
+    import os
+    repo = Path(repo)
+    found = []
+    for root, dirs, files in os.walk(repo):
+        rel_root = Path(root).relative_to(repo).as_posix()
+        rel_root = "" if rel_root == "." else rel_root + "/"
+        # prune skipped trees before descending (node_modules can hold tens of thousands of files)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not any(f"/{rel_root}{d}/".endswith(f"/{s}/") for s in SKIP_PATHS))
+        for name in sorted(files):
+            rel = rel_root + name
+            for eco, pats in MANIFESTS.items():
+                if any(fnmatch.fnmatchcase(rel if "/" in pat else name, pat) for pat in pats):
+                    found.append((eco, rel))
+                    break
+    return sorted(found, key=lambda x: x[1])
+
+
+def manifest_coverage(repo: Path, dependabot_yml: Path) -> list[str]:
+    """Manifests no dependabot.yml entry covers, each with the fix. An entry covers a file when its
+    directory (or a glob in `directories`) matches the file's directory; nuget at a directory also
+    covers every project below it (Dependabot finds them from the solution). A file that matches
+    an entry's exclude-paths is a deliberate choice and is not reported."""
+    data = load_yaml(dependabot_yml)
+    entries = []
+    for u in data.get("updates") or []:
+        dirs = u.get("directories") or ([u["directory"]] if u.get("directory") else [])
+        entries.append((norm_ecosystem(u.get("package-ecosystem", "")), [norm_dir(d) for d in dirs],
+                        [_glob_re(x) for x in (u.get("exclude-paths") or [])]))
+    problems = []
+    for eco, rel in find_manifests(repo):
+        d = norm_dir("/" + rel.rsplit("/", 1)[0]) if "/" in rel else "/"
+        covered = False
+        for e_eco, dirs, excludes in entries:
+            if e_eco != eco:
+                continue
+            if any(rx.match("/" + rel) or rx.match(d) for rx in excludes):
+                covered = True
+                break
+            if any(_dir_matches(x, d) or (eco == "nuget" and (x == "/" or d.startswith(x + "/"))) for x in dirs):
+                covered = True
+                break
+        if not covered:
+            problems.append(f"{rel} ({eco}) is not covered by any {eco} entry in .github/dependabot.yml, so Dependabot "
+                            f"never updates it: add \"{d}\" (or a glob that matches it) to that entry's directories, "
+                            "or list it under the entry's exclude-paths if it is vendored code "
+                            "(harness/README.md, \"Installing the harness in your repo\")")
+    return problems
+
+
 def group_kind(group: str) -> str:
-    """'npm-web-minor-patch' -> 'minor-patch'; '' when the name is not one of the agreed groups."""
+    """'npm-minor-patch' -> 'minor-patch'; '' when the name is not one of the agreed groups."""
     for kind in GROUP_KINDS:
         if str(group or "").endswith("-" + kind):
             return kind
@@ -339,6 +490,8 @@ def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, upda
         return Decision(False, f"no single update job in updates.yml matches {eco} {directory or '?'}")
     if group_kind(dependency_group) == "major":
         return Decision(False, f"group {dependency_group} holds major updates; never auto-merged", job.id)
+    if job.kind == "app" and group_kind(dependency_group) == "security":
+        return Decision(False, f"app security updates ({dependency_group}) are never auto-merged: a person checks the app", job.id)
     level = update_level(update_type)
     if level == "major":
         return Decision(False, "semver-major updates are never auto-merged", job.id)
@@ -385,6 +538,14 @@ def required_checks(gh_get, repo: str, branch: str) -> set[str] | None:
         found |= set(rsc.get("contexts") or [])
         found |= {c.get("context") for c in rsc.get("checks") or [] if c.get("context")}
     return found if read_any else None
+
+
+def run_limit_days(job: UpdateJob, schedule: Schedule) -> int:
+    return RUN_LIMIT_DAYS[job.interval(schedule)]
+
+
+def pr_open_warn_days(job: UpdateJob, schedule: Schedule) -> int:
+    return PR_OPEN_WARN_DAYS[job.interval(schedule)]
 
 
 def any_enabled(cfg: UpdatesConfig) -> bool:

@@ -167,7 +167,8 @@ def test_every_job_has_security_minor_patch_and_major_groups():
         assert len(sec) == 1 and sec[0]["patterns"] == ["*"] and "update-types" not in sec[0]
         assert sorted(sorted(g["update-types"]) for g in groups.values() if g.get("applies-to") == "version-updates") == \
             [["major"], ["minor", "patch"]]
-        assert u["open-pull-requests-limit"] == 5 and u["cooldown"]["default-days"] == 7
+        app = u["package-ecosystem"] in ("nuget", "npm")
+        assert u["open-pull-requests-limit"] == (0 if app else 5) and u["cooldown"]["default-days"] == 7
         assert u["schedule"]["interval"] == "weekly" and u["schedule"]["day"] == "monday"
     assert len(data["updates"]) == len(cfg.jobs) == 6
 
@@ -191,7 +192,7 @@ def test_schedule_change_in_updates_yml_alone_fails_with_the_fix(tmp_path):
 def test_dependabot_yml_change_alone_fails(tmp_path):
     data = yaml.safe_load(DEPENDABOT.read_text())
     data["updates"][1]["schedule"]["interval"] = "monthly"
-    data["updates"][1]["open-pull-requests-limit"] = 10
+    data["updates"][2]["open-pull-requests-limit"] = 10
     del data["updates"][2]["groups"]["github-actions-major"]
     data["updates"][3]["groups"]["pip-harness-minor-patch"]["update-types"] = ["major", "minor", "patch"]
     data["updates"][4]["groups"]["extra"] = {"patterns": ["*"]}
@@ -199,7 +200,7 @@ def test_dependabot_yml_change_alone_fails(tmp_path):
     d.write_text(yaml.safe_dump(data))
     problems = U.sync_problems(SHIPPED, d)
     text = "\n".join(problems)
-    assert "job npm-web): schedule.interval is monthly, updates.yml says weekly" in text
+    assert "job npm): schedule.interval is monthly, updates.yml says weekly" in text
     assert "open-pull-requests-limit is 10, updates.yml says 5" in text
     assert "group github-actions-major is missing" in text
     assert "group pip-harness-minor-patch is" in text and "expected" in text
@@ -239,7 +240,7 @@ def _deps(*types):
     ("nuget-minor-patch", PATCH, "not json", False),
     ("nuget-major", PATCH, _deps(PATCH), False),         # the major group is never taken
     ("nuget-major", MAJOR, _deps(MAJOR, MINOR), False),
-    ("nuget-security", PATCH, _deps(PATCH, PATCH), True),  # a security group of patches follows the setting
+    ("nuget-security", PATCH, _deps(PATCH, PATCH), False),  # app security updates: never auto-merged
     ("nuget-security", MAJOR, _deps(MAJOR, PATCH), False),
     ("", PATCH, _deps(PATCH), True),                     # a single-package pull request
 ])
@@ -262,3 +263,61 @@ def test_docker_group_is_never_auto_merged(tmp_path):
     d = U.decide(cfg, BOT, "docker", "/harness/images/gitleaks", PATCH, GATED, dependency_group="docker-scanners-minor-patch",
                  updated_dependencies_json=_deps(PATCH))
     assert not d.allow and "never" in d.reason
+
+
+def test_harness_security_group_follows_the_setting(tmp_path):
+    cfg = _cfg(tmp_path, github_actions="patch")
+    d = U.decide(cfg, BOT, "github_actions", "/", PATCH, GATED, dependency_group="github-actions-security",
+                 updated_dependencies_json=_deps(PATCH))
+    assert d.allow, d.reason
+
+
+# ---------------------------------------------------------------- harness updates vs app updates
+
+def test_shipped_app_jobs_are_security_only_and_harness_jobs_on():
+    cfg = U.load_updates(SHIPPED)
+    kinds = {j.id: (j.kind, j.version_updates, j.security_updates) for j in cfg.jobs}
+    assert kinds["nuget"] == kinds["npm"] == ("app", "off", "on")
+    assert all(kinds[j] == ("harness", "on", "on") for j in ("github-actions", "pip-harness", "pip-tools", "docker-scanners"))
+
+
+def _app(tmp_path, **settings):
+    data = yaml.safe_load(SHIPPED.read_text())
+    data["jobs"]["nuget"].update(settings)
+    p = tmp_path / "updates.yml"
+    p.write_text(yaml.safe_dump(data))
+    return p
+
+
+def test_app_version_updates_switch_on_needs_dependabot_yml_too(tmp_path):
+    p = _app(tmp_path, app_version_updates="monthly")
+    text = "\n".join(U.sync_problems(p, DEPENDABOT))
+    assert "job nuget): open-pull-requests-limit is 0, updates.yml says 5" in text
+    assert "job nuget): schedule.interval is weekly, updates.yml says monthly (app_version_updates: monthly)" in text
+    assert "Remove `day`" in text
+    assert "job npm)" not in text
+
+
+def test_app_version_updates_off_needs_limit_zero(tmp_path):
+    data = yaml.safe_load(DEPENDABOT.read_text())
+    data["updates"][0]["open-pull-requests-limit"] = 5
+    d = tmp_path / "dependabot.yml"
+    d.write_text(yaml.safe_dump(data))
+    assert any("open-pull-requests-limit is 5, updates.yml says 0 (app_version_updates: off" in x for x in U.sync_problems(SHIPPED, d))
+
+
+def test_app_settings_are_validated(tmp_path):
+    for bad, match in (({"app_version_updates": "daily"}, "app_version_updates must be"),
+                       ({"app_security_updates": "off"}, "no per-ecosystem switch"),
+                       ({"app_security_updates": False}, "no per-ecosystem switch"),
+                       ({"kind": "other"}, "kind must be")):
+        with pytest.raises(PolicyError, match=match):
+            U.load_updates(_app(tmp_path, **bad))
+    data = yaml.safe_load(SHIPPED.read_text())
+    data["jobs"]["pip-tools"]["app_version_updates"] = "weekly"
+    p = tmp_path / "h.yml"
+    p.write_text(yaml.safe_dump(data))
+    with pytest.raises(PolicyError, match="harness updates are always on"):
+        U.load_updates(p)
+    jobs = {j.id: j for j in U.load_updates(_app(tmp_path, app_version_updates=False)).jobs}
+    assert jobs["nuget"].version_updates == "off"  # a bare off
