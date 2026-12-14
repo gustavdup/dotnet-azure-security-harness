@@ -19,10 +19,11 @@ Examples use the sample repository `gustavdup/harness-sample`. Replace it with y
   nightly estate check, Teams posts, job summaries, run archives and an offline HTML dashboard.
   This works with no Azure at all.
 - **Part 2 (Azure)** adds near-real-time alerts on Entra and Azure changes, SMS and voice paging,
-  escalation to a backup person, the Azure Workbook dashboard, and the link that sends GitHub
+  escalation to a backup person, the Grafana dashboard in the Azure portal, and the link that sends GitHub
   results to it (so KEV pages from GitHub reach SMS). One script (`harness/azure/setup.sh`) does it
   all, or you follow the same steps by hand.
-- **Part 3** is the dashboard: the Workbook, team access, and the offline HTML version.
+- **Part 3** is the dashboard: Azure Monitor dashboards with Grafana (free, built into the portal),
+  team access, and the offline HTML version.
 
 Without Azure: no SMS, no voice, no escalation, no Entra or RBAC alerts. A GitHub page is a Teams
 post marked `[PAGE]`, and someone has to be watching Teams.
@@ -133,31 +134,32 @@ Secrets go on the `harness-main` environment, so a pull request job can never re
 | `TEAMS_WEBHOOK_URL` | Secret | Environments > harness-main > Environment secrets | Teams Workflows URL (1.10) | Teams posts |
 | `HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the nightly | Nightly heartbeat (1.11) |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
-| `BASELINE_TOKEN` | Secret | same | Fine-grained token, read-only (below) | GH-BASELINE reads every setting |
-| `ESTATE_READER_TOKEN` | Secret | same | Fine-grained token, read-only (below) | EST-07 reads Dependabot alerts |
+| `BASELINE_TOKEN` | Secret | same | Fine-grained token, read-only (below) | GH-BASELINE reads every setting; EST-07 reads the alerts |
+| `ESTATE_READER_TOKEN` | Secret | same | Optional: a separate token for the alerts | EST-07 uses it first when set |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 
-The two tokens (optional but recommended): GitHub > your avatar > Settings > Developer settings >
-Fine-grained tokens > Generate. Resource owner: the org. Repository access: only this repo.
-Expiry: 90 days.
+One token serves every reader (optional but recommended; full table in `harness/README.md`
+section 10, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
+tokens > Generate. Resource owner: the org. Repository access: only this repo. Expiry: 90 days.
 
-- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`): Repository permissions, all **Read**:
-  Administration, Metadata, Variables, Environments, Actions (OIDC subject template), Issues
-  (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. A missing permission
-  makes the rows that need it INFRA, and the row names the permission to add (for example
-  `give it the fine-grained permission 'Code scanning alerts: read'`). It is never reported as
-  the feature being off.
-- `ESTATE_READER_TOKEN`: Dependabot alerts: **Read**, Code scanning alerts: Read, Secret
-  scanning alerts: Read, Metadata: Read.
+- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, and EST-07): Repository permissions, all
+  **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
+  Issues (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. A missing
+  permission makes the rows that need it INFRA, and the row names the permission to add (for
+  example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
+  reported as the feature being off.
+- `ESTATE_READER_TOKEN` is only needed if the team wants a separate token for the alerts
+  (Dependabot, code scanning and secret scanning alerts: Read, Metadata: Read). EST-07 takes it
+  first when it is set.
 
-Without them those checks report INFRA ("could not read"), never PASS. The nightly job asks for
+Without a token those checks report INFRA ("could not read"), never PASS. The nightly job asks for
 `vulnerability-alerts: read` on the job token (`GITHUB_TOKEN`), so EST-07 may read Dependabot
-alerts without `ESTATE_READER_TOKEN`. This worked on the public sample repo; check it on yours: if
+alerts without a token. This worked on the public sample repo; check it on yours: if
 EST-07 says HTTP 403, add the token. Dependabot alerts must be switched on for the repo either way (1.4).
 
 **Token expiry.** HX-VERSIONS reads the expiry date GitHub sends back for each token and warns
-14 days before it. A rejected token (expired or revoked) fails HX-VERSIONS. Rotate it before the
+14 days before it. A rejected token (expired or revoked) is INFRA in HX-VERSIONS, with what to do. Rotate it before the
 date: generate a new token with the same permissions and replace the secret.
 
 **For a team, prefer a GitHub App to a personal token.** A personal token belongs to one person:
@@ -211,11 +213,13 @@ admin bypass.
 **Where:** the repo. **Who:** repo admin.
 
 1. `.github/dependabot.yml` is already copied in. Six update jobs: NuGet at the solution root,
-   npm for the MVC app's JavaScript packages (`src/HarnessSample.Web.Mvc`; set your app's folder),
-   GitHub Actions (workflows and the two local actions), pip for `harness/`, pip for the advisory
-   watch, and docker for the scanner images in `harness/images/*/Dockerfile`. Each runs weekly on
-   Monday at 06:00 SAST, with a 7-day cooldown (a release must be a week old). Each has a matching
-   entry in `harness/config/updates.yml`.
+   npm for every `package.json` in the repo (`**/*` with exclude-paths, so there is no folder to
+   set; HX-VERSIONS fails when a manifest is covered by no entry), GitHub Actions (workflows and
+   the two local actions), pip for `harness/`, pip for the advisory watch, and docker for the
+   scanner images in `harness/images/*/Dockerfile`. Each has a matching entry in
+   `harness/config/updates.yml`. Harness updates (Actions, pip, scanner images) arrive weekly as
+   grouped pull requests. App version updates (NuGet, npm) are off by default; app security
+   updates arrive at once, grouped. See `harness/README.md` section 10, "Who updates what".
 2. repo-baseline (1.3) switched on Dependabot alerts and security updates. **Dependabot alerts
    must be on**: EST-07 reads them. Check Settings > Code security > Dependabot alerts.
 3. Auto-merge is **off** for every update job. Leave it off unless the team decides otherwise.
@@ -370,7 +374,7 @@ two ways to do it, and both do the same stages in the same order:
 | B2 | Entra audit log export (tenant) | 2.5 |
 | C | Action groups and identity and control-plane alert rules (`azure-monitoring/`) | 2.6 |
 | E1 | Managed identity for GitHub Actions and its federated credential | 2.7 |
-| D | Table `HarnessResults_CL`, data collection rule, Workbook, harness alert rules, role on the DCR | 2.8 |
+| D | Table `HarnessResults_CL`, data collection rule, Grafana dashboard, harness alert rules, role on the DCR | 2.8 |
 | C2 | Escalation Logic App (optional) | 2.9 |
 | E2 | GitHub environment and the five variables | 2.10 |
 
@@ -383,7 +387,7 @@ every deploy fails), `gh` signed in as a repo admin, Python 3.12, bash.
 
 | Role | Where | Needed for |
 | --- | --- | --- |
-| **Owner** (or Contributor plus User Access Administrator) | Subscription | Creating the resource group, the Activity Log export, the role assignments (GitHub identity on the DCR; escalation identity on the subscription and the DCR) |
+| **Owner** (or Contributor plus User Access Administrator) | Subscription | Creating the resource group, registering the `Microsoft.Dashboard` resource provider (the Grafana dashboard), the Activity Log export, the role assignments (GitHub identity on the DCR; escalation identity on the subscription and the DCR) |
 | **Security Administrator** or **Global Administrator** | Entra ID | The Entra export (B2) |
 | Repo **admin** | GitHub | Environment and variables (E2) |
 
@@ -451,9 +455,11 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes
 `--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
 exports, the escalation identity's subscription role, then the workspace (permanently) and the
 resource group (with the identity in it). With an existing workspace it deletes only the harness
-resources. `--keep-github` leaves the five GitHub variables.
+resources. `--keep-github` leaves the five GitHub variables. `--only dashboard` deploys just
+the Grafana dashboard (3.1), for example after changing it; it touches no rule, action group or
+GitHub setting.
 
-**Check:** the script ends with "Done". Then do 2.11.
+**Check:** the script ends with "Done" and prints the dashboard link. Then do 2.11.
 
 ### 2.3 Stage A: resource group and workspace
 
@@ -589,12 +595,18 @@ its token. The PR jobs in `pr-gate.yml` also never request a token.
 **Check:** `az identity federated-credential list --subscription $SUB -g $RG --identity-name id-harness-github -o table`
 shows exactly one credential, with the subject printed above.
 
-### 2.8 Stage D: table, data collection rule, Workbook and harness rules
+### 2.8 Stage D: table, data collection rule, Grafana dashboard and harness rules
 
 **Who:** Contributor on the resource group. The role assignment at the end needs Owner (or User
 Access Administrator) on the resource group; so does the template itself, but only when you set
-its `harnessPrincipalId` parameter instead.
+its `harnessPrincipalId` parameter instead. Registering a resource provider (step 0) needs
+Contributor on the subscription; it is done once per subscription.
 
+0. Register the resource provider for Azure Monitor dashboards with Grafana (free; once per
+   subscription; already registered is fine):
+   ```sh
+   az provider register --subscription $SUB --namespace Microsoft.Dashboard --wait
+   ```
 1. Copy the example parameters and fill in the copy: `workspaceName`, `pageActionGroupId`
    (`$PAGE_AG`), `notifyActionGroupId` (`$NOTIFY_AG`), `evaluationFrequencyMinutes`. Leave
    `harnessPrincipalId` empty (the role is granted in step 3).
@@ -616,13 +628,16 @@ its `harnessPrincipalId` parameter instead.
    ```
 
 This creates the custom table `HarnessResults_CL` (30 days retention by default), the data
-collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Workbook
-"Security harness", and four alert rules on the harness rows: W-6 KEV page and verdict failed on
+collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
+dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and four alert rules on the harness rows: W-6 KEV page and verdict failed on
 main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours) and
 nightly missed (no run in 26 hours), hourly. The missed-run rules resolve themselves when the
 next run arrives.
 
-**Check:** portal > Monitor > **Workbooks** > "Security harness" opens with five tabs.
+**Check:** portal > Monitor > **Dashboards with Grafana** > `security-harness` opens with the
+tiles at the top (3.1). From the command line:
+`az resource show --subscription $SUB -g $RG -n security-harness --resource-type Microsoft.Dashboard/dashboards --query properties.provisioningState -o tsv`
+says `Succeeded`.
 `az role assignment list --subscription $SUB --assignee $PRINCIPAL_ID --all -o table` shows one
 row: Monitoring Metrics Publisher, scope ending in `dataCollectionRules/dcr-harness-results`.
 
@@ -715,48 +730,130 @@ Credentials" and "FTP Basic Auth Publishing Credentials" are **Off**.
 
 ## 3. The dashboard
 
-### 3.1 The Workbook
+### 3.1 The Grafana dashboard
 
-Portal > Monitor > Workbooks > "Security harness". At the top: time range, repository, workflow
-and status. Five tabs, as in `harness/report/dashboard-mockup.html`:
+The dashboard is an **Azure Monitor dashboard with Grafana**: the Grafana dashboards built into the
+Azure portal, at no cost and with nothing to set up. It is not Azure Managed Grafana (a paid
+service you do not need). Each dashboard is an Azure resource (`Microsoft.Dashboard/dashboards`)
+in your resource group; stage D (2.8) deploys it as `security-harness`.
 
-| Tab | Shows |
+Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or the link that
+`setup.sh` prints at the end). Layout, as in `harness/report/dashboard-mockup.html`:
+
+| Where | Shows |
 | --- | --- |
-| Overview | Recent important alerts (State: Open by default; Acknowledged, Resolved, All), a summary per workflow, check results over time, heartbeat, latest status per check |
-| PR gates | Gates in warn mode, suppressions expiring in 14 days, pr-gate verdicts (newest first) |
-| Advisories | Matches by severity and by component, pages sent |
-| Identity (Azure alerts) | Alerts fired by the `harness-*` rules (30 days, from Azure Resource Graph), Entra and control-plane changes, escalation steps |
-| Versions and updates | Harness version, Dependabot update jobs, pinned components |
+| Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, Workflow, Status, State (default Open), Show |
+| Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, new findings and backlog, KEV, GHSA, the check id prefixes |
+| Tiles | Open page alerts, checks failing, checks in ERROR, warn gates due in 14 days, components behind, security update waiting |
+| Recent important alerts | Last 7 days, most urgent first, filtered by State. **Sent to**: one entry per channel |
+| Latest status per check | Every check with its colour; then check results over time and the heartbeat per workflow |
+| Row: PR gates | Gates in warn mode, suppressions expiring in 14 days, pr-gate verdicts (newest first) |
+| Row: Advisories | Matches by severity and by component, pages sent |
+| Row: Identity (Azure alerts) | Alerts fired by the `harness-*` rules (30 days, from Azure Resource Graph), Entra and control-plane changes, escalation steps |
+| Row: Versions and updates | Harness version and update health, Dependabot update jobs, pinned components |
 
-**Tables.** Workbook grids have no page buttons. Each table shows up to 500 rows and scrolls inside
-its own frame; use the search box above it (it filters every column) and the time range at the
-top to narrow it. Click a column header to sort; tables with a time column open newest first
-("Recent important alerts" stays most urgent first). Long text wraps; hover a cell for the full
-text. **Sent to** shows one entry per channel, the latest attempt in plain words ("Teams: not set
-up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32", "Teams: failed (HTTP 400)"). A row
-routed to page goes through Azure Monitor: it says "Azure alert: see Alert history" and links to
-the portal's Alert history, which a Log Analytics query cannot join.
+Click a row title to fold or unfold it. **Subscription** and **Workspace** open on the ones the
+deploy used; pick another workspace to look at another install. **All** in Repository, Workflow
+and Status means no filter (rows with an empty value are kept).
 
-The Workbook is generated by `harness/azure/workbook/build_workbook.py`; never edit
-`workbook.json` by hand.
+**Tabs.** The dashboard uses collapsible rows. Azure has temporarily disabled Grafana dynamic
+dashboards (the portal says "The Dynamic Dashboard feature is temporarily disabled" and shows tabs
+as rows). The generator can already write the same panels as tabs (Overview, PR gates,
+Advisories, Identity, Versions and updates, glossary): when Azure turns the feature back on, run
+`python3 harness/azure/grafana/build_dashboard.py --layout tabs` (or set `LAYOUT = "tabs"` in the
+script) and redeploy.
 
-### 3.2 Team read access
+**Links.** A blue cell opens what it names, always in a new tab:
+
+| Click | Opens |
+| --- | --- |
+| A tile | Failing or ERROR: the run of such a check; warn gates: the rollout dates; versions: open Dependabot pull requests; page alerts: Azure Monitor alerts |
+| Run, Name, Status, Last run, When, Latest run, Latest result | The GitHub Actions run (job logs). Rows without a run id open the workflow's runs |
+| Heartbeat: Last success | The workflow's successful runs |
+| Check, Gate, Source | The response cards in `harness/README.md` at the commit that ran |
+| Commit, Repository, Workflow | The commit, the repository, the workflow's run history |
+| Alert, Title, Advisories | The advisory (its own URL, GitHub Advisory Database for GHSA ids, NVD for CVE ids), else the run |
+| Update job, Open PRs, Pending PR | The open Dependabot pull requests for that job, or the pull request itself |
+| Component, Latest | The component's releases (GitHub releases, PyPI), else `harness/versions.yml` |
+| Identity: Rule, Last fired, State, Alert | The alert rule, or the newest alert itself in the portal (acknowledge or close it there) |
+| Identity: Operation | The Activity log of the resource that changed |
+
+Nothing else is clickable: the data source's own "View in Azure Portal" links (they open the
+query, not the thing) are switched off on every field of every panel, and a column not in this
+table has no link.
+
+**ERROR** is what the dashboard shows for a check result stored as `INFRA`: the check could not
+run (permission, outage, timeout, no results). It is never a pass; fix the setup, not the code.
+The Status filter lists it as ERROR. **Heartbeat** shows each workflow's latest run with its
+overall result, the newest run whose result is PASS ("Last success"), and the hours since the
+last completed run (PASS or FAIL).
+
+**Tables.** Each table pages at the bottom and scrolls inside its panel. Click a column header to
+sort; tables with a time column open newest first ("Recent important alerts" stays most urgent
+first). Each column has a filter (the funnel next to its name). Words are coloured by value,
+never by threshold, so a word that is not listed stays uncoloured instead of green:
+
+| Colour | Words |
+| --- | --- |
+| Red | FAIL, BLOCK, LATE, CONFIG_ERROR, Open, New (nobody acknowledged it), Sev0, high, failed |
+| Dark red | critical |
+| Orange | ERROR (stored as INFRA), Acknowledged, Sev1, medium, pending |
+| Yellow | WARN, Sev2 |
+| Blue | BEHIND, Sev3, low |
+| Green | PASS, OK, Resolved, Closed, sent |
+| Grey | NOT_CONFIGURED, NOT_TRACKED, Sev4, skipped, cancelled |
+
+In "Azure identity and control-plane alerts", **State** is the current state of the newest alert
+of the rule (Azure Resource Graph, so a close in the portal shows at the next refresh) and **Still
+new** counts the rule's alerts nobody acknowledged or closed. Long text wraps; the
+cell menu (Inspect) shows the full value. **Sent to** shows the latest attempt per channel in plain
+words ("Teams: not set up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32", "Teams: failed
+(HTTP 400)"). A row routed to page goes through Azure Monitor: it says "Azure alert: see Alert
+history", and its **Azure alert** cell links to the portal's Alert history, which a Log Analytics
+query cannot join.
+
+**Changing it.** The dashboard is generated by `harness/azure/grafana/build_dashboard.py` into
+`dashboard.json`; never edit `dashboard.json` by hand, and do not rely on edits saved in the
+portal: the next deploy of stage D replaces them. Change the script, run it, and redeploy:
+```sh
+python3 harness/azure/grafana/build_dashboard.py
+harness/azure/setup.sh --config harness/azure/setup.env --yes --only dashboard
+```
+`--only dashboard` deploys the dashboard and nothing else (no rule, action group or GitHub
+change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-dashboard -f harness/azure/grafana/dashboard.bicep -p workspaceName=<workspace>`.
+
+**Import by hand instead** (another organisation, or no script):
+
+1. Portal > Monitor > **Dashboards with Grafana** > **New** > **Import**.
+2. Select the file `harness/azure/grafana/dashboard.json`, then **Load**.
+3. Name: `security-harness`. Choose the subscription, the resource group that holds the
+   workspace, and its region. Import.
+4. Open the dashboard. In the top bar pick the **Subscription** and the **Workspace** that holds
+   `HarnessResults_CL` (a hand import opens on the first one in each list). **Save** so it opens
+   there next time.
+
+### 3.2 Team access
 
 **Who:** Owner on the resource group.
 
-Give the team **Log Analytics Reader** and **Workbook Reader** on the resource group, and
-**Reader** on the subscription for the Identity tab (it reads alerts through Azure Resource Graph):
+To view the dashboard a person needs **Reader** on the dashboard (or its resource group) and read
+access to the data it queries: **Monitoring Reader** (or Log Analytics Reader) on the workspace,
+and Monitoring Reader on the subscription for the Identity row (it reads alerts through Azure
+Resource Graph). One assignment per group:
 
 ```sh
 RG_ID=$(az group show --subscription $SUB -n $RG --query id -o tsv)
-az role assignment create --subscription $SUB --assignee <group object id> --role "Log Analytics Reader" --scope $RG_ID
-az role assignment create --subscription $SUB --assignee <group object id> --role "Workbook Reader" --scope $RG_ID
+az role assignment create --subscription $SUB --assignee <group object id> --role "Reader" --scope $RG_ID
+az role assignment create --subscription $SUB --assignee <group object id> --role "Monitoring Reader" --scope /subscriptions/$SUB
 ```
+
+To create, import or change the dashboard: **Contributor** on the resource group, or **Azure
+Monitor Dashboards with Grafana Contributor** (dashboards and their definitions only).
 
 The on-call people also need **Monitoring Contributor** to acknowledge alerts (VERIFY the
 narrowest role that allows "Change state").
 
-**Check:** a team member opens the Workbook and sees the tiles without an access error.
+**Check:** a team member opens the dashboard and sees the tiles without an access error.
 
 ### 3.3 The offline dashboard (no Azure needed)
 
@@ -776,7 +873,7 @@ Never publish it with GitHub Pages: on the Team plan, Pages from a private repo 
 ## 4. Azure alerts and GitHub results together
 
 The azure-monitoring rules read `AuditLogs` and `AzureActivity` in the same workspace, and the
-escalation writes its rows into `HarnessResults_CL`. The Workbook shows both. Once 2.11 passes
+escalation writes its rows into `HarnessResults_CL`. The Grafana dashboard shows both. Once 2.11 passes
 there is nothing more to connect. Part 5 tests every path.
 
 ---
@@ -907,7 +1004,7 @@ Repeat for `ag-harness-page-backup`.
    defaults).
 
 **Expected:** the backup receives SMS and a call. `HarnessResults_CL` shows, for that alert id,
-an escalation `pending` row and then a `sent` row (the Workbook's Identity tab lists them).
+an escalation `pending` row and then a `sent` row (the dashboard's Identity row lists them).
 Repeat, acknowledging within the wait: expect a `cancelled` row and no backup page. If the
 primary and the backup share a number, the backup SMS can be dropped by Azure's limit of one SMS
 per number every 5 minutes.
@@ -992,7 +1089,7 @@ Pull request jobs are refused on purpose.
 ### 7.3 INFRA from missing token permissions
 
 EST-07 says `HTTP 403` or `404` for Dependabot alerts: check that Dependabot alerts are on (1.4),
-then add `ESTATE_READER_TOKEN` (1.2).
+then add `BASELINE_TOKEN` with the alert permissions (1.2).
 GH-BASELINE rows say "could not read": add `BASELINE_TOKEN`. AW-HEARTBEAT says `403`: the
 nightly job needs `actions: read` (it has it; check nobody removed it).
 
@@ -1077,7 +1174,7 @@ Part 2, Azure (script or by hand)
 - [ ] Activity Log export on every app subscription (B1); Entra AuditLogs export (B2)
 - [ ] Action groups and identity rules deployed, rules enabled (C)
 - [ ] Identity `id-harness-github`, one federated credential with the subject read from GitHub (E1)
-- [ ] Table, DCR, Workbook, harness rules; Monitoring Metrics Publisher on the DCR only (D)
+- [ ] Table, DCR, Grafana dashboard, harness rules; Monitoring Metrics Publisher on the DCR only (D)
 - [ ] Escalation Logic App, its two roles, wait tested (C2, optional)
 - [ ] Five Azure variables set (E2)
 - [ ] `HarnessResults_CL` rows seen with the KQL in 2.11
@@ -1085,7 +1182,7 @@ Part 2, Azure (script or by hand)
 - [ ] Basic-auth publishing off on every app and slot; PR-07-BASICAUTH green
 
 Part 3, Dashboard
-- [ ] Workbook opens with five tabs
+- [ ] Grafana dashboard `security-harness` opens with its tiles and four rows
 - [ ] Team has read access
 - [ ] Offline dashboard downloaded and opened once
 
@@ -1113,8 +1210,8 @@ Part 5, Fire drill
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly GH-BASELINE; HX-VERSIONS reads its expiry | Fine-grained token, Administration: Read |
-| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly EST-07; HX-VERSIONS reads its expiry | Fine-grained token, Dependabot, code and secret scanning alerts: Read |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly GH-BASELINE and EST-07; HX-VERSIONS reads its expiry | One fine-grained token, read-only: Administration, Variables, Secret scanning alerts, Dependabot alerts, Code scanning alerts (`harness/README.md` "Reader tokens") |
+| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
 Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`

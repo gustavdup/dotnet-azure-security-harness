@@ -140,7 +140,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 4. The gate reads the file on every run. For NuGet advisories it also writes the
    `NuGetAuditSuppress` items, so the suppression ends by itself on the expiry date.
 5. Fourteen days before expiry the entry appears under "Suppressions expiring soon" in the
-   summary, the dashboard and the Workbook. On the expiry date the verdict fails.
+   summary, the dashboard and the Azure dashboard. On the expiry date the verdict fails.
 
 ## 4. Tier switches
 
@@ -169,7 +169,7 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 - `warn`: always warns, never blocks. Needs a `note` saying why. Not allowed for PR-04 or PR-04-KEYS (secrets must be able to block). Every run, the PR comment and the dashboard list it as "always warns", so it stays visible.
 
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
-the Workbook show every gate still in warn mode with the days left.
+the Azure dashboard show every gate still in warn mode with the days left.
 
 To move a date, open a pull request that changes `rollout.yml`. CODEOWNERS asks the dev lead and
 the security owner. Allow one extension per gate.
@@ -313,8 +313,9 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 
 ## 8. Dashboards
 
-- **With Azure:** the Workbook "Security harness" (deployed by `harness/azure/main.bicep`) shows
-  `HarnessResults_CL` and the Azure alert tables together. See `SETUP-GUIDE.md` parts 2 and 3.
+- **With Azure:** the Grafana dashboard `security-harness` (Azure Monitor dashboards with Grafana,
+  free in the portal; deployed by `harness/azure/main.bicep`) shows `HarnessResults_CL` and the
+  Azure alert tables together. See `SETUP-GUIDE.md` parts 2 and 3.
 - **Without Azure:** each nightly and watch run uploads `dashboard/dashboard.html` inside its run
   archive. The job summary links the artefact. Download it and open it in a browser: it is one
   self-contained file with no external requests, built from the run's results plus 30 days of
@@ -344,7 +345,7 @@ Both show the harness version (`harness/VERSION`) and a "Versions and updates" p
 | `harness/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
 | `harness/SECURITY-TESTS.md` | The security tests T01 to T04, and how to add your own |
 | `harness/report/build_dashboard.py` | Offline dashboard |
-| `harness/azure/` | Table, DCR, Workbook and harness alert rules (Bicep) |
+| `harness/azure/` | Table, DCR, Grafana dashboard (`grafana/`) and harness alert rules (Bicep) |
 | `harness/tools/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate locally with Docker |
 | `harness/tests/` | Unit tests (`pytest`) |
@@ -359,7 +360,7 @@ cd harness && python -m pytest -q
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (today 1.3.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (today 1.4.0). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
