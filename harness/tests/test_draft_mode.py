@@ -64,9 +64,9 @@ def test_the_draft_flag_comes_from_the_event_payload_only():
     on = wf.get("on") or wf[True]
     assert on["workflow_call"]["inputs"]["draft-quick-checks"]["default"] is False
     jobs = wf["jobs"]
-    for name in ("build-test", "security-tests", "iac", "selftest", "dependency-review", "comment"):
+    for name in ("build-test", "security-tests", "iac", "selftest", "dependency-review"):
         assert NOT_DRAFT in str(jobs[name]["if"]), name
-    for name in ("secrets", "semgrep", "policy", "verdict"):
+    for name in ("secrets", "semgrep", "policy", "verdict", "comment"):
         assert "draft" not in str(jobs[name].get("if", "")), name
     assert set(A.DRAFT_JOBS) == {"secrets", "semgrep", "policy"}
     agg = next(s for s in jobs["verdict"]["steps"] if s.get("name") == "Aggregate")
@@ -136,3 +136,19 @@ def test_nudge_after_three_runs_in_an_hour_and_never_on_a_draft():
     assert PC.recent_runs(api, "o/r", "9", "b", now, pr=5, action="ready_for_review") is None
     assert PC.recent_runs(lambda *a: (500, None), "o/r", "9", "b", pr=5) is None
     assert PC.recent_runs(api, "o/r", "9", "", pr=5) is None
+
+
+def test_a_draft_comment_shows_quick_check_fixes_and_what_did_not_run():
+    """Coding agents read the comment: on a draft it is updated in place with the draft headline,
+    the blocking quick checks with their fix text, and the heavy checks as not run."""
+    hints = PC.Hints.load(ROOT / "harness/config/fix-hints.yml")
+    rows = [{"check_id": "PR-04", "outcome": "BLOCK", "reason": "secrets_found", "name": "Gitleaks",
+             "findings": [{"file": "src/Token.cs", "line": 2, "rule": "github-pat", "message": "secret (github-pat)"}]},
+            {"check_id": "PR-06", "outcome": "NOT_RUN", "reason": "draft", "name": "Unit tests"}]
+    body = PC.render({"overall": "FAIL", "rows": rows, "commit": "a" * 40}, hints, PC.Context())
+    assert body.startswith(PC.MARKER)                       # the same sticky comment, edited in place
+    assert "Draft: quick checks only. Full checks run when marked ready for review" in body
+    assert "| PR-04" in body or "PR-04" in body.split("**Blocking**")[1]
+    blocking = body.split("**Blocking**")[1]
+    assert "src/Token.cs:2" in blocking and hints.find("PR-04", "secrets_found", rule="github-pat").fix[:20] in blocking
+    assert "Not run in a draft: PR-06 Unit tests" in body

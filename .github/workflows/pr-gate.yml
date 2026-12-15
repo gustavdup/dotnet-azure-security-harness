@@ -989,8 +989,9 @@ jobs:
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:
     name: PR comment (fix-it summary)
-    # Draft mode: no comment on a draft (the fix-it summary is on the verdict check).
-    if: always() && github.event_name == 'pull_request' && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
+    # Draft mode (3.2.1): a draft updates the same comment too (coding agents read it): the draft
+    # headline, the quick-check results with their fixes, and the heavy checks as not run: draft.
+    if: always() && github.event_name == 'pull_request'
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
