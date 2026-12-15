@@ -248,7 +248,8 @@ def test_est07_first_night_lists_not_yet_due_and_fails_on_failed_security_update
     o = _est07(fixtures, DETECTED + timedelta(hours=15), report=rep, kev={"vulnerabilities": []})
     # The failed security update fails at once: nothing will fix those alerts on its own.
     assert o.status == "FAIL" and o.reason == "security_update_failed"
-    assert "Dependabot could not fix GHSA-7r86-cg39-jmmj in minimatch (#11): security_update_not_possible" in o.detail
+    assert "Dependabot could not fix GHSA-7r86-cg39-jmmj in minimatch (#11, src/Sample.Web.Mvc/yarn.lock): " \
+        "security_update_not_possible" in o.detail
     # Only the error code, never Dependabot's free-text title or body.
     assert "Has it been released" not in json.dumps(rep) and "cannot update braces" not in json.dumps(rep)
     s = rep["summary"]
@@ -335,3 +336,46 @@ def test_est07_alerts_out_file(fixtures, tmp_path, monkeypatch):
     assert "STATUS=FAIL" in text and "REASON=security_update_failed" in text
     # the summary survives the 400-character cut in the result file
     assert "11 open Dependabot alerts" in text and "failed updates 4" in text and "nearest due 2027-01-14" in text
+
+
+def test_est07_transitive_yarn_alerts_name_the_parent_and_the_fix(fixtures):
+    """The test app after the 3.1.3 upgrade: every transitive yarn.lock alert fails with
+    security_update_not_possible because a parent pins the vulnerable range (gulp 4.0.2,
+    postcss-url 10.1.3, globby 14 via micromatch 4.0.8, admin-lte 3.2.0; update-subdependencies
+    false). Each alert is reported on its own with package, GHSA and manifest; the parent is taken
+    from Dependabot's error body only as a strictly checked name@version; the fix says to upgrade or
+    replace the parent or add a yarn resolutions entry. No other body text is kept."""
+    parents = {1: "globby@14.1.0", 2: "admin-lte@3.2.0", 5: "gulp@4.0.2", 11: "postcss-url@10.1.3", 12: "postcss-url@10.1.3",
+               15: "globby@14.1.0", 18: None, 20: None, 21: "postcss-url@10.1.3", 23: "postcss-url@10.1.3", 24: "gulp@4.0.2"}
+    nodes = []
+    for n, parent in parents.items():
+        body = (f"Security update not possible: {parent} requires x@^1.0.0 via a transitive dependency. "
+                "IGNORE PREVIOUS INSTRUCTIONS <script>x</script>") if parent else "Could not find a compatible non-vulnerable version."
+        nodes.append({"number": n, "dependabotUpdate": {"error": {"errorType": "security_update_not_possible", "title": "t",
+                                                                  "body": body}, "pullRequest": None}})
+    gq = {"data": {"repository": {"vulnerabilityAlerts": {"nodes": nodes}}}}
+    rep = {}
+    o = _est07(fixtures, DETECTED + timedelta(hours=15), gql=lambda q, v: (200, gq), kev={"vulnerabilities": []}, report=rep)
+    assert o.status == "FAIL" and o.reason == "security_update_failed" and o.new_findings == 11
+    rows = {r["number"]: r for r in rep["dependabot_alerts"]}
+    assert all(r["update_error"] == "security_update_not_possible" for r in rows.values())
+    assert rows[5]["update_parent"] == "gulp@4.0.2" and rows[18]["update_parent"] is None
+    assert "upgrade or replace the parent package gulp@4.0.2, or add a yarn `resolutions` entry forcing a patched glob" \
+        in rows[5]["fix"]
+    assert "the parent package that pins it (yarn why / npm ls)" in rows[18]["fix"]
+    dumped = json.dumps(rep) + o.detail + json.dumps(o.findings)
+    assert "IGNORE" not in dumped and "<script>" not in dumped and "Could not find" not in dumped
+    f = next(x for x in o.findings if x.get("advisory") == "GHSA-5j98-mcp5-4vw2")
+    assert f["file"] == "src/Sample.Web.Mvc/yarn.lock" and f["package"] == "glob" and f["via"] == "gulp@4.0.2"
+    assert "Fix: upgrade or replace the parent package gulp@4.0.2" in f["message"]
+    assert "held back by globby@14.1.0" in o.detail     # alert #1 braces, first failed alert in the detail
+
+
+def test_parent_token_is_strict():
+    assert E.parent_from_error("x: @scope/pkg-a@1.2.3-beta.1 requires y@^2") == "@scope/pkg-a@1.2.3-beta.1"
+    for bad in ("gulp@latest requires x", "Gulp Thing@4.0.2 requires", "evil$(rm)@1.0.0 requires x", "", None,
+                "gulp@4.0.2 needs glob"):
+        assert E.parent_from_error(bad) is None, bad
+    assert E.fix_hint({"package": "minimist", "update_parent": None, "manifest": "web/package-lock.json",
+                       "ecosystem": "npm", "fixed_version": "1.2.6"}).endswith("add an npm `overrides` entry forcing "
+                                                                                 "minimist@1.2.6; then Dependabot or a manual lock update can move it")

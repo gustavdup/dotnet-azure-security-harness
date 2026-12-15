@@ -101,7 +101,7 @@ _SEV_ALIASES = {"moderate": "medium"}
 ALERTS_QUERY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     vulnerabilityAlerts(first: 100, states: OPEN) {
-      nodes { number dependabotUpdate { error { errorType } pullRequest { number } } }
+      nodes { number dependabotUpdate { error { errorType body } pullRequest { number } } }
     }
   }
 }"""
@@ -153,10 +153,40 @@ def _alert_cves(a: dict) -> list[str]:
     return sorted({c for c in cves if c})
 
 
-def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, str] | None, str]:
-    """{alert number: Dependabot errorType} for open alerts whose security update failed (an error and
-    no pull request), from GraphQL RepositoryVulnerabilityAlert.dependabotUpdate. Only the error code
-    is kept, never the error's title or body. (None, why) when it cannot be read."""
+# A parent that pins the vulnerable range, as Dependabot words it ("gulp@4.0.2 requires glob@^7.1.1",
+# "postcss-url@10.1.3 requires minimatch@~3.0.4"). Only the name@version token is kept, and only when
+# it is a valid npm package name and a plain semantic version: never other text from the body.
+_PARENT = re.compile(r"(?<![\w@/.-])(?P<name>(?:@[a-z0-9][a-z0-9._-]{0,100}/)?[a-z0-9][a-z0-9._-]{0,100})@"
+                     r"(?P<ver>\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?) requires ")
+
+
+def parent_from_error(body) -> str | None:
+    """'gulp@4.0.2' from Dependabot's error body when it names the parent that holds the vulnerable
+    version back; None otherwise."""
+    m = _PARENT.search(str(body or "")[:2000])
+    return f"{m.group('name')}@{m.group('ver')}" if m else None
+
+
+def fix_hint(row: dict) -> str:
+    """What a person does when Dependabot could not make the security update. Built from structured
+    fields (package, parent, manifest, fixed version) only."""
+    pkg, parent, manifest = row["package"], row.get("update_parent"), row.get("manifest") or ""
+    want = f"{pkg}@{row['fixed_version']}" if row.get("fixed_version") else f"a patched {pkg}"
+    if row.get("ecosystem") == "npm" or manifest.endswith(("yarn.lock", "package-lock.json", "package.json")):
+        pin = ("a yarn `resolutions` entry" if manifest.endswith("yarn.lock") else
+               "an npm `overrides` entry" if manifest.endswith("package-lock.json") else
+               "a yarn `resolutions` (or npm `overrides`) entry")
+        who = f"the parent package {parent}" if parent else "the parent package that pins it (yarn why / npm ls)"
+        return f"upgrade or replace {who}, or add {pin} forcing {want}; then Dependabot or a manual lock update can move it"
+    who = f"the parent package {parent}" if parent else "the package that pins it"
+    return f"upgrade or replace {who}, or reference {want} directly"
+
+
+def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, dict] | None, str]:
+    """{alert number: {"error_type", "parent"}} for open alerts whose security update failed (an error
+    and no pull request), from GraphQL RepositoryVulnerabilityAlert.dependabotUpdate. Kept: the error
+    code, and the parent package@version when the body names one (parent_from_error, strict
+    pattern). Never the error's title or other body text. (None, why) when it cannot be read."""
     if gh_graphql is None:
         return None, "no GraphQL reader"
     owner, _, name = repo.partition("/")
@@ -172,12 +202,14 @@ def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, str] | None, str]:
         upd = (n or {}).get("dependabotUpdate") or {}
         err = upd.get("error")
         if err and not upd.get("pullRequest"):
-            out[int(n["number"])] = re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown"
+            out[int(n["number"])] = {
+                "error_type": re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown",
+                "parent": parent_from_error(err.get("body"))}
     return out, ""
 
 
 def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due: dict | None,
-                          failed: dict[int, str] | None, suppressed: set[str]) -> list[dict]:
+                          failed: dict[int, dict] | None, suppressed: set[str]) -> list[dict]:
     """One structured row per open Dependabot alert: ids, package, severity, KEV, first detection,
     due date, overdue, Dependabot's update error. Built from structured fields only (no advisory text)."""
     rows = []
@@ -206,9 +238,12 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
             "scope": str(dep.get("scope") or ""), "severity": sev, "kev": bool(kev_hits), "class": cls,
             "first_detected": first.strftime("%Y-%m-%dT%H:%M:%SZ"), "due": due.isoformat() if due else None,
             "days_left": (due - today).days if due else None, "overdue": bool(due and today > due),
-            "fixed_version": patched, "update_error": (failed or {}).get(int(num)) if isinstance(num, int) else None,
+            "fixed_version": patched,
             "suppressed": ghsa in suppressed, "url": a.get("html_url") or None,
         })
+        f = (failed or {}).get(int(num)) if isinstance(num, int) else None
+        rows[-1].update(update_error=(f or {}).get("error_type"), update_parent=(f or {}).get("parent"))
+        rows[-1]["fix"] = fix_hint(rows[-1]) if f else None
     return rows
 
 
@@ -231,6 +266,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     if kev_due is None:
         notes.append("KEV join unavailable this run (alerts classed by severity only)")
     rows: list[dict] = []
+    failed_rows: list[dict] = []
     summary: dict = {}
     code, body = gh_get(f"/repos/{repo}/dependabot/alerts?state=open&per_page=100")
     checked += 1
@@ -244,8 +280,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         live = [r for r in rows if not r["suppressed"]]
         for r in sorted((r for r in live if r["overdue"]), key=lambda r: r["due"]):
             problems.append(f"Dependabot #{r['number']} {r['class']} {r['package']} {r['ghsa']} overdue since {r['due']}")
-        for r in (r for r in live if r["update_error"]):
-            problems.append(f"Dependabot could not fix {r['ghsa']} in {r['package']} (#{r['number']}): {r['update_error']}")
+        failed_rows = [r for r in live if r["update_error"]]
+        for r in failed_rows:
+            problems.append(f"Dependabot could not fix {r['ghsa']} in {r['package']} (#{r['number']}"
+                            + (f", {r['manifest']}" if r["manifest"] else "") + f"): {r['update_error']}"
+                            + (f", held back by {r['update_parent']}" if r["update_parent"] else ""))
         waiting = sorted((r for r in live if not r["overdue"] and r["class"] in ("kev", "critical", "high") and r["due"]),
                          key=lambda r: r["due"])
         counts = {s: sum(1 for r in live if r["class"] == s) for s in SEVERITY_ORDER}
@@ -301,7 +340,12 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         detail = (f"{head}. " if head else "") + "; ".join(problems[:8]) + (f". {tail}" if tail else "") \
             + (f" (also INFRA: {'; '.join(infra)})" if infra else "")
         return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(problems), detail=detail,
-                       findings=[{"file": None, "line": None, "message": p} for p in problems])
+                       findings=[{"file": None, "line": None, "message": p} for p in problems
+                                 if not p.startswith("Dependabot could not fix")]
+                       + [{"file": r["manifest"] or None, "line": None, "package": r["package"], "advisory": r["ghsa"],
+                           "severity": r["severity"], "via": r["update_parent"] or None,
+                           "message": f"Dependabot could not fix {r['ghsa']} in {r['package']}: {r['update_error']}. Fix: {r['fix']}"}
+                          for r in failed_rows])
     if infra:
         reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
         return Outcome("INFRA", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
