@@ -62,8 +62,11 @@ reproduced against 3.1.2 and are blocked here.
   `github-<owner>-<repo>-<environment>` on the same managed identity.
 - **EST-07** says `no_codeql_analysis_on_default_branch` until CodeQL has run once on the default
   branch, instead of a bare HTTP 404.
-- **`harness/azure/setup.sh`:** per-install names for the Activity Log and Entra exports, and a
-  refusal to redirect another install's export; the AzureActivity rules (W-3, W-4, N-5, N-6) are
+- **`harness/azure/setup.sh`:** per-install names for the Activity Log and Entra exports
+  (`harness-activity-log-<resource group>-<workspace>`, `harness-entra-<resource group>-<workspace>`;
+  an existing export with the old fixed name that already sends to this workspace keeps it), and
+  a refusal to redirect another install's export or to deploy when the existing exports cannot be
+  read; the AzureActivity rules (W-3, W-4, N-5, N-6) are
   not created when no Activity Log reaches the workspace; a warning when another install's W-4
   would page; the cost line counts only the rules deployed; `--add-repo OWNER/REPO` connects one
   more repo to an install; `--only missed-run-rules` turns the missed-run rules on later.
