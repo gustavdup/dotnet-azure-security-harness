@@ -110,6 +110,9 @@ workflows:
       - { id: GH-BASELINE, name: "Repo settings baseline (repo-baseline verify)", owner: "[Security owner]", card: gate-drift,
           title: "Repository settings", group: "Pipeline and exceptions", tool: "repo-baseline", internal: false,
           protects: "Branch rules, required checks and security settings drifting from the baseline" }
+      - { id: GH-ACCESS, name: "Access drift (collaborators, deploy keys, webhooks, apps, runners)", owner: "[Security owner]", card: access-change,
+          title: "Who can access the repos", group: "Pipeline and exceptions", tool: "GitHub access inventory", internal: false,
+          protects: "A new admin, deploy key, webhook, app or self-hosted runner going unnoticed" }
       - { id: AW-HEARTBEAT, name: "Advisory watch ran in the last 10 hours", owner: "[Dev lead]", card: watch-missed,
           title: "Advisory watch is running", group: "Pipeline and exceptions", tool: "Heartbeat", internal: true,
           protects: "New advisories going unnoticed because the advisory watch stopped" }

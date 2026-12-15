@@ -65,6 +65,7 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
 | Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
+| Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
@@ -256,13 +257,19 @@ One token serves every reader (optional but recommended; full table in
 `harness/README.md#versions-and-updates`, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
 tokens > Generate. Resource owner: the org. Repository access: only this repo. Expiry: 90 days.
 
-- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, and EST-07): Repository permissions, all
+- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, EST-07 and GH-ACCESS): Repository permissions, all
   **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
-  Issues (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  Issues (labels), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it INFRA, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
-  reported as the feature being off.
+  reported as the feature being off. When the repo belongs to an organisation, also give the
+  organisation permission **Administration: Read**. GH-BASELINE reads the organisation's
+  two-factor requirement with it (`access.two_factor_required`), and GH-ACCESS reads the
+  organisation's installed GitHub Apps. Without it those rows are INFRA. Alternatively, set
+  `[access] require_two_factor = false` in baseline.toml and review two-factor in the
+  organisation's settings by hand. On a personal account neither exists: both report
+  NOT_CONFIGURED with the reason.
 - `ESTATE_READER_TOKEN` is only needed if the team wants a separate token for the alerts
   (Dependabot, code scanning and secret scanning alerts: Read, Metadata: Read). EST-07 takes it
   first when it is set.
@@ -1683,7 +1690,7 @@ Part 5, Fire drill
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE and EST-07; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts (1.2) |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 

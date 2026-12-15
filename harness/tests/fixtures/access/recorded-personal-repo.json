@@ -1,0 +1,108 @@
+{
+ "_note": "Recorded 2026-12-15 with read-only GETs on the harness repo (personal-account owner, owner token = admin), and the same calls without a token (401). Logins replaced by owner-login, every *url field and node_id removed.",
+ "admin": {
+  "actions/runners?per_page=100": {
+   "body": {
+    "runners": [],
+    "total_count": 0
+   },
+   "status": 200
+  },
+  "collaborators?affiliation=all&per_page=100": {
+   "body": [
+    {
+     "id": 1001,
+     "login": "owner-login",
+     "permissions": {
+      "admin": true,
+      "maintain": true,
+      "pull": true,
+      "push": true,
+      "triage": true
+     },
+     "role_name": "admin",
+     "site_admin": false,
+     "type": "User",
+     "user_view_type": "public"
+    }
+   ],
+   "status": 200
+  },
+  "hooks?per_page=100": {
+   "body": [],
+   "status": 200
+  },
+  "installation": {
+   "body": {
+    "message": "A JSON web token could not be decoded",
+    "status": "401"
+   },
+   "status": 401
+  },
+  "invitations?per_page=100": {
+   "body": [],
+   "status": 200
+  },
+  "keys?per_page=100": {
+   "body": [],
+   "status": 200
+  },
+  "repo": {
+   "body": {
+    "owner": {
+     "login": "owner-login",
+     "type": "User"
+    },
+    "permissions": {
+     "admin": true
+    },
+    "visibility": "public"
+   },
+   "status": 200
+  }
+ },
+ "anonymous": {
+  "actions/runners?per_page=100": {
+   "body": {
+    "documentation_url": "https://docs.github.com/rest",
+    "message": "Requires authentication",
+    "status": "401"
+   },
+   "status": 401
+  },
+  "collaborators?affiliation=all&per_page=100": {
+   "body": {
+    "documentation_url": "https://docs.github.com/rest",
+    "message": "Requires authentication",
+    "status": "401"
+   },
+   "status": 401
+  },
+  "hooks?per_page=100": {
+   "body": {
+    "documentation_url": "https://docs.github.com/rest",
+    "message": "Requires authentication",
+    "status": "401"
+   },
+   "status": 401
+  },
+  "keys?per_page=100": {
+   "body": {
+    "documentation_url": "https://docs.github.com/rest",
+    "message": "Requires authentication",
+    "status": "401"
+   },
+   "status": 401
+  },
+  "repo": {
+   "body": {
+    "owner": {
+     "login": "owner-login",
+     "type": "User"
+    },
+    "visibility": "public"
+   },
+   "status": 200
+  }
+ }
+}

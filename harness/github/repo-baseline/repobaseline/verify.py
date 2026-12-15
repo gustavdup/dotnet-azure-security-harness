@@ -16,6 +16,10 @@ from . import payloads as P
 from .payloads import Context
 
 PASS, FAIL, INFRA, SKIPPED = "PASS", "FAIL", "INFRA", "SKIPPED"
+# A setting that cannot exist for this owner (two-factor on a personal account). Never a pass:
+# left out of PASSED and TOTAL like SKIPPED, and named in the reason of an otherwise green run.
+NOT_CONFIGURED = "NOT_CONFIGURED"
+UNCOUNTED = (SKIPPED, NOT_CONFIGURED)
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 
 
@@ -479,6 +483,12 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     else:
         rows.append(Row(rid, FAIL if k == "absent" else INFRA, w))
 
+    # Two-factor authentication -------------------------------------------------
+    if cfg["access"]["require_two_factor"]:
+        rows.append(two_factor_row(runner, owner, ctx))
+    else:
+        rows.append(Row("access.two_factor_required", SKIPPED, "off in baseline.toml ([access] require_two_factor = false)"))
+
     # OIDC subject template ---------------------------------------------------
     if cfg["oidc"]["expect_default_subject_template"]:
         r = runner.get(f"{base}/actions/oidc/customization/sub")
@@ -494,6 +504,35 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             rows.append(Row("oidc.subject_template", INFRA, w))
 
     return rows, ctx
+
+
+TWO_FACTOR_PERMISSION = ("an organisation owner's token, or the fine-grained organisation permission "
+                         "'Administration: read'")  # VERIFY against GitHub's per-endpoint permission table
+PERSONAL_TWO_FACTOR = ("personal account: GitHub has no setting that makes collaborators on a personal account's repo use "
+                       "two-factor authentication, and no token can read another user's two-factor status. Move the repo "
+                       "to an organisation that requires two-factor authentication, or confirm each collaborator by hand "
+                       "(GH-ACCESS lists them)")
+
+
+def two_factor_row(runner, owner: str, ctx: Context) -> Row:
+    """access.two_factor_required: the owning organisation requires two-factor authentication.
+    PASS only when GitHub returns two_factor_requirement_enabled=true. The field is shown to
+    organisation owners only, so a missing field is INFRA (cannot read), never PASS."""
+    rid = "access.two_factor_required"
+    if not ctx.owner_is_org:
+        return Row(rid, NOT_CONFIGURED, PERSONAL_TWO_FACTOR)
+    r = runner.get(f"orgs/{owner}")
+    if not r.ok or not isinstance(r.data, dict):
+        msg = (r.data or {}).get("message", "") if isinstance(r.data, dict) else (r.error or "")
+        return Row(rid, INFRA, f"HTTP {r.status}: cannot read organisation {owner}; needs {TWO_FACTOR_PERMISSION}. {msg}".strip())
+    v = r.data.get("two_factor_requirement_enabled")
+    if v is None:
+        return Row(rid, INFRA, f"two_factor_requirement_enabled not returned: the token needs {TWO_FACTOR_PERMISSION}")
+    if v is True:
+        return Row(rid, PASS, "organisation requires two-factor authentication")
+    return Row(rid, FAIL, "organisation does not require two-factor authentication: turn on Organization settings > "
+                          "Authentication security > Require two-factor authentication (members without it are removed; "
+                          "warn them first)")
 
 
 def _check_environment(name, env_cfg, env, ctx, runner, base, admin, rev_cap) -> list[Row]:
@@ -555,12 +594,13 @@ def _check_environment(name, env_cfg, env, ctx, runner, base, admin, rev_cap) ->
 # ---------------------------------------------------------------- summary and result file
 
 def summarise(rows: list[Row]) -> dict:
-    counted = [r for r in rows if r.status != SKIPPED]
+    counted = [r for r in rows if r.status not in UNCOUNTED]
     passed = sum(1 for r in counted if r.status == PASS)
     fails = sum(1 for r in counted if r.status == FAIL)
     infra = sum(1 for r in counted if r.status == INFRA)
     total = len(counted)
-    skipped = len(rows) - total
+    not_configured = sum(1 for r in rows if r.status == NOT_CONFIGURED)
+    skipped = len(rows) - total - not_configured
     if fails:
         status, code, reason = FAIL, EXIT_FAIL, f"drift fail={fails} infra={infra}"
     elif infra:
@@ -573,8 +613,11 @@ def summarise(rows: list[Row]) -> dict:
         status, code, reason = PASS, EXIT_PASS, "all_settings_match"
     if skipped and status == PASS:
         reason += f" skipped={skipped}"
+    if not_configured and status == PASS:
+        reason += f" not_configured={not_configured}"
     return {"status": status, "exit": code, "reason": reason, "passed": passed,
-            "total": total, "fails": fails, "infra": infra, "skipped": skipped}
+            "total": total, "fails": fails, "infra": infra, "skipped": skipped,
+            "not_configured": not_configured}
 
 
 def run_id() -> str:
@@ -584,8 +627,20 @@ def run_id() -> str:
     return "local-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def result_detail(rows: list[Row]) -> str:
+    """One line for the result file's DETAIL (the run summary, Azure and the dashboard show it): every
+    NOT_CONFIGURED row with its reason, then the ids of FAIL and INFRA rows. At most 400 characters."""
+    parts = [f"{r.id} NOT_CONFIGURED: {r.detail.split(':', 1)[0]}: {r.detail.split(':', 1)[-1].split('.')[0].strip()}"
+             for r in rows if r.status == NOT_CONFIGURED]
+    for st in (FAIL, INFRA):
+        ids = [r.id for r in rows if r.status == st]
+        if ids:
+            parts.append(f"{st}: {', '.join(ids)}")
+    return " ".join("; ".join(parts).split())[:400]
+
+
 def write_result(path: Path, check_id: str, status: str, reason: str,
-                 passed: int = 0, total: int = 0, new_findings: int = 0) -> None:
+                 passed: int = 0, total: int = 0, new_findings: int = 0, detail: str = "") -> None:
     """Write the harness key-value result file. Refuses PASS unless PASSED == TOTAL > 0."""
     if status == PASS and (passed != total or total == 0):
         status, reason = INFRA, "pass_refused_passed_not_equal_total"
@@ -600,7 +655,7 @@ def write_result(path: Path, check_id: str, status: str, reason: str,
         "BACKLOG_FINDINGS=0",
         f"RUN_ID={run_id()}",
         f"COMMIT={os.environ.get('GITHUB_SHA', 'none')}",
-    ]) + "\n"
+    ] + ([f"DETAIL={' '.join(detail.split())[:400]}"] if detail.strip() else [])) + "\n"
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(body)
     tmp.replace(path)
@@ -617,5 +672,6 @@ def render_report(rows: list[Row], summary: dict, repo: str, ctx: Context | None
         lines.append(f"| `{r.id}` | {r.status} | {r.detail.replace('|', '/')} |")
     lines += ["", f"STATUS={summary['status']} PASSED={summary['passed']} TOTAL={summary['total']} "
                   f"FAIL={summary['fails']} INFRA={summary['infra']} SKIPPED={summary['skipped']} "
+                  f"NOT_CONFIGURED={summary.get('not_configured', 0)} "
                   f"exit={summary['exit']}"]
     return "\n".join(lines)
