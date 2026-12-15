@@ -56,3 +56,4 @@ Time-limited acceptance records are item 5 of [SELF-IMPROVEMENT.md](SELF-IMPROVE
 | Central harness repo (the dependency of embedded mode) | 3.0.0 |
 | `.snk` key pairs, PR-02-HX as its own blocking check, code scanning rule in the ruleset, suppression caps for medium and low | 3.1.3 |
 | Lists moved out of a temporary folder into the repo | This folder (GAPS.md section B, item 3) |
+
