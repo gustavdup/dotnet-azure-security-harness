@@ -45,7 +45,7 @@ env:
   # The release replaces this line with the plain pinned image (harness/bin/pin-image.sh). On main the
   # harness-image input is only for this repo's integration test; WF-01 fails a product repo
   # that sets it.
-  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  HARNESS_IMAGE: 'ghcr.io/gustavdup/dotnet-security-harness:3.2.1@sha256:bdf5e992a306d4411ad1091e6f738047fc0b2c0a9e529ad9bbe21d14c9bcee13' # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
 
