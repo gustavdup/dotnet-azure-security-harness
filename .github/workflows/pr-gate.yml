@@ -1042,6 +1042,7 @@ jobs:
           PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
           # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
           VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # the commit people pushed, for the run history
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"

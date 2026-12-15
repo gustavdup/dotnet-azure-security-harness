@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from . import doclinks, report
+from . import doclinks, draftstatus, report
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
@@ -509,6 +509,13 @@ def _block_date(r: dict, warn_gates: list) -> str:
     return f"blocks from {m.group(0)}" if m else "warn only"
 
 
+def _int(x, default: int) -> int:
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return default
+
+
 def warned(verdict: dict | None) -> int:
     """Number of warned checks when the verdict passed with warnings, else 0."""
     if not verdict or verdict.get("overall") != "PASS":
@@ -543,15 +550,17 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                  f"block{'' if len(block) + len(untrusted) != 1 else 's'} this pull request"),
         "INFRA": f"INFRA: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run (not a pass)",
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
-        "DRAFT": "DRAFT: quick checks only (not a pass)",
     }.get(overall, esc(overall or "unknown"))
+    not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
+    if overall == "DRAFT" or not_run:
+        # 3.3 draft wording (draftstatus, the "Draft: quick checks" check): headline, then the next step.
+        draft_msg = draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2]
+        head = esc(draft_msg.split(". ", 1)[0], 120)
     lines += [f"### Security harness: {head}", ""]
     if overall != "DRAFT" and ctx.recent_runs is not None and ctx.recent_runs >= NUDGE_RUNS:
         lines += [NUDGE_TEXT.format(n=int(ctx.recent_runs)), ""]
-    not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
     if overall == "DRAFT" or not_run:
-        lines += ["Draft: quick checks only. Full checks run when marked ready for review. Mark the pull request ready for review (`gh pr ready`) to run them; "
-                  "quick-check failures below still need fixing.", ""]
+        lines += [draftstatus.NEXT_STEP + (" The problems below still need fixing." if overall != "DRAFT" else ""), ""]
         if not_run:
             lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
     commit = str(verdict.get("commit") or "")[:12]
@@ -730,7 +739,7 @@ def run_result(verdict: dict | None) -> str:
     if o == "INFRA":
         return f"could not run ({infra} check{'s' if infra != 1 else ''})"
     if o == "DRAFT":
-        return "quick checks clean (a draft is never a pass)"
+        return "quick checks passed"
     if o == "CONFIG_ERROR":
         return "configuration error"
     return esc(o or "unknown", 30)
@@ -851,12 +860,13 @@ def compose(latest_state: dict, latest_content: str, entries: list) -> str:
     return body if len(body) <= COMMENT_LIMIT else body[:COMMENT_LIMIT - 100] + "\n\n(cut to fit)\n"
 
 
-def new_state(verdict: dict | None, prev: dict | None, run_id: str, attempt: str, url: str, now: datetime | None = None) -> dict:
+def new_state(verdict: dict | None, prev: dict | None, run_id: str, attempt: str, url: str, now: datetime | None = None,
+              head_sha: str = "") -> dict:
     keys, ran = fingerprints(verdict)
     ch = changes(prev, keys, ran)
     ts = str((verdict or {}).get("generated_at") or "") or (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"v": 1, "run": str(run_id or ""), "attempt": str(attempt or "1"), "time": ts,
-            "commit": str((verdict or {}).get("commit") or "")[:40], "mode": run_mode(verdict), "result": run_result(verdict),
+            "commit": str(head_sha or (verdict or {}).get("commit") or "")[:40], "mode": run_mode(verdict), "result": run_result(verdict),
             "new": ch[0] if ch else None, "fixed": ch[1] if ch else None, "url": url, "keys": keys, "ran": ran,
             "verdict": bool(verdict)}
 
@@ -870,7 +880,7 @@ class Plan:
 
 
 def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str, attempt: str, url: str,
-         verdict_job: str = "", now: datetime | None = None) -> Plan:
+         verdict_job: str = "", now: datetime | None = None, head_sha: str = "") -> Plan:
     """The cancelled-run and newer-run rules, then the new comment.
 
     - The verdict job was cancelled (a newer push superseded this run): write nothing.
@@ -895,7 +905,7 @@ def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str,
         base = p.state if (p.state or {}).get("verdict") else None
         if base:
             entries.insert(0, (_bare(p.state), _entry_full(p.state, p.content)))
-    st = new_state(verdict, base, run_id, attempt, url, now)
+    st = new_state(verdict, base, run_id, attempt, url, now, head_sha=head_sha if re.fullmatch(r"[0-9a-f]{40}", head_sha or "") else "")
     if not verdict:
         st["new"] = st["fixed"] = None
     if base and isinstance(base.get("keys"), list):
@@ -1090,7 +1100,8 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
             ctx.since = since_line(st)
             return render(verdict, hints, ctx).replace(MARKER, "", 1).strip("\n").replace(
                 FOOTER, FOOTER.replace("on every push.", "on every push; earlier runs are listed below.", 1))
-        return plan(existing, verdict, latest, run_id, attempt, ctx.run_url, verdict_job=verdict_job)
+        return plan(existing, verdict, latest, run_id, attempt, ctx.run_url, verdict_job=verdict_job,
+                    head_sha=env.get("HEAD_SHA", ""))
 
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and verdict_job != "cancelled":
@@ -1174,8 +1185,8 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         notes.append(report.annotation("error", "The verdict report is missing (cancelled or crashed). This is not a pass.",
                                        title="verdict"))
     elif verdict.get("overall") == "DRAFT":
-        notes.append(report.annotation("notice", "Draft: quick checks only. Full checks run when marked ready for review "
-                                       "(gh pr ready). A draft verdict is never a pass.", title="verdict: draft"))
+        notes.append(report.annotation("notice", draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2],
+                                       title=draftstatus.DRAFT_CHECK_NAME))
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
