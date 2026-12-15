@@ -60,7 +60,7 @@ for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not ins
 KEYS="SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_NAME WORKSPACE_ID RETENTION_DAYS
 FREQUENCY_MINUTES EMAILS PAGE_SMS PAGE_VOICE BACKUP_SMS BACKUP_VOICE USE_TEAMS PIPELINE_CALLER_IDS GITHUB_REPO
 GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ENTRA_EXPORT ENTRA_SETTING ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
-MISSED_RUN_RULES"
+MISSED_RUN_RULES SECURITY_ALERT_RULES HARNESS_TABLE_RETENTION_DAYS HARNESS_ACTIVITY_RETENTION_DAYS"
 
 get() { eval "printf '%s' \"\${CFG_$1:-}\""; }
 put() { eval "CFG_$1=\$2"; }
@@ -100,6 +100,13 @@ ask() {  # ask KEY "question" default [validator-regex] [help]
   done
 }
 yesno='^(yes|no)$'
+# Harness rows: 365 days, or longer when RETENTION_DAYS (which set the table's retention before
+# 3.2.0) asks for more. Shrinking retention deletes rows, so an upgrade never lowers it.
+table_days_default() {
+  local r; r="$(get RETENTION_DAYS)"
+  case "$r" in ''|*[!0-9]*) echo 365 ;; *) [ "$r" -gt 365 ] && echo "$r" || echo 365 ;; esac
+}
+days30_730='^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$'
 mask() { printf '%s' "$1" | sed -E 's/[0-9]{4}(,|$)/****\1/g; s/[^ ,@]+@/***@/g'; }
 
 S() { printf -- '--subscription %s' "$(get SUBSCRIPTION_ID)"; }
@@ -126,7 +133,9 @@ collect() {
     ask RESOURCE_GROUP "Resource group (created if missing)" "rg-harness" '^[-A-Za-z0-9_.()]{1,90}$'
     ask WORKSPACE_NAME "Workspace name" "law-harness" '^[A-Za-z0-9][-A-Za-z0-9]{2,62}$'
   fi
-  ask RETENTION_DAYS "Days to keep harness rows (30 included in the price)" "30" '^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$'
+  ask RETENTION_DAYS "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)" "30" "$days30_730"
+  ask HARNESS_TABLE_RETENTION_DAYS "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)" "$(table_days_default)" "$days30_730" \
+      "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history."
   ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 16 a month for 12 rules), 10, or 15 (about USD 6)" "15" '^(5|10|15)$' \
       "Each rule costs about USD 1.50/month at 5 minutes, USD 0.50 at 15. 15 means an alert can arrive up to 15 minutes later."
   ask EMAILS "Alert e-mail addresses, comma separated (all three action groups)" "" '^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$'
@@ -150,6 +159,9 @@ collect() {
   ask ESCALATION "Deploy the escalation Logic App (page the backup when nobody acknowledges)" "no" "$yesno"
   [ "$(get ESCALATION)" = yes ] && ask ESCALATION_WAIT_MINUTES "Minutes to wait for an acknowledgement" "15" '^([5-9]|[1-5][0-9]|60)$'
   ask MISSED_RUN_RULES "Turn on the missed-run rules now (they fire once until GitHub sends its first rows)" "yes" "$yesno"
+  ask SECURITY_ALERT_RULES "Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)" "yes" "$yesno"
+  # Only from setup.env (not asked): AzureActivity retention; empty leaves the workspace default.
+  printf '%s\n' "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" | grep -Eq "^$|$days30_730" || die "HARNESS_ACTIVITY_RETENTION_DAYS must be empty or 30 to 730"
   [ -n "$(get ESCALATION_WAIT_MINUTES)" ] || put ESCALATION_WAIT_MINUTES 15
   if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:-}" ]; then
     [ "$YES" = 1 ] && die "USE_TEAMS=yes needs TEAMS_WEBHOOK_URL in the environment with --yes"
@@ -262,20 +274,23 @@ resolve_exports() {
   # pages) fires when this deploy writes diagnostic settings, alert rules or action groups.
   OTHER_W4="$(az resource list $(S) --resource-type Microsoft.Insights/scheduledQueryRules \
     --query "[?name=='harness-w4-diagnostic-settings-changed' && resourceGroup!='$RG'].resourceGroup" -o tsv 2>/dev/null | sort -u | tr '\n' ' ' || true)"
-  # Rules at the chosen frequency: W-6 and verdict failed on main; the 4 Entra rules (W-1, W-2, N-4,
+  # Rules at the chosen frequency: W-6 and verdict failed on main (plus the open-finding rule); the 4 Entra rules (W-1, W-2, N-4,
   # N-8) with the Entra export; the 4 AzureActivity rules (W-3, W-4, N-5, N-6) when the workspace
   # receives the Activity Log; the escalation rule. Plus the two hourly missed-run rules at USD 0.50
   # when they are on (otherwise they are created disabled and not counted).
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$(get ENTRA_EXPORT)" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
   nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 2 || echo 0 )
+  # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
+  nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
+  TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
   case "$(get FREQUENCY_MINUTES)" in 5) per=1.50 ;; 10) per=1.00 ;; *) per=0.50 ;; esac
 }
 
 plan() {
   step "Plan (subscription $SUB, tenant $(get TENANT_ID))"
   cat <<EOF
- A  Resource group $RG ($LOC) and workspace $WS, $(get RETENTION_DAYS) days retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
+ A  Resource group $RG ($LOC) and workspace $WS, $(get RETENTION_DAYS) days default retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
  B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(get ACTIVITY_LOG_EXPORT)
  B2 Entra export, diagnostic setting $ENTRA_NAME: $(get ENTRA_EXPORT) (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'))
  C  harness/azure/alerts/main.bicep: action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify,
@@ -285,14 +300,19 @@ plan() {
       backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
- D  harness/azure/results/main.bicep: table HarnessResults_CL, DCR dcr-harness-results, Grafana dashboard
-    "$DASHBOARD" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
+ D  harness/azure/results/main.bicep: table HarnessResults_CL (schema 2, kept $TABLE_DAYS days), DCR dcr-harness-results, Grafana dashboard
+    "$DASHBOARD" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES);
+    open critical or high finding, overdue item, overdue KEV item: $(get SECURITY_ALERT_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
+    AzureActivity retention: $( [ -n "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" ] && echo "$(get HARNESS_ACTIVITY_RETENTION_DAYS) days" || echo 'not changed (workspace default)')
  C2 Escalation Logic App la-harness-escalation (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the
     subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
  E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
-    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID
-Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 = USD $(python3 -c "print(f'{$nrules*$per+$nmissed*0.5:.2f}')") per month, plus Log Analytics ingestion
-(small for the harness; AuditLogs and AzureActivity depend on the tenant) and a few cents for Logic App runs.
+    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
+    HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
+Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
+= USD $(python3 -c "print(f'{$nrules*$per+($nmissed+$nsec)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
+depend on the tenant), harness rows kept $TABLE_DAYS days (beyond 31 days about USD 0.10 per GB a month, cents for the harness)
+and a few cents for Logic App runs.
 Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying the rules
 writes alert rules and action groups, which rule W-4 (sev 0, page) reports once its own rule exists.
 EOF
@@ -446,6 +466,7 @@ stage_d() {
   DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv)"
   DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv)"
   DCR_RESOURCE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrResourceId.value -o tsv)"
+  SCHEMA_LEVEL="$(deployed_schema)"
   # The GitHub identity may write to this DCR only (not the workspace, not the group).
   az role assignment create $(S) --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
     --role "Monitoring Metrics Publisher" --scope "$DCR_RESOURCE_ID" -o none
@@ -454,12 +475,14 @@ stage_d() {
 
 deploy_results() {  # harness/azure/results/main.bicep, alerts to the action groups of harness-monitoring
   local pf; pf="$(mktemp)"; TMPFILES="$TMPFILES $pf"
-  P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get RETENTION_DAYS)" \
+  P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" P_RET_DEFAULT="$(table_days_default)" \
+  P_ACT_RET="$(get HARNESS_ACTIVITY_RETENTION_DAYS)" P_SEC="$(get SECURITY_ALERT_RULES)" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_MISSED="$(get MISSED_RUN_RULES)" python3 - "$pf" <<'PY'
 import json, os, sys
 E = os.environ
 p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "",
-     "pageActionGroupId": E["P_PAGE"], "notifyActionGroupId": E["P_NOTIFY"], "retentionDays": int(E["P_RET"]),
+     "pageActionGroupId": E["P_PAGE"], "notifyActionGroupId": E["P_NOTIFY"], "retentionDays": int(E["P_RET"] or E["P_RET_DEFAULT"]),
+     "activityRetentionDays": int(E["P_ACT_RET"] or 0), "securityRulesEnabled": E["P_SEC"] != "no",
      "evaluationFrequencyMinutes": int(E["P_FREQ"]), "missedRunRulesEnabled": E["P_MISSED"] == "yes"}
 json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
            "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
@@ -490,6 +513,42 @@ stage_e2() {
   gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo "$REPO" --body "$DCR_ENDPOINT"
   gh variable set AZURE_MONITOR_DCR_ID --repo "$REPO" --body "$DCR_IMMUTABLE_ID"
   say "   variables set: AZURE_CLIENT_ID=$CLIENT_ID AZURE_MONITOR_DCR_ID=$DCR_IMMUTABLE_ID"
+  set_schema_var "$REPO"
+}
+
+# ------------------------------------------------------------------------------------- schema level
+# HARNESS_AZURE_SCHEMA tells the workflows which HarnessResults_CL columns and RecordTypes this
+# install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
+# only from the deployed template's output, after harness-results deployed successfully, so a repo
+# never sends 3.2.0 rows to a 3.1.x table.
+SCHEMA_TARGET=2
+deployed_schema() {  # schemaVersion output of harness-results; 1 for a template from before 3.2.0
+  local v; v="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
+  case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
+}
+set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is 2 or more
+  if [ "${SCHEMA_LEVEL:-1}" -ge 2 ]; then
+    if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
+    else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
+  else
+    say "   HARNESS_AZURE_SCHEMA not set on $1: harness-results is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/results first)"
+  fi
+}
+# Repos connected to this install: one federated credential per repo and environment on the
+# identity. The subject names the repo (repo:OWNER/REPO:... or the immutable
+# repo:OWNER@id/REPO@id:...); a custom subject that names no repo is skipped with a note.
+connected_repos() {
+  az identity federated-credential list $(S) -g "$RG" --identity-name "$ID_NAME" --query "[].subject" -o tsv 2>/dev/null \
+    | sed -nE 's#^repo:([A-Za-z0-9_.-]+)(@[0-9]+)?/([A-Za-z0-9_.-]+)(@[0-9]+)?:.*#\1/\3#p' | sort -u
+}
+other_repos_text() {
+  local r out=""
+  for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || out="$out $r"; done
+  printf '%s' "${out:- none found}" | sed 's/^ //'
+}
+set_schema_other_repos() {  # every other repo with a credential on the identity
+  local r
+  for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || set_schema_var "$r"; done
 }
 
 # ------------------------------------------------------------------------------------- more repos
@@ -508,11 +567,13 @@ add_repo() {
   DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)"
   DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)"
   { [ -n "$DCR_ENDPOINT" ] && [ -n "$DCR_IMMUTABLE_ID" ]; } || die "deployment harness-results not found in $RG: run setup.sh for the first repo first"
+  SCHEMA_LEVEL="$(deployed_schema)"
   cat <<PLAN
  E1 federated credential $(fic_name "$REPO" "$ENVN") on identity $ID_NAME (subject read from GitHub:
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
  E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
-    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo)
+    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
+    HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge 2 ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
  The missed-run rules watch the workspace, not each repo: while one repo still sends rows, another that
  stops is not reported by them.
@@ -543,6 +604,9 @@ only_missed_run_rules() {
   deploy_results
   save_config
   say "Missed-run rules on; MISSED_RUN_RULES='yes' saved to $CONFIG."
+  SCHEMA_LEVEL="$(deployed_schema)"
+  set_schema_var "$REPO"
+  set_schema_other_repos
 }
 
 # ------------------------------------------------------------------------------------- teardown
@@ -553,7 +617,7 @@ teardown() {
  2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS
  3 Subscription-scope role assignments of the escalation Logic App identity
  4 $( [ "$(get WORKSPACE_MODE)" = existing ] && echo "Harness resources in $RG (rules, action groups, Logic Apps, DCR, dashboard $DASHBOARD, table, identity); the workspace and group are kept" || echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME")
- 5 GitHub variables AZURE_* on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
+ 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
 EOF
   confirm "Delete these? Type the resource group name to confirm" "$RG"
   # Only a setting that sends to this install's workspace: never another install's export.
@@ -589,7 +653,7 @@ EOF
     az group delete $(S) -n "$RG" --yes
   fi
   if [ "$KEEP_GITHUB" = 0 ]; then
-    for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID; do
+    for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
       gh variable delete "$v" --repo "$REPO" 2>/dev/null || true
     done
   fi
@@ -637,6 +701,7 @@ stage_e1
 stage_d
 [ "$(get ESCALATION)" = yes ] && stage_c yes
 stage_e2
+set_schema_other_repos
 step "Done"
 cat <<EOF
 Dashboard: portal > Monitor > Dashboards with Grafana > "$DASHBOARD" (resource group $RG), or
