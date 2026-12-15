@@ -1,6 +1,6 @@
 # Roadmap: 3.3, solid
 
-3.3 adds no new checks or features. It finishes what 3.2 started, removes transitional code, makes the existing results easy to read and see, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
+3.3 adds no new checks or features. The three dashboards and their collectors follow in 3.3.1 (section at the end). It finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
 
 3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 and rg-harness-app on Azure schema 2 with the 3.2 rules deployed.
 
@@ -41,24 +41,13 @@ Every item is tested before release on real pull requests in the test app (harne
 
 **Test plan:** a pull request with a warned check shows the headline, label and annotation; one pull request taken through two draft pushes, ready for review, a failing full run and a fix shows one comment with the latest run in full and four earlier-run dropdowns, each opening to its own table, with correct new and fixed findings; a cancelled run adds no dropdown; a pull request with enough runs to near the size cap trims the oldest to summary lines; a blocked pull request shows the grouped table; each drill's comment is read for plain-language fix text.
 
-### Three dashboards and the data they need (2, 10)
-
-- One build script writes three dashboards: `security-harness` ("Action needed", keeps the existing resource name so bookmarks land there), `security-harness-health` ("Harness health"), `security-harness-activity` ("Pull requests and Actions"). Header links to the other two.
-- "Action needed": open pages, main blocked, open critical and high Dependabot alerts with severity, KEV, due date and overdue (`vuln_alert` rows, sent since 3.2.0), failed security updates, Dependabot security pull requests waiting for approval, expiring suppressions.
-- "Harness health": run heartbeat per workflow and repo, checks in INFRA, delivery failures, harness version per repo, update jobs, token expiry, settings drift, gates in warn mode.
-- "Pull requests and Actions": gate outcomes per day, checks that block most, warnings over time, run durations and estimated minutes (the input for the "Gate restructure (only if needed)" trigger in GAPS.md), Dependabot pull requests opened and merged.
-- **Data for them, from the nightly** (no new schedule, no new 4-hour job): `security_pr` rows (open Dependabot pull requests: group, age, `verdict` on the head, review decision), `workflow_run` rows from `GET /actions/runs` (duration, conclusion, attempt, event), and `pr_run` / `pr_check` rows from each pull request run's archive artifact, with a `mode` column (draft quick checks or full) so minutes per mode show on the dashboard. New record types, so `harness-verdict-failed-main` never fires on them. Each collector job has least privilege and runs no repo code. Schema additions deploy before the release.
-- `dashboard.bicep`: three explicit resources (`loadJsonContent` needs a literal path).
-
-**Test plan:** every panel query parses, panel ids are unique, Bicep builds, a least-privilege test per new job. Azure: each panel shows test-app data (no "no data" panel where rows exist), header links open the other dashboards, "Action needed" lists an overdue fixture, no rule fires on `pr_run` rows.
-
 ### Alert e-mails
 
 Check in a real alert e-mail and in the portal that each rule's display name and the action group short name read well (verify-while-building item 9).
 
 ## C. Prove it works
 
-- **Fresh install with Azure on.** After A and B: a clean agent installs the release candidate into a new, temporary product repo using only SETUP-GUIDE, runs `setup.sh` into a new resource group with exports on, and confirms rows, the three dashboards and every alert rule. Doc findings are fixed before release.
+- **Fresh install with Azure on.** After A and B: a clean agent installs the release candidate into a new, temporary product repo using only SETUP-GUIDE, runs `setup.sh` into a new resource group with exports on, and confirms rows, the existing dashboard and every alert rule. Doc findings are fixed before release.
 - **Upgrade test.** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the Azure steps and the baseline apply on both repos.
 - **Teardown test.** The fresh-install resource group is removed by tag; nothing is left behind (rules, exports, federated credentials, role assignments).
 - **Open checks closed.** Activity Log rows arrive in the workspace (export created in 3.1.3, not yet seen); the "Verify while building" list below.
@@ -72,6 +61,21 @@ Check in a real alert e-mail and in the portal that each rule's display name and
 ## E. Release gate
 
 A full review of the whole harness (not only the 3.3 diff) with fixes, the reproducer suite with 0 bypassed, and the fresh install from C, all green before the tag.
+
+## 3.3.1: three dashboards and the collectors that feed them (2, 10)
+
+A follow-up release after 3.3, so 3.3 stays a cleanup release. Collectors are nightly jobs that read data the checks do not produce (Dependabot pull requests, Actions runs, pull request gate runs) from the GitHub API and send it to Azure for the dashboards.
+
+
+- One build script writes three dashboards: `security-harness` ("Action needed", keeps the existing resource name so bookmarks land there), `security-harness-health` ("Harness health"), `security-harness-activity` ("Pull requests and Actions"). Header links to the other two.
+- "Action needed": open pages, main blocked, open critical and high Dependabot alerts with severity, KEV, due date and overdue (`vuln_alert` rows, sent since 3.2.0), failed security updates, Dependabot security pull requests waiting for approval, expiring suppressions.
+- "Harness health": run heartbeat per workflow and repo, checks in INFRA, delivery failures, harness version per repo, update jobs, token expiry, settings drift, gates in warn mode.
+- "Pull requests and Actions": gate outcomes per day, checks that block most, warnings over time, run durations and estimated minutes (the input for the "Gate restructure (only if needed)" trigger in GAPS.md), Dependabot pull requests opened and merged.
+- **Data for them, from the nightly** (no new schedule, no new 4-hour job): `security_pr` rows (open Dependabot pull requests: group, age, `verdict` on the head, review decision), `workflow_run` rows from `GET /actions/runs` (duration, conclusion, attempt, event), and `pr_run` / `pr_check` rows from each pull request run's archive artifact, with a `mode` column (draft quick checks or full) so minutes per mode show on the dashboard. New record types, so `harness-verdict-failed-main` never fires on them. Each collector job has least privilege and runs no repo code. Schema additions deploy before 3.3.1.
+- `dashboard.bicep`: three explicit resources (`loadJsonContent` needs a literal path).
+
+**Test plan:** every panel query parses, panel ids are unique, Bicep builds, a least-privilege test per new job. Azure: each panel shows test-app data (no "no data" panel where rows exist), header links open the other dashboards, "Action needed" lists an overdue fixture, no rule fires on `pr_run` rows.
+- **Fresh install check for 3.3.1:** the 3.3 fresh-install steps rerun for the dashboards only (setup.sh, three dashboards with data, header links).
 
 ## Verify while building
 
