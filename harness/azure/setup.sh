@@ -178,12 +178,20 @@ ENTRA_LIST_URL="https://management.azure.com/providers/microsoft.aadiam/diagnost
 
 lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
-# Existing exports, one "name<TAB>workspace id" line each (read only). Empty when none or not readable.
+# Existing exports, one "name<TAB>workspace id" line each (read only). Empty output: there are none.
+# A non-zero exit status: they could not be read (no rights); callers must not take that as "none".
 sub_exports() {
-  az monitor diagnostic-settings subscription list $(S) --query "[].[name, workspaceId] || value[].[name, workspaceId]" -o tsv 2>/dev/null || true
+  az monitor diagnostic-settings subscription list $(S) --query "[].[name, workspaceId] || value[].[name, workspaceId]" -o tsv 2>/dev/null
 }
 entra_exports() {
-  az rest --method get --url "$ENTRA_LIST_URL" --query "value[].[name, properties.workspaceId]" -o tsv 2>/dev/null || true
+  az rest --method get --url "$ENTRA_LIST_URL" --query "value[].[name, properties.workspaceId]" -o tsv 2>/dev/null
+}
+# Default export name: per install, from the resource group and the workspace, so two installs that
+# both keep the default workspace name (law-harness) in different groups still differ. Letters,
+# digits, - and _ only, at most 64 characters.
+export_name() {  # export_name PREFIX
+  local n; n="$(printf '%s-%s-%s' "$1" "$RG" "$WS" | tr -c 'A-Za-z0-9_-' '-')"
+  printf '%s' "${n:0:64}"
 }
 export_target() {  # export_target "<lines>" NAME: the workspace id that setting sends to, or nothing
   printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print $2; exit}'
@@ -193,20 +201,34 @@ resolve_exports() {
   # A new install names its exports after its workspace, so a second install in the same
   # subscription or tenant gets its own settings instead of redirecting the first one's. An install
   # from before 3.1.3 (old fixed name, pointing at this same workspace) keeps its name.
-  SUB_EXPORTS="$(sub_exports)"
-  ENTRA_EXPORTS=""; [ "$(get ENTRA_EXPORT)" = yes ] && ENTRA_EXPORTS="$(entra_exports)"
+  # Fail closed: an export that cannot be read might be another install's, so a listing that
+  # fails (not one that is empty) stops the deploy when this install would write that export.
+  EXPORT_PROBLEMS=""; SUB_READ=yes; ENTRA_READ=yes; SUB_EXPORTS=""; ENTRA_EXPORTS=""
+  SUB_EXPORTS="$(sub_exports)" || { SUB_READ=no; SUB_EXPORTS=""; }
+  if [ "$(get ENTRA_EXPORT)" = yes ]; then ENTRA_EXPORTS="$(entra_exports)" || { ENTRA_READ=no; ENTRA_EXPORTS=""; }; fi
+  if [ "$SUB_READ" = no ] && [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
+    EXPORT_PROBLEMS="$EXPORT_PROBLEMS
+   Could not list the subscription diagnostic settings (az monitor diagnostic-settings subscription list
+   failed), so it is unknown whether the Activity Log export would redirect another install's. Needs
+   Reader or Monitoring Reader on subscription $SUB (Owner, which the deploy needs, includes it)."
+  fi
+  if [ "$ENTRA_READ" = no ]; then
+    EXPORT_PROBLEMS="$EXPORT_PROBLEMS
+   Could not list the Entra diagnostic settings (GET microsoft.aadiam/diagnosticSettings failed), so it
+   is unknown whether the Entra export would redirect another install's. Needs Security Administrator
+   or Global Administrator in Entra ID, or set ENTRA_EXPORT='no'."
+  fi
   if [ -z "$(get ACTIVITY_LOG_SETTING)" ]; then
     if [ "$(lc "$(export_target "$SUB_EXPORTS" harness-activity-log)")" = "$(lc "$WS_ID")" ]; then ACT_NAME=harness-activity-log
-    else ACT_NAME="harness-activity-log-$WS"; fi
-    put ACTIVITY_LOG_SETTING "${ACT_NAME:0:64}"; ACT_NAME="$(get ACTIVITY_LOG_SETTING)"
+    else ACT_NAME="$(export_name harness-activity-log)"; fi
+    put ACTIVITY_LOG_SETTING "$ACT_NAME"
   fi
   if [ -z "$(get ENTRA_SETTING)" ]; then
     if [ "$(lc "$(export_target "$ENTRA_EXPORTS" harness-entra)")" = "$(lc "$WS_ID")" ]; then ENTRA_NAME=harness-entra
-    else ENTRA_NAME="harness-entra-$WS"; fi
-    put ENTRA_SETTING "${ENTRA_NAME:0:64}"; ENTRA_NAME="$(get ENTRA_SETTING)"
+    else ENTRA_NAME="$(export_name harness-entra)"; fi
+    put ENTRA_SETTING "$ENTRA_NAME"
   fi
   entra_url
-  EXPORT_PROBLEMS=""
   local t
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     t="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
@@ -214,7 +236,7 @@ resolve_exports() {
       EXPORT_PROBLEMS="$EXPORT_PROBLEMS
    Subscription diagnostic setting $ACT_NAME already sends the Activity Log to ${t##*/} ($t).
    Deploying would redirect that install's export to $WS. Set ACTIVITY_LOG_SETTING in $CONFIG to a
-   new name (for example harness-activity-log-$WS), or ACTIVITY_LOG_EXPORT='no' to leave it alone."
+   new name (for example $(export_name harness-activity-log)-2), or ACTIVITY_LOG_EXPORT='no' to leave it alone."
     fi
   fi
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
@@ -223,7 +245,7 @@ resolve_exports() {
       EXPORT_PROBLEMS="$EXPORT_PROBLEMS
    Entra diagnostic setting $ENTRA_NAME already sends AuditLogs to ${t##*/} ($t).
    Deploying would redirect that install's export to $WS. Set ENTRA_SETTING in $CONFIG to a new
-   name (for example harness-entra-$WS), or ENTRA_EXPORT='no' to leave it alone."
+   name (for example $(export_name harness-entra)-2), or ENTRA_EXPORT='no' to leave it alone."
     fi
   fi
   # The AzureActivity rules (W-3, W-4, N-5, N-6) only make sense when the workspace receives the
@@ -234,6 +256,7 @@ resolve_exports() {
   else
     ACTIVITY_SOURCE="$(printf '%s\n' "$SUB_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
     [ -n "$ACTIVITY_SOURCE" ] && ACTIVITY_RULES=yes
+    [ "$SUB_READ" = no ] && say "WARNING: could not list the subscription diagnostic settings (needs Reader); assuming no Activity Log reaches $WS."
   fi
   # Another harness install in this subscription: its W-4 (subscription-wide AzureActivity, sev 0,
   # pages) fires when this deploy writes diagnostic settings, alert rules or action groups.
@@ -536,14 +559,18 @@ EOF
   # Only a setting that sends to this install's workspace: never another install's export.
   local t
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
-    t="$(export_target "$(entra_exports)" "$ENTRA_NAME")"
-    if [ -z "$t" ]; then say "$ENTRA_NAME: not found (or no rights to read it)"
+    if ! t="$(entra_exports)"; then say "$ENTRA_NAME: kept, the Entra settings could not be read (needs Security Administrator)"; t="-"
+    else t="$(export_target "$t" "$ENTRA_NAME")"; fi
+    if [ "$t" = "-" ]; then :
+    elif [ -z "$t" ]; then say "$ENTRA_NAME: not found (or no rights to read it)"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ENTRA_NAME: kept, it sends to another workspace ($t)"
     else az rest --method delete --url "$ENTRA_URL" -o none && say "deleted $ENTRA_NAME" || say "$ENTRA_NAME: not deleted (no rights)"; fi
   fi
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
-    t="$(export_target "$(sub_exports)" "$ACT_NAME")"
-    if [ -z "$t" ]; then say "$ACT_NAME: not found"
+    if ! t="$(sub_exports)"; then say "$ACT_NAME: kept, the subscription settings could not be read (needs Reader)"; t="-"
+    else t="$(export_target "$t" "$ACT_NAME")"; fi
+    if [ "$t" = "-" ]; then :
+    elif [ -z "$t" ]; then say "$ACT_NAME: not found"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ACT_NAME: kept, it sends to another workspace ($t)"
     else az monitor diagnostic-settings subscription delete $(S) -n "$ACT_NAME" --yes -o none && say "deleted $ACT_NAME" || say "$ACT_NAME: not deleted"; fi
   fi

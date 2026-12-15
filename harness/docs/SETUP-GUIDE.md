@@ -517,11 +517,13 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   It writes alert rules, so W-4 pages once.
 - **A second install in the same subscription or tenant** (another workspace, for example a test
   install next to production):
-  - Each install has its own Activity Log and Entra export, named after its workspace
-    (`harness-activity-log-<workspace>`, `harness-entra-<workspace>`; setup.env keys
+  - Each install has its own Activity Log and Entra export, named after its resource group and workspace
+    (`harness-activity-log-<resource group>-<workspace>`, `harness-entra-<resource group>-<workspace>`; setup.env keys
     `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING`). Up to 3.1.2 the names were fixed, so a second install
     redirected the first one's export to its own workspace. The script now refuses to change an
-    export that sends to another workspace, and an install from before 3.1.3 keeps its old name.
+    export that sends to another workspace, and also refuses when it cannot read the existing
+    settings (Reader on the subscription; Security Administrator for Entra). An install from before
+    3.1.3 keeps its old name.
   - The first install's W-4 watches the whole subscription's Activity Log. Deploying the second
     install writes diagnostic settings, alert rules and action groups, so the **first** install's
     on-call is paged. The plan warns when it finds another install's W-4. Tell that on-call person
@@ -615,8 +617,8 @@ Portal: Log Analytics workspaces > Create, same name, region and resource group.
 Export Activity Logs > Add diagnostic setting > all categories > Send to `law-harness`.
 
 ```sh
-az deployment sub create --subscription $SUB -n harness-activity-log-$WS -l $LOC \
-  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID settingName=harness-activity-log-$WS
+az deployment sub create --subscription $SUB -n harness-activity-log-$RG-$WS -l $LOC \
+  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID settingName=harness-activity-log-$RG-$WS
 ```
 
 Name the setting after your workspace. First list the existing ones
@@ -634,7 +636,7 @@ Repeat for every subscription that hosts your apps.
 AuditLogs (2.1).
 
 Portal (simplest): Entra admin centre > Identity > Monitoring and health > **Diagnostic settings**
-> **Add diagnostic setting** > name `harness-entra-<workspace name>` (not one another install already uses) > tick **AuditLogs** > **Send to Log
+> **Add diagnostic setting** > name `harness-entra-<resource group>-<workspace>` (not one another install already uses) > tick **AuditLogs** > **Send to Log
 Analytics workspace** > `law-harness` > Save.
 
 CLI: a direct PUT. It needs only the Entra role above:
@@ -645,7 +647,7 @@ cat > /tmp/harness-entra.json <<EOF
   {"category": "AuditLogs", "enabled": true}, {"category": "SignInLogs", "enabled": false}]}}
 EOF
 az rest --method put --body @/tmp/harness-entra.json \
-  --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-$WS?api-version=2017-04-01"
+  --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-$RG-$WS?api-version=2017-04-01"
 ```
 
 `harness/azure/alerts/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a

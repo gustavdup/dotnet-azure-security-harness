@@ -1,6 +1,6 @@
 // Subscription Activity Log -> Log Analytics (table AzureActivity). One per harness install and subscription.
 //   az deployment sub create -l <region> -f harness/azure/alerts/activity-log.bicep -p workspaceId=<workspace resource id> \
-//     settingName=harness-activity-log-<workspace name>
+//     settingName=harness-activity-log-<resource group>-<workspace>
 // The name is per install: a second install in the same subscription must not reuse (and so
 // redirect) the first one's setting. harness/azure/setup.sh refuses to repoint an existing one.
 targetScope = 'subscription'

@@ -4,7 +4,7 @@
 // Needs Security Administrator or Global Administrator.
 //
 // Prefer the direct PUT in harness/docs/SETUP-GUIDE.md 2.5 (harness/azure/setup.sh uses it):
-//   az rest --method put --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-<workspace name>?api-version=2017-04-01" --body @body.json
+//   az rest --method put --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-<resource group>-<workspace>?api-version=2017-04-01" --body @body.json
 // This tenant-scope template does the same, but a tenant deployment also needs rights at the
 // tenant root ("/"), normally an elevated Global Administrator; without them it fails with
 // AuthorizationFailed:

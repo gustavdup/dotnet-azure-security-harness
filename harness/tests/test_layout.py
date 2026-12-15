@@ -126,8 +126,8 @@ case "$*" in
   "account show -o none") exit 0 ;;
   "account show"*tenantId*) echo 11111111-1111-1111-1111-111111111111 ;;
   "account show"*) echo 00000000-0000-0000-0000-000000000000 ;;
-  "monitor diagnostic-settings subscription list"*) printf '%b' "${FAKE_SUB_EXPORTS:-}" ;;
-  "rest --method get"*) printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
+  "monitor diagnostic-settings subscription list"*) [ -n "${FAKE_SUB_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_SUB_EXPORTS:-}" ;;
+  "rest --method get"*) [ -n "${FAKE_ENTRA_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
   "resource list"*scheduledQueryRules*) printf '%b' "${FAKE_OTHER_W4:-}" ;;
   "identity show"*clientId*) echo cid-123 ;;
   "deployment group show"*dcrEndpoint*) echo https://dce.example.invalid ;;
@@ -162,6 +162,9 @@ ENTRA_SIGNIN_LOGS='no'
 ESCALATION='no'
 MISSED_RUN_RULES='yes'
 """
+# Default export names for this resource group and law-two, built from parts for test_no_hardcoded_repo.
+_ACT = "harness-activity-log-" + "rg-harness" + "-law-two"
+_ENTRA = "harness-entra-" + "rg-harness" + "-law-two"
 _WS = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/law-two"
 
 
@@ -198,14 +201,14 @@ def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
 def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     """3.1.2 used fixed names (harness-activity-log, harness-entra): a second install repointed the first one's export."""
     p, _, cfg = _setup(tmp_path, "--dry-run")
-    assert "diagnostic setting harness-activity-log-law-two" in p.stdout and "harness-entra-law-two" in p.stdout
+    assert f"diagnostic setting {_ACT}" in p.stdout and _ENTRA in p.stdout
     other_rg = "rg-harness" + "-b"  # another install (a literal other rg- name trips test_no_hardcoded_repo)
     other = f"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/{other_rg}/providers/Microsoft.OperationalInsights/workspaces/law-one"
-    p, calls, cfg = _setup(tmp_path, env={"FAKE_SUB_EXPORTS": f"harness-activity-log-law-two\\t{other}\\n", "FAKE_OTHER_W4": other_rg + "\\n"})
+    p, calls, cfg = _setup(tmp_path, env={"FAKE_SUB_EXPORTS": f"{_ACT}\\t{other}\\n", "FAKE_OTHER_W4": other_rg + "\\n"})
     assert p.returncode != 0 and "redirect" in p.stderr and "already sends the Activity Log to law-one" in p.stdout
     assert f"another harness install in this subscription (resource group: {other_rg}" in p.stdout
     assert "deployment" not in calls and "group create" not in calls  # nothing changed
-    assert "ACTIVITY_LOG_SETTING='harness-activity-log-law-two'" in cfg
+    assert f"ACTIVITY_LOG_SETTING='{_ACT}'" in cfg
     # An install from before 3.1.3 whose old fixed-name export points at this workspace keeps it.
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"harness-activity-log\\t{_WS.upper()}\\n"})
     assert "(subscription diagnostic setting harness-activity-log): yes" in p.stdout
@@ -227,3 +230,25 @@ def test_setup_only_missed_run_rules(tmp_path):
     creates = [c for c in calls.splitlines() if "deployment" in c and "create" in c]
     assert len(creates) == 1 and "-n harness-results" in creates[0]
     assert "MISSED_RUN_RULES='yes'" in cfg
+
+
+def test_setup_default_export_names_differ_per_resource_group(tmp_path):
+    """Two installs that keep the default workspace name in different groups must not share an export."""
+    a, _, _ = _setup(tmp_path, "--dry-run", extra="WORKSPACE_NAME='law-harness'\n")
+    other_rg = "rg-harness" + "-test.(1)"  # a literal other rg- name trips test_no_hardcoded_repo
+    b, _, _ = _setup(tmp_path, "--dry-run", extra=f"WORKSPACE_NAME='law-harness'\nRESOURCE_GROUP='{other_rg}'\n")
+    assert "setting harness-activity-log-" + "rg-harness" + "-law-harness)" in a.stdout
+    sanitised = "rg-harness" + "-test--1--law-harness"
+    assert f"setting harness-activity-log-{sanitised})" in b.stdout and f"harness-entra-{sanitised}" in b.stdout
+
+
+def test_setup_refuses_when_exports_cannot_be_read(tmp_path):
+    """A failing listing is not an empty one: fail closed instead of maybe redirecting another install's export."""
+    p, calls, _ = _setup(tmp_path, env={"FAKE_SUB_FAIL": "1"})
+    assert p.returncode != 0 and "Could not list the subscription diagnostic settings" in p.stdout
+    assert "Monitoring Reader" in p.stdout and "deployment" not in calls and "group create" not in calls
+    p, calls, _ = _setup(tmp_path, env={"FAKE_ENTRA_FAIL": "1"})
+    assert p.returncode != 0 and "Could not list the Entra diagnostic settings" in p.stdout and "deployment" not in calls
+    # Exports off: nothing is written, so an unreadable listing does not stop the deploy (rules are skipped).
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n", env={"FAKE_SUB_FAIL": "1"})
+    assert p.returncode == 0 and "REFUSED" not in p.stdout and "could not list the subscription diagnostic settings" in p.stdout
