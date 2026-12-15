@@ -140,7 +140,7 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     # 2 and 3. Rulesets --------------------------------------------------------
     cap = caps["rulesets"]
     if cap.available:
-        steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg), ctx, existing))
+        steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg, ctx), ctx, existing))
         steps.append(_ruleset_step("Release-tag ruleset", P.tag_ruleset_payload(cfg), ctx, existing))
     else:
         steps.append(Step("skip", "Branch and tag rulesets", note=cap.reason))
@@ -245,30 +245,31 @@ def render_plan(steps: list[Step], ctx: Context, cfg: dict) -> str:
 
 def render_oidc(cfg: dict, ctx: Context, prefix: str | None = None, note: str = "") -> str:
     lines = [
-        "Federated credentials to create in Entra ID (one per environment, one app",
-        "registration or user-assigned managed identity per environment):",
+        "Federated credentials to create in Entra ID, one per environment, on the user-assigned",
+        "managed identity GitHub Actions logs in as (harness/azure/setup.sh stage E1 creates the",
+        "identity id-harness-github and these credentials with the same names):",
         f"Subject prefix: {prefix or P.classic_subject_prefix(ctx.owner, ctx.repo)}"
         + (f" ({note})" if note else " (classic form, not read from GitHub)"),
         "",
     ]
     for fc in P.oidc_subjects(cfg, ctx, prefix):
-        params = {"name": fc.name, "issuer": fc.issuer, "subject": fc.subject, "audiences": fc.audiences}
         lines += [
             f"- environment `{fc.environment}`",
+            f"  - name:     {fc.name}",
             f"  - issuer:   {fc.issuer}",
             f"  - subject:  {fc.subject}",
             f"  - audience: {', '.join(fc.audiences)}",
-            "  - Azure CLI (run by the Entra admin; <app-object-id> is the identity for this environment):",
+            "  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):",
             "    ```",
-            f"    az ad app federated-credential create --id <app-object-id> \\",
-            f"      --parameters '{json.dumps(params)}'",
+            f"    az identity federated-credential create --resource-group <rg> --identity-name <identity> \\",
+            f"      --name {fc.name} --issuer {fc.issuer} \\",
+            f"      --subject '{fc.subject}' --audiences {', '.join(fc.audiences)}",
             "    ```",
         ]
     lines += [
         "",
-        "For a user-assigned managed identity instead of an app registration:",
-        "`az identity federated-credential create --name <name> --identity-name <identity> "
-        "--resource-group <rg> --issuer <issuer> --subject <subject> --audiences <audience>`",
+        "With an app registration instead of the managed identity, use the same name, issuer,",
+        "subject and audience with `az ad app federated-credential create --id <app-object-id>`.",
     ]
     lines += [
         "",

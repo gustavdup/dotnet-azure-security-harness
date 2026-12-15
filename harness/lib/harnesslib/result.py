@@ -255,21 +255,33 @@ def digest_format_problems(job: str, value: str) -> list[str]:
     return out
 
 
+TAMPERED, UNVERIFIED = "tampered", "unverified"
+
+
 def seal_problems(results_dir: Path, job: str, value: str) -> list[str]:
     """Check a job's artifact against its published digest: a plain sha256 over the whole folder, or
     seals (";"-joined "checks:sha256"), where every result file must be under exactly one seal that
     matches."""
+    return seal_check(results_dir, job, value)[0]
+
+
+def seal_check(results_dir: Path, job: str, value: str) -> tuple[list[str], str]:
+    """(problems, kind). kind is "" (the artifact matches), TAMPERED (a seal or digest exists and the
+    files differ from it, or the digest value is not the job's own format: something changed the
+    results or the job output after the harness recorded them) or UNVERIFIED (the job published no
+    digest or seal for them: it crashed or was cancelled before that step). Both are refused; the
+    kind only decides what the report and the pull request comment say."""
     d = Path(results_dir)
     bad = digest_format_problems(job, value)
     if bad:
-        return bad
+        return bad, (UNVERIFIED if value == "" else TAMPERED)
     if job not in SEALED_JOBS:
         got = results_digest(d)
         if value != got:
             return [f"results of job {job} do not match the digest that job published "
-                    f"({'none' if not value else value[:12]} != {got[:12]})"]
-        return []
-    out, covered = [], set()
+                    f"({'none' if not value else value[:12]} != {got[:12]})"], (UNVERIFIED if not value else TAMPERED)
+        return [], ""
+    out, covered, kind = [], set(), ""
     for token in value.split(";"):
         checks_part, _, sha = token.strip().rpartition(":")
         if not checks_part:
@@ -278,15 +290,18 @@ def seal_problems(results_dir: Path, job: str, value: str) -> list[str]:
         checks = checks_part.split("+")
         if covered & set(checks):
             out.append(f"results of job {job}: {', '.join(sorted(covered & set(checks)))} sealed twice")
+            kind = TAMPERED
         covered |= set(checks)
         got = results_digest(d, checks)
         if got != sha:
+            kind = TAMPERED
             out.append(f"results of job {job} for {', '.join(checks)} changed after they were recorded and sealed "
                        f"({sha[:12] or 'none'} != {got[:12]})")
     for p in sorted(d.glob("*.result")):
         if p.stem not in covered:
+            kind = kind or UNVERIFIED
             out.append(f"results of job {job}: {p.stem} is not under any seal that job published")
-    return out
+    return out, kind
 
 
 def owned_layout(results_dir: Path) -> bool:
@@ -295,12 +310,16 @@ def owned_layout(results_dir: Path) -> bool:
     return d.is_dir() and any(p.is_dir() and p.name.startswith(RESULTS_ARTIFACT) for p in d.iterdir())
 
 
-def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str] | None = None
-               ) -> tuple[dict[str, Result], list[str]]:
+def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str] | None = None,
+               rejected: dict[str, str] | None = None) -> tuple[dict[str, Result], list[str]]:
     """Results from per-job artifact folders. A check is accepted only from the artifact of the job
     that owns it (checks.yml `job`); anywhere else it is an error (fail closed), so code that one
     job runs cannot write another job's result. With digests (job -> sha256 from the job outputs),
-    a folder whose content does not match its job's digest is an error too."""
+    a folder whose content does not match its job's digest is an error too.
+
+    rejected, when given, is filled with job -> TAMPERED or UNVERIFIED for every job artifact that
+    was refused, and "*" -> TAMPERED when a result turned up in another job's artifact."""
+    rejected = {} if rejected is None else rejected
     out: dict[str, Result] = {}
     errors: list[str] = []
     if digests is not None:
@@ -314,9 +333,10 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
     for d in sorted(x for x in Path(results_dir).iterdir() if x.is_dir() and x.name.startswith(RESULTS_ARTIFACT)):
         job = d.name[len(RESULTS_ARTIFACT):]
         if digests is not None:
-            problems = seal_problems(d, job, digests.get(job, ""))
+            problems, kind = seal_check(d, job, digests.get(job, ""))
             if problems:
                 errors.extend(problems)
+                rejected[job] = kind or TAMPERED
                 continue
         for p in sorted(d.glob("*.result")):
             try:
@@ -329,6 +349,7 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
                 errors.append(f"unexpected result {r.check_id} in the artifact of job {job}")
                 continue
             if owner != job:
+                rejected["*"] = TAMPERED
                 errors.append(f"result for {r.check_id} came from job {job}; only job {owner} may report it")
                 continue
             if r.check_id in out:
@@ -342,7 +363,7 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
 
 MAX_FINDINGS = 200
 # Optional finding keys kept in the sidecar, for the pull request comment (prcomment.py).
-EXTRA_KEYS = ("rule", "test", "assertion", "package", "version", "advisory", "severity", "fingerprint")
+EXTRA_KEYS = ("rule", "test", "assertion", "package", "version", "advisory", "severity", "via", "fingerprint")
 
 # Secret-looking values in free text (a test's assertion message). Shouldly quotes the value it
 # compared, so a failing "no default pass phrase" test prints the pass phrase itself.

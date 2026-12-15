@@ -87,7 +87,9 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     assert "+9 more" in top                                     # 11 failed, 2 findings in the sidecar
     # Blocking first; warn and passed collapsed.
     assert top.index("**Blocking**") < top.index("**Could not run**")
-    assert "PR-07-BASICAUTH" not in top and "PR-07-BASICAUTH" in collapsed and "blocks from 2026-12-28" in collapsed
+    # The warn gate's rows are collapsed; only the "blocks soon" notice (14 days before 2026-12-28) is on top.
+    assert "**Blocks soon:** In 14 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings" in top
+    assert "| [PR-07-BASICAUTH]" not in top and "| [PR-07-BASICAUTH]" in collapsed and "blocks from 2026-12-28" in collapsed
     assert "<summary>Passed (" in collapsed and "| PR-04 | " in collapsed and "| Check | What it checks |" in collapsed
 
 

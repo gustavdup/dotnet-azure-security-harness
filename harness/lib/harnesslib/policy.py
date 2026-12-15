@@ -30,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-MAX_LIFE_DAYS = {"critical": 7, "high": 30}
+MAX_LIFE_DAYS = {"critical": 7, "high": 30, "medium": 90, "low": 180}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
@@ -278,6 +278,8 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             out.errors.append(f"{where}: created {s.created} is after expires {s.expires}")
             continue
         if s.approved_by and s.approved_by == s.owner:
+            # A text compare: role names ("[Dev lead]", "[Security owner]") count as different even
+            # when owners.yml maps both to the same person (harness/README.md#suppressions).
             out.errors.append(f"{where}: approver must not be the owner")
         if s.severity in MAX_LIFE_DAYS and (s.expires - s.created).days > MAX_LIFE_DAYS[s.severity]:
             out.errors.append(

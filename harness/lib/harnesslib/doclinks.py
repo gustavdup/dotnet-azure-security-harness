@@ -9,6 +9,8 @@ is a heading or an explicit <a id="..."> in its file.
 """
 from __future__ import annotations
 
+import re
+
 README = "harness/README.md"
 REF = "HEAD"
 
@@ -36,3 +38,15 @@ def path(key: str) -> str:
 def url(key: str, server: str, repo: str) -> str:
     """Full link into the repo at the default branch; the bare path when the repo is unknown."""
     return f"{server.rstrip('/')}/{repo}/blob/{REF}/{path(key)}" if repo else path(key)
+
+
+def harness_url(key: str, server: str, source: str, version: str, repo: str = "") -> str:
+    """Link into the harness's own docs (harness/README.md and so on) at the release that ran: the
+    harness source repo (owner/name, from the verdict) at tag v<version>. A product repo has no
+    harness/README.md of its own, so a link into it would 404. In the harness repo itself
+    (source == repo), or without a release version, it is url() at HEAD."""
+    src = str(source or "").strip()
+    if (re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", src) and re.fullmatch(r"\d+\.\d+\.\d+", str(version or ""))
+            and src.lower() != str(repo or "").lower()):
+        return f"{server.rstrip('/')}/{src}/blob/v{version}/{path(key)}"
+    return url(key, server, repo)

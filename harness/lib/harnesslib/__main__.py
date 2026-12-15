@@ -182,6 +182,14 @@ def cmd_dependency_review_allow(a):
     return 0
 
 
+def cmd_parse_dependency_review(a):
+    """PR-03 from the dependency review step's outcome and its JSON outputs (env DR_VULNERABLE,
+    DR_LICENSES, DR_DENIED; passed through env, never through ${{ }} in a script)."""
+    e = os.environ
+    return _finish("PR-03", scanners.parse_dependency_review(a.outcome, e.get("DR_VULNERABLE", ""), e.get("DR_LICENSES", ""),
+                                                             e.get("DR_DENIED", "")))
+
+
 def cmd_parse_dotnet(a):
     text = Path(a.log).read_text(encoding="utf-8", errors="replace") if Path(a.log).exists() else ""
     guard = _guard()
@@ -718,6 +726,8 @@ def cmd_aggregate(a):
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(md)
     print(md)
+    for u in v.upcoming_blocks:
+        print(report.annotation("warning", A.upcoming_text(u), title=f"blocks soon: {u['check_id']}"))
     return v.exit_code
 
 
@@ -898,6 +908,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.set_defaults(fn=cmd_estate)
+    s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
+    s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)
     s = sub.add_parser("dependency-review-allow", help="GHSA ids of active PR-03 suppressions, comma-separated"); s.set_defaults(fn=cmd_dependency_review_allow)
     s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from .harness/app.yml (harness/config/app.yml in the harness repo)"); s.set_defaults(fn=cmd_app_env)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")

@@ -822,12 +822,11 @@ jobs:
         if: always()
         env:
           OUTCOME: ${{ steps.review.outcome }}
-        run: |
-          if [ "$OUTCOME" = "success" ]; then
-            python -m harnesslib finish PR-03 PASS ok --passed 1 --total 1
-          else
-            python -m harnesslib finish PR-03 FAIL dependency_review_failed --total 1 --new 1 --detail "see the dependency-review step"
-          fi
+          # Package, version, advisory and manifest for the comment (display; the outcome decides).
+          DR_VULNERABLE: ${{ steps.review.outputs.vulnerable-changes }}
+          DR_LICENSES: ${{ steps.review.outputs.invalid-license-changes }}
+          DR_DENIED: ${{ steps.review.outputs.denied-changes }}
+        run: python -m harnesslib parse-dependency-review --outcome "$OUTCOME"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()
