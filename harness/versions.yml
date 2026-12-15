@@ -40,6 +40,8 @@ components:
       latest_from: { github_release: actions/cache }, advisories: { ecosystem: actions, package: actions/cache } }
   - { id: actions/upload-artifact, name: actions/upload-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
       latest_from: { github_release: actions/upload-artifact }, advisories: { ecosystem: actions, package: actions/upload-artifact } }
+  - { id: actions/attest, name: actions/attest (release provenance and SBOM), type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/attest }, advisories: { ecosystem: actions, package: actions/attest } }
   - { id: actions/download-artifact, name: actions/download-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
       latest_from: { github_release: actions/download-artifact }, advisories: { ecosystem: actions, package: actions/download-artifact } }
   - { id: actions/dependency-review-action, name: actions/dependency-review-action, type: action, pinned_in: workflows,
