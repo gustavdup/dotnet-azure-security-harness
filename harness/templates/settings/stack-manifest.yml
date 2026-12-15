@@ -7,7 +7,7 @@
 #   name             human label
 #   vendor, product  the main vendor and product name
 #   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
-#   internet_facing  true or false; drives the critical-internet-facing paging rule
+#   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
 #   match:
 #     vendors           vendor names as feeds spell them (defaults to vendor)

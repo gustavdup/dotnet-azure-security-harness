@@ -405,7 +405,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-3 | App Service or Function deploy or config change by a non-pipeline identity | `harness-w3-app-change-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
 | W-4 | Diagnostic settings or monitoring changed or deleted | `harness-w4-diagnostic-settings-changed` | [Security owner] | Restore from Bicep, then find who changed it. Treat as an incident until explained. |
 | W-5 | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | KEV match on an internet-facing component | advisory-watch and EST-01, through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | KEV match on a component we run or ship (only KEV pages) | advisory-watch, EST-01, and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 
 ### Not wake-up (Teams and e-mail, working hours)
 
@@ -419,12 +419,17 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | N-6 | Key Vault access policy or RBAC change (Sev 1, daytime) | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | N-7 | Advisory match that is not in KEV | [Security owner]; [Network owner] for Fortinet | Read the advisory. Record affected or not affected. |
 | N-8 | Role assignment at subscription scope, new app registration or consent grant | [Entra admin] | Confirm with the actor the same working day. |
+| N-9 | Critical advisory on an internet-facing component, not in KEV (`paging-rules.yml` `notify_when`) | [Security owner]; [Network owner] for Fortinet | Record affected or not the same working day. Escalated if still open after 24 hours. |
+| N-10 | Dependabot alert overdue (EST-07: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update | [Security owner] | Apply the fix or a suppression (capped by severity), or change the parent package Dependabot could not move. |
 
 ### How the GitHub side routes
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources, only with `page=true`.
+- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources (`cisa_kev`, `EST-01`,
+  `dependabot-kev`), only with `page=true`. A critical advisory on an internet-facing component
+  that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
+  hours (`notify_when` in `paging-rules.yml`, `notify_escalation` in `alert-routes.yml`).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule `harness-w6-kev-page`
   turns that row into an SMS and voice page through `ag-harness-page` (with escalation).
 - `teams`: Teams post plus a `HarnessResults_CL` row.
@@ -625,7 +630,11 @@ in the harness repo):
 - **Vulnerability reporting does not depend on Dependabot pull requests.**
   - NuGet Audit (PR-01) blocks a pull request that brings in a package with a known High or
     Critical vulnerability.
-  - EST-07 reports open Dependabot alerts every night.
+  - EST-07 reports open Dependabot alerts every night, each with a due date from first detection
+    (KEV 2 days or the KEV due date, critical 7, high 30, medium 90; `estate.yml` `deadlines`). It
+    fails when an alert is overdue or when Dependabot could not make its security update; open
+    critical, high and KEV alerts not yet due are listed the first night without failing. The
+    per-alert list is in the run archive (`dependabot-alerts.json`).
   - Dependabot alerts are raised whether or not any update pull request is open.
 
 **Installing the harness in your repo.** Check that `.github/dependabot.yml` covers your projects.

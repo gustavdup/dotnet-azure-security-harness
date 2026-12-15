@@ -10,10 +10,12 @@ import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import aggregate as A
@@ -93,6 +95,32 @@ def _with_start(check_id: str, fn) -> int:
     return _finish(check_id, o)
 
 
+_NEXT = re.compile(r'<https://api\.github\.com(/[^>]+)>;\s*rel="next"')
+
+
+def gh_get_page(path: str, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON, next path or None) for one page of a GitHub list, following the Link
+    header (cursor pagination). Same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    req = urllib.request.Request("https://api.github.com" + path, headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            m = _NEXT.search(r.headers.get("Link") or "")
+            return r.status, json.loads(r.read().decode("utf-8")), (m.group(1) if m else None)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None, None
+    except ValueError:
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None, None
+
+
 def gh_get(path: str, token_from: tuple[str, str] | None = None):
     """(status, parsed JSON) for one GitHub API GET. token_from is (name, token) from tokens.pick;
     without it, GH_API_TOKEN (the job token). Raises tokens.TokenRejected when a token SECRET is
@@ -111,6 +139,27 @@ def gh_get(path: str, token_from: tuple[str, str] | None = None):
             raise tokens.TokenRejected(tokens.rejected_message(name)) from None
         return exc.code, None
     except ValueError:  # http.client refuses the header; its message would hold the token
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None
+
+
+def gh_graphql(query: str, variables: dict, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON) for one GitHub GraphQL query, with the same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    data = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/graphql", data=data, method="POST", headers={
+        "Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None
+    except ValueError:
         raise tokens.TokenRejected(tokens.unusable_message(name)) from None
     except (urllib.error.URLError, TimeoutError):
         return 0, None
@@ -525,8 +574,25 @@ def cmd_estate(a):
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
             reader = tokens.pick(os.environ, "EST-07")
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
-            return estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
-                                        {s.finding for s in sup.active})
+            from advisory_watch.feeds.cisa_kev import URL
+            try:
+                kev = http_json(URL)
+            except Exception as exc:  # the KEV join is extra: without it alerts are classed by severity
+                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}); alerts classed by severity only", file=sys.stderr)
+                kev = None
+            rep: dict = {}
+            o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
+                                     {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
+                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader))
+            if a.alerts_out and rep:
+                Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+            n = (rep.get("summary") or {}).get("not_yet_due_critical_high")
+            if n:
+                # Seen on the run page the first night; does not change the check's outcome.
+                print(report.annotation("warning", f"EST-07: {n} critical, high or KEV Dependabot alert(s) open, not yet due; "
+                                                   f"nearest due {rep['summary'].get('nearest_due')}", title="EST-07 not yet due"))
+            return o
     elif a.check == "AW-HEARTBEAT":
         def run():
             return estate.watch_heartbeat(gh_get, repo, now, cfg.get("advisory_watch_heartbeat") or {})
@@ -757,7 +823,10 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
                           passed=row.get("passed", 0), total=row.get("total", 0))
         if row["outcome"] == "WARN":
             continue  # warnings live in the summary and the dashboard, not in channels
-        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url))
+        sev = (notify.finding_severity(result.read_findings(FINDINGS, row["check_id"]))
+               if row["check_id"] in notify.FINDING_SEVERITY_CHECKS else None)
+        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url,
+                                              severity=sev))
     return out
 
 
@@ -792,6 +861,56 @@ def _versions_rows(ver: dict) -> list[dict]:
     return rows
 
 
+# notify sends all Azure rows in one Logs Ingestion call (1 MB). A worst-case vuln_alert row is about
+# 1.2 KB (test_full_batch_stays_under_the_ingestion_limit), so 500 leaves room for the other rows.
+MAX_VULN_ROWS = 500
+
+
+def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict], str]:
+    """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
+    Sent only when notify.schema_level() >= 2 (see cmd_notify).
+
+    dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
+    harness/azure/results/main.bicep (overdueBase) see one item per alert. due is the end of the
+    due day as a datetime: EST-07 calls an alert overdue when today is after its due date, so the
+    row carries <due date + 1 day>T00:00:00Z and `due < TimeGenerated` turns true on the first run
+    after the due day, the same night EST-07 fails. Suppressed alerts are state Acknowledged (the
+    overdue rules only look at Open). Above MAX_VULN_ROWS the most urgent are kept (overdue, KEV,
+    nearest due, oldest) and the second value says how many were left out."""
+    now = now or datetime.now(timezone.utc)
+    repo = str(rep.get("repository") or "") or None
+    rows = []
+    for r in rep.get("dependabot_alerts") or []:
+        num = r.get("number")
+        if not isinstance(num, int):
+            continue
+        due = None
+        if r.get("due"):
+            due = (datetime.fromisoformat(str(r["due"])[:10]) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            first = datetime.strptime(str(r.get("first_detected")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            age = max(0, (now - first).days)
+        except ValueError:
+            age = None
+        rows.append({"RecordType": "vuln_alert", "check_id": "EST-07", **({"repo": repo} if repo else {}),
+                     "dedup_key": f"EST-07:dependabot:{num}",
+                     "state": "Acknowledged" if r.get("suppressed") else "Open",
+                     "severity": r.get("severity"), "kev": bool(r.get("kev")), "due": due,
+                     "package": r.get("package"), "ecosystem": r.get("ecosystem") or None,
+                     "ghsa": r.get("ghsa") or None, "cve": (r.get("cves") or [None])[0],
+                     "scope": r.get("scope") or None, "fix_version": r.get("fixed_version"),
+                     "age_days": age, "update_error": r.get("update_error"),
+                     "pr_number": r.get("pr_number") if isinstance(r.get("pr_number"), int) else None,
+                     "url": r.get("url")})
+    rows.sort(key=lambda x: (x["state"] != "Open", not (x["due"] and x["due"] <= now.strftime("%Y-%m-%dT%H:%M:%SZ")),
+                             not x["kev"], x["due"] or "9999", -(x["age_days"] or 0)))
+    note = ""
+    if len(rows) > MAX_VULN_ROWS:
+        note = f"vuln_alert rows: sent the {MAX_VULN_ROWS} most urgent of {len(rows)} open Dependabot alerts"
+        rows = rows[:MAX_VULN_ROWS]
+    return rows, note
+
+
 def cmd_notify(a):
     routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
@@ -809,6 +928,14 @@ def cmd_notify(a):
     ver = Path(a.archive) / "versions.json"
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
+    # Schema 2 rows only when the workspace declares their columns (HARNESS_AZURE_SCHEMA >= 2);
+    # a 3.1.3 install's stream would drop them.
+    alerts = Path(a.archive) / "dependabot-alerts.json"
+    if notify.schema_level() >= 2 and alerts.exists():
+        vrows, note = _vuln_alert_rows(json.loads(alerts.read_text(encoding="utf-8")))
+        rows += vrows
+        if note:
+            print(f"::notice::{note}")
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
     return run.exit_code
@@ -906,6 +1033,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
+    s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
     s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)

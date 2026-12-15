@@ -14,7 +14,7 @@ from .feeds.base import FetchContext
 from .manifest import ConfigError
 from .matching import match_all
 from .models import Component, Match, severity_rank
-from .rules import Rules, should_page
+from .rules import Rules, notify_rule, should_page
 from .sinks import Sink, SinkError
 from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
@@ -45,7 +45,8 @@ def write_result_file(path: Path | None, **kv) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_url: str | None) -> dict:
+def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_url: str | None,
+                   notify: dict | None = None) -> dict:
     adv, comp = m.advisory, m.component
     summary = adv.summary.strip()
     extra = f"Match: {m.basis}; confidence {m.confidence}. Owner: {comp.owner}."
@@ -55,6 +56,8 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
         extra += " Vendor reports exploitation."
     if page:
         extra += f" Pages under rule '{rule}'."
+    elif notify and notify.get("escalate_if_open_hours"):
+        extra += f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}')."
     if adv.severity is None:
         extra += " The feed gives no severity; medium assumed."
     return P.make(
@@ -225,7 +228,8 @@ def run(
                 seeded += 1
                 continue
             page, rule = should_page(m, rules)
-            alerts.append((_match_payload(m, check, page, rule, run_url), "page" if page else "teams", feed_id))
+            alerts.append((_match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules)),
+                           "page" if page else "teams", feed_id))
             new += 1
         fs["cache"] = cache
         if feed_baseline:
