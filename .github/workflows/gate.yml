@@ -4,8 +4,11 @@
 # That run is the integration test. On push to main (and for a fork pull request, which may not push
 # packages) the called jobs use this checkout's harness/ instead. HX-SELFTEST and HX-ACTIONLINT run
 # here because this checkout holds the harness (harness/config/checks.yml).
-# `verdict` is the only required status check (ruleset); the fix-it summary is on "harness / verdict".
-name: gate
+# `verdict` is the only required status check (ruleset); the fix-it summary is on
+# "Security checks / Results and fix-it summary".
+name: Security gate (pull requests and main)
+# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || 'full checks') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"
 
 on:
   pull_request:
@@ -23,7 +26,7 @@ concurrency:
 
 jobs:
   build:
-    name: Harness image from this commit
+    name: Build the harness image (this repo only)
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -53,6 +56,7 @@ jobs:
           echo "Harness image for this run: \`$image:ci-$SHA@${ref#*@}\`" >> "$GITHUB_STEP_SUMMARY"
 
   harness:
+    name: Security checks
     needs: [build]
     if: ${{ !cancelled() && needs.build.result != 'failure' }}
     permissions:
@@ -72,10 +76,10 @@ jobs:
 
   verdict:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
-    # summary is on "harness / verdict". On a draft pull request (draft-quick-checks) the harness
-    # verdict is draft-pass or draft-fail and this job reports as "Draft: quick checks" instead
-    # (green or red), so the required `verdict` shows as expected until the full run after ready
-    # for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
+    # summary is on "Security checks / Results and fix-it summary". On a draft pull request
+    # (draft-quick-checks) the harness verdict is draft-pass or draft-fail and this job reports
+    # as "Draft: quick checks" instead (green or red), so the required `verdict` shows as expected
+    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
     # WF-01 accepts exactly this job (name expression included).
     name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
     if: always()
@@ -99,5 +103,5 @@ jobs:
             draft-pass) echo "::notice title=Draft: quick checks::$DRAFT_MESSAGE"; exit 0 ;;
             draft-fail) echo "::error title=Draft: quick checks::$DRAFT_MESSAGE"; exit 1 ;;
           esac
-          echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
+          echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
           exit 1

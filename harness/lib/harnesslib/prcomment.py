@@ -43,18 +43,18 @@ GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
 # pr-gate job names (the `name:` of each job) per check id. A test keeps this in step with
 # .github/workflows/pr-gate.yml (the `job-status --check` arguments of each job).
 CHECK_JOB = {
-    "PR-04": "Secrets (Gitleaks, key files)", "PR-04-KEYS": "Secrets (Gitleaks, key files)",
-    "PR-02": "Semgrep CE and ABP guard", "PR-02-HX": "Semgrep CE and ABP guard", "PR-05": "Semgrep CE and ABP guard",
-    "PR-01": "Build, NuGet Audit, analysers and tests", "PR-01-CA": "Build, NuGet Audit, analysers and tests",
-    "PR-01-MED": "Build, NuGet Audit, analysers and tests", "PR-06": "Build, NuGet Audit, analysers and tests",
-    "PR-06-SEC": "Security tests (T01-T04 and yours)",
-    "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
-    "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
-    "WF-02": "SDK currency and workflow hardening", "HX-SUPPRESS": "SDK currency and workflow hardening",
-    "PR-03": "Dependency review (needs Code Security, skipped when off)",
-    "HX-SELFTEST": "Harness self-test",
-    "HX-ACTIONLINT": "Harness self-test",
-    "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
+    "PR-04": "Secrets and private keys in code", "PR-04-KEYS": "Secrets and private keys in code",
+    "PR-02": "Code security scan (injection, unsafe patterns)", "PR-02-HX": "Code security scan (injection, unsafe patterns)", "PR-05": "Code security scan (injection, unsafe patterns)",
+    "PR-01": "Build, vulnerable packages and unit tests", "PR-01-CA": "Build, vulnerable packages and unit tests",
+    "PR-01-MED": "Build, vulnerable packages and unit tests", "PR-06": "Build, vulnerable packages and unit tests",
+    "PR-06-SEC": "Security tests (access, tenants, secrets)",
+    "PR-07": "Azure infrastructure settings", "PR-07-BASICAUTH": "Azure infrastructure settings",
+    "PR-09": "Pipeline safety and .NET version", "WF-01": "Pipeline safety and .NET version",
+    "WF-02": "Pipeline safety and .NET version", "HX-SUPPRESS": "Pipeline safety and .NET version",
+    "PR-03": "New dependencies review (needs GitHub Code Security)",
+    "HX-SELFTEST": "Harness self-test (this repo only)",
+    "HX-ACTIONLINT": "Harness self-test (this repo only)",
+    "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
 
@@ -201,6 +201,10 @@ class Context:
     fixed: dict = field(default_factory=dict)
     # 3.2.1: gate runs of this pull request's workflow in the last hour (None: not counted).
     recent_runs: int | None = None
+    # 3.3: the pushed commit this run checked (HEAD_SHA), and the pull request's head when the
+    # comment is written ('' when unknown). They differ when a newer push is running or was cancelled.
+    head_sha: str = ""
+    current_head: str = ""
     # 3.3: check id -> checks.yml entry (title, protects, tool, group, internal); {} uses the fallbacks.
     checks: dict = field(default_factory=dict)
     # 3.3: "Since the run before" line for the latest run in the comment ('' for none).
@@ -565,10 +569,12 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         lines += [draftstatus.NEXT_STEP + (" The problems below still need fixing." if overall != "DRAFT" else ""), ""]
         if not_run:
             lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
-    commit = str(verdict.get("commit") or "")[:12]
+    commit = str(ctx.head_sha or verdict.get("commit") or "")[:7]
     meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
     links = [f"[run summary]({ctx.run_url})" if ctx.run_url else "", f"[how to read this]({ctx.readme_url})"]
     lines += [", ".join(m for m in meta if m) + ". " + " · ".join(x for x in links if x), ""]
+    if ctx.head_sha and ctx.current_head and ctx.current_head != ctx.head_sha:
+        lines += [f"These results are for an older commit ({esc(ctx.head_sha[:7], 7)}); a newer run is in progress or was cancelled.", ""]
     if ctx.since:
         lines += [ctx.since, ""]
     if ctx.dependabot and (block or infra):
@@ -708,9 +714,9 @@ def fingerprints(verdict: dict | None) -> tuple[list[str], list[str]]:
     return keys[:MAX_KEYS], ran
 
 
-def changes(prev: dict | None, keys: list[str], ran: list[str]) -> tuple[int, int] | None:
-    """(new, fixed) findings since the previous run, over the checks that ran in both. None when
-    there is no previous run to compare with."""
+def changes(prev: dict | None, keys: list[str], ran: list[str]) -> tuple[int, int, int] | None:
+    """(new, fixed, checks not compared) since the previous run, over the checks that ran in both.
+    None when there is no previous run to compare with."""
     if not prev or not isinstance(prev.get("keys"), list) or not isinstance(prev.get("ran"), list):
         return None
     both = set(ran) & {str(x) for x in prev["ran"]}
@@ -723,10 +729,11 @@ def changes(prev: dict | None, keys: list[str], ran: list[str]) -> tuple[int, in
             out.setdefault(c, set()).add(h.startswith("~"))
         return out
     a, b = level(keys), level(prev["keys"])
-    both -= {c for c in both if c in a and c in b and a[c] != b[c]}
+    mixed = {c for c in both if c in a and c in b and a[c] != b[c]}
+    both -= mixed
     cur = {k for k in keys if k.split(":", 1)[0] in both}
     old = {str(k) for k in prev["keys"] if str(k).split(":", 1)[0] in both}
-    return len(cur - old), len(old - cur)
+    return len(cur - old), len(old - cur), len(mixed)
 
 
 def run_mode(verdict: dict | None) -> str:
@@ -773,7 +780,7 @@ def summary_line(st: dict) -> str:
     if st.get("new") is None:
         parts.append("first run" if st.get("first", True) else "not compared")
     else:
-        parts.append(f"{int(st.get('new') or 0)} new, {int(st.get('fixed') or 0)} fixed")
+        parts.append(f"{int(st.get('new') or 0)} new, {int(st.get('fixed') or 0)} fixed" + _nc(st))
     return " · ".join(p for p in parts if p)
 
 
@@ -781,7 +788,12 @@ def since_line(st: dict) -> str:
     if st.get("new") is None:
         return ""
     return (f"Since the run before: {int(st['new'])} new finding{'s' if st['new'] != 1 else ''}, "
-            f"{int(st.get('fixed') or 0)} fixed (checks that ran in both runs).")
+            f"{int(st.get('fixed') or 0)} fixed (checks that ran in both runs){_nc(st)}.")
+
+
+def _nc(st: dict) -> str:
+    n = int(st.get("nc") or 0)
+    return f"; {n} check{'s' if n != 1 else ''} not compared (findings unavailable)" if n else ""
 
 
 @dataclass
@@ -884,7 +896,7 @@ def new_state(verdict: dict | None, prev: dict | None, run_id: str, attempt: str
     ts = str((verdict or {}).get("generated_at") or "") or (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"v": 1, "run": str(run_id or ""), "attempt": str(attempt or "1"), "time": ts,
             "commit": str(head_sha or (verdict or {}).get("commit") or "")[:40], "mode": run_mode(verdict), "result": run_result(verdict),
-            "new": ch[0] if ch else None, "fixed": ch[1] if ch else None, "url": url, "keys": keys, "ran": ran,
+            "new": ch[0] if ch else None, "fixed": ch[1] if ch else None, "nc": ch[2] if ch else 0, "url": url, "keys": keys, "ran": ran,
             "verdict": bool(verdict)}
 
 
@@ -927,7 +939,7 @@ def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str,
     if not verdict:
         st["new"] = st["fixed"] = None
     if same and verdict:
-        st["new"], st["fixed"] = p.state.get("new"), p.state.get("fixed")
+        st["new"], st["fixed"], st["nc"] = p.state.get("new"), p.state.get("fixed"), p.state.get("nc", 0)
     st["first"] = (p.state is None or (same and bool(p.state.get("first")))) and not entries
     return Plan(body=compose(st, render_latest(st), entries), state=st)
 
@@ -990,6 +1002,17 @@ def recent_runs(api, repo: str, run_id: str, branch: str, now: datetime | None =
         return n if isinstance(n, int) else None
     except Exception:  # noqa: BLE001 - a tip never breaks the comment
         return None
+
+
+def pr_head(api, repo: str, pr: int | None) -> str:
+    """The pull request's head commit now ('' when it cannot be read): a newer push since this run
+    started shows the "older commit" line."""
+    try:
+        st, data = api("GET", f"/repos/{repo}/pulls/{int(pr)}") if pr else (0, None)
+        sha = ((data or {}).get("head") or {}).get("sha") if st == 200 and isinstance(data, dict) else ""
+        return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    except Exception:  # noqa: BLE001 - a hint line never breaks the comment
+        return ""
 
 
 def job_urls(api, repo: str, run_id: str, attempt: str) -> dict:
@@ -1107,9 +1130,12 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
                   dependabot=author == "dependabot[bot]", fork=fork,
                   checks=load_checks(checks_path or Path(hints_path).with_name("checks.yml")))
     _docs(ctx, verdict, server, repo)
+    hs = env.get("HEAD_SHA", "")
+    ctx.head_sha = hs if re.fullmatch(r"[0-9a-f]{40}", hs or "") else ""
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
         ctx.recent_runs = recent_runs(api, repo, run_id, env.get("HEAD_REF", ""), pr=pr, action=env.get("PR_ACTION", ""))
+        ctx.current_head = pr_head(api, repo, pr)
     ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx)
     verdict_job = env.get("VERDICT_JOB_RESULT", "")
