@@ -66,6 +66,15 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
         ex.rulesets = {x["name"]: x["id"] for x in r.data if x.get("source_type", "Repository") == "Repository"}
     elif r.status != 404:
         problems.append(f"cannot list rulesets (HTTP {r.status})")
+    # The live rulesets this tool manages, so the plan is a diff and apply can refuse to drop rules.
+    for name in (cfg["branch_ruleset"]["name"], cfg["tag_ruleset"]["name"]):
+        if name not in ex.rulesets:
+            continue
+        d = runner.get(f"{base}/rulesets/{ex.rulesets[name]}")
+        if d.ok and isinstance(d.data, dict) and "rules" in d.data:
+            ex.ruleset_detail[name] = d.data
+        else:
+            problems.append(f"cannot read ruleset '{name}' (HTTP {d.status}): the plan cannot be compared with it")
     for name, env in cfg["environments"].items():
         for login in env["required_reviewers"]:
             u = runner.get(f"users/{login}")
@@ -115,6 +124,10 @@ def cmd_plan(args, cfg) -> int:
           f"({'read from the repo' if ctx.resolved else 'assumed from config, no network calls'})")
     for p in problems:
         print(f"WARNING: {p}")
+    gap = C.single_maintainer_gap(cfg)
+    if gap:
+        print(f"WARNING: {gap}. verify reports ruleset.branch.floor.approvals as NOT_CONFIGURED, never PASS. "
+              "A team repo must not use single_maintainer.")
     if left:
         print("WARNING: placeholders still in config, --apply will refuse: " + ", ".join(left))
     print()
@@ -134,12 +147,6 @@ def cmd_apply(args, cfg, owner, repo, left) -> int:
     if left:
         return _err("config still has placeholders: " + ", ".join(left), 3)
     full = f"{owner}/{repo}"
-    if not args.yes:
-        if not sys.stdin.isatty():
-            return _err("--apply needs a terminal to confirm, or --yes", 3)
-        typed = input(f"Apply the baseline to {full}? Type the repo name to confirm: ").strip()
-        if typed != full:
-            return _err("confirmation did not match; nothing changed", 3)
     reader = GhRunner(allow_writes=False)
     ctx, existing, problems = resolve(cfg, owner, repo, reader)
     if problems:
@@ -147,6 +154,33 @@ def cmd_apply(args, cfg, owner, repo, left) -> int:
             print(f"error: {p}", file=sys.stderr)
         return 3
     steps = PL.build_plan(cfg, ctx, existing)
+    # The ruleset diff is always shown before anything is written. --yes skips only the typed
+    # confirmation, never the refusals below.
+    gap = C.single_maintainer_gap(cfg)
+    if gap:
+        print(f"WARNING: {gap}")
+    weaker, unknown = [], []
+    for s in steps:
+        if s.diff or s.weaker or s.unknown:
+            print(f"{s.why}:")
+            for d in s.diff:
+                print(f"  diff: {d}")
+            weaker += [f"{s.why}: {w}" for w in s.weaker]
+            unknown += [f"{s.why}: live rule '{u}'" for u in s.unknown]
+    if unknown and not getattr(args, "drop_unknown_rules", False):
+        for u in unknown:
+            print(f"error: {u} is not managed by this tool; the PUT would drop it", file=sys.stderr)
+        return _err("refused: pass --drop-unknown-rules to drop it, or add it to the tool first; nothing changed", 3)
+    if weaker and not getattr(args, "allow_weaker", False):
+        for w in weaker:
+            print(f"error: weaker: {w}", file=sys.stderr)
+        return _err("refused: this apply weakens a ruleset; pass --allow-weaker if that is intended; nothing changed", 3)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            return _err("--apply needs a terminal to confirm, or --yes", 3)
+        typed = input(f"Apply the baseline to {full}? Type the repo name to confirm: ").strip()
+        if typed != full:
+            return _err("confirmation did not match; nothing changed", 3)
     writer = GhRunner(allow_writes=True)
     for s in steps:
         if s.kind != "write":
@@ -251,6 +285,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", required=True, help="owner/name. There is no default.")
     p.add_argument("--apply", action="store_true", help="make the changes. Without it nothing is changed.")
     p.add_argument("--yes", action="store_true", help="skip the typed confirmation (with --apply)")
+    p.add_argument("--allow-weaker", action="store_true",
+                   help="with --apply: allow a change that weakens a ruleset (shown as WEAKER in the plan). The floor "
+                        "still holds.")
+    p.add_argument("--drop-unknown-rules", action="store_true",
+                   help="with --apply: allow the PUT to drop live ruleset rules this tool does not manage")
     p.add_argument("--resolve", action="store_true",
                    help="dry run with read-only GET lookups (real default branch, ruleset ids, reviewer ids)")
 
@@ -301,4 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         return {"plan": cmd_plan, "verify": cmd_verify, "generate": cmd_generate,
                 "oidc": cmd_oidc}[args.cmd](args, cfg)
     except C.ConfigError as exc:
+        if args.cmd == "verify":
+            floor = [ln.strip()[2:] for ln in str(exc).splitlines() if ln.strip().startswith("- floor:")]
+            if floor:
+                # A committed baseline below the floor is drift, not "could not read": the result
+                # is FAIL (never the INFRA check_started left on disk), and the exit stays non-zero.
+                check_id = args.check_id or C.DEFAULTS["check_id"]
+                path = Path(args.result_file) if args.result_file else DEFAULT_OUT / "results" / f"{check_id}.result"
+                V.write_result(path, check_id, V.FAIL, "config_below_floor", 0, len(floor), len(floor),
+                               detail="; ".join(floor))
+                print(f"STATUS=FAIL: baseline.toml is below the floor\nresult file: {path}")
         return _err(str(exc), 3)

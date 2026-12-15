@@ -14,6 +14,12 @@ PLACEHOLDER = "CHANGE-ME"
 # The GitHub Actions app: required checks are bound to it, so a status named "Final verdict" from another
 # app, or posted through the commit status API by any token with statuses: write, does not count.
 GITHUB_ACTIONS_APP_ID = 15368
+# The floor: protections the harness relies on, which no baseline.toml can switch off (3.3.0).
+# The gate's required check. Bound to GITHUB_ACTIONS_APP_ID, always.
+FLOOR_CHECK = "Final verdict"
+# Booleans in [branch_ruleset] and [tag_ruleset] that must stay true.
+FLOOR_BRANCH_TRUE = ("dismiss_stale_reviews", "block_force_push", "block_deletion")
+FLOOR_TAG_TRUE = ("block_update", "block_deletion")
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -32,6 +38,8 @@ DEFAULTS: dict = {
     "check_id": "GH-BASELINE",
     "repo": {
         "allow_auto_merge": False,
+        # Delete the head branch when its pull request merges (merged branches do not pile up).
+        "delete_branch_on_merge": True,
     },
     # Repo variables the harness workflows read (HARNESS_SECRET_PROTECTION, HARNESS_CODE_SECURITY).
     # "auto": true when the feature is available (tier = "ghas", or a public repo, where secret
@@ -68,6 +76,12 @@ DEFAULTS: dict = {
         # "auto": add the code_scanning rule (CodeQL, security alerts high or higher, errors) when
         # CodeQL runs on every pull request (payloads.code_scanning_rule_wanted). false: never.
         "require_code_scanning": "auto",
+        # The one escape from the approvals floor (required_approvals >= 1, code owner review on):
+        # a repo with a single maintainer, who cannot approve their own pull requests. Needs a
+        # non-empty single_maintainer_reason; verify then reports ruleset.branch.floor.approvals as
+        # NOT_CONFIGURED with that reason, never PASS. A real team must not set it.
+        "single_maintainer": False,
+        "single_maintainer_reason": "",
     },
     "tag_ruleset": {
         "name": "baseline-release-tags",
@@ -76,6 +90,9 @@ DEFAULTS: dict = {
         "block_deletion": True,
         "block_force_push": True,
         "restrict_creation": False,
+        # true: the Repository admin role is the ruleset's only bypass actor, so only a repo admin
+        # can create (with restrict_creation), move or delete a matching tag.
+        "admin_bypass": False,
     },
     "environments": {},
     # Issue and pull request labels. The required set is every label in [[labels.label]] plus
@@ -226,8 +243,9 @@ def validate(cfg: dict) -> None:
     for k in ("secret_protection", "code_security"):
         if cfg["harness_variables"][k] not in ("auto", True, False):
             errors.append(f"harness_variables.{k} must be \"auto\", true or false")
-    if not isinstance(cfg["repo"]["allow_auto_merge"], bool):
-        errors.append("repo.allow_auto_merge must be true or false")
+    for k in ("allow_auto_merge", "delete_branch_on_merge"):
+        if not isinstance(cfg["repo"][k], bool):
+            errors.append(f"repo.{k} must be true or false")
     sec = cfg["security"]
     if sec["code_scanning"] not in ("default", "advanced", "off"):
         errors.append("security.code_scanning must be default, advanced or off")
@@ -240,11 +258,12 @@ def validate(cfg: dict) -> None:
         errors.append("branch_ruleset.required_status_checks must be non-empty strings")
     if br.get("require_code_scanning", "auto") not in ("auto", True, False):
         errors.append("branch_ruleset.require_code_scanning must be \"auto\", true or false")
-    iid = br["status_checks_integration_id"]
-    if isinstance(iid, bool) or not isinstance(iid, int) or iid < 0:
-        errors.append("branch_ruleset.status_checks_integration_id must be a GitHub App id (0 for any source)")
     if not cfg["tag_ruleset"]["patterns"]:
         errors.append("tag_ruleset.patterns must not be empty")
+    for k in ("restrict_creation", "admin_bypass"):
+        if not isinstance(cfg["tag_ruleset"][k], bool):
+            errors.append(f"tag_ruleset.{k} must be true or false")
+    errors += floor_problems(cfg)
     for name, env in cfg["environments"].items():
         if env["deploy_from"] not in ("default_branch", "any"):
             errors.append(f"environments.{name}.deploy_from must be default_branch or any")
@@ -271,6 +290,56 @@ def validate(cfg: dict) -> None:
         errors.append("access.require_two_factor must be true or false")
     if errors:
         raise ConfigError("invalid config:\n  - " + "\n  - ".join(errors))
+
+
+def floor_problems(cfg: dict) -> list[str]:
+    """The baseline floor (3.3.0). These cannot be configured away: apply never writes, and the
+    committed config never passes, a ruleset without them. verify also checks the live ruleset
+    against the same floor without reading the config (verify.floor_rows)."""
+    errors: list[str] = []
+    br, tr = cfg["branch_ruleset"], cfg["tag_ruleset"]
+    checks = br["required_status_checks"]
+    if not isinstance(checks, list) or FLOOR_CHECK not in checks:
+        errors.append(f"floor: branch_ruleset.required_status_checks must contain \"{FLOOR_CHECK}\" "
+                      "(the gate; without it nothing blocks a merge)")
+    iid = br["status_checks_integration_id"]
+    if isinstance(iid, bool) or iid != GITHUB_ACTIONS_APP_ID:
+        errors.append(f"floor: branch_ruleset.status_checks_integration_id must be {GITHUB_ACTIONS_APP_ID} "
+                      "(GitHub Actions); any other app, or 0 (any source), lets a token post the check")
+    for k in FLOOR_BRANCH_TRUE:
+        if br[k] is not True:
+            errors.append(f"floor: branch_ruleset.{k} must be true")
+    for k in FLOOR_TAG_TRUE:
+        if tr[k] is not True:
+            errors.append(f"floor: tag_ruleset.{k} must be true (release tags must not move)")
+    single = br.get("single_maintainer", False)
+    reason = br.get("single_maintainer_reason", "")
+    if not isinstance(single, bool):
+        errors.append("branch_ruleset.single_maintainer must be true or false")
+    elif not isinstance(reason, str):
+        errors.append("branch_ruleset.single_maintainer_reason must be text")
+    elif single and not reason.strip():
+        errors.append("branch_ruleset.single_maintainer = true needs a non-empty single_maintainer_reason")
+    elif not single:
+        if isinstance(br["required_approvals"], int) and br["required_approvals"] < 1:
+            errors.append("floor: branch_ruleset.required_approvals must be at least 1 (only a single-maintainer "
+                          "repo may set 0, with single_maintainer = true and a reason)")
+        if br["require_code_owner_review"] is not True:
+            errors.append("floor: branch_ruleset.require_code_owner_review must be true (only a single-maintainer "
+                          "repo may turn it off, with single_maintainer = true and a reason)")
+    return errors
+
+
+def single_maintainer_gap(cfg: dict) -> str:
+    """The plan WARNING and verify reason when the single-maintainer escape lowers the floor; "" if not."""
+    br = cfg["branch_ruleset"]
+    if not br.get("single_maintainer"):
+        return ""
+    if br["required_approvals"] >= 1 and br["require_code_owner_review"]:
+        return ""
+    return (f"single_maintainer: required_approvals={br['required_approvals']}, "
+            f"require_code_owner_review={br['require_code_owner_review']}: below the floor "
+            f"(approvals >= 1, code owner review). Reason: {br['single_maintainer_reason'].strip()}")
 
 
 def placeholders(cfg: dict) -> list[str]:
