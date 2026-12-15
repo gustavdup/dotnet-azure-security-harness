@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 
 from harnesslib import __main__ as M
 from harnesslib import aggregate as A
+from harnesslib import policy as P
 from harnesslib import report
 from harnesslib import result as R
 from harnesslib import scanners as S
@@ -263,6 +264,32 @@ def test_unit_tests_check_expects_every_non_security_project(tmp_path, monkeypat
     M.main(["parse-trx", "--check", "PR-06", "--glob", str(tmp_path / "*.trx"), "--projects", "unit"])
     r = R.read(tmp_path / "out" / "results" / "PR-06.result")
     assert (r.status, r.reason) == ("FAIL", "test_project_missing") and "App.IsolationChecks" in r.detail
+
+
+
+def test_no_unit_test_project_is_not_configured_unless_required(tmp_path, monkeypatch):
+    """3.1.1: a solution whose only test projects are security tests (or none): PR-06 is NOT_CONFIGURED
+    with reason no_unit_test_projects, named in the report; app.yml require_unit_tests: true fails it."""
+    import yaml
+    from harnesslib import aggregate as A
+    from harnesslib import report as REP
+    root = _repo(tmp_path, monkeypatch, ["*.SecurityTests", "*.Tests", "*.IsolationChecks"])
+    M.main(["parse-trx", "--check", "PR-06", "--glob", str(tmp_path / "none" / "*.trx"), "--projects", "unit"])
+    r = R.read(tmp_path / "out" / "results" / "PR-06.result")
+    assert (r.status, r.reason) == ("NOT_RUN", "no_unit_test_projects") and r.not_configured
+    reg = P.load_registry(root / "harness" / "config" / "checks.yml")
+    c = next(x for x in reg.workflows["pr-gate"] if x.id == "PR-06")
+    gate = P.load_rollout(root / "harness" / "config" / "rollout.yml").gate("PR-06")
+    assert A._classify(r, c, gate, NOW.date(), {}) == ("NOT_CONFIGURED", "no_unit_test_projects")
+    row = {"outcome": "NOT_CONFIGURED", "check_id": "PR-06", "name": c.name, "reason": r.reason, "detail": r.detail,
+           "turn_on": c.turn_on}
+    table = "\n".join(REP.not_running_table([row]))
+    assert "no_unit_test_projects" in table and "require_unit_tests" in table
+    cfg = yaml.safe_load((root / "harness/config/app.yml").read_text())
+    (root / "harness/config/app.yml").write_text(yaml.safe_dump({**cfg, "require_unit_tests": True}))
+    M.main(["parse-trx", "--check", "PR-06", "--glob", str(tmp_path / "none" / "*.trx"), "--projects", "unit"])
+    r = R.read(tmp_path / "out" / "results" / "PR-06.result")
+    assert (r.status, r.reason) == ("FAIL", "no_unit_tests_found")
 
 
 def test_job_status_command_exit_code_and_summary(tmp_path, monkeypatch, capsys):

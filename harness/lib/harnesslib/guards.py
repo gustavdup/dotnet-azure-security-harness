@@ -109,6 +109,35 @@ def _is_harness_call(ref: str, job: dict, source: str) -> bool:
     return target.rsplit("/", 1)[-1] in HARNESS_WORKFLOWS or bool(set(job.get("with") or {}) & set(HARNESS_INPUTS))
 
 
+_EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
+
+
+def _is_verdict(jname, job: dict) -> bool:
+    return str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict"
+
+
+def _name_could_be_verdict(job: dict) -> bool:
+    """A job `name:` with an expression (`${{ format('ver{0}','dict') }}`, `${{ matrix.n }}`) that
+    could render as `verdict`: its literal text, in order, fits into "verdict" with the expressions
+    filling the gaps (they can render to anything). `Build ${{ matrix.os }}` cannot; `ver${{ x }}`
+    and a bare `${{ matrix.n }}` can. Such a job could report the required check, so WF-01 refuses it."""
+    name = str(job.get("name", "")).strip()
+    if "${{" not in name:
+        return False
+    parts = _EXPR.split(name)
+    if len(parts) == 1:          # "${{" without a closing "}}": not an expression GitHub renders; refuse
+        return True
+    pattern = ".*".join(re.escape(x) for x in parts)
+    return re.fullmatch(pattern, "verdict", re.I) is not None
+
+
+def _expression_verdict_problem(path: str, jname, job: dict) -> list[str]:
+    if _name_could_be_verdict(job):
+        return [f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an expression that could render as "
+                f"`verdict` (the required check); give it a literal name"]
+    return []
+
+
 def _event_names(doc: dict) -> set:
     on = _on(doc)
     return set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
@@ -144,8 +173,11 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
         for jname, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            if events - {"workflow_call"} and (str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict"):
-                verdicts.append((path, str(jname), job))
+            if events - {"workflow_call"}:
+                if _is_verdict(jname, job):
+                    verdicts.append((path, str(jname), job))
+                else:
+                    problems += _expression_verdict_problem(path, jname, job)
             if "uses" not in job:
                 continue
             ref = str(job["uses"]).strip()
@@ -220,9 +252,12 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
         if not isinstance(doc, dict) or not (_event_names(doc) - {"workflow_call"}):
             continue
         for jname, job in (doc.get("jobs") or {}).items():
-            if isinstance(job, dict) and (str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict") \
-                    and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
+            if not isinstance(job, dict):
+                continue
+            if _is_verdict(jname, job) and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
                 out.append(f"{path}:{jname}: a job named verdict; only the gate's may be (the required check)")
+            elif not _is_verdict(jname, job):
+                out += _expression_verdict_problem(path, jname, job)
     return out
 
 

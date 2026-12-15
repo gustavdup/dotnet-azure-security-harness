@@ -25,6 +25,9 @@ from pathlib import Path
 
 STATUSES = ("PASS", "FAIL", "INFRA", "NOT_RUN", "SKIPPED")
 NOT_CONFIGURED = "not_configured"
+# NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
+# ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).
+NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects")
 KEY_ORDER = (
     "CHECK_ID", "STATUS", "REASON", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS",
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",
@@ -54,7 +57,7 @@ class Result:
 
     @property
     def not_configured(self) -> bool:
-        return self.status == "NOT_RUN" and self.reason == NOT_CONFIGURED
+        return self.status == "NOT_RUN" and self.reason in NOT_CONFIGURED_REASONS
 
     def as_lines(self) -> str:
         kv = {
@@ -138,8 +141,10 @@ def finish(
     return r
 
 
-def not_configured(results_dir: Path, check_id: str, detail: str = "") -> Result:
-    return finish(results_dir, check_id, "NOT_RUN", NOT_CONFIGURED, detail=detail)
+def not_configured(results_dir: Path, check_id: str, detail: str = "", reason: str = NOT_CONFIGURED) -> Result:
+    if reason not in NOT_CONFIGURED_REASONS:
+        raise ContractError(f"{reason!r} is not a not-configured reason")
+    return finish(results_dir, check_id, "NOT_RUN", reason, detail=detail)
 
 
 def parse(text: str, source: str = "<text>") -> Result:
@@ -198,15 +203,90 @@ RESULTS_ARTIFACT = "harness-results-"
 FINDINGS_ARTIFACT = "harness-findings-"
 
 
-def results_digest(results_dir: Path) -> str:
+def results_digest(results_dir: Path, checks: list[str] | None = None) -> str:
     """sha256 over the result files of one job (names and bytes, sorted). The job publishes it as a
     job output; the verdict recomputes it from the downloaded artifact, so an artifact uploaded
-    under that job's name by anything else does not match."""
+    under that job's name by anything else does not match. With checks: only those checks' files
+    (a missing one counts as missing, so deleting it later does not match either)."""
     import hashlib
     h = hashlib.sha256()
-    for p in sorted(Path(results_dir).glob("*.result")):
-        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    if checks is None:
+        for p in sorted(Path(results_dir).glob("*.result")):
+            h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+        return h.hexdigest()
+    for cid in sorted(set(checks)):
+        p = Path(results_dir) / f"{cid}.result"
+        h.update(p.name.encode() + b"\0" + (p.read_bytes() if p.is_file() else b"\0MISSING") + b"\0")
     return h.hexdigest()
+
+
+def seal(results_dir: Path, checks: list[str]) -> str:
+    """A seal over some of a job's checks, taken right after they are recorded and before any more
+    of the app's own code runs in that job: "PR-01+PR-01-MED:<sha256>". The job publishes its seals
+    (step outputs, which later steps cannot change) joined with ";" as its results-digest output."""
+    return "+".join(sorted(set(checks))) + ":" + results_digest(results_dir, checks)
+
+
+# Jobs that run app code more than once and seal their checks in stages, with the exact groups.
+# Their digest must be these seals; every other job's digest is one plain sha256.
+SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06"}}
+DUPLICATE = "!duplicate"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SEAL = re.compile(r"(?P<checks>[A-Z0-9-]+(?:\+[A-Z0-9-]+)*):(?P<sha>[0-9a-f]{64})")
+
+
+def digest_format_problems(job: str, value: str) -> list[str]:
+    """A digest value must be exactly what its job writes: a sha256, or (SEALED_JOBS) seals for the
+    expected groups. Anything else (another job's entry, extra groups, a plain sha for a sealed job)
+    is refused, so code that changed a job's own output cannot regroup or re-key the seals."""
+    if value == DUPLICATE:
+        return [f"results of job {job}: more than one digest given for the job"]
+    if job not in SEALED_JOBS:
+        return [] if _SHA256.fullmatch(value) else [f"results of job {job}: digest {value[:40]!r} is not a sha256"]
+    out = []
+    for token in value.split(";"):
+        if token == "":
+            continue
+        m = _SEAL.fullmatch(token)
+        if not m:
+            out.append(f"results of job {job}: seal {token[:40]!r} is not CHECKS:sha256")
+        elif m.group("checks") not in SEALED_JOBS[job]:
+            out.append(f"results of job {job}: seal for {m.group('checks')} is not one of the job's seal groups")
+    return out
+
+
+def seal_problems(results_dir: Path, job: str, value: str) -> list[str]:
+    """Check a job's artifact against its published digest: a plain sha256 over the whole folder, or
+    seals (";"-joined "checks:sha256"), where every result file must be under exactly one seal that
+    matches."""
+    d = Path(results_dir)
+    bad = digest_format_problems(job, value)
+    if bad:
+        return bad
+    if job not in SEALED_JOBS:
+        got = results_digest(d)
+        if value != got:
+            return [f"results of job {job} do not match the digest that job published "
+                    f"({'none' if not value else value[:12]} != {got[:12]})"]
+        return []
+    out, covered = [], set()
+    for token in value.split(";"):
+        checks_part, _, sha = token.strip().rpartition(":")
+        if not checks_part:
+            # A seal step that did not run leaves an empty token; its checks show as unsealed below.
+            continue
+        checks = checks_part.split("+")
+        if covered & set(checks):
+            out.append(f"results of job {job}: {', '.join(sorted(covered & set(checks)))} sealed twice")
+        covered |= set(checks)
+        got = results_digest(d, checks)
+        if got != sha:
+            out.append(f"results of job {job} for {', '.join(checks)} changed after they were recorded and sealed "
+                       f"({sha[:12] or 'none'} != {got[:12]})")
+    for p in sorted(d.glob("*.result")):
+        if p.stem not in covered:
+            out.append(f"results of job {job}: {p.stem} is not under any seal that job published")
+    return out
 
 
 def owned_layout(results_dir: Path) -> bool:
@@ -223,6 +303,9 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
     a folder whose content does not match its job's digest is an error too."""
     out: dict[str, Result] = {}
     errors: list[str] = []
+    if digests is not None:
+        for job in sorted(set(digests) - set(owners.values())):
+            errors.append(f"a digest for {job!r}, which is not a job that reports checks")
     for p in sorted(Path(results_dir).rglob("*.result")):
         rel = p.relative_to(results_dir)
         if len(rel.parts) != 2 or not rel.parts[0].startswith(RESULTS_ARTIFACT):
@@ -231,11 +314,9 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
     for d in sorted(x for x in Path(results_dir).iterdir() if x.is_dir() and x.name.startswith(RESULTS_ARTIFACT)):
         job = d.name[len(RESULTS_ARTIFACT):]
         if digests is not None:
-            want = digests.get(job, "")
-            got = results_digest(d)
-            if want != got:
-                errors.append(f"results of job {job} do not match the digest that job published "
-                              f"({'none' if not want else want[:12]} != {got[:12]})")
+            problems = seal_problems(d, job, digests.get(job, ""))
+            if problems:
+                errors.extend(problems)
                 continue
         for p in sorted(d.glob("*.result")):
             try:

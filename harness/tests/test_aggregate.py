@@ -218,6 +218,8 @@ def test_a_job_artifact_must_match_the_digest_its_job_published(tmp_path, config
     res, owners = _owned(tmp_path, config_dir)
     jobs = sorted({owners[c] for c in PR_IDS})
     digests = {j: R.results_digest(res / f"harness-results-{j}") for j in jobs}
+    bt = res / "harness-results-build-test"     # sealed in stages (3.1.1)
+    digests["build-test"] = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
     root = _baselines(config_dir)
     ok = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
     assert ok.exit_code == 0, ok.errors
@@ -226,6 +228,80 @@ def test_a_job_artifact_must_match_the_digest_its_job_published(tmp_path, config
     assert bad.exit_code == 1 and any("do not match the digest" in e for e in bad.errors)
     bad = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests={**digests, "secrets": ""})
     assert any("job secrets" in e for e in bad.errors)
+
+
+
+def test_a_check_sealed_before_later_app_code_cannot_be_rewritten_by_it(tmp_path, config_dir):
+    """3.1.1: the build job seals PR-01/PR-01-MED after restore, PR-01-CA after build, PR-06 after
+    the tests. A unit test that rewrites PR-01 (recorded and sealed before it ran) is refused."""
+    res, owners = _owned(tmp_path, config_dir)
+    root = _baselines(config_dir)
+    bt = res / "harness-results-build-test"
+    R.finish(bt, "PR-01", "FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=1)
+    seals = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    jobs = sorted({owners[c] for c in PR_IDS})
+    digests = {j: R.results_digest(res / f"harness-results-{j}") for j in jobs}
+    digests["build-test"] = seals
+    v = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
+    assert not v.errors and next(r for r in v.rows if r.check_id == "PR-01").outcome == "BLOCK"
+    # The unit tests (after the PR-01 seal) rewrite PR-01 as PASS: the seal no longer matches.
+    R.finish(bt, "PR-01", "PASS", "ok", 1, 1)
+    v = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
+    assert v.exit_code == 1 and any("PR-01, PR-01-MED changed after they were recorded and sealed" in e for e in v.errors)
+    assert next(r for r in v.rows if r.check_id == "PR-01").outcome != "PASS"
+    # Deleting a sealed result does not help either, and a seal step that did not run leaves its
+    # checks unsealed (an empty token), which is refused too.
+    (bt / "PR-01.result").unlink()
+    v = A.aggregate(res, config_dir, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, digests=digests)
+    assert any("changed after they were recorded" in e for e in v.errors)
+    R.finish(bt, "PR-01", "FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=1)
+    assert not R.seal_problems(bt, "build-test", seals)
+    no_build_seal = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), "", R.seal(bt, ["PR-06"])])
+    assert R.seal_problems(bt, "build-test", no_build_seal) == ["results of job build-test: PR-01-CA is not under any seal that job published"]
+    # An extra result file under no seal is refused.
+    R.finish(bt, "PR-09", "PASS", "ok", 1, 1)
+    assert any("PR-09 is not under any seal" in e for e in R.seal_problems(bt, "build-test", seals))
+
+
+
+def test_a_digest_value_cannot_re_key_regroup_or_replace_seals(tmp_path, config_dir):
+    """A job whose own code changed its digest output (a patched harness after the app ran) must not
+    be able to add another job's entry, regroup the seals or fall back to a plain sha."""
+    from harnesslib import __main__ as M
+    res, owners = _owned(tmp_path, config_dir)
+    bt = res / "harness-results-build-test"
+    good = ";".join([R.seal(bt, ["PR-01", "PR-01-MED"]), R.seal(bt, ["PR-01-CA"]), R.seal(bt, ["PR-06"])])
+    assert R.seal_problems(bt, "build-test", good) == []
+    sha = R.results_digest(bt)
+    for bad, why in (
+        (sha, "is not CHECKS:sha256"),                                            # plain sha for a sealed job
+        (good + ",secrets=" + "a" * 64, "is not CHECKS:sha256"),                  # another job's entry inside a value
+        (R.seal(bt, ["PR-01", "PR-01-CA", "PR-01-MED", "PR-06"]), "not one of the job's seal groups"),
+        (good + ";" + R.seal(bt, ["PR-01", "PR-01-MED"]), "sealed twice"),
+        (R.DUPLICATE, "more than one digest"),
+    ):
+        assert any(why in e for e in R.seal_problems(bt, "build-test", bad)), (bad[:30], why)
+    sec = res / "harness-results-secrets"
+    assert any("is not a sha256" in e for e in R.seal_problems(sec, "secrets", "PR-04:" + "a" * 64))
+    # The command line: one --digest per job; a second one for the same job is refused.
+    root = _baselines(config_dir)
+    args = ["aggregate", "--workflow", "pr-gate", "--event", "pull_request", "--results", str(res),
+            "--out-dir", str(tmp_path / "arch"), "--no-step-summary"]
+    jobs = sorted({owners[c] for c in PR_IDS})
+    digs = [f"{j}={R.results_digest(res / f'harness-results-{j}')}" for j in jobs if j != "build-test"] + [f"build-test={good}"]
+    import json
+    old = (M.SETTINGS, M.CENTRAL, M.REPO)
+    M.SETTINGS, M.CENTRAL, M.REPO = config_dir, config_dir, root
+    try:
+        M.main(args + [x for d in digs for x in ("--digest", d)])
+        v = json.loads((tmp_path / "arch" / "verdict.json").read_text())
+        assert v["overall"] == "PASS", v["errors"]
+        forged = digs + ["build-test=" + good]
+        M.main(args + [x for d in forged for x in ("--digest", d)])
+        v = json.loads((tmp_path / "arch" / "verdict.json").read_text())
+        assert v["overall"] == "FAIL" and any("more than one digest" in e for e in v["errors"])
+    finally:
+        M.SETTINGS, M.CENTRAL, M.REPO = old
 
 
 def test_findings_are_read_from_the_owning_job_only(tmp_path, config_dir):

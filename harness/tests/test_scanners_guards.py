@@ -380,3 +380,21 @@ def test_pr_gate_restore_forces_nuget_audit_and_lists_vulnerable_packages():
     assert "package --vulnerable --include-transitive --format json" in wf and "--vulnerable harness-out/vulnerable.json" in wf
     # The app's own SDK pin, with the 10.0.x fallback when the pin cannot be installed (PR-09's finding).
     assert "global-json-file: ${{ steps.sdk.outputs.file }}" in wf and "continue-on-error: true" in wf
+
+
+
+def test_the_build_job_records_restore_and_build_checks_separately():
+    """3.1.1: PR-01/PR-01-MED come from the restore alone, PR-01-CA from the build alone."""
+    restore_log = ("/s/App.csproj : error NU1903: Package 'Newtonsoft.Json' 12.0.1 has a known high severity vulnerability, "
+                   "https://github.com/advisories/GHSA-5crp-9r3c-p9vr\n")
+    out = S.split_dotnet_phase(S.parse_dotnet_log(restore_log, 1, CA), "restore", 1)
+    assert set(out) == {"PR-01", "PR-01-MED"} and out["PR-01"].reason == "nuget_audit_high_or_critical"
+    out = S.split_dotnet_phase(S.parse_dotnet_log("error NU1101: Unable to find package X", 1, CA), "restore", 1)
+    assert out["PR-01"].status == "FAIL" and out["PR-01"].reason == "restore_failed"
+    out = S.split_dotnet_phase(S.parse_dotnet_log("Build succeeded.\n    0 Error(s)", 0, CA), "restore", 0)
+    assert out["PR-01"].status == "PASS"
+    ok = S.split_dotnet_phase(S.parse_dotnet_log("Build succeeded.\n    0 Error(s)", 0, CA), "build", 0)
+    assert set(ok) == {"PR-01-CA"} and ok["PR-01-CA"].status == "PASS"
+    # A failed build blocks through PR-01-CA (INFRA), whatever PR-01-CA's rollout mode.
+    bad = S.split_dotnet_phase(S.parse_dotnet_log("error CS1002: ; expected\nBuild FAILED.", 1, CA), "build", 1)
+    assert bad["PR-01-CA"].status == "INFRA" and bad["PR-01-CA"].reason == "build_failed"

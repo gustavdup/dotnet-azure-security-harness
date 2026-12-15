@@ -112,6 +112,10 @@ Rules the verdict always applies:
 - A check that did not report at all fails the verdict.
 - A check that reports PASS with no tests run, or with skipped tests, fails the verdict.
 - PR-06-SEC fails when no test project matches the security test patterns (`no_security_tests_found`).
+- PR-06 is NOT_CONFIGURED (`no_unit_test_projects`, under "Not running in this repo") when the
+  solution has no test project besides the security tests. With `require_unit_tests: true` in
+  `.harness/app.yml` it fails instead (`no_unit_tests_found`); set it in a repo that has unit tests.
+- A failed build is PR-01-CA INFRA (`build_failed`); it blocks whatever PR-01-CA's rollout mode.
 - An expired suppression or baseline fails the verdict (row `HX-POLICY`).
 - The PR gate exit codes: 0 pass, 1 blocking failure, 2 INFRA, 3 configuration error.
 
@@ -379,7 +383,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.harness/suppressions.yml` | Time-limited exceptions |
 | `.harness/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `.harness/estate.yml` | Nightly settings and optional modules |
-| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), T01 allowlist path. Defaults to the repo root |
+| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), T01 allowlist path. Defaults to the repo root |
 | `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
 | `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id (harness only) |
@@ -609,15 +613,37 @@ own, so each pull request runs the gate once. The baseline ruleset binds the che
 Actions app (`status_checks_integration_id = 15368`): a `verdict` status from another app or the
 commit status API does not satisfy it.
 
+<a id="trust-boundaries"></a>
 **How the verdict trusts the results.** Each check belongs to one job (`job:` in `checks.yml`).
 Each job uploads its own `harness-results-<job>` artifact and publishes a digest of it as a job
 output; the verdict downloads the artifacts into one folder per job (never merged), refuses an
 artifact that does not match its job's digest, and refuses a result for a check from a job that
-does not own it (HX-RESULTS blocks). The steps that record results after the app's own code ran
-(build and tests) use a fixed shell, Python and harness path from the harness step's outputs,
-not from `$GITHUB_ENV`. What remains: code from the pull request runs with root on that runner,
-so it can still change that same job's own results (PR-01, PR-01-CA, PR-01-MED and PR-06 in
-build-test, PR-06-SEC in security-tests). Code review (CODEOWNERS) is the control for that.
+does not own it (HX-RESULTS blocks).
+
+Inside a job, the rule is: a check can be changed only by the app code that ran in that job
+before the check was recorded, never by code that runs after. The build job runs the app's own
+code three times (restore and build run its MSBuild targets, then its unit tests), so it records
+in three stages and seals each one: a Record step writes its checks and publishes a seal
+(`PR-01+PR-01-MED:<sha256>`) as a step output, which no later step can change, and the job's
+digest output is its seals. The verdict refuses a result file that does not match its seal or is
+under none. The Record steps use a fixed shell, Python and harness path from the harness step's
+outputs, not from `$GITHUB_ENV`, and read the restore and build exit codes from step outputs.
+
+| Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
+|---|---|---|
+| PR-01, PR-01-MED | restore | the restore: MSBuild evaluation and any target hooked into restore |
+| PR-01-CA (and a failed build) | build | the restore and the build |
+| PR-06 | unit tests | the restore, the build and the unit tests themselves |
+| PR-06-SEC | security tests | the security test build and run |
+| HX-SELFTEST (harness repo only) | the harness's own tests | the pull request's tests |
+
+Code from the pull request runs as the runner user, which on a GitHub-hosted runner can use
+`sudo`, so before a check is recorded it can change anything in that job, including the
+harness copy in `$RUNNER_TEMP`. That is inherent to running the app's code at all: those rows are
+only as trustworthy as the code that ran before them, and code review (CODEOWNERS on `.github/`
+and the build files) is the control. What the seals rule out is the common case: a unit test or a
+build target rewriting a result recorded before it ran. The nightly's EST-06 restores the default
+branch (already reviewed) in the same job as the other nightly checks, so those trust the merged code.
 
 **Workspace mode and the test image.** The harness step uses the repo's own `harness/` folder
 only when the reusable workflow's repo (`job.workflow_repository`) is the calling repo, that is
