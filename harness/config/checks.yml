@@ -12,51 +12,116 @@
 #   job: <job id>                                  pr-gate: the job whose results artifact (harness-results-<job>) alone
 #                                                  may carry this check's result; from any other artifact it blocks (HX-RESULTS)
 #   turn_on: "..."                                 optional checks: how to switch it on (the "Not running in this repo" table)
+#
+# Plain names (3.3). Every check has these; ids, workflow files and job keys never change.
+#   title: "..."                                   the plain name people read (PR comment, job summary, alerts, dashboards)
+#   protects: "..."                                what the check protects against, in one plain line
+#   tool: "..."                                    the scanner or source behind it, shown next to the id in small text
+#   group: <group>                                 Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions
+#   internal: true | false                         true for the harness's own health checks (collapsed unless failing)
 version: 1
 
 workflows:
   pr-gate:
     checks:
-      - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test }
-      - { id: PR-01-CA,  name: "Build and .NET security analysers",      owner: "[Dev lead]",       card: code-finding, job: build-test }
-      - { id: PR-01-MED, name: "NuGet Audit (Moderate)",                 owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test }
-      - { id: PR-02,     name: "Semgrep CE (p/csharp, p/secrets, custom)", owner: "[Security owner]", card: code-finding, job: semgrep }
-      - { id: PR-02-HX,  name: "Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)", owner: "[Security owner]", card: code-finding, job: semgrep }
-      - { id: PR-03,     name: "Dependency review",                      owner: "[Dev lead]",       card: vulnerable-dependency, requires: code_security, events: [pull_request], job: dependency-review }
-      - { id: PR-04,     name: "Gitleaks (commit range and tree)",       owner: "[Security owner]", card: secret-found, job: secrets }
-      - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found, job: secrets }
-      - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding, job: semgrep }
+      - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test,
+          title: "Vulnerable packages (High, Critical)", group: "Dependencies", tool: "NuGet Audit", internal: false,
+          protects: "Shipping a NuGet package with a known High or Critical vulnerability" }
+      - { id: PR-01-CA,  name: "Build and .NET security analysers",      owner: "[Dev lead]",       card: code-finding, job: build-test,
+          title: "Build and .NET security analysers", group: "Code", tool: ".NET analysers", internal: false,
+          protects: "Code that does not build, and unsafe code the .NET security analysers find" }
+      - { id: PR-01-MED, name: "NuGet Audit (Moderate)",                 owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test,
+          title: "Vulnerable packages (Moderate)", group: "Dependencies", tool: "NuGet Audit", internal: false,
+          protects: "Shipping a NuGet package with a known Moderate vulnerability" }
+      - { id: PR-02,     name: "Semgrep CE (p/csharp, p/secrets, custom)", owner: "[Security owner]", card: code-finding, job: semgrep,
+          title: "Code security scan (community rules)", group: "Code", tool: "Semgrep", internal: false,
+          protects: "Injection, unsafe APIs and hard-coded secrets in C# code" }
+      - { id: PR-02-HX,  name: "Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)", owner: "[Security owner]", card: code-finding, job: semgrep,
+          title: "Code security scan (harness rules)", group: "Code", tool: "Semgrep", internal: false,
+          protects: "High-confidence unsafe patterns such as raw SQL built from strings in EF Core" }
+      - { id: PR-03,     name: "Dependency review",                      owner: "[Dev lead]",       card: vulnerable-dependency, requires: code_security, events: [pull_request], job: dependency-review,
+          title: "New dependencies review", group: "Dependencies", tool: "GitHub dependency review", internal: false,
+          protects: "A pull request adding a dependency with a known vulnerability" }
+      - { id: PR-04,     name: "Gitleaks (commit range and tree)",       owner: "[Security owner]", card: secret-found, job: secrets,
+          title: "Secrets in code", group: "Secrets", tool: "Gitleaks", internal: false,
+          protects: "Passwords, keys and tokens committed to the repository" }
+      - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found, job: secrets,
+          title: "Private key files", group: "Secrets", tool: "Harness file check", internal: false,
+          protects: "Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository" }
+      - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding, job: semgrep,
+          title: "ABP framework rules", group: "Code", tool: "Semgrep", internal: false,
+          protects: "ABP application services that anyone can call without an authorization check" }
       - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure, job: build-test, optional: true,
+          title: "Unit tests", group: "Tests", tool: "xUnit", internal: false,
+          protects: "Merging code that breaks the unit tests",
           turn_on: "Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead" }
-      - { id: PR-06-SEC, name: "Security tests (T01-T04 and yours)",     owner: "[Security owner]", card: test-failure, job: security-tests }
+      - { id: PR-06-SEC, name: "Security tests (T01-T04 and yours)",     owner: "[Security owner]", card: test-failure, job: security-tests,
+          title: "Security tests", group: "Tests", tool: "xUnit", internal: false,
+          protects: "Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings" }
       - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding, job: iac, optional: true,
+          title: "Azure infrastructure settings", group: "Infrastructure", tool: "Checkov", internal: false,
+          protects: "Insecure Azure settings in the Bicep files, such as open network access or missing encryption",
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
       - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding, job: iac, optional: true,
+          title: "Basic-auth publishing on web apps", group: "Infrastructure", tool: "Bicep guard", internal: false,
+          protects: "Web apps that accept deployments with a username and password",
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
-      - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, job: policy }
-      - { id: WF-01,     name: "Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)", owner: "[Dev lead]", card: gate-drift, job: policy }
-      - { id: WF-02,     name: "Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)", owner: "[Dev lead]", card: gate-drift, job: policy }
-      - { id: HX-SUPPRESS, name: "Suppression audit (scanner ignore files, NuGet Audit switched off)", owner: "[Security owner]", card: gate-drift, job: policy }
-      - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest }
-      - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest }
+      - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, job: policy,
+          title: ".NET SDK version", group: "Pipeline and exceptions", tool: "global.json check", internal: false,
+          protects: "Building with a .NET SDK that no longer gets security fixes" }
+      - { id: WF-01,     name: "Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)", owner: "[Dev lead]", card: gate-drift, job: policy,
+          title: "Security gate wiring", group: "Pipeline and exceptions", tool: "Workflow check", internal: false,
+          protects: "A workflow change that weakens or skips the security gate" }
+      - { id: WF-02,     name: "Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)", owner: "[Dev lead]", card: gate-drift, job: policy,
+          title: "Workflow hygiene", group: "Pipeline and exceptions", tool: "Workflow check", internal: false,
+          protects: "Unpinned actions, broad token permissions and other risky workflow settings" }
+      - { id: HX-SUPPRESS, name: "Suppression audit (scanner ignore files, NuGet Audit switched off)", owner: "[Security owner]", card: gate-drift, job: policy,
+          title: "Switched-off or ignored scanners", group: "Pipeline and exceptions", tool: "Suppression audit", internal: false,
+          protects: "Scanner ignore files and NuGet Audit settings that hide findings" }
+      - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+          title: "Harness self-test", group: "Pipeline and exceptions", tool: "pytest", internal: true,
+          protects: "A harness change that breaks the harness's own tests" }
+      - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest,
+          title: "Workflow file errors", group: "Pipeline and exceptions", tool: "actionlint", internal: true,
+          protects: "Broken workflow and caller template files in the harness" }
 
   nightly-estate:
     checks:
-      - { id: EST-01, name: "KEV full sweep",                    owner: "[Security owner]", card: advisory-match, page_on_fail: true, severity: critical }
-      - { id: EST-02, name: ".NET runtime and SDK currency",     owner: "[Dev lead]",       card: runtime-behind }
+      - { id: EST-01, name: "KEV full sweep",                    owner: "[Security owner]", card: advisory-match, page_on_fail: true, severity: critical,
+          title: "Known exploited vulnerabilities", group: "Dependencies", tool: "CISA KEV", internal: false,
+          protects: "Running software with a vulnerability attackers are exploiting now (CISA KEV)" }
+      - { id: EST-02, name: ".NET runtime and SDK currency",     owner: "[Dev lead]",       card: runtime-behind,
+          title: ".NET runtime and SDK version", group: "Dependencies", tool: ".NET release feed", internal: false,
+          protects: "Running or building on a .NET version that no longer gets security fixes" }
       - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true,
+          title: "Firewall configuration changes", group: "Infrastructure", tool: "FortiGate config diff", internal: false,
+          protects: "Unreviewed changes to the FortiGate configuration",
           turn_on: "Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container" }
       - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true,
+          title: "Deployed app runtime and package", group: "Infrastructure", tool: "Azure App Service", internal: false,
+          protects: "A deployed app that differs from what the pipeline built",
           turn_on: "Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app" }
-      - { id: EST-06, name: "Default-branch dependency rescan",  owner: "[Dev lead]",       card: vulnerable-dependency }
-      - { id: EST-07, name: "GitHub security alerts summary",    owner: "[Security owner]", card: secret-found }
-      - { id: GH-BASELINE, name: "Repo settings baseline (repo-baseline verify)", owner: "[Security owner]", card: gate-drift }
-      - { id: AW-HEARTBEAT, name: "Advisory watch ran in the last 10 hours", owner: "[Dev lead]", card: watch-missed }
-      - { id: HX-VERSIONS, name: "Versions and updates (harness/versions.yml, Dependabot jobs)", owner: "[Dev lead]", card: versions-behind }
+      - { id: EST-06, name: "Default-branch dependency rescan",  owner: "[Dev lead]",       card: vulnerable-dependency,
+          title: "Vulnerable packages on main", group: "Dependencies", tool: "NuGet Audit", internal: false,
+          protects: "New advisories for packages already merged to main" }
+      - { id: EST-07, name: "GitHub security alerts summary",    owner: "[Security owner]", card: secret-found,
+          title: "Open GitHub security alerts", group: "Dependencies", tool: "GitHub security alerts", internal: false,
+          protects: "Dependabot, secret scanning and code scanning alerts left open past their due date" }
+      - { id: GH-BASELINE, name: "Repo settings baseline (repo-baseline verify)", owner: "[Security owner]", card: gate-drift,
+          title: "Repository settings", group: "Pipeline and exceptions", tool: "repo-baseline", internal: false,
+          protects: "Branch rules, required checks and security settings drifting from the baseline" }
+      - { id: AW-HEARTBEAT, name: "Advisory watch ran in the last 10 hours", owner: "[Dev lead]", card: watch-missed,
+          title: "Advisory watch is running", group: "Pipeline and exceptions", tool: "Heartbeat", internal: true,
+          protects: "New advisories going unnoticed because the advisory watch stopped" }
+      - { id: HX-VERSIONS, name: "Versions and updates (harness/versions.yml, Dependabot jobs)", owner: "[Dev lead]", card: versions-behind,
+          title: "Tool versions and updates", group: "Pipeline and exceptions", tool: "Versions check", internal: true,
+          protects: "Scanners and actions falling behind, and dependency updates not running" }
 
   advisory-watch:
     checks:
-      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match }
+      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match,
+          title: "New advisories for our stack", group: "Dependencies", tool: "Advisory feeds", internal: false,
+          protects: "A new advisory for software we run going unnoticed for days" }
 
 # A SKIPPED result fails the verdict unless the check is listed here with a reason and an expiry.
 skip_allowlist: []
