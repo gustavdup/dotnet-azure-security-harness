@@ -332,3 +332,12 @@ def test_results_template_declares_schema_2():
     alert_open = re.search(r"name: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'route == "teams"' in alert_open and 'severity in ("critical", "high")' in alert_open
     assert "totalRetentionInDays: retentionDays" in text and "param retentionDays int = 365" in text
+
+
+def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
+    """Before 3.2.0 RETENTION_DAYS set HarnessResults_CL's retention; shrinking it would delete rows."""
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="RETENTION_DAYS='730'\n")
+    assert "kept 730 days" in p.stdout
+    p, _, _ = _setup(tmp_path, "--only", "missed-run-rules", extra="RETENTION_DAYS='500'\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 500
