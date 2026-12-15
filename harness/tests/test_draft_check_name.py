@@ -247,3 +247,11 @@ def test_wf01_flags_an_old_caller_verdict_job():
     files[".github/workflows/pr-gate.yml"] = old.split("# FIXTURE:", 1)[-1].split("\n", 1)[1]
     o = _wf01(files)
     assert o.status == "FAIL" and "differs from the template job" in o.detail, o.detail
+
+
+def test_the_wf01_template_hint_says_a_pin_only_bump_is_not_enough():
+    from harnesslib import prcomment as PC
+    h = PC.Hints.load(ROOT / "harness" / "config" / "fix-hints.yml")
+    got = h.find("WF-01", rule="wf-verdict-template")
+    assert got.fix.startswith("Copy .github/workflows/<caller> from harness/templates/caller/ of the version you are pinning; "
+                              "a pin-only bump (for example from Dependabot) is not enough for this release."), got
