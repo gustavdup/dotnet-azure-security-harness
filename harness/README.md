@@ -20,6 +20,50 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
+### What each check protects against
+
+One row per check in `harness/config/checks.yml`, grouped. Details per check: [docs/CHECKS.md](docs/CHECKS.md).
+
+<!-- generated:check-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Check | Protects against | When | <sub>Tool and id</sub> |
+| --- | --- | --- | --- |
+| **Secrets** | | | |
+| Secrets in code | Passwords, keys and tokens committed to the repository | Pull requests | <sub>Gitleaks, `PR-04`</sub> |
+| Private key files | Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository | Pull requests | <sub>Harness file check, `PR-04-KEYS`</sub> |
+| **Dependencies** | | | |
+| Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
+| Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
+| New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
+| .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
+| Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
+| Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| **Code** | | | |
+| Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
+| Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
+| Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
+| ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| **Tests** | | | |
+| Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
+| Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| **Infrastructure** | | | |
+| Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
+| Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| **Pipeline and exceptions** | | | |
+| .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
+| Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
+| Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
+| Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
+| Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
+| Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
+| Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
+| Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+<!-- end generated:check-table -->
+
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
 change it, change `max_hours_since_success` in `.harness/estate.yml` (`harness/config/estate.yml`
 in the harness repo) and the UptimeRobot
@@ -42,15 +86,18 @@ within minutes, by `harness/azure/alerts/`. GitHub holds no identity that can re
 Start with the pull request's checks list. Each scan job applies the verdict's rules to its own
 checks (`harnesslib job-status`), so the job that found the problem is red:
 
-| Job | Checks |
-| --- | --- |
-| Secrets and private keys in code | PR-04, PR-04-KEYS |
-| Code security scan (injection, unsafe patterns) | PR-02 (community packs), PR-02-HX (harness rules), PR-05 |
-| Build, vulnerable packages and unit tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
-| Security tests (access, tenants, secrets) | PR-06-SEC |
-| Azure infrastructure settings | PR-07, PR-07-BASICAUTH |
-| Pipeline safety and .NET version | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
-| New dependencies review (needs GitHub Code Security) | PR-03 (Tier 1 only) |
+<!-- generated:job-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Job | Checks | <sub>Ids</sub> |
+| --- | --- | --- |
+| Secrets and private keys in code | Secrets in code, Private key files | <sub>`PR-04`, `PR-04-KEYS`</sub> |
+| Code security scan (injection, unsafe patterns) | Code security scan (community rules), Code security scan (harness rules), ABP framework rules | <sub>`PR-02`, `PR-02-HX`, `PR-05`</sub> |
+| Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`</sub> |
+| Security tests (access, tenants, secrets) | Security tests | <sub>`PR-06-SEC`</sub> |
+| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps | <sub>`PR-07`, `PR-07-BASICAUTH`</sub> |
+| Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`</sub> |
+| Harness self-test (this repo only) | Harness self-test, Workflow file errors | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`</sub> |
+| New dependencies review (needs GitHub Code Security) | New dependencies review | <sub>`PR-03`</sub> |
+<!-- end generated:job-table -->
 
 On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
 Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
