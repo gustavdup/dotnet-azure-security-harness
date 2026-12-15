@@ -88,11 +88,18 @@ rules:
 
 tests:
   # The example security tests (PR-06-SEC). Your own tests show their assertion message.
-  UnauthenticatedRejectionTests.: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
-  TenantIsolationTests.: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
-  ConfigGuardTests.: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
+  # Keyed by the exact example method (a prefix, so Theory cases with arguments match too). Class
+  # names alone would also catch your own tests of the same class name, which get their own message.
+  UnauthenticatedRejectionTests.every_remote_method_requires_authorisation_unless_allowlisted: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
+  UnauthenticatedRejectionTests.allowlist_has_no_stale_entries: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
+  TenantIsolationTests.tenant_A_GetAll_does_not_return_tenant_B_users: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
+  TenantIsolationTests.tenant_A_Get_by_id_cannot_load_tenant_B_user: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
+  ConfigGuardTests.no_committed_appsettings_has_a_jwt_security_key: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
+  ConfigGuardTests.pass_phrase_is_not_a_template_default_or_hard_coded: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
+  ConfigGuardTests.seeded_admin_users_do_not_use_the_template_password: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
   ProductionExposureTests.production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
-  ProductionExposureTests.: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
+  ProductionExposureTests.swagger_is_not_mapped_in_production: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
+  ProductionExposureTests.hangfire_dashboard_is_not_mapped_in_production: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
   # The same tests under their names before 3.3 (T01 to T04 prefixes). Removed in 3.4.
   T01_: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
   T02_: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."

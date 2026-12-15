@@ -50,6 +50,32 @@ def _examples_allowlist():
     return out
 
 
+def test_new_hint_keys_do_not_catch_other_tests_of_the_same_class_name():
+    """The fixture (and a product repo) may use the example class names for different tests: those
+    get the generic text (their own assertion message), never an example's fix."""
+    h = _hints()
+    others = ["ProductionExposureTests.production_sends_strict_transport_security",
+              "ProductionExposureTests.an_unknown_path_in_production_answers_404_with_an_empty_body",
+              "UnauthenticatedRejectionTests.every_endpoint_not_on_the_allowlist_answers_401_without_a_login",
+              "UnauthenticatedRejectionTests.every_allowlist_entry_names_an_endpoint_and_gives_a_reason",
+              "ConfigGuardTests.no_committed_appsettings_holds_a_secret_value", "ConfigGuardTests.my_own_check",
+              "ProductionExposureTests.anything_else", "TenantIsolationTests.invoices_are_kept_apart"]
+    for t in others:
+        got = h.find("PR-06-SEC", "", test=t)
+        assert not got.key or got.level != "test", (t, got)
+    # Theory cases with arguments still match the example method.
+    got = h.find("PR-06-SEC", "", test='ProductionExposureTests.swagger_is_not_mapped_in_production(path: "/swagger")')
+    assert got.fix.startswith("Map Swagger"), got
+
+
+def test_every_example_method_has_a_hint():
+    h = _hints()
+    for f in EXAMPLES.glob("*.cs"):
+        for m in re.findall(r"public (?:async Task|void) ([a-z]\w*)\(", f.read_text()):
+            got = h.find("PR-06-SEC", "", test=f"{f.stem}.{m}")
+            assert got.level == "test" and got.key == f"{f.stem}.{m}", (f.name, m, got)
+
+
 def test_the_examples_allowlist_is_exact_paths_old_and_new():
     entries = _examples_allowlist()
     assert {p for _, p in entries} == {r"(^|/)examples/security-tests/ConfigGuardTests\.cs$",
