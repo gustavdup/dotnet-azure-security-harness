@@ -75,7 +75,7 @@ post marked `[PAGE]`, and someone has to be watching Teams.
 
 A product repo does not copy the harness code. It keeps five short caller workflows, a settings
 folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v3.1.2`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v3.1.3`, the harness repo
 `OWNER/dotnet-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
@@ -85,13 +85,16 @@ them with yours.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v3.1.2 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
-   git clone --branch v3.1.2 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.1.3 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v3.1.3 https://github.com/OWNER/dotnet-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.1.3 ... is
+   not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
+   release commit, and `rev-parse HEAD` above prints that commit's SHA.
 2. Copy the caller workflows into `.github/workflows/` and pin them. Replace `OWNER` with the
    harness owner, `CHANGE-ME-40-char-commit-sha` with `$SHA`, and `vX.Y.Z` with the tag:
    ```sh
@@ -100,11 +103,11 @@ them with yours.
    mkdir -p APP/.github/workflows
    for f in "$T"/caller/*.yml; do
      sed -e "s|OWNER/dotnet-security-harness|$HARNESS_OWNER/dotnet-security-harness|" \
-         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.1.2|" \
+         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.1.3|" \
          "$f" > "APP/.github/workflows/$(basename "$f")"
    done
    ```
-   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.1.2`.
+   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.1.3`.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is: WF-01 requires exactly one job named `verdict`,
    shaped like the template's.
@@ -126,10 +129,16 @@ them with yours.
    folder (`directory` in `.github/dependabot.yml`, `directories` in `.harness/updates.yml`) to
    the same folder. The solution may be a `.sln` or a `.slnx`; with more than one in `root`, set
    `solution`. The .NET SDK is the one your `global.json` pins.
+   If the app has methods that are anonymous on purpose (health checks, a login page), set
+   `anonymous_allowlist_file` to the allowlist file of your security tests (the one T01 reads;
+   format `Namespace.Class.Method # reason`, one per line). The ABP-04 guard (PR-05) then accepts
+   those methods. Leave it commented out when there are none.
+   `.harness/stack-manifest.yml` lists what the advisory watch follows (1.7): fill it in now or
+   before 1.7.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
-`codeql.yml` and `dependabot-auto-merge.yml`, each with the 40-character SHA and `# v3.1.2`;
+`codeql.yml` and `dependabot-auto-merge.yml`, each with the 40-character SHA and `# v3.1.3`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -138,12 +147,11 @@ verdict does not count them. With `none` and a `.bicep` file anywhere in the rep
 fail instead (`infra_none_but_bicep_present`): set `infra_dir` to the folder that holds the Bicep.
 
 **No unit test project.** PR-06 runs every test project in the solution that is not a security
-test project. With none, PR-06 fails with `no_unit_tests_found` ("the solution has no other test
-projects"); it is not optional and cannot be suppressed. Add a small xUnit project to the
-solution (the better fix). Until then, the dev lead and security owner can set
-`PR-06: { mode: warn, owner: "[Dev lead]", note: "no unit test project yet" }` in
-`.harness/rollout.yml`: PR-06 then warns instead of blocking, and every run, the PR comment and
-the dashboard list it as "always warns".
+test project. With none, PR-06 shows as NOT_CONFIGURED with the reason `no_unit_test_projects`,
+listed under "Not running in this repo", and the verdict does not count it. To make a missing
+unit test project fail the gate instead, set `require_unit_tests: true` in `.harness/app.yml`:
+PR-06 then fails with `no_unit_tests_found` ("the solution has no other test projects"). Adding a
+small xUnit project to the solution is the better fix either way.
 
 **Security tests.** Security tests (T01 to T04 and yours) run in their own job, "Security tests
 (T01-T04 and yours)", as check PR-06-SEC. A test project counts when its name ends in
@@ -309,12 +317,15 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
 ```sh
 python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
 ```
-Every row should say `ok`. Rows that say "could not read" need an admin token (that is what
-`BASELINE_TOKEN` gives the nightly).
+Every row should say `PASS` (or `SKIPPED` with a reason, for a setting your plan or tier does not
+have). A row that says `INFRA` ("could not read") needs a token with more rights: run `verify` as
+a repo admin (that is what `BASELINE_TOKEN` gives the nightly).
 
-The ruleset requires `verdict` from the moment it is applied. Until the caller workflows are on
-the default branch, no pull request can merge. Either apply after 1.9 is merged, or merge 1.9
-first with an admin bypass.
+**Order: dry run now, apply after the merge.** Do steps 1 to 3 now. Run step 4 (`--apply`) and
+the check above only after the harness pull request (1.9) is merged. The ruleset requires
+`verdict` from the moment it is applied, and with Code Security a finished CodeQL analysis too;
+applied earlier, the setup pull request itself cannot merge without an admin bypass. Steps 1.4
+to 1.6 do not need the ruleset.
 
 ### 1.4 Dependabot
 
@@ -380,7 +391,11 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 **Where:** `.harness/rollout.yml`. **Who:** dev lead and security owner agree.
 
 1. Open the pull request (1.9) and read the counts per gate in the verdict summary. The first
-   run on an existing app usually finds a backlog.
+   run on an existing app usually finds a backlog. Semgrep (PR-02, PR-02-HX, PR-05) scans only
+   the files a pull request changes, so the setup pull request does not show the Semgrep backlog
+   in existing code: the first push to the default branch scans everything and can turn
+   `verdict` red there. Size that backlog before you merge, with the full-scan command in
+   `harness/README.md#sizing-the-backlog`, and set the dates (or a baseline) from it.
 2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
@@ -829,9 +844,23 @@ changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again
    | summarize count() by RecordType, workflow
    ```
 
-**Check:** rows with `RecordType` `check`, `result` and `delivery` for `nightly-estate`. The run's
-delivery records include one `azure_monitor` row with outcome `sent`. If nothing arrives, see 7.1
-and 7.2.
+**Check:** rows with `RecordType` `check` and `result` for `nightly-estate`. `delivery` rows appear
+only when the run tried to send an alert (Teams, e-mail): a quiet first run has none. The
+`azure_monitor` send itself is not a row (it is the batch the rows came in): the notify step's
+log says `azure_monitor sent N rows (HTTP 204)`, and the run archive's `deliveries.jsonl` has its
+record. The first rows into a new table can take 10 minutes or more; wait and run the query
+again before you troubleshoot. If nothing arrives after 30 minutes, see 7.1 and 7.2.
+
+Then check that the dashboard has what it reads (2.8): the latest outcome per check, the same
+data as its "Latest status per check" panel:
+```kusto
+HarnessResults_CL
+| where TimeGenerated > ago(1d) and RecordType in ("check", "result")
+| summarize arg_max(TimeGenerated, status, reason) by repo, workflow, check_id
+| order by check_id asc
+```
+One row per check of the nightly, with `repo` your repo. Open the dashboard (3.1) and pick that
+repository: "Latest status per check" shows the same checks.
 
 ### 2.12 Teams Logic App
 
@@ -1042,7 +1071,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.1.2` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.1.3` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `verdict` to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is
@@ -1315,7 +1344,7 @@ Part 1, GitHub
 - [ ] `repo-baseline init` run; `baseline.toml`, `owners.yml` and the CODEOWNERS block committed
 - [ ] Environment `harness-main` created, deployment branch the default branch only
 - [ ] Secrets set on `harness-main` (Teams, heartbeats, optional tokens)
-- [ ] repo-baseline `plan` reviewed, `--apply` run, `verify` all ok
+- [ ] repo-baseline `plan` reviewed; after the harness pull request is merged, `--apply` run and `verify` all PASS
 - [ ] Dependabot alerts and updates on; `dependabot.yml` merged; the update jobs ran
 - [ ] Auto-merge left off in `updates.yml` (or, if chosen: "Allow auto-merge" on and in baseline.toml)
 - [ ] Reader token expiry dates noted; GitHub App considered for the team
