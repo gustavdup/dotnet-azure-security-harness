@@ -7,6 +7,177 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.2.0 (15 Dec 2026)
+
+**Controls first.** A lock table for gate modes, deadlines for security alerts with the KEV
+join, failed Dependabot security updates reported, Dependabot groups and labels, the Azure
+results schema 2 with three security rules and a year of history, Azure names derived from the
+resource group, and fewer runs. The plain names, the pull request comment rewrite, the
+collectors and the three dashboards move to 3.3 ([ROADMAP-3.3.md](docs/ROADMAP-3.3.md)).
+Deploy Azure before you upgrade the product repos (see "Upgrading from 3.1.x").
+
+### Gate modes: the lock table
+- **Some checks always block.** PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY,
+  HX-RESULTS, EST-01, AW-HEARTBEAT and GH-BASELINE run as `block`, whatever `rollout.yml` says.
+- **New findings always block** for PR-01, PR-03, PR-05, PR-06-SEC, PR-07 and WF-02: `warn` and
+  `warn-until` run as `block-new`; findings in a dated baseline or a suppression may wait.
+- **Warn windows** reach at most 90 days ahead. Permanent `warn` only for PR-09, PR-01-MED,
+  PR-01-CA, PR-06, EST-04 and EST-05. A `default` other than `block` runs as `block`.
+- In 3.2.0 a value the table does not allow is **forced, not an error**: the run summary, an
+  annotation and the comment ("Mode forced: ...") say what to change. 3.3 refuses them.
+- **WF-01 is split.** WF-01 is gate integrity (the verdict job, the harness source and pin,
+  `pull_request_target`, secrets or self-hosted runners on pull requests) and always blocks.
+  WF-02 is workflow hygiene (pins, `permissions: {}`, timeouts, `persist-credentials`,
+  dependabot.yml drift) with a dated baseline (`python -m harnesslib wf-baseline`,
+  `rollout.yml baselines.workflows`, at most 90 days). On a pull request the baseline and
+  rollout.yml are read from the base commit, so a pull request cannot baseline its own findings.
+- **Injection rules move into PR-02-HX** (SQL injection, unsafe deserialisation, XXE from
+  p/csharp). Until 2027-02-01 they stay in PR-02 and show as "Blocks soon"; from then they report
+  to PR-02-HX and ignore the baseline. A PR-02-HX exception is a suppression by finding
+  fingerprint with `approved_by` and `compensating_control` (`python -m harnesslib locked-findings`).
+- `timezone_offset_hours` must be -12 to 14, and a suppression's `created` may not be in the future.
+
+### Alerts and deadlines
+- **EST-07 deadlines by severity** from first detection: KEV 2 days (or the KEV due date if
+  earlier), critical 7, high 30, medium 90 (`estate.yml github_alerts.deadlines`). EST-07 fails on
+  an overdue alert and lists critical, high and KEV alerts not yet due as a warning.
+- **KEV join.** EST-07 reads the CISA KEV catalogue and classes a Dependabot alert whose CVE is in
+  it as KEV.
+- **Failed Dependabot security updates** are reported per alert (`security_update_failed`) with
+  the package, GHSA, error type and, for a transitive package, the parent and a resolutions hint.
+  HX-VERSIONS shows WARN for an update job whose last security update run failed (it showed
+  NOT_TRACKED).
+- **Only KEV pages.** `paging-rules.yml` pages for `kev-any-component` only; critical and
+  internet-facing goes to Teams with a 24-hour escalation (`notify_when`). `alert-routes.yml`
+  adds `dependabot-kev` to `page_allowed_sources`. An EST-06 payload keeps a critical finding critical.
+- **One `vuln_alert` row per open Dependabot alert** from the nightly (schema 2 only): repo,
+  `dedup_key`, state, severity, KEV, due date, package, ecosystem, GHSA, CVE, dependency scope,
+  fixed version, update error and linked pull request. Suppressed alerts are Acknowledged.
+
+### Azure
+- **Results schema 2** (`harness/azure/results`): new columns and record types (deployed now,
+  most rows arrive in 3.3), `HarnessResults_CL` keeps rows 365 days (setup.env
+  `HARNESS_TABLE_RETENTION_DAYS`), three rules behind `SECURITY_ALERT_RULES`: a critical or high
+  finding opened (notify), an item past its due date (notify, hourly), a KEV item past its due
+  date (page, hourly). The main-branch verdict rule ignores pull request rows.
+- `setup.sh` sets the repo variable `HARNESS_AZURE_SCHEMA=2` after the results deploy, on every
+  repo with a federated credential on the identity. Notify sends schema 2 rows only when it is 2.
+- **Names from the resource group.** `setup.sh` asks for the resource group, contacts and repo
+  (region only for a new group) and derives every name (`log-<stem>`, `dcr-<stem>-results`,
+  `id-<stem>-github`, `ag-<stem>-...`, `alert-<stem>-...`). Every rule has a "Security harness:
+  ..." display name, every resource the tags `workload`, `harness-install`, `managed-by`.
+  **Existing installs keep their names**: `--adopt` writes them to setup.env, and a name in
+  setup.env always wins.
+- **Rules that can never fire are not deployed** (W-3, W-4, N-5, N-6 without an Activity Log
+  export; W-1, W-2, N-4, N-8 without Entra audit logs) and are removed on a re-run.
+- **Retention is never lowered** unless `--lower-retention` is passed. Teardown deletes the
+  resource group only when its tags show setup created it, otherwise only resources tagged with
+  this install. setup.env values are checked against strict patterns. `--dry-run` never prompts
+  without a terminal and names a missing key.
+
+### Dependabot
+- **Harness repo update jobs run daily** (7-day cooldown kept). Product templates stay weekly.
+- **App groups.** npm security updates split into `npm-security-prod` and `npm-security-dev`.
+  NuGet version updates group as `nuget-abp`, `nuget-microsoft`, `nuget-test-tools`, then
+  `nuget-minor-patch`, minor and patch only; majors come one pull request each.
+  `app_open_pull_requests_limit: 3` for app jobs with version updates on. The 3.1.x shape is
+  still accepted in 3.2.x.
+- **Labels.** The `labels` job in `dependabot-auto-merge` adds `security-update` or
+  `routine-update` (`pull-requests: write` only, no checkout). repo-baseline creates these labels
+  and `harness-release`, `harness: warnings`, `harness-finding`, `severity:critical`,
+  `severity:high` and `kev`.
+
+### Fewer runs, smaller fixes
+- The `selftest` job runs only in the harness repo (`selftest: true` from `gate.yml`).
+- The harness repo's own advisory watch runs daily at 05:17 UTC and never pages (its heartbeat
+  allows 30 hours). Product repos keep every 4 hours.
+- The nightly runs at 00:23 UTC, off the hour. The product nightly drops its duplicate SDK row.
+- **PR-04 deletes every `.gitleaksignore`** before Gitleaks runs: Gitleaks 8.30.1 reads
+  `<source>/.gitleaksignore` even with `--gitleaks-ignore-path`. HX-SUPPRESS still fails on the file.
+- **The comment names the fixed version** for PR-01 and PR-03 (looked up in the GitHub advisory
+  database); "no fixed version" only when the advisory has none.
+- The PR-02-HX row shows the rule message, and long check names are no longer cut.
+- **HX-VERSIONS warns** when a caller's harness SHA is not the commit of the release named in its
+  `# vX.Y.Z` comment.
+- **GHCR housekeeping** (harness repo): `ghcr-cleanup` lists `ci-<commit>` images older than 30
+  days and deletes them only when run with `apply` (or `HARNESS_GHCR_CLEANUP=apply`). Release
+  digests are never deleted.
+- **Releases** push only the tag; no `release/vX.Y.Z` branch is left behind.
+
+### New, optional
+- **Local secret hook** (#77): `harness/bin/install-hooks.sh` installs a Gitleaks pre-commit hook
+  with the PR-04 rules, optionally turned on by a developer build (`githooks.targets`). Harness
+  README section 11, SETUP-GUIDE 1.12.
+- **Full security scan** (#79): `full-scan.yml` and the caller template
+  `harness/templates/caller/full-scan.yml` (by hand only) scan every commit for secrets and the
+  whole tree with the gate's scanners, and write one report. WF-01 accepts the caller.
+- **TODO, TO-CONFIGURE and TO-TEST lists** (#80) in `harness/docs/`.
+
+### Not in this release
+Moved to [ROADMAP-3.3.md](docs/ROADMAP-3.3.md) by the owner's scope decision (controls first,
+visibility next):
+- Plain display names for workflows, jobs and checks, and the new comment table (scope items 7, 8).
+- Pull request comment history, "passed with warnings" and the neutral warnings check, which is
+  also where the fix-it summary reaches the check run (items 5, 6, 14).
+- The 4-hour security inbox collector, the nightly Actions collector, an issue per finding,
+  `finding_issue` rows (the overdue rules cover them once they are sent), the triage comment on
+  Dependabot pull requests and the issue for a waiting harness security fix (items 2, 3, 4, 10).
+- The three dashboards (item 10). The schema 2 columns for them are deployed now.
+
+Drills, escapes, effectiveness numbers, accepted risks, the upgrade helper and AI-drafted
+improvement pull requests are planned in [SELF-IMPROVEMENT.md](docs/SELF-IMPROVEMENT.md) (new).
+
+### Upgrading from 3.1.x
+
+Do the steps in this order: Azure first, because the ingestion API drops columns the table does
+not declare.
+
+**1. Azure** (your machine, in a checkout of the harness at v3.2.0; Owner on the subscription):
+
+```sh
+cd dotnet-security-harness && git switch --detach v3.2.0
+harness/azure/setup.sh --adopt          # writes the existing names to harness/azure/setup.env; deploys nothing
+harness/azure/setup.sh --dry-run        # read the plan: names unchanged, retention, rules removed (C3), cost
+harness/azure/setup.sh                  # deploy; answers "yes" to the plan
+gh variable get HARNESS_AZURE_SCHEMA -R OWNER/APP    # 2
+```
+
+The deploy adds the schema 2 columns, the three security rules, display names and tags, and sets
+`HARNESS_AZURE_SCHEMA=2` on every repo with a federated credential on the identity. For a repo
+connected later: `harness/azure/setup.sh --add-repo OWNER/REPO`. Retention goes up to 365 days
+for `HarnessResults_CL` (the plan shows the cost); set `HARNESS_TABLE_RETENTION_DAYS` in
+setup.env for another value.
+
+**2. Labels** (repo-baseline creates the new labels; run it on the harness repo and on each
+product repo):
+
+```sh
+RB="$PWD/dotnet-security-harness/harness/github/repo-baseline/repo-baseline"   # the v3.2.0 checkout
+(cd dotnet-security-harness && python3.12 "$RB" --config .harness/baseline.toml plan --repo OWNER/dotnet-security-harness --apply)
+(cd APP && python3.12 "$RB" --config .harness/baseline.toml plan --repo OWNER/APP --apply)
+```
+
+**3. Product repo** (one pull request; `verdict` gates it):
+
+1. The callers: the Dependabot github-actions job opens the pull request that bumps the SHA and
+   `# v3.2.0` in every caller (weekly, after its 7-day cooldown), or bump them by hand.
+   The only caller template change is the nightly cron, `23 0 * * *` (optional, by hand; any
+   minute off the hour). Optional: copy `harness/templates/caller/full-scan.yml`.
+2. `.harness/estate.yml`: replace `max_age_days_high` with
+   `deadlines: {kev: 2, critical: 7, high: 30, medium: 90}` (the old key works in 3.2.x).
+   Expect EST-07 to fail on the first night for medium alerts older than 90 days and for alerts
+   whose security update failed: fix them or add dated suppressions by GHSA.
+3. `.harness/alert-routes.yml`: add `dependabot-kev` to `page_allowed_sources` and copy
+   `notify_escalation` from `harness/templates/settings/alert-routes.yml`.
+4. `.harness/rollout.yml`: set `default: block`. Before the upgrade merges, fix or suppress
+   PR-01, PR-03 and PR-06-SEC findings if they were in a warn mode (they now block). If WF-01 was
+   in a warn mode, record existing hygiene findings with `python -m harnesslib wf-baseline` in
+   its own pull request first (the baseline is read from the base commit). Before 2027-02-01,
+   fix or suppress the Semgrep injection findings (`python -m harnesslib locked-findings`).
+5. Optional: `.github/dependabot.yml` and `.harness/updates.yml` from the templates for the new
+   groups and `app_open_pull_requests_limit: 3`. The 3.1.x shape keeps passing WF-01 in 3.2.x.
+6. Optional: the local secret hook (`harness/bin/install-hooks.sh --target APP`).
+
 ## 3.1.3 (15 Dec 2026)
 
 **Fire drill and first-install fixes.** Fire drills on 3.1.2 and a real install on a product
@@ -87,14 +258,16 @@ reproduced against 3.1.2 and are blocked here.
 
 ### Upgrading
 1. Let Dependabot bump the callers to the v3.1.3 SHA (or set it by hand: the SHA of the release
-   commit and `# v3.1.3`). No caller workflow changes otherwise.
+   commit and `# v3.1.3`). Copy one template change by hand: `codeql.yml` gained two comment
+   lines (no behaviour change; the bump does not carry them).
 2. Add PR-02-HX to `.harness/rollout.yml` under `gates` (an existing file has no line for it, so
    it takes `default`; the shipped file has
    `PR-02-HX: { mode: block, owner: "[Security owner]", note: "Semgrep harness rules" }`). If your
    `default` is not `block`, add the line, or the harness rules follow your default.
-3. With `HARNESS_CODE_SECURITY` true: run
-   `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply` from the v3.1.3
-   tree to add the code scanning rule. Until you do, the nightly GH-BASELINE fails with
+3. With `HARNESS_CODE_SECURITY` true: from a v3.1.3 checkout of the harness, set
+   `RB=<harness checkout>/harness/github/repo-baseline/repo-baseline`, then run
+   `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/REPO --apply` in the harness
+   repo's checkout and again in each product repo's checkout, to add the code scanning rule. Until you do, the nightly GH-BASELINE fails with
    `ruleset.branch.code_scanning: rule missing`. Keep `.github/workflows/codeql.yml` running on
    every pull request to the default branch (no `paths` filter), or the rule holds the merge.
 4. Check `.harness/suppressions.yml`: a medium entry longer than 90 days or a low entry longer
