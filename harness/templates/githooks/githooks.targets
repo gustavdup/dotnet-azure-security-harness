@@ -1,0 +1,56 @@
+<Project>
+  <!--
+    Security harness: turn on the local secret hook (.githooks/pre-commit) for a developer's clone
+    on their first local build (harness/README.md#local-secret-hook). Import it from the
+    Directory.Build.targets at the top of the repo:
+
+      <Import Project="$(MSBuildThisFileDirectory).githooks/githooks.targets"
+              Condition="Exists('$(MSBuildThisFileDirectory).githooks/githooks.targets')" />
+
+    What it does: `git config core.hooksPath .githooks` in this clone, and only when all of these hold:
+      - not a CI or pipeline build (CI, GITHUB_ACTIONS, TF_BUILD unset; ContinuousIntegrationBuild not true),
+        not a design-time build, and HarnessGitHooks is not false (-p:HarnessGitHooks=false turns it off);
+      - this file is in .githooks/ at the top of a git work tree, next to pre-commit;
+      - core.hooksPath is not set at all (repo, global or system), so another hook manager is left alone;
+      - the clone has no pre-commit hook of its own in .git/hooks (setting hooksPath would bypass it).
+    It never fails a build: every command ignores its exit code and errors, and prints nothing
+    unless it changed the setting. Running it again changes nothing. To keep the hook off in one clone,
+    set the default yourself (git config core.hooksPath .git/hooks); it is then left alone.
+  -->
+  <Target Name="HarnessEnableGitHooks" BeforeTargets="Build"
+          Condition="'$(HarnessGitHooks)' != 'false' and '$(CI)' == '' and '$(GITHUB_ACTIONS)' == '' and '$(TF_BUILD)' == '' and '$(ContinuousIntegrationBuild)' != 'true' and '$(DesignTimeBuild)' != 'true' and Exists('$(MSBuildThisFileDirectory)pre-commit')">
+    <Exec Command="git config --get core.hooksPath" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_HarnessHooksPath" />
+      <Output TaskParameter="ExitCode" PropertyName="_HarnessHooksPathExit" />
+    </Exec>
+    <!-- Exit 1 with no output: the setting is not there. Anything else (set, git missing, an error) leaves it alone. -->
+    <Exec Condition="'$(_HarnessHooksPathExit)' == '1' and '$(_HarnessHooksPath)' == ''"
+          Command="git rev-parse --show-prefix" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_HarnessHooksPrefix" />
+      <Output TaskParameter="ExitCode" PropertyName="_HarnessHooksPrefixExit" />
+    </Exec>
+    <Exec Condition="'$(_HarnessHooksPrefixExit)' == '0' and '$(_HarnessHooksPrefix)' == '.githooks/'"
+          Command="git rev-parse --path-format=absolute --git-path hooks/pre-commit" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_HarnessOwnHook" />
+      <Output TaskParameter="ExitCode" PropertyName="_HarnessOwnHookExit" />
+    </Exec>
+    <PropertyGroup>
+      <_HarnessEnableHooks>false</_HarnessEnableHooks>
+      <_HarnessEnableHooks Condition="'$(_HarnessOwnHookExit)' == '0' and '$(_HarnessOwnHook)' != '' and !Exists('$(_HarnessOwnHook)')">true</_HarnessEnableHooks>
+    </PropertyGroup>
+    <Exec Condition="'$(_HarnessEnableHooks)' == 'true'"
+          Command="git config core.hooksPath .githooks" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" EchoOff="true"
+          StandardOutputImportance="low" StandardErrorImportance="low" ContinueOnError="true">
+      <Output TaskParameter="ExitCode" PropertyName="_HarnessSetExit" />
+    </Exec>
+    <Message Condition="'$(_HarnessSetExit)' == '0'" Importance="high"
+             Text="Security harness: turned on the local secret hook for this clone (git config core.hooksPath .githooks). To keep it off in this clone: git config core.hooksPath .git/hooks" />
+  </Target>
+</Project>
