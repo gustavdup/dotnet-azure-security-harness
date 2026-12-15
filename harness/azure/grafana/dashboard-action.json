@@ -1113,6 +1113,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -1309,7 +1321,7 @@
    "id": 11,
    "type": "table",
    "title": "Main branch: what blocks the latest gate run",
-   "description": "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes). Click Check for its response card, Status or Finished for the run, Commit for the commit.",
+   "description": "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), the harness's own checks included: a blocked main needs action whatever blocks it. Click Check for its response card, Status or Finished for the run, Commit for the commit.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1521,6 +1533,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -1911,6 +1935,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2277,6 +2313,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2607,6 +2655,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2742,6 +2802,366 @@
   {
    "id": 15,
    "type": "table",
+   "title": "Open access findings (GH-ACCESS)",
+   "description": "Collaborators, deploy keys, webhooks, apps and runners that are new or still pending since the access baseline (nightly GH-ACCESS), most severe first. Accept an entry or remove the access. Click Entry for the response card, Last run for the run.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 40,
+    "w": 24,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let accessRun = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"GH-ACCESS\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nHarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"access_entry\"\n| where $__contains(repo, $repository)\n| join kind=inner (accessRun) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| where state in (\"New\", \"Pending\")\n| extend Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4)\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, Entry = alert_title, Kind = component_type, State = state, [\"What to do\"] = summary,\n    Finding = finding, Owner = owner, Expires = expires, Repository = repo, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "INFRA": {
+         "color": "orange",
+         "index": 6,
+         "text": "ERROR"
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Entry"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last run"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 16,
+   "type": "table",
    "title": "Suppressions expiring in 14 days",
    "description": "An expired suppression fails its gate. Click Id for suppressions.yml, Gate for the response card.",
    "datasource": {
@@ -2750,7 +3170,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 40,
+    "y": 47,
     "w": 24,
     "h": 6
    },
@@ -2955,6 +3375,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3088,20 +3520,20 @@
    "links": []
   },
   {
-   "id": 16,
+   "id": 17,
    "type": "row",
    "title": "Advisories",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 46,
+    "y": 53,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 17,
+   "id": 18,
    "type": "table",
    "title": "Matches by severity (new, high confidence)",
    "description": "",
@@ -3111,7 +3543,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 54,
     "w": 8,
     "h": 8
    },
@@ -3316,6 +3748,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3413,7 +3857,7 @@
    "links": []
   },
   {
-   "id": 18,
+   "id": 19,
    "type": "table",
    "title": "Matches by component (all severities)",
    "description": "Click Advisories for the newest advisory (GitHub advisory, NVD or the feed's own page).",
@@ -3423,7 +3867,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 47,
+    "y": 54,
     "w": 16,
     "h": 8
    },
@@ -3628,6 +4072,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3743,7 +4199,7 @@
    "links": []
   },
   {
-   "id": 19,
+   "id": 20,
    "type": "table",
    "title": "Pages sent (alerts that paged the on-duty person)",
    "description": "",
@@ -3753,7 +4209,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 55,
+    "y": 62,
     "w": 24,
     "h": 8
    },
@@ -3958,6 +4414,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -4133,25 +4601,25 @@
    "links": []
   },
   {
-   "id": 20,
+   "id": 21,
    "type": "row",
    "title": "Identity (Azure alerts)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 63,
+    "y": 70,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 21,
+   "id": 22,
    "type": "text",
    "title": "About these alerts",
    "gridPos": {
     "x": 0,
-    "y": 64,
+    "y": 71,
     "w": 24,
     "h": 3
    },
@@ -4161,7 +4629,7 @@
    }
   },
   {
-   "id": 22,
+   "id": 23,
    "type": "table",
    "title": "Azure identity and control-plane alerts (30 days)",
    "description": "Azure Resource Graph, subscription from the Subscription variable. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert (acknowledge or close it there).",
@@ -4171,7 +4639,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 67,
+    "y": 74,
     "w": 24,
     "h": 8
    },
@@ -4374,6 +4842,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -4537,7 +5017,7 @@
    ]
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "timeseries",
    "title": "Entra changes on the alert list (AuditLogs)",
    "description": "Needs the Entra export (setup stage B). The panel link opens the Entra audit log.",
@@ -4547,7 +5027,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 75,
+    "y": 82,
     "w": 12,
     "h": 8
    },
@@ -4620,7 +5100,7 @@
    ]
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Control-plane changes on the alert list (AzureActivity)",
    "description": "Needs the Activity Log export (setup stage B). Click Operation for the Activity log of the newest resource it changed.",
@@ -4630,7 +5110,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 75,
+    "y": 82,
     "w": 12,
     "h": 8
    },
@@ -4835,6 +5315,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -4962,7 +5454,7 @@
    ]
   },
   {
-   "id": 25,
+   "id": 26,
    "type": "table",
    "title": "Escalation steps (escalation Logic App)",
    "description": "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert for the Azure alert.",
@@ -4972,7 +5464,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 83,
+    "y": 90,
     "w": 24,
     "h": 6
    },
@@ -5177,6 +5669,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }

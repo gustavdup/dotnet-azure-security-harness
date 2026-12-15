@@ -306,7 +306,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Value = count(), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=event%3Apull_request\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Value = count(), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=event%3Apull_request\"))",
       "resources": [
        "$workspace"
       ],
@@ -411,7 +411,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\" and Gate != \"DRAFT\"\n| summarize Value = round(100.0 * countif(Gate == \"BLOCKED\") / count(), 0), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=is%3Afailure\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\" and Gate != \"DRAFT\"\n| summarize Value = round(100.0 * countif(Gate == \"BLOCKED\") / count(), 0), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=is%3Afailure\"))",
       "resources": [
        "$workspace"
       ],
@@ -621,7 +621,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| summarize Value = round(100.0 * sumif(billable_minutes, mode == \"draft\") / sum(billable_minutes), 0),\n    link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| summarize Value = round(100.0 * sumif(billable_minutes, mode == \"draft\") / sum(billable_minutes), 0),\n    link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml\"))",
       "resources": [
        "$workspace"
       ],
@@ -726,7 +726,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where overall in (\"MISSING\", \"UNKNOWN\")\n| summarize Value = count(), link_value = take_any(run_url)",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where overall in (\"MISSING\", \"UNKNOWN\")\n| summarize Value = count(), link_value = take_any(run_url)",
       "resources": [
        "$workspace"
       ],
@@ -936,7 +936,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate\n| order by TimeGenerated asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate\n| order by TimeGenerated asc",
       "resources": [
        "$workspace"
       ],
@@ -1281,6 +1281,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -1502,7 +1514,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc",
       "resources": [
        "$workspace"
       ],
@@ -1694,6 +1706,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2006,6 +2030,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2304,7 +2340,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| order by started_at desc\n| take 200\n| project Started = started_at, PR = pr_number, Repository = repo, Gate, Mode = mode, Warnings = warnings,\n    [\"Duration (min)\"] = round(duration_s / 60.0, 1), [\"Estimated minutes\"] = billable_minutes, Event = event,\n    Commit = substring(commit, 0, 7), link_run = run_url, link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| order by started_at desc\n| take 200\n| project Started = started_at, PR = pr_number, Repository = repo, Gate, Mode = mode, Warnings = warnings,\n    [\"Duration (min)\"] = round(duration_s / 60.0, 1), [\"Estimated minutes\"] = billable_minutes, Event = event,\n    Commit = substring(commit, 0, 7), link_run = run_url, link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -2496,6 +2532,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3054,6 +3102,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }

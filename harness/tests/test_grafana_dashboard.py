@@ -381,3 +381,40 @@ def test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names(tmp_path)
 def test_setup_teardown_selects_all_three_dashboards():
     text = (AZURE / "setup.sh").read_text(encoding="utf-8")
     assert '(n == dash || n == dash_h || n == dash_a) && t == "microsoft.dashboard/dashboards"' in text
+
+
+# ---------------------------------------------------------------------------------------------- GH-ACCESS (lane 5 rows)
+
+ACCESS_ROWS = json.loads((Path(__file__).parent / "fixtures" / "collect" / "access_entry_rows.json").read_text())
+
+
+def _hr_columns(kql: str) -> set[str]:
+    return column_refs(kql) - {"TimeGenerated"}
+
+
+def test_access_panels_read_only_columns_the_gh_access_rows_carry():
+    """The row shape lane 5's GH-ACCESS sends (fixture): every HarnessResults_CL column the two
+    panels read is on those rows or in the envelope (repo, run_id, workflow), and declared."""
+    carried = set().union(*(r.keys() for r in ACCESS_ROWS)) | {"run_url", "commit"}
+    for dash, title in ((ACTION, "Open access findings (GH-ACCESS)"), (HEALTH, "Access check (GH-ACCESS): latest run")):
+        q = by_title(dash, title)["targets"][0]["azureLogAnalytics"]["query"]
+        cols = _hr_columns(q)
+        assert cols <= schema_columns(), (title, cols - schema_columns())
+        used = cols - {"RecordType", "check_id", "outcome", "reason", "mode", "owner", "harness_version", "new_findings",
+                       "backlog_findings", "workflow", "repo", "run_id", "run_url", "commit"}
+        assert used <= carried, (title, used - carried)
+        assert not B.lint(next(x for k, t, _, x in B.queries() if t == title))
+
+
+def test_open_access_findings_keep_new_and_pending_high_first_from_the_newest_good_run():
+    q = by_title(ACTION, "Open access findings (GH-ACCESS)")["targets"][0]["azureLogAnalytics"]["query"]
+    assert 'check_id == "GH-ACCESS" and outcome != "INFRA"' in q and 'RecordType == "access_entry"' in q
+    assert '| where state in ("New", "Pending")' in q and "| order by Rank asc" in q
+    keep = [r for r in ACCESS_ROWS if r["RecordType"] == "access_entry" and r["state"] in ("New", "Pending")]
+    assert [r["dedup_key"].split(":")[1] for r in keep] == ["collaborator"]
+    assert B.STATUS_COLOURS["New"] == "red" and B.STATUS_COLOURS["Pending"] == "orange"
+
+
+def test_access_entry_rows_cannot_fire_the_overdue_rules():
+    """access_entry rows carry dedup_key and state but no due date: overdueBase needs isnotnull(due)."""
+    assert all("due" not in r for r in ACCESS_ROWS)

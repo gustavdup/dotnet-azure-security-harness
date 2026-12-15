@@ -430,7 +430,11 @@ def run_rows(api, repo: str, now: datetime) -> tuple[list[dict], list[str]]:
             notes.append(f"pr_run rows: archives read for the newest {MAX_ARCHIVES} pr-gate runs only")
         base = {"repo": repo, "workflow": PR_GATE, "run_id": w["run_id"], "attempt": attempt, "pr_number": w["pr_number"],
                 "event": w["event"], "started_at": w["started_at"], "commit": w["commit"], "run_url": w["run_url"]}
-        rows.append({"RecordType": PR_RUN, **base, "conclusion": w["conclusion"], "duration_s": w["duration_s"],
+        # The required `verdict` job's conclusion, from the Actions API (not from the archive, which
+        # the pull request could have written): the dashboard counts a run as PASS only when this
+        # is success and the archive agrees.
+        vjob = next((j for j in jobs or [] if j.get("name") == "verdict"), None)
+        rows.append({"RecordType": PR_RUN, **base, "conclusion": (vjob or run).get("conclusion"), "duration_s": w["duration_s"],
                      "billable_minutes": w["billable_minutes"],
                      # No readable archive: MISSING, never a pass.
                      "overall": a["overall"] if a else "MISSING", "mode": a["mode"] if a else None,

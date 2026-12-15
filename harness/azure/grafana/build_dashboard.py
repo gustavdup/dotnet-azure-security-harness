@@ -42,6 +42,7 @@ Sources, all in the same Log Analytics workspace unless noted:
     last 30 days, for the Identity row.
 
 Run after changing a panel:  python3 harness/azure/grafana/build_dashboard.py
+(needs harness/requirements.txt installed: check titles come from checks.yml through harnesslib.policy)
 Check every query:           python3 harness/azure/grafana/build_dashboard.py --queries
 (prints each query with the Grafana macros and default variable values filled in, as JSON lines,
 after an offline syntax check: balanced brackets and strings, known operators after each pipe, no
@@ -168,6 +169,8 @@ STATUS_COLOURS = {
     "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
     "SKIPPED": "text", "NOT_RUN": "text", "OVERDUE": "red", "APPROVED": "green", "CHANGES_REQUESTED": "red",
     "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
+    # access entries (GH-ACCESS, 3.3.1): New is red (above, Azure alert state)
+    "Pending": "orange", "Accepted": "green", "Baseline": "text",
 }
 # Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
 # not run (permission, outage, timeout, no results); never a pass.
@@ -440,12 +443,17 @@ RUNS = f"""{T}
 {F_ALL}
 | summarize arg_max(TimeGenerated, *) by repo, run_id, attempt"""
 
+# Gate: the archive's overall (untrusted: the run built the pull request's code) must agree with
+# the required verdict job's conclusion from the Actions API (conclusion); if not, ERROR.
 PR_RUNS = f"""{T}
 {F_TIME}
 | where RecordType == "pr_run"
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by repo, run_id, attempt
-| extend Gate = case(overall == "PASS" and warnings > 0, "PASS with warnings", overall == "PASS", "PASS", overall == "FAIL", "BLOCKED",
+| extend Gate = case(
+    overall == "PASS" and conclusion != "success", "ERROR",
+    overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR",
+    overall == "PASS" and warnings > 0, "PASS with warnings", overall == "PASS", "PASS", overall == "FAIL", "BLOCKED",
     overall == "DRAFT", "DRAFT", "ERROR")"""
 
 PR_CHECKS = f"""{CHECK_NAMES}
@@ -458,6 +466,22 @@ PR_CHECKS = f"""{CHECK_NAMES}
 
 PR_URL = f'iff(isnotempty(repo) and isnotnull(pr_number), {GH}, "/pull/", tostring(pr_number)), "")'
 SETTINGS_DOC = doc_url("response-cards")
+
+# Access drift (GH-ACCESS, 3.3.1): access_entry rows of the newest nightly per repo whose GH-ACCESS
+# ran (an INFRA run sends no rows, so it is skipped, not read as "nothing open"). State: New (not
+# accepted yet), Pending, Accepted, Baseline (recorded on the first run).
+ACCESS = f"""let accessRun = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "check" and check_id == "GH-ACCESS" and outcome != "INFRA"
+{F_REPO}
+| summarize arg_max(TimeGenerated, run_id) by repo
+| project repo, run_id;
+{T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "access_entry"
+{F_REPO}
+| join kind=inner (accessRun) on repo, run_id
+| summarize arg_max(TimeGenerated, *) by repo, dedup_key"""
 
 # ---------------------------------------------------------------------------------------------- Action needed
 
@@ -567,7 +591,8 @@ let latest = {T}
 | project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,
     Commit = substring(commit, 0, 7), link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_commit = {COMMIT_URL}
 | order by Repository asc, Check asc""", pos(0, 13, 24, 7),
-          "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes). "
+          "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), "
+          "the harness's own checks included: a blocked main needs action whatever blocks it. "
           "Click Check for its response card, Status or Finished for the run, Commit for the commit.",
           links={"Check": ("link_doc", "Response card"), "Status": RUN_LINK, "Finished": RUN_LINK,
                  "Commit": ("link_commit", "Commit")}),
@@ -600,6 +625,17 @@ prs
           "From the nightly collector (security_pr rows). Verdict on head: the required verdict check on the pull "
           "request's newest commit. Click PR or Title for the pull request.", dashboard_time=False,
           links={"PR": ("link_pr", "Pull request"), "Title": ("link_pr", "Pull request")}),
+    table("Open access findings (GH-ACCESS)", f"""{ACCESS}
+| where state in ("New", "Pending")
+| extend Rank = {SEVERITY_RANK}
+| order by Rank asc, TimeGenerated desc
+| project Severity = severity, Entry = alert_title, Kind = component_type, State = state, ["What to do"] = summary,
+    Finding = finding, Owner = owner, Expires = expires, Repository = repo, ["Last run"] = TimeGenerated,
+    link_doc = {CHECK_DOC}, link_run = {RUN_URL}""", pos(0, 37, 24, 7),
+          "Collaborators, deploy keys, webhooks, apps and runners that are new or still pending since the access "
+          "baseline (nightly GH-ACCESS), most severe first. Accept an entry or remove the access. Click Entry for the "
+          "response card, Last run for the run.", dashboard_time=False,
+          links={"Entry": ("link_doc", "Response card"), "Last run": RUN_LINK}),
     table("Suppressions expiring in 14 days", f"""{CHECK_NAMES}
 {T}
 {F_TIME}
@@ -611,7 +647,7 @@ prs
 | project Id = suppression_id, Gate = CheckName, Check = check_id, Owner = owner, Expires = expires,
     Days = datetime_diff('day', todatetime(expires), startofday(now())), Repository = repo,
     link_file = {SUPPRESSIONS_FILE}, link_doc = {CHECK_DOC}
-| order by Days asc""", pos(0, 37, 24, 6), "An expired suppression fails its gate. Click Id for suppressions.yml, Gate "
+| order by Days asc""", pos(0, 44, 24, 6), "An expired suppression fails its gate. Click Id for suppressions.yml, Gate "
           "for the response card.", links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
 ]
 
@@ -763,6 +799,15 @@ HEALTH = [
 | order by Status asc""", pos(0, 40, 12, 6),
           "Repo settings compared with baseline.toml every night. Click Status or Last run for the run, Detail for the "
           "response card.", links={"Status": RUN_LINK, "Last run": RUN_LINK, "Detail": ("link_doc", "Response card")}),
+    table("Access check (GH-ACCESS): latest run", f"""{CHECK_NAMES}
+{LATEST_CHECKS}
+| where check_id == "GH-ACCESS"
+| project Repository = repo, Status = outcome, Detail = reason, ["Last run"] = TimeGenerated, link_run = {RUN_URL}, link_doc = {CHECK_DOC}
+| order by Status asc""", pos(0, 46, 24, 6),
+          "Whether the nightly access check could read collaborators, deploy keys, webhooks, apps and runners (ERROR: "
+          "it could not; never a pass), and baseline_recorded on its first run. Open findings are on Action needed. "
+          "Click Status or Last run for the run, Detail for the response card.",
+          links={"Status": RUN_LINK, "Last run": RUN_LINK, "Detail": ("link_doc", "Response card")}),
     table("Reader tokens (expiry)", f"""{T}
 {F_TIME}
 | where RecordType == "token_expiry"
@@ -784,9 +829,9 @@ HEALTH = [
 | project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, ["Flips on"] = flip_date,
     ["Days left"] = datetime_diff('day', todatetime(flip_date), startofday(now())),
     Backlog = backlog_findings, Owner = owner, link_doc = {CHECK_DOC}, link_rollout = {ROLLOUT_DOC}
-| order by ["Days left"] asc""", pos(0, 46, 24, 7), "Click Gate for its response card, Flips on for the rollout dates.",
+| order by ["Days left"] asc""", pos(0, 52, 24, 7), "Click Gate for its response card, Flips on for the rollout dates.",
           links={"Gate": ("link_doc", "Response card"), "Flips on": ("link_rollout", "Rollout dates")}),
-    alerts_table("Harness alerts (the harness's own checks)", True, pos(0, 53, 24, 7),
+    alerts_table("Harness alerts (the harness's own checks)", True, pos(0, 59, 24, 7),
                  "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and "
                  "updates), last 7 days. State: the State variable (default Open)."),
 ]

@@ -415,3 +415,20 @@ def test_collectors_are_independent_of_the_estate_job_and_the_sender_waits():
     send = WF["jobs"]["collect-send"]
     assert send["needs"] == ["collect-prs", "collect-runs"] and send["if"].startswith("${{ always() && vars.AZURE_CLIENT_ID")
     assert WF["permissions"] == {}
+
+
+def test_pr_run_conclusion_is_the_verdict_job_not_the_archive():
+    """A pull request can write its own archive and say PASS. The pr_run row carries the required
+    verdict job's conclusion from the Actions API; the dashboard shows PASS only when both agree."""
+    api = _runs_api(_zip({C.ARCHIVE_MEMBER: _verdict("PASS", [{"check_id": "PR-04", "outcome": "PASS"}])}))
+    api.routes[f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs"] = {"jobs": [
+        _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z", "failure"),
+        _job("verdict", "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", "failure")]}
+    rows, _ = C.run_rows(api, REPO, NOW)
+    run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
+    assert run["overall"] == "PASS" and run["conclusion"] == "failure"
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    bd = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    assert 'overall == "PASS" and conclusion != "success", "ERROR"' in bd.PR_RUNS
+    assert bd.PR_RUNS.index('conclusion != "success", "ERROR"') < bd.PR_RUNS.index('overall == "PASS", "PASS"')

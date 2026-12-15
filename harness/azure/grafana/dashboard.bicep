@@ -61,13 +61,24 @@ var actionJson = string(loadJsonContent('dashboard-action.json'))
 var healthJson = string(loadJsonContent('dashboard-health.json'))
 var activityJson = string(loadJsonContent('dashboard-activity.json'))
 
-func fill(json string, sub string, ws string, action string, health string, activity string) string =>
-  replace(replace(replace(replace(replace(json,
-    'harness-default-subscription', sub),
-    'harness-default-workspace', ws),
-    'https://portal.azure.com/#harness-dashboard-action', action),
-    'https://portal.azure.com/#harness-dashboard-health', health),
-    'https://portal.azure.com/#harness-dashboard-activity', activity)
+// The same five replacements in each (plain variables, not a user-defined function, so the
+// compiled template keeps the classic language version that installs already deploy).
+var sub = subscription().subscriptionId
+var actionDefinitionJson = replace(replace(replace(replace(replace(actionJson,
+  'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
+  'https://portal.azure.com/#harness-dashboard-action', actionUrl),
+  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
+var healthDefinitionJson = replace(replace(replace(replace(replace(healthJson,
+  'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
+  'https://portal.azure.com/#harness-dashboard-action', actionUrl),
+  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
+var activityDefinitionJson = replace(replace(replace(replace(replace(activityJson,
+  'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
+  'https://portal.azure.com/#harness-dashboard-action', actionUrl),
+  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
 
 var dashboardTags = union(tags, {
   GrafanaDashboardTags: 'security-harness'
@@ -88,7 +99,7 @@ resource actionDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinitions@2
   parent: action
   name: 'default'
   properties: {
-    serializedData: fill(actionJson, subscription().subscriptionId, workspace.id, actionUrl, healthUrl, activityUrl)
+    serializedData: actionDefinitionJson
   }
 }
 
@@ -105,7 +116,7 @@ resource healthDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinitions@2
   parent: health
   name: 'default'
   properties: {
-    serializedData: fill(healthJson, subscription().subscriptionId, workspace.id, actionUrl, healthUrl, activityUrl)
+    serializedData: healthDefinitionJson
   }
 }
 
@@ -122,7 +133,7 @@ resource activityDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinitions
   parent: activity
   name: 'default'
   properties: {
-    serializedData: fill(activityJson, subscription().subscriptionId, workspace.id, actionUrl, healthUrl, activityUrl)
+    serializedData: activityDefinitionJson
   }
 }
 

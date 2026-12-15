@@ -1186,6 +1186,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -1576,6 +1588,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -1930,6 +1954,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2284,6 +2320,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -2674,6 +2722,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3010,6 +3070,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3364,6 +3436,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3522,6 +3606,390 @@
   },
   {
    "id": 17,
+   "type": "table",
+   "title": "Access check (GH-ACCESS): latest run",
+   "description": "Whether the nightly access check could read collaborators, deploy keys, webhooks, apps and runners (ERROR: it could not; never a pass), and baseline_recorded on its first run. Open findings are on Action needed. Click Status or Last run for the run, Detail for the response card.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 49,
+    "w": 24,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-ACCESS\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "INFRA": {
+         "color": "orange",
+         "index": 6,
+         "text": "ERROR"
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Status"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last run"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Detail"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Response card",
+          "url": "${__data.fields.link_doc}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    },
+    "sortBy": [
+     {
+      "displayName": "Last run",
+      "desc": true
+     }
+    ]
+   },
+   "links": []
+  },
+  {
+   "id": 18,
    "type": "table",
    "title": "Reader tokens (expiry)",
    "description": "HX-VERSIONS reads each reader token's expiry. Click Token for the repo's Actions secrets.",
@@ -3736,6 +4204,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -3851,7 +4331,7 @@
    "links": []
   },
   {
-   "id": 18,
+   "id": 19,
    "type": "table",
    "title": "Gates in warn mode (each flips to blocking on its date)",
    "description": "Click Gate for its response card, Flips on for the rollout dates.",
@@ -3861,7 +4341,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 49,
+    "y": 55,
     "w": 24,
     "h": 7
    },
@@ -4066,6 +4546,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -4199,7 +4691,7 @@
    "links": []
   },
   {
-   "id": 19,
+   "id": 20,
    "type": "table",
    "title": "Harness alerts (the harness's own checks)",
    "description": "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and updates), last 7 days. State: the State variable (default Open).",
@@ -4209,7 +4701,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 56,
+    "y": 62,
     "w": 24,
     "h": 7
    },
@@ -4414,6 +4906,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -4607,25 +5111,25 @@
    ]
   },
   {
-   "id": 20,
+   "id": 21,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 63,
+    "y": 69,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 21,
+   "id": 22,
    "type": "text",
    "title": "About versions",
    "gridPos": {
     "x": 0,
-    "y": 64,
+    "y": 70,
     "w": 24,
     "h": 3
    },
@@ -4635,7 +5139,7 @@
    }
   },
   {
-   "id": 22,
+   "id": 23,
    "type": "table",
    "title": "Harness version and update health",
    "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
@@ -4645,7 +5149,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 67,
+    "y": 73,
     "w": 24,
     "h": 4
    },
@@ -4850,6 +5354,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -5019,7 +5535,7 @@
    "links": []
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
    "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
@@ -5029,7 +5545,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 71,
+    "y": 77,
     "w": 24,
     "h": 8
    },
@@ -5234,6 +5750,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
@@ -5391,7 +5919,7 @@
    "links": []
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
    "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
@@ -5401,7 +5929,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 79,
+    "y": 85,
     "w": 24,
     "h": 10
    },
@@ -5606,6 +6134,18 @@
         "failure": {
          "color": "red",
          "index": 43
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 44
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 45
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 46
         }
        }
       }
