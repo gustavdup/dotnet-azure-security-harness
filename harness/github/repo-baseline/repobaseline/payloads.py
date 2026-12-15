@@ -5,6 +5,7 @@ Nothing here touches the network, so all of it is unit tested.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -395,6 +396,15 @@ def read_oidc_subject_prefix(runner, owner: str, repo: str) -> tuple[str, str]:
     return oidc_subject_prefix(owner, repo, sub, meta)
 
 
+def fic_name(owner: str, repo: str, environment: str) -> str:
+    """Federated credential name: github-<owner>-<repo>-<environment>, every character other than
+    a letter, digit, - or _ replaced by -, at most 120 characters. The same as fic_name() in
+    harness/azure/setup.sh, so the credential this prints is the one setup.sh creates (one per repo
+    and environment, so several repos can share one managed identity)."""
+    raw = f"{owner}-{repo}-{environment}"
+    return ("github-" + re.sub(r"[^A-Za-z0-9_-]", "-", raw))[:120]
+
+
 def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[FederatedCredential]:
     """Federated credentials the team must create in Entra, one per environment.
 
@@ -408,7 +418,7 @@ def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[Fe
     for env in cfg["environments"]:
         out.append(FederatedCredential(
             environment=env,
-            name=f"github-{ctx.repo}-{env}"[:120],
+            name=fic_name(ctx.owner, ctx.repo, env),
             issuer=cfg["oidc"]["issuer"],
             subject=f"{prefix}:environment:{env}",
             audiences=[cfg["oidc"]["audience"]],

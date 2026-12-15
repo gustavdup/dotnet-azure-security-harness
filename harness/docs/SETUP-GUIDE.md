@@ -677,7 +677,10 @@ az identity federated-credential create --subscription $SUB -g $RG --identity-na
 ```
 
 One credential per product repo and environment: each repo that sends results gets its own, named
-after the repo, on the same identity.
+`github-<owner>-<repo>-<environment>`, on the same identity. `harness/azure/setup.sh` (stage E1)
+and `repo-baseline oidc --repo $REPO --environment harness-main` use exactly this name and this
+managed identity; the `oidc` command prints the ready `az identity federated-credential create`
+line.
 
 **The subject must be exactly what GitHub puts in the token.** GitHub now issues **immutable
 subjects** for many repos: `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`,

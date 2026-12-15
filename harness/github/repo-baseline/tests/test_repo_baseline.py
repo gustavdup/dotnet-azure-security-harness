@@ -250,6 +250,21 @@ class PayloadTests(unittest.TestCase):
                          {"status": "enabled"})
         self.assertNotIn("advanced_security", body["security_and_analysis"])
 
+    def test_fic_name_matches_setup_sh(self):
+        """repo-baseline oidc prints the credential name setup.sh creates (harness/azure/setup.sh fic_name)."""
+        import re as _re
+        import subprocess
+        sh = (Path(__file__).resolve().parents[3] / "azure" / "setup.sh").read_text(encoding="utf-8")
+        fn = _re.search(r"^fic_name\(\) \{.*?^\}", sh, _re.S | _re.M).group(0)
+        for owner, repo, env in (("acme", "app", "harness-main"), ("My.Org", "a.b_c", "prod"), ("o", "r" * 130, "e")):
+            got = subprocess.run(["bash", "-c", fn + '\nfic_name "$1" "$2"', "x", f"{owner}/{repo}", env],
+                                 capture_output=True, text=True, check=True).stdout
+            self.assertEqual(P.fic_name(owner, repo, env), got)
+        self.assertEqual(P.fic_name("acme", "app", "harness-main"), "github-acme-app-harness-main")
+        out = PL.render_oidc(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
+        self.assertIn("az identity federated-credential create", out)
+        self.assertIn("--name github-acme-app-prod", out)
+
     def test_oidc_subjects(self):
         subs = P.oidc_subjects(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
         self.assertEqual([s.subject for s in subs],
