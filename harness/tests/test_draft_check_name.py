@@ -208,3 +208,42 @@ def test_wf01_refuses_another_job_with_the_draft_name_expression():
         "    steps:\n      - run: \"true\"\n")
     o = _wf01(files)
     assert o.status == "FAIL" and "could render as `verdict`" in o.detail, o.detail
+
+
+# --------------------------------------------------------------------------- old caller, new pr-gate
+# A product repo whose Dependabot bump changes only the pinned SHA keeps the 3.2.1 caller body
+# (`name: verdict`, `[ "$RESULT" = "pass" ]`) against the 3.3 pr-gate outputs. It must fail closed:
+# no draft and no dirty ready run may turn the required check green.
+OLD_CALLER = Path(__file__).resolve().parent / "fixtures" / "caller-pr-gate-3.2.1.yml"
+
+
+def test_an_old_caller_never_passes_with_the_new_outputs():
+    job = yaml.safe_load(OLD_CALLER.read_text())["jobs"]["verdict"]
+    assert job["name"] == REQUIRED            # the old caller always reports the required check
+    for result in RESULTS:
+        code = _run_outer(job, result)
+        assert (code == 0) == (result == "pass"), (result, code)
+    # Every value the 3.3 inner verdict can output on a draft is a failure for the old caller.
+    for result in ("draft-pass", "draft-fail", "fail", ""):
+        assert _run_outer(job, result) != 0, result
+
+
+def test_the_inner_verdict_outputs_pass_only_on_a_full_run(tmp_path):
+    """The old caller's only green path is the exact output "pass"; the 3.3 inner verdict gives it
+    only on a non-draft run whose aggregate exited 0 (so a draft, clean or dirty, never reaches it)."""
+    for draft in ("true", "false"):
+        for code in ("0", "1", "2", "3", "4", ""):
+            for v in (CLEAN_DRAFT, None):
+                _, out = _run_inner(tmp_path, draft, code, v)
+                if out.get("result") == "pass":
+                    assert (draft, code) == ("false", "0"), (draft, code, out)
+
+
+def test_wf01_flags_an_old_caller_verdict_job():
+    """Upgrade note: with the 3.3 template, WF-01 fails a caller that kept the 3.2.1 verdict job
+    (fail closed; the pin bump alone turns every pull request red until the job is copied)."""
+    files = _callers()
+    old = OLD_CALLER.read_text().replace("OWNER/", "example-owner/").replace("CHANGE-ME-40-char-commit-sha", SHA)
+    files[".github/workflows/pr-gate.yml"] = old.split("# FIXTURE:", 1)[-1].split("\n", 1)[1]
+    o = _wf01(files)
+    assert o.status == "FAIL" and "differs from the template job" in o.detail, o.detail
