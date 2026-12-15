@@ -319,3 +319,11 @@ def test_a_check_seen_without_findings_on_one_side_is_not_compared():
     k1, r1 = P.fingerprints(_v(block={"PR-04": []}))
     k2, r2 = P.fingerprints(_v(block={"PR-04": [SECRET], "PR-06": [{"test": "T.A", "message": "test failed: T.A"}]}))
     assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (1, 0)
+
+
+def test_a_run_after_a_crashed_run_is_not_called_the_first_run():
+    b1 = P.plan(None, _v(), _latest, "10", "1", "u").body
+    b2 = P.plan(b1, None, _latest, "11", "1", "u").body
+    pl = P.plan(b2, _v(), _latest, "12", "1", "u")
+    assert P.summary_line(pl.state).endswith("not compared")
+    assert P.summary_line(P.parse(pl.body).entries[0][0]).endswith("first run")

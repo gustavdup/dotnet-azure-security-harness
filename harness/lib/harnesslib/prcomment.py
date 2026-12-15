@@ -769,7 +769,7 @@ def summary_line(st: dict) -> str:
     parts = [_when(st.get("time", "")), f"commit {esc(str(st.get('commit') or '')[:7], 12)}" if st.get("commit") else "",
              mode, esc(st.get("result", ""), 80)]
     if st.get("new") is None:
-        parts.append("first run")
+        parts.append("first run" if st.get("first", True) else "not compared")
     else:
         parts.append(f"{int(st.get('new') or 0)} new, {int(st.get('fixed') or 0)} fixed")
     return " · ".join(p for p in parts if p)
@@ -918,6 +918,7 @@ def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str,
     st = new_state(verdict, base, run_id, attempt, url, now, head_sha=head_sha if re.fullmatch(r"[0-9a-f]{40}", head_sha or "") else "")
     if not verdict:
         st["new"] = st["fixed"] = None
+    st["first"] = p.state is None and not entries
     if base and isinstance(base.get("keys"), list):
         st["base_keys"], st["base_ran"] = base["keys"], base.get("ran") or []
     return Plan(body=compose(st, render_latest(st), entries), state=st)
