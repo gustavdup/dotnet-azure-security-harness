@@ -16,7 +16,7 @@ release; the harness code runs from a versioned container image pinned by digest
 | `examples/security-tests/` | Example security tests T01 to T04, written for the sample app the harness was first tested on. Models for your own tests, not for copying |
 
 **Installing in a product repo:** clone the harness at a release tag (for example
-`git clone --branch v3.1.2 https://github.com/OWNER/dotnet-security-harness`), copy the templates and
+`git -c advice.detachedHead=false clone --branch v3.1.3 https://github.com/OWNER/dotnet-security-harness`), copy the templates and
 run `repo-baseline init` from that release tree: [harness/README.md, section 11](harness/README.md#central-harness)
 and [harness/docs/SETUP-GUIDE.md](harness/docs/SETUP-GUIDE.md), part 1.
 **Changing or releasing the harness:** [changing](harness/README.md#changing-the-harness),

@@ -7,6 +7,106 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.1.3 (15 Dec 2026)
+
+**Fire drill and first-install fixes.** Fire drills on 3.1.2 and a real install on a product
+repo found a verdict message that hid tampering, two detection gaps, a missing merge rule, and
+setup steps that were wrong or missing. Each code fix has a test, and the drill bypasses were
+reproduced against 3.1.2 and are blocked here.
+
+### Changed checks
+- **PR-02-HX: the harness's own Semgrep rules are their own check, in block mode by default.**
+  Until now the harness rules (`harness-*`, for example `harness-efcore-raw-sql`) and the
+  Semgrep registry rules were one check, PR-02, so a backlog window for PR-02
+  (`warn-until`, `block-new`) also muted a new raw SQL injection. They now report as PR-02-HX
+  ("Semgrep: harness rules"), which `rollout.yml` sets to `block`. PR-02 keeps the registry rules
+  and its own dates; PR-05 keeps the ABP rules. A team can still give PR-02-HX dates, on purpose.
+- **PR-04-KEYS reads `.snk` files, and `.keystore` joins the key list.** Until now a `.snk` file
+  was not checked at all. A strong-name key pair (`sn -k`, a PRIVATEKEYBLOB) fails
+  PR-04-KEYS (`snk-private-key`); a public key file (`sn -p`) passes. `.pem` files are read the
+  same way (`pem-private-key`). The key lists are in one place, the harness's
+  `harness/config/guard.yml`: `key_file_extensions` (always fail) and
+  `content_checked_key_extensions` (fail only when they hold a private key). The Gitleaks path
+  rule uses the same always-fail list.
+- **PR-03 reads the dependency review action's outputs.** The row now names the package, the
+  version, the advisory and the severity, and license or denied-package failures, instead of
+  "dependency review failed".
+- **The verdict says when results were changed after they were sealed.** A result that does not
+  match its job's seal is reported as tampering: the comment's header says "the harness's results
+  were changed by code in this pull request", HX-RESULTS lists what changed, and the checks of
+  that job show `results_not_trusted` instead of a plain fail or "could not be read". A missing
+  seal shows `results_not_verified`.
+
+### The pull request comment and the nightly
+- **Blocks soon.** A gate that flips to block within 14 days, and a baseline that expires within
+  14 days, are listed in the comment ("In 13 days (2026-12-28) PR-07-BASICAUTH will block: 2
+  existing findings") and as warnings in the nightly. Harness README section 5 has the backlog
+  workflow ("Working the backlog before a flip").
+- **Each row says what to fix.** PR-01 names the project and whether the package is direct or
+  transitive; PR-03 the package and advisory; WF-01 the rule broken (22 workflow rules, each with
+  its own hint); a failed build shows the first compiler errors with file and line.
+- **The "how to read this" link** points to the harness README at the release in use, not to a
+  path in the product repo (which was a 404).
+- **Semgrep fingerprints.** A full scan writes `semgrep.baseline.json` into the run archive, and
+  `python -m harnesslib semgrep-baseline` builds or merges a baseline file from a Semgrep report
+  (harness README `#sizing-the-backlog`).
+
+### Settings and setup
+- **Code scanning rule in the ruleset.** With `HARNESS_CODE_SECURITY` true, `repo-baseline plan
+  --apply` adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high
+  or higher, alerts at error level), and `verify` checks it (`ruleset.branch.code_scanning`). Opt
+  out with `require_code_scanning = false` under `[branch_ruleset]`.
+- **Suppression caps for medium and low.** At most 90 days for medium and 180 for low (critical 7
+  and high 30 as before). HX-POLICY fails a longer entry.
+- **One federated credential name.** `repo-baseline oidc` and `harness/azure/setup.sh` both use
+  `github-<owner>-<repo>-<environment>` on the same managed identity.
+- **EST-07** says `no_codeql_analysis_on_default_branch` until CodeQL has run once on the default
+  branch, instead of a bare HTTP 404.
+- **`harness/azure/setup.sh`:** per-install names for the Activity Log and Entra exports
+  (`harness-activity-log-<resource group>-<workspace>`, `harness-entra-<resource group>-<workspace>`;
+  an existing export with the old fixed name that already sends to this workspace keeps it), and
+  a refusal to redirect another install's export or to deploy when the existing exports cannot be
+  read; the AzureActivity rules (W-3, W-4, N-5, N-6) are
+  not created when no Activity Log reaches the workspace; a warning when another install's W-4
+  would page; the cost line counts only the rules deployed; `--add-repo OWNER/REPO` connects one
+  more repo to an install; `--only missed-run-rules` turns the missed-run rules on later.
+- **notify** says `azure_monitor sent N rows (HTTP 204)`; the advisory watch lists a feed that is
+  off (NVD without a key) as NOT_CONFIGURED.
+- **Docs:** harness README section 3 lists everything HX-SUPPRESS catches; SETUP-GUIDE fixes the
+  apply-after-merge order (1.3), the PR-06 text for a repo with no unit tests (NOT_CONFIGURED
+  unless `require_unit_tests: true`), `verify` rows (PASS, not "ok"), the Semgrep backlog that a
+  diff-aware pull request does not show (1.6), `anonymous_allowlist_file` and
+  `stack-manifest.yml` (1.1), the annotated tag note when cloning, one `BASELINE_TOKEN`
+  permission list (repo or environment secret), the `init` answer keys, and the row check after
+  the first nightly (2.11: delivery rows, ingestion delay, a KQL check for the dashboard).
+
+### Not in this release
+- The fix-it summary stays in the `verdict` job's step summary; it is not copied into the check
+  run's output, because that needs `checks: write` on the caller's `verdict` job and every product
+  caller would have to change (WF-01 compares it to the template).
+
+### Upgrading
+1. Let Dependabot bump the callers to the v3.1.3 SHA (or set it by hand: the SHA of the release
+   commit and `# v3.1.3`). No caller workflow changes otherwise.
+2. Add PR-02-HX to `.harness/rollout.yml` under `gates` (an existing file has no line for it, so
+   it takes `default`; the shipped file has
+   `PR-02-HX: { mode: block, owner: "[Security owner]", note: "Semgrep harness rules" }`). If your
+   `default` is not `block`, add the line, or the harness rules follow your default.
+3. With `HARNESS_CODE_SECURITY` true: run
+   `python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply` from the v3.1.3
+   tree to add the code scanning rule. Until you do, the nightly GH-BASELINE fails with
+   `ruleset.branch.code_scanning: rule missing`. Keep `.github/workflows/codeql.yml` running on
+   every pull request to the default branch (no `paths` filter), or the rule holds the merge.
+4. Check `.harness/suppressions.yml`: a medium entry longer than 90 days or a low entry longer
+   than 180 days now fails HX-POLICY. Shorten `expires`.
+5. `.snk` and `.keystore` files: a committed key pair now fails PR-04-KEYS. Move it out of the repo (a secret or
+   a build-time file) or replace it with the public key (`sn -p`). A file that must stay goes in
+   `key_file_allowlist` in `.harness/guard.yml`, reviewed by the security owner.
+6. Azure installed by `setup.sh` before 3.1.3: nothing to do. A re-run keeps the old export
+   names when they point to this install's workspace. A hand deploy of `activity-log.bicep` or
+   `alerts/main.bicep` gets the old names and behaviour from the defaults (`settingName`,
+   `enableActivityRules = true`).
+
 ## 3.1.2 (15 Dec 2026)
 
 **Code owners for the build files.** Harness README section 11 (added in 3.1.1) says the build
