@@ -8,20 +8,29 @@
 #   updates still come, grouped, and are never auto-merged.
 #   harness entries (github-actions, pip x2, docker): the harness's own pins, always on.
 #
-# Shape: every entry below is one update job, and each job opens at most three kinds of pull
-# request, each one grouped:
-#   <job>-security     security updates, all packages of the job in ONE pull request. They do not
-#                      wait for the schedule or the cooldown: Dependabot raises them as soon as an
-#                      alert has a fix (schedule and cooldown are "version updates only" in GitHub's
-#                      options reference). GitHub caps open security pull requests at 10 per repo;
-#                      open-pull-requests-limit does not apply to them.
-#   <job>-minor-patch  version updates, minor and patch, ONE pull request per job per run.
-#   <job>-major        version updates, major, ONE separate pull request per job per run.
+# Shape: every entry below is one update job, and each job's pull requests are grouped:
+#   harness entries (github-actions, pip x2, docker):
+#     <job>-security     security updates, all packages of the job in ONE pull request. They do not
+#                        wait for the schedule or the cooldown: Dependabot raises them as soon as an
+#                        alert has a fix (schedule and cooldown are "version updates only" in GitHub's
+#                        options reference). GitHub caps open security pull requests at 10 per repo;
+#                        open-pull-requests-limit does not apply to them.
+#     <job>-minor-patch  version updates, minor and patch, ONE pull request per job per run.
+#     <job>-major        version updates, major, ONE separate pull request per job per run.
+#   app entries (3.2.0):
+#     npm-security-prod and npm-security-dev  security updates split by dependency-type, so a
+#                        broken dev tool does not hold back a production fix.
+#     nuget-security     security updates, one pull request.
+#     nuget-abp, nuget-microsoft, nuget-test-tools, then <job>-minor-patch: version updates (only
+#                        while app_version_updates is on); majors arrive one pull request each.
 # <job> is the job id in harness/config/updates.yml. The group names are how the harness ties a
-# pull request to its job, and auto-merge never takes a <job>-major pull request.
+# pull request to its job and labels it (security-update or routine-update), and auto-merge never
+# takes a <job>-major pull request or an app security group.
 #
-# The schedule is set in ONE place: harness/config/updates.yml `schedule` (weekly by default;
-# for an app entry with version updates on, app_version_updates sets the interval).
+# The schedule is set in ONE place: harness/config/updates.yml `schedule` (daily in this repo since
+# 3.2.0, so a harness fix is proposed as soon as the 7-day cooldown allows; a group keeps one pull
+# request open and updates it, so the count does not grow. For an app entry with version updates
+# on, app_version_updates sets the interval).
 # Dependabot only reads this file, so every entry repeats it, and the harness checks that they
 # match: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL with the value to set when the
 # two files disagree (harness/README.md, "Versions and updates").
@@ -29,7 +38,8 @@
 # Every entry has a 7-day cooldown: a new release must be 7 days old before Dependabot opens a
 # version update for it. Most bad releases are pulled or fixed within days. Docker and GitHub
 # Actions accept only default-days (no semver-*-days). open-pull-requests-limit: 5 caps open
-# version update pull requests per harness job (0 on an app entry while its version updates are off).
+# version update pull requests per harness job (0 on an app entry while its version updates are
+# off, 3 when on: app_open_pull_requests_limit in updates.yml).
 #
 # Every entry here must have a matching job in harness/config/updates.yml (names, auto-merge
 # setting). The nightly check HX-VERSIONS fails when an entry has not run successfully in time.
@@ -42,25 +52,43 @@ updates:
   - package-ecosystem: nuget
     directory: "/"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates); 3 when on
     groups:
       nuget-security:
         applies-to: security-updates
         patterns: ["*"]
+      # Version updates (only while app_version_updates is on). Dependabot puts a package in the
+      # FIRST group it matches, so the named groups come before nuget-minor-patch. Majors are not
+      # grouped: each arrives as its own pull request.
+      nuget-abp:                    # ASP.NET Zero / ABP packages must move together
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["Abp*"]
+      nuget-microsoft:              # .NET, ASP.NET Core and EF Core packages move together
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["Microsoft.*", "System.*"]
+      nuget-test-tools:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["xunit*", "coverlet*", "Shouldly"]
       nuget-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
         patterns: ["*"]
-      nuget-major:
-        applies-to: version-updates
-        update-types: [major]
-        patterns: ["*"]
+    ignore:
+      # ABP and .NET majors are planned upgrades, not routine updates. GitHub applies ignore rules
+      # to security updates as well, so this can also hold back a security fix that needs a new
+      # major version: EST-07 then reports the alert (failed security update, or overdue).
+      - dependency-name: "Abp*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.*"
+        update-types: ["version-update:semver-major"]
     labels: [dependencies, nuget]
 
   # npm: every package.json (with yarn.lock or package-lock.json) in the repo, wherever the
@@ -75,24 +103,27 @@ updates:
       - "**/node_modules/**"
       - "**/wwwroot/lib/**"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates); 3 when on
     groups:
-      npm-security:
+      # Security updates in two pull requests, production and development dependencies, so a
+      # broken dev tool (a build or test package) does not hold back a production fix.
+      npm-security-prod:
         applies-to: security-updates
+        dependency-type: production
         patterns: ["*"]
+      npm-security-dev:
+        applies-to: security-updates
+        dependency-type: development
+        patterns: ["*"]
+      # Version updates (only while app_version_updates is on); majors one pull request each.
       npm-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]
-        patterns: ["*"]
-      npm-major:
-        applies-to: version-updates
-        update-types: [major]
         patterns: ["*"]
     labels: [dependencies, npm]
 
@@ -102,8 +133,7 @@ updates:
     directories:
       - "/"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:
@@ -127,8 +157,7 @@ updates:
   - package-ecosystem: pip
     directory: "/harness"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:
@@ -153,8 +182,7 @@ updates:
   - package-ecosystem: pip
     directory: "/harness/github/advisory-watch"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:
@@ -182,8 +210,7 @@ updates:
     directories:
       - "/harness/images/*"
     schedule:
-      interval: weekly
-      day: monday
+      interval: daily
       time: "06:00"
       timezone: Africa/Johannesburg
     cooldown:

@@ -190,7 +190,10 @@ def cmd_generate(args, cfg) -> int:
     out = Path(args.out) if args.out else DEFAULT_OUT
     for p in G.write_outputs(cfg, out):
         print(f"wrote {p}")
-    left = [k for k in C.placeholders(cfg) if k.startswith(("codeowners", "dependabot"))]
+    if "dependabot" in cfg:
+        print("note: the [dependabot] section in baseline.toml is no longer used (3.2.0); out/dependabot.yml is the "
+              "harness template, which follows .harness/updates.yml. Remove the section.")
+    left = [k for k in C.placeholders(cfg) if k.startswith("codeowners")]
     if left:
         print("WARNING: replace placeholders before copying: " + ", ".join(left))
     return 0

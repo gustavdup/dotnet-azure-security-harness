@@ -393,7 +393,9 @@ def test_old_group_pr_warns_with_its_group(monkeypatch):
 def test_run_limit_follows_the_schedule(tmp_path):
     from harnesslib import updates as U
     upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
-    assert upd.schedule.interval == "weekly" and V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
+    assert upd.schedule.interval == "daily" and V._run_limit({}, upd) == 2 and V._pr_warn({}, upd) == 7
+    upd.schedule.interval = "weekly"
+    assert V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
     upd.schedule.interval = "monthly"
     assert V._run_limit({}, upd) == 32 and V._pr_warn({}, upd) == 35
     assert V._run_limit({"max_days_since_update_run": 3}, upd) == 3
@@ -494,3 +496,16 @@ def test_manifest_coverage(tmp_path):
 def test_shipped_repo_manifests_are_all_covered():
     from harnesslib import updates as U
     assert U.manifest_coverage(REPO, REPO / ".github" / "dependabot.yml") == []
+
+
+def test_new_group_branches_map_to_their_job():
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    for branch, job in (("dependabot/npm_and_yarn/npm-security-prod-1a2b3c4d5e", "npm"),
+                        ("dependabot/npm_and_yarn/npm-security-dev-1a2b3c4d5e", "npm"),
+                        ("dependabot/nuget/nuget-abp-1a2b3c4d5e", "nuget"),
+                        ("dependabot/nuget/nuget-microsoft-1a2b3c4d5e", "nuget"),
+                        ("dependabot/nuget/nuget-test-tools-1a2b3c4d5e", "nuget")):
+        pr = {"head": {"ref": branch}}
+        assert V.pr_group(pr) == branch.rsplit("/", 1)[1].rsplit("-", 1)[0]
+        assert V.pr_job(pr, upd.jobs).id == job, branch
