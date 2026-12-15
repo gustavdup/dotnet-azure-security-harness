@@ -10,7 +10,8 @@ not in workflow expressions:
   request is judged by every dependency in it (fetch-metadata's updated-dependencies-json), not
   only by the aggregate update type, and a `<job>-major` group is never taken;
 - NEVER the docker ecosystem (the scanner images): a new scanner can change what the gate finds;
-- NEVER when `verdict` is not a required status check on the base branch, because
+- NEVER when "Final verdict" (the caller's `verdict` job) is not a required status check on the
+  base branch, because
   `gh pr merge --auto` on a branch without required checks merges at once.
 
 The `schedule` in updates.yml is the one place the team sets how often version updates arrive.
@@ -37,7 +38,7 @@ AUTO_MERGE = ("off", "patch", "patch-and-minor")
 SEMGREP_RULES = ("live", "vendored")
 NEVER_AUTO_MERGE_ECOSYSTEMS = {"docker"}
 DEPENDABOT_LOGIN = "dependabot[bot]"
-REQUIRED_CHECK = "verdict"
+REQUIRED_CHECK = "Final verdict"  # the caller's `verdict` job; exact name, as GitHub matches it
 INTERVALS = ("daily", "weekly", "monthly")
 KINDS = ("harness", "app")
 APP_VERSION_UPDATES = ("off", "weekly", "monthly")

@@ -41,7 +41,7 @@ check_id = "GH-BASELINE"
 [repo]
 # "Allow auto-merge". Keep false while every update job in harness/config/updates.yml has
 # auto_merge = off (the default). Set true only when the team switches auto-merge on for an
-# update job; `verdict` must then be a required check (branch_ruleset below), or a Dependabot
+# update job; "Final verdict" must then be a required check (branch_ruleset below), or a Dependabot
 # pull request would merge without the gate. The auto-merge workflow refuses in that case.
 allow_auto_merge = false
 
@@ -101,9 +101,9 @@ require_last_push_approval = false  # TEST REPO: needs a second reviewer
 require_code_owner_review = false  # TEST REPO: the only code owner is also the PR author
 require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
-# "verdict" job in pr-gate. Keep this list short. A check that never reports
+# "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
-required_status_checks = ["verdict"]
+required_status_checks = ["Final verdict"]
 # Branch must be up to date with main before merging. Costs a rebase now and
 # then; with three people that is rare.
 strict_status_checks = true

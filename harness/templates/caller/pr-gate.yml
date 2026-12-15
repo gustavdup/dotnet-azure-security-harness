@@ -1,8 +1,9 @@
 # Security harness: the pull request gate, run by the central harness at a pinned release.
 # Copy to .github/workflows/pr-gate.yml. Replace OWNER and the SHA with the release you install
 # (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
-# WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below is the only
-# required status check; the fix-it summary is on "Security checks / Results and fix-it summary".
+# WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below (shown as
+# "Final verdict", or "Draft verdict" on a draft) is the only required status check; the fix-it
+# summary is on "Security checks / Results and fix-it summary".
 # `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
 # repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
 name: Security gate (pull requests and main)
@@ -41,10 +42,10 @@ jobs:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
     # summary is on "Security checks / Results and fix-it summary". On a draft pull request
     # (draft-quick-checks) the harness verdict is draft-pass or draft-fail and this job reports
-    # as "Draft: quick checks" instead (green or red), so the required `verdict` shows as expected
-    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
+    # as "Draft verdict" instead (green or red), so the required "Final verdict" shows as expected
+    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns "Final verdict" green.
     # WF-01 accepts exactly this job (name expression included).
-    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
+    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
@@ -63,8 +64,8 @@ jobs:
           printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
           case "$RESULT" in
             pass) echo "harness verdict: pass"; exit 0 ;;
-            draft-pass) echo "::notice title=Draft: quick checks::$DRAFT_MESSAGE"; exit 0 ;;
-            draft-fail) echo "::error title=Draft: quick checks::$DRAFT_MESSAGE"; exit 1 ;;
+            draft-pass) echo "::notice title=Draft verdict::$DRAFT_MESSAGE"; exit 0 ;;
+            draft-fail) echo "::error title=Draft verdict::$DRAFT_MESSAGE"; exit 1 ;;
           esac
           echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
           exit 1

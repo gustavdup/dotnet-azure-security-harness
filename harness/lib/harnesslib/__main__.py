@@ -868,7 +868,7 @@ def _product_source() -> str:
 
 
 def cmd_verdict_output(a):
-    """The fix-it summary on the `verdict` check run (job summary and annotations). Never decides."""
+    """The fix-it summary for the caller's "Final verdict" check (job summary and annotations). Never decides."""
     from . import prcomment
     _, notes = prcomment.check_output(Path(a.verdict), CENTRAL / "fix-hints.yml", Path(a.report) if a.report else None,
                                       head_repo=a.head_repo or "", author=a.author or "")

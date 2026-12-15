@@ -1,8 +1,8 @@
-"""3.3 draft check name: a draft pull request never shows a red or a green required `verdict`.
+"""3.3 check names: a draft pull request never shows a red or a green required "Final verdict".
 
 On a draft (draft-quick-checks), the inner verdict reports draft-pass or draft-fail, never pass, and
-the caller's required job reports under "Draft: quick checks". The required `verdict` is not reported
-for the draft head, so GitHub shows it as expected. Reproducers:
+the caller's required job (job id `verdict`) reports under "Draft verdict". The required "Final
+verdict" is not reported for the draft head, so GitHub shows it as expected. Reproducers:
 
 - a draft can never produce a passing required check (not through a skipped, neutral or renamed job,
   not through a result that is not exactly "pass");
@@ -30,8 +30,11 @@ LIB = ROOT / "harness" / "lib"
 SRC = "example-owner/dotnet-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 DRAFT_EXPR = "${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}"
-NAME_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
-REQUIRED = "verdict"
+NAME_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
+REQUIRED = "Final verdict"
+DRAFT_NAME = "Draft verdict"
+# The 3.3.0 development form (before the rename): an old caller with it must fail WF-01.
+OLD_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
 RESULTS = ("pass", "fail", "draft-pass", "draft-fail", "", "PASS", "Pass", "pass ", "DRAFT-PASS", "draft-",
            "draft-passed", "neutral", "skipped", "success", "true", "0")
 
@@ -42,7 +45,7 @@ def _jobs(path):
 
 def _render_name(result: str) -> str:
     """GitHub's rendering of NAME_EXPR (startsWith is case-insensitive in GitHub expressions)."""
-    return "Draft: quick checks" if result.lower().startswith("draft-") else "verdict"
+    return DRAFT_NAME if result.lower().startswith("draft-") else REQUIRED
 
 
 def _run_outer(job: dict, result: str) -> int:
@@ -60,7 +63,7 @@ def test_the_outer_job_name_and_exit_read_the_same_output(path):
     for result in RESULTS:
         code = _run_outer(job, result)
         name = _render_name(result)
-        # The required check is green only for an exact "pass", and only under the name `verdict`.
+        # The required check is green only for an exact "pass", and only under "Final verdict".
         if name == REQUIRED and code == 0:
             assert result == "pass", result
         # Every draft-* result reports under the draft name, never as the required check.
@@ -162,7 +165,7 @@ def test_ready_for_review_runs_the_full_gate_and_reports_verdict():
         assert "ready_for_review" in on["pull_request"]["types"], path
         assert "concurrency" not in doc or "cancel-in-progress" in doc["concurrency"]
     # ready_for_review carries pull_request.draft == false: DRAFT_EXPR is false, the result is
-    # pass or fail (see test above), and the outer job's name is the required `verdict`.
+    # pass or fail (see test above), and the outer job's name is the required "Final verdict".
     for result in ("pass", "fail", ""):
         assert _render_name(result) == REQUIRED
 
@@ -184,12 +187,16 @@ def test_wf01_accepts_exactly_the_template_name_expression():
     assert _wf01(_callers()).status == "PASS", _wf01(_callers()).detail
     gate = ".github/workflows/pr-gate.yml"
     looser = (
-        "verdict",                                                                       # the old literal
-        "${{ github.event.pull_request.draft && 'Draft: quick checks' || 'verdict' }}",  # another flag
-        "${{ startsWith(needs.harness.outputs.verdict, 'draft') && 'Draft: quick checks' || 'verdict' }}",
-        "${{ contains(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}",
-        "${{ startsWith(github.head_ref, 'draft-') && 'Draft: quick checks' || 'verdict' }}",
-        "${{ 'verdict' }}",
+        "verdict",                                                                       # the 3.2.1 literal
+        OLD_EXPR,                                                                        # the pre-rename 3.3 form
+        "Final verdict",                                                                 # the new literal
+        "${{ github.event.pull_request.draft && 'Draft verdict' || 'Final verdict' }}",  # another flag
+        "${{ startsWith(needs.harness.outputs.verdict, 'draft') && 'Draft verdict' || 'Final verdict' }}",
+        "${{ contains(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}",
+        "${{ startsWith(github.head_ref, 'draft-') && 'Draft verdict' || 'Final verdict' }}",
+        "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Final verdict' || 'Draft verdict' }}",
+        "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final Verdict' }}",
+        "${{ 'Final verdict' }}",
         "Verdict",
     )
     for name in looser:
@@ -207,4 +214,107 @@ def test_wf01_refuses_another_job_with_the_draft_name_expression():
         f"    name: \"{NAME_EXPR}\"\n    runs-on: ubuntu-24.04\n    timeout-minutes: 1\n"
         "    steps:\n      - run: \"true\"\n")
     o = _wf01(files)
-    assert o.status == "FAIL" and "could render as `verdict`" in o.detail, o.detail
+    assert o.status == "FAIL" and "could render as 'Final verdict'" in o.detail, o.detail
+
+
+# --------------------------------------------------------------------------- old caller, new pr-gate
+# A product repo whose Dependabot bump changes only the pinned SHA keeps the 3.2.1 caller body
+# (`name: verdict`, `[ "$RESULT" = "pass" ]`) against the 3.3 pr-gate outputs. It must fail closed:
+# no draft and no dirty ready run may turn the required check green.
+OLD_CALLER = Path(__file__).resolve().parent / "fixtures" / "caller-pr-gate-3.2.1.yml"
+
+
+def test_an_old_caller_never_passes_with_the_new_outputs():
+    job = yaml.safe_load(OLD_CALLER.read_text())["jobs"]["verdict"]
+    # 3.3: the old caller reports `verdict`, which is not the required "Final verdict" any more, so
+    # it can never satisfy the ruleset: the required check stays expected (fail closed). Even before
+    # the ruleset switch, it was green only for the exact output "pass".
+    assert job["name"] == "verdict" and job["name"] != REQUIRED
+    for result in RESULTS:
+        code = _run_outer(job, result)
+        assert (code == 0) == (result == "pass"), (result, code)
+    # Every value the 3.3 inner verdict can output on a draft is a failure for the old caller.
+    for result in ("draft-pass", "draft-fail", "fail", ""):
+        assert _run_outer(job, result) != 0, result
+
+
+def test_the_inner_verdict_outputs_pass_only_on_a_full_run(tmp_path):
+    """The old caller's only green path is the exact output "pass"; the 3.3 inner verdict gives it
+    only on a non-draft run whose aggregate exited 0 (so a draft, clean or dirty, never reaches it)."""
+    for draft in ("true", "false"):
+        for code in ("0", "1", "2", "3", "4", ""):
+            for v in (CLEAN_DRAFT, None):
+                _, out = _run_inner(tmp_path, draft, code, v)
+                if out.get("result") == "pass":
+                    assert (draft, code) == ("false", "0"), (draft, code, out)
+
+
+def test_wf01_flags_an_old_caller_verdict_job():
+    """Upgrade note: with the 3.3 template, WF-01 fails a caller that kept the 3.2.1 verdict job
+    (fail closed; the pin bump alone turns every pull request red until the job is copied)."""
+    files = _callers()
+    old = OLD_CALLER.read_text().replace("OWNER/", "example-owner/").replace("CHANGE-ME-40-char-commit-sha", SHA)
+    files[".github/workflows/pr-gate.yml"] = old.split("# FIXTURE:", 1)[-1].split("\n", 1)[1]
+    o = _wf01(files)
+    assert o.status == "FAIL" and "differs from the template job" in o.detail, o.detail
+
+
+def test_the_wf01_template_hint_says_a_pin_only_bump_is_not_enough():
+    from harnesslib import prcomment as PC
+    h = PC.Hints.load(ROOT / "harness" / "config" / "fix-hints.yml")
+    got = h.find("WF-01", rule="wf-verdict-template")
+    assert got.fix.startswith("Copy .github/workflows/<caller> from harness/templates/caller/ of the version you are pinning; "
+                              "a pin-only bump (for example from Dependabot) is not enough for this release."), got
+
+
+# --------------------------------------------------------------------------- GitHub's view of the names
+# GitHub counts a required check as satisfied when a check run with exactly its name concluded
+# success, neutral or skipped. Model every way the caller's outer job can end and check that only a
+# full run's exact "pass" gives a satisfying "Final verdict".
+SATISFIES = ("success", "neutral", "skipped")
+
+
+def _outcomes(job: dict) -> list[tuple[str, str, str]]:
+    """(result, rendered name, conclusion) for each harness output, as GitHub would show the job."""
+    out = []
+    for result in RESULTS:
+        name = _render_name(result)
+        out.append((result, name, "success" if _run_outer(job, result) == 0 else "failure"))
+    return out
+
+
+def test_only_a_full_pass_satisfies_final_verdict():
+    for path in (TPL, GATE):
+        job = _jobs(path)["verdict"]
+        assert job["if"] == "always()"       # never skipped, so never a "skipped" Final verdict
+        # An Actions job ends success, failure or cancelled; it cannot end neutral.
+        for result, name, concl in _outcomes(job):
+            if name == REQUIRED and concl in SATISFIES:
+                assert result == "pass", (path, result)
+            if result.lower().startswith("draft-"):
+                assert name == DRAFT_NAME, (path, result, name)
+
+
+def test_renamed_or_old_jobs_never_satisfy_final_verdict():
+    """An old caller (`verdict`), the pre-rename draft name and the inner job's name are not the
+    required check, whatever they conclude: GitHub matches the name exactly (tested in 3.3:
+    "Verdict" did not count for `verdict`)."""
+    for name in ("verdict", "Verdict", "Draft: quick checks", "Draft verdict", "final verdict",
+                 "Final verdict ", "Security checks / Results and fix-it summary"):
+        assert name != REQUIRED
+    old = yaml.safe_load(OLD_CALLER.read_text())["jobs"]["verdict"]
+    assert old["name"] != REQUIRED
+
+
+def test_the_required_check_names_agree_everywhere():
+    """One required check name: the caller expression, WF-01, auto-merge and both baselines."""
+    import tomllib
+    from harnesslib import updates as U
+    assert G.REQUIRED_CHECK == U.REQUIRED_CHECK == D.FINAL_CHECK_NAME == REQUIRED
+    assert D.DRAFT_CHECK_NAME == DRAFT_NAME
+    assert f"'{DRAFT_NAME}' || '{REQUIRED}'" in NAME_EXPR
+    for toml in (ROOT / ".harness" / "baseline.toml", ROOT / "harness" / "github" / "repo-baseline" / "baseline.toml"):
+        cfg = tomllib.loads(toml.read_text())
+        assert cfg["branch_ruleset"]["required_status_checks"] == [REQUIRED], toml
+        # Bound to GitHub Actions (repo-baseline's default when the key is absent).
+        assert cfg["branch_ruleset"].get("status_checks_integration_id", 15368) == 15368, toml

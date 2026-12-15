@@ -58,13 +58,13 @@ rules:
   # WF-01 gate integrity and WF-02 workflow hygiene (harnesslib guards.WF_RULES; the hygiene rules are
   # guards.WF_HYGIENE_RULES): one fix per kind of problem.
   wf-verdict-continue-on-error: "Remove continue-on-error from the verdict job. The required check must fail when the harness fails; copy the template's verdict job (harness/templates/caller/pr-gate.yml)."
-  wf-verdict-template: "Copy the verdict job from harness/templates/caller/pr-gate.yml unchanged (only the needs name may differ)."
+  wf-verdict-template: "Copy .github/workflows/<caller> from harness/templates/caller/ of the version you are pinning; a pin-only bump (for example from Dependabot) is not enough for this release. The verdict job must match the template unchanged (only the needs name may differ)."
   wf-verdict-if: "Set if: always() on the verdict job, as in the template, so a failed or skipped harness still gives a red verdict."
   wf-verdict-needs: "Make the verdict job need the job that calls the harness pr-gate, as in the template."
   wf-verdict-output: "Make the verdict job read needs.<harness job>.outputs.verdict, as in the template."
-  wf-verdict-duplicate: "Rename the other job: only the gate caller's job may be named verdict, or another workflow could satisfy the required check."
+  wf-verdict-duplicate: "Rename the other job: only the gate caller's job may be named verdict or Final verdict, or another workflow could satisfy the required check."
   wf-verdict-placement: "Move the verdict job into the workflow that calls the harness pr-gate."
-  wf-verdict-name-expression: "Give the job a literal name; an expression could render as verdict, the required check."
+  wf-verdict-name-expression: "Give the job a literal name; an expression could render as Final verdict, the required check."
   wf-pull-request-target: "Use on: pull_request, not pull_request_target. pull_request_target runs with a write token and secrets on code from forks."
   wf-harness-ref: "Call the harness at a release commit SHA with its version comment (# vX.Y.Z), as in the caller template; never a branch or tag."
   wf-harness-source: "Call the approved harness repository (the template's uses: line); a local or other copy is not the reviewed harness."

@@ -11,7 +11,7 @@ TIERS = ("free", "ghas")
 PLANS = ("free", "pro", "team", "enterprise")
 VISIBILITIES = ("private", "public", "internal")
 PLACEHOLDER = "CHANGE-ME"
-# The GitHub Actions app: required checks are bound to it, so a status named "verdict" from another
+# The GitHub Actions app: required checks are bound to it, so a status named "Final verdict" from another
 # app, or posted through the commit status API by any token with statuses: write, does not count.
 GITHUB_ACTIONS_APP_ID = 15368
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
@@ -58,7 +58,7 @@ DEFAULTS: dict = {
         "require_last_push_approval": True,
         "require_code_owner_review": True,
         "require_conversation_resolution": True,
-        "required_status_checks": ["verdict"],
+        "required_status_checks": ["Final verdict"],
         "status_checks_integration_id": GITHUB_ACTIONS_APP_ID,
         "strict_status_checks": True,
         "block_force_push": True,

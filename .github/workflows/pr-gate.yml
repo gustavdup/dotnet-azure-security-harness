@@ -1,5 +1,5 @@
 # pr-gate: the blocking checks for every pull request to main and every push to main
-# (harness/README.md#what-runs-when). The caller's `verdict` job is the ONLY required status check. Each job writes
+# (harness/README.md#what-runs-when). The caller's `verdict` job ("Final verdict") is the ONLY required status check. Each job writes
 # INFRA check_started before its tool runs and uploads its result files even when it fails, so a
 # crash shows as INFRA and a missing job as a missing result (FAIL), never as PASS.
 #
@@ -21,7 +21,7 @@ on:
         description: >-
           pass or fail on a full run; draft-pass or draft-fail on a draft pull request (draft-quick-checks),
           never pass; empty when the verdict did not finish. The caller's `verdict` job reads it, for its
-          exit code and for its name (a draft-* result reports as "Draft: quick checks", not `verdict`).
+          exit code and for its name (a draft-* result reports as "Draft verdict", not "Final verdict").
         value: ${{ jobs.verdict.outputs.result }}
       draft-message:
         description: On a draft, one plain line for the caller's job (quick checks passed, or N problems found, and the next step).
@@ -1073,7 +1073,7 @@ jobs:
             --report harness-out/archive/report.md --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" > harness-out/fixit-notes.txt || true
           cat harness-out/fixit.md >> "$summary" 2>/dev/null || true
           cat harness-out/fixit-notes.txt
-          # The same summary and annotations for the caller's required `verdict` job (outputs).
+          # The same summary and annotations for the caller's required "Final verdict" job (outputs).
           eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           { echo "summary<<$eof"; head -c 600000 harness-out/fixit.md 2>/dev/null; echo; echo "$eof"
             echo "notes<<$eof"; grep -E '^::(error|warning|notice) ' harness-out/fixit-notes.txt | head -50; echo "$eof"; } >> "$GITHUB_OUTPUT"
@@ -1097,8 +1097,8 @@ jobs:
           DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
           if [ "$DRAFT" = "true" ]; then
-            # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft: quick
-            # checks" (green or red), and the required `verdict` waits for the full run after ready for review.
+            # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft
+            # verdict" (green or red), and the required "Final verdict" waits for the full run after ready for review.
             out=$(python -m harnesslib.draftstatus --verdict harness-out/archive/verdict.json --exit "${VERDICT_EXIT:-3}") || out=""
             printf '%s\n' "$out" | grep -E '^(result|problems|message)=' >> "$GITHUB_OUTPUT" || echo "result=draft-fail" >> "$GITHUB_OUTPUT"
             printf '%s\n' "$out" | grep -qx 'result=draft-pass'
