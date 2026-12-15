@@ -202,15 +202,18 @@ def test_shipped_suppressions_are_empty_and_valid(config_dir):
 
 
 def test_secrets_key_files_and_the_audit_always_block_whatever_rollout_says(tmp_path):
+    """3.3.0: a rollout.yml that tries to relax them is refused (a configuration error), not forced."""
     p = tmp_path / "r.yml"
     p.write_text("default: warn-until:2099-12-31\ngates:\n  PR-04: { mode: \"warn-until:2099-12-31\" }\n"
-                 "  PR-04-KEYS: { mode: block-new }\n  PR-02: { mode: \"warn-until:2099-12-31\" }\n")
+                 "  PR-04-KEYS: { mode: block-new }\n  HX-SUPPRESS: { mode: \"warn-until:2027-01-01\" }\n")
+    with pytest.raises(P.PolicyError) as exc:
+        P.load_rollout(p)
+    for cid in ("default", "PR-04", "PR-04-KEYS", "HX-SUPPRESS"):
+        assert f"{cid}: asks" in str(exc.value), cid
+    p.write_text("default: block\ngates:\n  PR-02: { mode: block-new }\n")
     r = P.load_rollout(p)
     for cid in ("PR-04", "PR-04-KEYS", "HX-SUPPRESS"):
-        g = r.gate(cid)
-        assert g.kind == "block" and g.decide("FAIL", 0, 3, date(2027, 1, 1)) == "block", cid
-        assert not g.in_warn_mode(date(2027, 1, 1)) and "forced" in g.mode_text, cid
-    assert r.gate("PR-02").decide("FAIL", 1, 0, date(2027, 1, 1)) == "warn"   # other checks keep their mode
+        assert r.gate(cid).decide("FAIL", 0, 3, date(2027, 1, 1)) == "block", cid
 
 
 def test_registry_tiers_and_events(config_dir):

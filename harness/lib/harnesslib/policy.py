@@ -15,19 +15,16 @@ harness repo), per gate:
 
 The lock table (harness/README.md#rollout-dates) limits what rollout.yml may ask for:
 
-- LOCKED checks always block. Any other mode is ignored and shown "block (forced: ...)".
+- LOCKED checks always block: `block` only.
 - NEW_ALWAYS_BLOCKS checks (class b) take `block` or `block-new` only: new findings always block,
-  existing ones (a dated baseline, a suppression) may wait. `warn` and `warn-until` are forced to
-  `block-new` (a warn-until date becomes its backlog_blocks_from).
-- Every other check is free, within two limits: a `warn-until` date at most MAX_WARN_DAYS ahead
-  (a later one is forced to today + 90 days), and permanent `warn` only for PERMANENT_WARN_OK
-  (any other check is forced to warn-until today + 90 days).
-- `default` other than `block` is forced to `block`.
+  existing ones (a dated baseline, a suppression) may wait.
+- Every other check is free, within two limits: a `warn-until` date at most MAX_WARN_DAYS ahead,
+  and permanent `warn` only for PERMANENT_WARN_OK.
+- `default` must be `block`.
 
-A forced mode is never a configuration error in 3.2.0: rollout values that 3.1.x accepted keep
-working, the gate uses the forced mode, and the run summary, the pull request comment and the
-dashboard show "(forced: ...)" with what to change. Only the 3.1.x errors stay errors (mode `warn`
-on PR-04 or PR-04-KEYS, `warn` without a note).
+From 3.3.0 a value the table does not allow is a configuration error (exit 3, the verdict is
+CONFIG_ERROR and blocks), with the line to write instead. 3.2.x ran such values as a "forced" mode
+with a note; that transition is over. Rollout.validate() checks the whole file in one go.
 
 "Today" is the calendar date in South African Standard Time (UTC+2, no daylight saving), set
 by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 SAST on 8 February 2027.
@@ -47,19 +44,14 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
 NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration error for these (as in 3.1.x)
-# The lock table (harness/README.md#rollout-dates). One place; Rollout.gate() enforces it.
+# The lock table (harness/README.md#rollout-dates). One place; Rollout.validate() enforces it.
 # LOCKED: always block, whatever rollout.yml says. WF-01 is the gate-integrity part of the workflow
 # guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT and GH-BASELINE page or guard the gate:
 # a WARN outcome is never sent, so a warn mode there would silence them.
 LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
                     "AW-HEARTBEAT", "GH-BASELINE", "WF-01"})
-# Class (b), new findings always block: modes block or block-new only; warn and warn-until are
-# forced to block-new.
+# Class (b), new findings always block: modes block or block-new only.
 NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02"})
-# 3.2.0 transition: PR-02-HX is locked, but a rollout.yml that sets it to block-new keeps the dated
-# Semgrep baseline for the harness's own rules (harness-*) this release, as 3.1.x did; shown as
-# forced with a note. 3.3.0 drops this: PR-02-HX exceptions are fingerprint suppressions only.
-LOCKED_BACKLOG_UNTIL_330 = frozenset({"PR-02-HX"})
 # The only checks that may warn for ever (mode `warn`, no date). Advisory-grade checks whose fix is
 # often outside the team's hands (an SDK band, a moderate advisory, analyser noise, the optional
 # estate modules) or that have no security meaning on their own (unit tests).
@@ -90,6 +82,15 @@ NEEDS_ADVISORY_URL = {"PR-01", "PR-01-MED"}
 
 class PolicyError(ValueError):
     """Harness configuration error (exit code 3)."""
+
+
+class RolloutError(PolicyError):
+    """rollout.yml values the lock table refuses. `problems`: one line per value, each with its fix
+    (the verdict lists them one by one, so no fix is cut off)."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = [f"rollout.yml {p} (harness/README.md#rollout-dates)" for p in problems]
+        super().__init__("; ".join(self.problems))
 
 
 def load_yaml(path: Path) -> dict:
@@ -133,17 +134,10 @@ class Gate:
     backlog_blocks_from: date | None = None
     owner: str = ""
     note: str = ""
-    forced: bool = False  # the lock table changed what rollout.yml asked for
-    forced_why: str = ""  # why, and what to change (shown with the mode)
     asked: str = ""  # the mode rollout.yml asked for, as written
 
     @property
     def mode_text(self) -> str:
-        if self.forced:
-            return f"{self._plain()} (forced: {self.forced_why or 'this check always blocks'})"
-        return self._plain()
-
-    def _plain(self) -> str:
         if self.kind == "warn-until":
             return f"warn-until:{self.until.isoformat()}"
         if self.kind == "warn":
@@ -190,7 +184,7 @@ def _asked(g: Gate) -> str:
         return g.asked
     if g.kind == "warn-until" and g.until:
         return f"warn-until:{g.until.isoformat()}"
-    return g.kind + (f" (backlog_blocks_from {g.backlog_blocks_from.isoformat()})" if g.backlog_blocks_from else "")
+    return g.kind
 
 
 @dataclass
@@ -200,94 +194,73 @@ class Rollout:
     default: Gate
 
     def gate(self, check_id: str, today: date | None = None) -> Gate:
-        """The mode the gate runs with, after the lock table. `today` (the aggregator's) caps warn
-        windows; without it, the current date."""
-        today = today or self.today()
+        """The mode the gate runs with. load_rollout() has already refused anything the lock table
+        does not allow (validate()), so this only fills in the defaults. `today` is unused and kept
+        for callers."""
         own = self.gates.get(check_id)
-        if own is None and check_id == "WF-02" and "WF-01" in self.gates and self.gates["WF-01"].kind != "block":
-            # 3.1.x had one workflow guard. A rollout.yml that relaxed WF-01 relaxes its hygiene
-            # part, WF-02, for this release; WF-01 (gate integrity) is locked.
-            # WF-02 is class (b): new hygiene findings block; the carried warn window applies only to
-            # findings in its dated baseline (record them with harnesslib wf-baseline).
-            w = self.gates["WF-01"]
-            g = enforce(Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=_asked(w)), today)
-            why = ("3.1.x WF-01 mode carried to WF-02 for 3.2.0 only: new findings block, the window applies to "
-                   "findings in the WF-02 baseline (harnesslib wf-baseline)")
-            g.forced, g.asked = True, f"WF-01's {g.asked}"
-            g.forced_why = why + (f"; {g.forced_why}" if g.forced_why else "")
-            return g
         if own is None and check_id == "WF-02":
-            # New in 3.2.0, so no 3.1.x rollout.yml lists it: block-new, so its dated baseline works
-            # without a rollout change. With no baseline every finding is new and blocks.
+            # New in 3.2.0: block-new when not listed, so its dated baseline works without a rollout
+            # change. With no baseline every finding is new and blocks.
             own = Gate("WF-02", "block-new", owner="[Dev lead]", note="Workflow hygiene")
         if own is None:
-            d = self.default
-            if d.kind != "block":
-                return Gate(check_id, "block", forced=True, asked=f"default {_asked(d)}",
-                            forced_why=f"rollout.yml default asks {_asked(d)}; a check not listed always blocks. "
-                                       f"Set default: block, and list each gate that may warn")
             return Gate(check_id, "block")
-        return enforce(own, today)
+        return own
+
+    def validate(self, today: date) -> None:
+        """Refuse every value the lock table does not allow, all at once, each with its fix.
+        Raises PolicyError (a configuration error: exit 3, the verdict blocks)."""
+        problems = []
+        if self.default.kind != "block":
+            problems.append(f"default: asks {_asked(self.default)}; a check not listed always blocks. "
+                            "Write `default: block` and list each gate that may warn under `gates:`")
+        for g in self.gates.values():
+            why = gate_problem(g, today)
+            if why:
+                problems.append(why)
+        if problems:
+            raise RolloutError(problems)
 
     def notes(self, check_ids, today: date | None = None) -> list[str]:
-        """One line per gate whose mode the lock table changed, and one for a forced default: the
-        deprecation notes the run summary and the pull request comment show. Never errors."""
-        out, by_default = [], []
-        for cid in check_ids:
-            g = self.gate(cid, today)
-            if not g.forced:
-                continue
-            if g.asked.startswith("default "):
-                by_default.append(cid)
-            else:
-                out.append(f"{cid}: rollout.yml asks {g.asked}; runs as {g.mode_text}")
-        if by_default:
-            out.append(f"default: rollout.yml asks {_asked(self.default)}; the checks it covers here "
-                       f"({', '.join(by_default)}) block. Set default: block (3.3.0 refuses another default)")
-        return out
+        """Kept for callers of 3.2.x: no value is forced any more (a refused value is a configuration
+        error), so there is never a note."""
+        return []
 
     def today(self, now: datetime | None = None) -> date:
         return today_local(self.offset_hours, now)
 
 
-def _forced(g: Gate, kind: str, why: str, until: date | None = None, backlog: date | None = None) -> Gate:
-    return Gate(g.check_id, kind, until=until, backlog_blocks_from=backlog, owner=g.owner, note=g.note, forced=True,
-                forced_why=why + "; change rollout.yml: 3.3.0 refuses this value", asked=_asked(g))
-
-
-def enforce(g: Gate, today: date) -> Gate:
-    """Apply the lock table to one gate parsed from rollout.yml. Never raises: a value that the
-    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working)."""
+def gate_problem(g: Gate, today: date) -> str:
+    """'' when the lock table allows this gate's mode, else what is wrong and the line to write."""
     cid = g.check_id
     cap = today + timedelta(days=MAX_WARN_DAYS)
-    if cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
-        # PR-02-HX in 3.2.0: block-new keeps the dated baseline for harness-* rules; warn modes
-        # become block-new. The injection rules moving in from PR-02 never use the baseline.
-        why = ("PR-02-HX always blocks from 3.3.0; this release keeps the dated Semgrep baseline for "
-               "harness-* findings only (move them to PR-02-HX suppressions: harnesslib locked-findings)")
-        if g.kind == "block-new":
-            return Gate(cid, "block-new", backlog_blocks_from=g.backlog_blocks_from, owner=g.owner, note=g.note,
-                        forced=True, forced_why=why, asked=_asked(g))
-        return _forced(g, "block-new", why)
-    elif cid in LOCKED:
+    asked = _asked(g) + (f" with backlog_blocks_from {g.backlog_blocks_from.isoformat()}" if g.backlog_blocks_from else "")
+    if cid in LOCKED:
         if g.kind == "block" and not g.backlog_blocks_from:
-            return g
-        return _forced(g, "block", "this check always blocks")
-    elif cid in NEW_ALWAYS_BLOCKS:
+            return ""
+        fix = f"{cid} always blocks. Write `{cid}: {{ mode: block }}`"
+        if cid == "PR-02-HX":
+            fix += ("; the dated Semgrep baseline no longer covers PR-02-HX: an exception is a PR-02-HX "
+                    "suppression (harnesslib locked-findings)")
+        elif cid == "WF-01":
+            fix += ("; it no longer carries to WF-02: list `WF-02: { mode: block-new }` and baseline the "
+                    "existing findings (harnesslib wf-baseline)")
+        elif cid in SECRET_CHECKS or cid == "PR-04-KEYS":
+            fix += "; a leaked secret is rotated, never excepted"
+        return f"{cid}: asks {asked}; {fix}"
+    if cid in NEW_ALWAYS_BLOCKS:
         if g.kind in ("block", "block-new"):
-            return g
-        if g.kind == "warn-until":
-            d = min(g.until, cap)
-            return _forced(g, "block-new", "new findings always block; existing ones (dated baseline or suppression) "
-                                           f"may wait until {d.isoformat()}", backlog=d)
-        return _forced(g, "block-new", "new findings always block; existing ones (dated baseline or suppression) may wait")
+            return ""
+        d = min(g.until, cap) if g.kind == "warn-until" else cap
+        return (f"{cid}: asks {asked}; new findings always block for {cid}. Write "
+                f"`{cid}: {{ mode: block-new, backlog_blocks_from: {d.isoformat()} }}` and record the existing findings "
+                "in a dated baseline or a suppression")
     if g.kind == "warn-until" and g.until > cap:
-        return _forced(g, "warn-until", f"a warn window may reach at most {MAX_WARN_DAYS} days ahead "
-                                        f"(today + {MAX_WARN_DAYS} = {cap.isoformat()})", until=cap)
+        return (f"{cid}: asks {asked}; a warn window may reach at most {MAX_WARN_DAYS} days ahead. Write "
+                f"`{cid}: {{ mode: \"warn-until:{cap.isoformat()}\" }}` or an earlier date (renew it with a reviewed change)")
     if g.kind == "warn" and cid not in PERMANENT_WARN_OK:
-        return _forced(g, "warn-until", f"only {', '.join(sorted(PERMANENT_WARN_OK))} may warn for ever; "
-                                        f"other checks warn at most {MAX_WARN_DAYS} days", until=cap)
-    return g
+        return (f"{cid}: asks warn; only {', '.join(sorted(PERMANENT_WARN_OK))} may warn for ever. Write "
+                f"`{cid}: {{ mode: \"warn-until:{cap.isoformat()}\" }}` (at most {MAX_WARN_DAYS} days ahead) or an earlier date")
+    return ""
 
 
 def parse_mode(check_id: str, raw) -> Gate:
@@ -315,7 +288,9 @@ def parse_mode(check_id: str, raw) -> Gate:
     return g
 
 
-def load_rollout(path: Path) -> Rollout:
+def load_rollout(path: Path, now: datetime | None = None) -> Rollout:
+    """Parse and validate rollout.yml. A value the lock table does not allow raises PolicyError
+    (validate(), with "today" from `now`, the run's clock)."""
     data = load_yaml(path)
     gates_raw = data.get("gates") or {}
     if not isinstance(gates_raw, dict):
@@ -330,7 +305,9 @@ def load_rollout(path: Path) -> Rollout:
         # "Today" decides every date (suppression expiry, warn windows, locked-rule dates): a real
         # UTC offset only, so the file cannot move the policy date by years.
         raise PolicyError(f"rollout.yml: timezone_offset_hours {offset:g} is not a real UTC offset (-12 to 14)")
-    return Rollout(offset, gates, default)
+    r = Rollout(offset, gates, default)
+    r.validate(r.today(now))
+    return r
 
 
 # --------------------------------------------------------------------------- suppressions
