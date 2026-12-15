@@ -504,6 +504,14 @@ class CheckDef:
     severity: str = "high"
     turn_on: str = ""  # optional checks: how to switch it on (shown in "Not running in this repo")
     job: str = ""  # pr-gate: the only job whose results artifact may carry this check
+    # Display fields (3.3.0, checks.yml): the plain title people read (falls back to the id), what
+    # it protects against, the tool behind it, its group in the comment and whether it is one of the
+    # harness's own health checks (collapsed unless failing). Display only; never decide an outcome.
+    title: str = ""
+    protects: str = ""
+    tool: str = ""
+    group: str = ""
+    internal: bool = False
 
 
 @dataclass
@@ -554,12 +562,17 @@ def load_registry(path: Path) -> Registry:
                 raise PolicyError(f"checks.yml {wf}: every check needs an id and an owner")
             if c.get("requires", "") not in ("", "code_security", "secret_protection", "central"):
                 raise PolicyError(f"checks.yml {c['id']}: unknown requires {c.get('requires')!r}")
+            if "internal" in c and not isinstance(c["internal"], bool):
+                raise PolicyError(f"checks.yml {c['id']}: internal must be true or false, not {c['internal']!r}")
             checks.append(CheckDef(
                 id=str(c["id"]), name=str(c.get("name", c["id"])), owner=str(c["owner"]),
                 card=str(c.get("card", "")), requires=str(c.get("requires", "")),
                 events=tuple(c.get("events") or ()), optional=bool(c.get("optional", False)),
                 page_on_fail=bool(c.get("page_on_fail", False)), severity=str(c.get("severity", "high")),
                 turn_on=str(c.get("turn_on", "")), job=str(c.get("job", "")),
+                title=str(c.get("title") or c["id"]), protects=str(c.get("protects") or ""),
+                tool=str(c.get("tool") or ""), group=str(c.get("group") or ""),
+                internal=c.get("internal") is True,
             ))
         ids = [c.id for c in checks]
         if len(ids) != len(set(ids)):
