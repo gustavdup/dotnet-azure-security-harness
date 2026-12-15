@@ -70,6 +70,11 @@ env:
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
+  # pip/) nor from the user site: harness/README.md#trust-boundaries. Set here so it holds before the
+  # first Python call of every job; the harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
 
 concurrency:
   group: nightly-estate
