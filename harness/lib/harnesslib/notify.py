@@ -264,10 +264,24 @@ class NotifyRun:
     envelopes: list[dict] = field(default_factory=list)
     azure: str = "not_configured"
     teams: str = "not_configured"
+    azure_rows: int = 0  # rows Azure Monitor accepted in this run's batch (0 when skipped or failed)
 
     @property
     def exit_code(self) -> int:
         return 2 if self.failed_final else 0
+
+    def summary(self, payloads: int) -> str:
+        """The one log line: what each channel actually took. `sent` alone used to count Teams
+        messages only, so a run whose rows all reached Azure Monitor said "sent 0"."""
+        az = next((d for d in reversed(self.deliveries) if d.channel == AzureMonitorSink.channel), None)
+        if az is None or az.outcome == "skipped":
+            azure = f"azure_monitor not sent ({self.azure if self.azure != 'configured' else 'nothing to send'})"
+        elif az.outcome == "sent":
+            azure = f"azure_monitor sent {self.azure_rows} rows (HTTP {az.http_status})"
+        else:
+            azure = f"azure_monitor FAILED ({az.error or 'error'})"
+        return (f"notify: {payloads} payloads; teams sent {self.sent} ({self.teams}), pending retry {self.pending}; "
+                f"{azure}; final failures {self.failed_final}")
 
 
 def notify(
@@ -363,9 +377,12 @@ def notify(
     if azure is not None:
         for d in run.deliveries:
             azure.add({**envelope_base, **d.row()})
+        n = len(azure.rows)
         d = azure.flush()
         run.deliveries.append(d)
-        if d.outcome == "failed":
+        if d.outcome == "sent":
+            run.azure_rows = n
+        elif d.outcome == "failed":
             run.failed_final += 1
     else:
         run.deliveries.append(Delivery("batch", "azure_monitor", "skipped", error=run.azure))

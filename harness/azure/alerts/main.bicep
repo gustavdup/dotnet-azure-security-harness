@@ -92,6 +92,9 @@ param pipelineCallerIds array = []
 @description('false: Entra rules (W-1, W-2, N-4, N-8) are not created, e.g. before Entra diagnostic settings exist.')
 param enableEntraRules bool = true
 
+@description('false: the AzureActivity rules (W-3, W-4, N-5, N-6) are not created, for a workspace that receives no Activity Log (no subscription export to it). They could never fire there.')
+param enableActivityRules bool = true
+
 // ---- W-5 and N-3 (App Insights fallback for UptimeRobot) ---------------------------------------
 
 @description('Existing Application Insights resource id for availability tests. Empty: no tests.')
@@ -672,7 +675,7 @@ AzureActivity
   }
 ]
 
-resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if (enableEntraRules || !r.entra) {
+resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if (r.entra ? enableEntraRules : enableActivityRules) {
   name: r.name
   location: location
   properties: {

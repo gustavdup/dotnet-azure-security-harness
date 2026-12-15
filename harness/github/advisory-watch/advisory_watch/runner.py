@@ -162,9 +162,14 @@ def run(
         )
 
     for feed_id, cfg in opts.feeds.items():
-        if not cfg.get("enabled", False):
-            continue
         if opts.only_feeds and feed_id not in opts.only_feeds:
+            continue
+        if not cfg.get("enabled", False):
+            # Listed, never silently left out: a feed that is off reads as not configured, with how
+            # to turn it on (config.yml feeds.<id>.turn_on). Not counted in passed/total.
+            turn_on = str(cfg.get("turn_on") or f"set feeds.{feed_id}.enabled: true in the advisory watch config.yml")
+            summary["feeds"][feed_id] = {"status": "NOT_CONFIGURED", "turn_on": turn_on}
+            _log(f"feed {feed_id}: not configured (off). To turn it on: {turn_on}")
             continue
         cls = FEEDS.get(feed_id)
         if cls is None:
@@ -279,7 +284,7 @@ def run(
 
     state.save()
 
-    total = len([f for f in summary["feeds"].values() if f["status"] != "SKIPPED_CADENCE"])
+    total = len([f for f in summary["feeds"].values() if f["status"] not in ("SKIPPED_CADENCE", "NOT_CONFIGURED")])
     passed = len([f for f in summary["feeds"].values() if f["status"] in ("PASS", "FAIL")])
     if any_infra or delivery_failed or state_reset_reason or total == 0:
         code, overall = EXIT_INFRA, "INFRA"
