@@ -243,8 +243,9 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     except CollectError:
         jobs = []
     job = next((j for j in jobs if j.get("name") == "verdict"), None)
-    concl = (job or run).get("conclusion")
-    return CONCLUSIONS.get(str(concl), "UNKNOWN")
+    if job is None:
+        return "MISSING"   # never the run's conclusion: a run can succeed without the required job
+    return CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
 
 
 def _review_decisions(api, repo: str) -> dict[int, str]:
@@ -432,9 +433,10 @@ def run_rows(api, repo: str, now: datetime) -> tuple[list[dict], list[str]]:
                 "event": w["event"], "started_at": w["started_at"], "commit": w["commit"], "run_url": w["run_url"]}
         # The required `verdict` job's conclusion, from the Actions API (not from the archive, which
         # the pull request could have written): the dashboard counts a run as PASS only when this
-        # is success and the archive agrees.
+        # is success and the archive agrees. No such job: no conclusion (shown as ERROR), never the
+        # run's own conclusion.
         vjob = next((j for j in jobs or [] if j.get("name") == "verdict"), None)
-        rows.append({"RecordType": PR_RUN, **base, "conclusion": (vjob or run).get("conclusion"), "duration_s": w["duration_s"],
+        rows.append({"RecordType": PR_RUN, **base, "conclusion": vjob.get("conclusion") if vjob else None, "duration_s": w["duration_s"],
                      "billable_minutes": w["billable_minutes"],
                      # No readable archive: MISSING, never a pass.
                      "overall": a["overall"] if a else "MISSING", "mode": a["mode"] if a else None,

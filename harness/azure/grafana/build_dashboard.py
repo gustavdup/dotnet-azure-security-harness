@@ -1148,7 +1148,7 @@ GLOSSARY = """\
 | **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |
 | **Verdict on head / Review** | A pull request's required `verdict` check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |
 | **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |
-| **MISSING** | A gate run whose run archive could not be read: shown as ERROR, never as a pass. |
+| **MISSING** | A gate run whose run archive could not be read, or a pull request whose gate run has no verdict job: shown as ERROR, never as a pass. |
 | **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |
 | **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
 

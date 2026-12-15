@@ -432,3 +432,22 @@ def test_pr_run_conclusion_is_the_verdict_job_not_the_archive():
     spec.loader.exec_module(bd)
     assert 'overall == "PASS" and conclusion != "success", "ERROR"' in bd.PR_RUNS
     assert bd.PR_RUNS.index('conclusion != "success", "ERROR"') < bd.PR_RUNS.index('overall == "PASS", "PASS"')
+
+
+def test_missing_verdict_job_never_takes_the_run_conclusion():
+    """Fail-open guard: a successful run without the required verdict job (renamed, removed, an old
+    caller) is MISSING on the pull request and has no conclusion on pr_run, never the run's success."""
+    api = _pr_api()
+    api.routes[f"/repos/{REPO}/actions/runs/900/attempts/1/jobs"] = {"jobs": [
+        _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z")]}
+    gate = next(r for r in api.routes[f"/repos/{REPO}/actions/runs?head_sha={'b' * 40}"]["workflow_runs"] if r["id"] == 900)
+    assert gate["conclusion"] == "success"
+    rows = {r["pr_number"]: r for r in C.security_pr_rows(api, REPO, NOW)}
+    assert rows[51]["conclusion"] == "MISSING"
+
+    api = _runs_api(_zip({C.ARCHIVE_MEMBER: _verdict("PASS", [{"check_id": "PR-04", "outcome": "PASS"}])}))
+    api.routes[f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs"] = {"jobs": [
+        _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z")]}
+    rows, _ = C.run_rows(api, REPO, NOW)
+    run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
+    assert run["overall"] == "PASS" and run["conclusion"] is None   # the dashboard shows ERROR
