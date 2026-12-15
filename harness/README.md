@@ -283,7 +283,8 @@ rollout.yml. Mode `warn` on PR-04 or PR-04-KEYS, and `warn` without a note, stay
 errors, as before.
 
 Two 3.2.0 transitions: a rollout.yml that sets WF-01 to a warn mode and has no WF-02 entry
-applies that mode to WF-02 (as `block-new`, forced), since 3.1.x had one workflow check; and
+applies that mode to WF-02 as `block-new` (forced): new hygiene findings block, and the window
+applies only to findings in the WF-02 baseline, since 3.1.x had one workflow check; and
 PR-02-HX set to `block-new` keeps the dated Semgrep baseline for the `harness-*` rules this
 release (forced note), so a repo that followed the 3.1.x advice below does not turn red. From
 3.3.0 a PR-02-HX exception is a fingerprint suppression only.
@@ -351,7 +352,9 @@ PR-02-HX at once. It cannot remove one.
 workflows lack timeouts or pins can record those findings once and fix them over time.
 `PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib wf-baseline --out
 .harness/baselines/workflows.baseline.json` (run in the product repo's root, `$H` as below) writes today's WF-02 findings; add `workflows: { file: ..., expires: ...,
-owner: ... }` under `baselines:` in rollout.yml. A finding in the file warns; any other blocks.
+owner: ... }` under `baselines:` in rollout.yml, `expires` at most 90 days ahead. A finding in the
+file warns; any other blocks. On a pull request the baseline is read from the base commit, so a
+pull request cannot baseline its own new findings: the baseline lands in its own reviewed change first.
 WF-01 (gate integrity) has no baseline.
 
 <a id="sizing-the-backlog"></a>

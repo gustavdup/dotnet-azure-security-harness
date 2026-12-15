@@ -460,7 +460,7 @@ def cmd_wf_guard(a):
         result.start(RESULTS, cid)
     try:
         both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
-        outs = guards.split_workflow_outcome(both, _wf_baseline())
+        outs = guards.split_workflow_outcome(both, _wf_baseline(getattr(a, "base_ref", "") or ""))
     except tokens.TokenRejected as exc:
         o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
         outs = {"WF-01": o, "WF-02": o}
@@ -472,14 +472,38 @@ def cmd_wf_guard(a):
     return 0
 
 
-def _wf_baseline() -> set[str]:
+def _git_show(ref: str, rel: str) -> str | None:
+    out = subprocess.run(["git", "-C", str(REPO), "show", f"{ref}:{rel}"], capture_output=True, check=False)
+    return out.stdout.decode("utf-8", errors="replace") if out.returncode == 0 else None
+
+
+def _wf_baseline(base_ref: str = "") -> set[str]:
     """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one.
-    HX-POLICY fails when it is listed but expired or missing."""
-    b = ((policy.load_yaml(S("rollout.yml")) or {}).get("baselines") or {}).get("workflows") or {}
-    f = REPO / b["file"] if isinstance(b, dict) and b.get("file") else None
-    if not f or not f.is_file():
+    On a pull request (base_ref: the base commit) both rollout.yml and the baseline file are read
+    from the base, so a pull request cannot baseline its own new findings. HX-POLICY fails when the
+    baseline is listed but expired, missing or more than 90 days ahead."""
+    rollout_path = S("rollout.yml")
+    if base_ref:
+        try:
+            rel = rollout_path.resolve().relative_to(REPO.resolve()).as_posix()
+        except ValueError:
+            rel = ""   # the harness default (not in the repo): no product baseline
+        text = _git_show(base_ref, rel) if rel else None
+        raw = (yaml_text(text) if text else None) or {}
+    else:
+        raw = policy.load_yaml(rollout_path) or {}
+    b = ((raw if isinstance(raw, dict) else {}).get("baselines") or {}).get("workflows") or {}
+    rel = b.get("file") if isinstance(b, dict) else None
+    if not rel:
         return set()
-    data = json.loads(f.read_text(encoding="utf-8"))
+    if base_ref:
+        text = _git_show(base_ref, str(rel))
+    else:
+        f = REPO / rel
+        text = f.read_text(encoding="utf-8") if f.is_file() else None
+    if not text:
+        return set()
+    data = json.loads(text)
     return {str(k) for k in (data.get("findings") or [])}
 
 
@@ -569,6 +593,14 @@ def cmd_semgrep_excludes(a):
 def yaml_load(p: Path) -> dict:
     import yaml
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+
+
+def yaml_text(text: str):
+    import yaml
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
 
 
 def cmd_currency(a):
@@ -971,7 +1003,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("iac-scope", help="the folder Checkov scans, or none (records PR-07 for app.yml infra_dir: none)")
     s.set_defaults(fn=cmd_iac_scope)
-    s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)"); s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)")
+    s.add_argument("--base-ref", default="", help="pull request base commit: read the WF-02 baseline from it")
+    s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")
     s.add_argument("--out", required=True); s.add_argument("--merge", action="store_true"); s.set_defaults(fn=cmd_wf_baseline)
     s = sub.add_parser("locked-findings", help="print ready-to-paste PR-02-HX suppressions for the locked findings in a Semgrep JSON report")

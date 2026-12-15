@@ -663,7 +663,11 @@ jobs:
         run: python -m harnesslib currency --check PR-09 ${CHANGED:+"$CHANGED"}
       - name: Workflow gate integrity and hygiene (WF-01, WF-02)
         if: always()
-        run: python -m harnesslib wf-guard
+        env:
+          # On a pull request the WF-02 baseline is read from the base commit, so a pull request
+          # cannot baseline its own new findings. A push reads the checkout.
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE"}
       - name: Suppression audit (HX-SUPPRESS)
         if: always()
         run: python -m harnesslib suppression-audit

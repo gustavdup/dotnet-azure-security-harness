@@ -173,14 +173,16 @@ def test_wf01_warn_mode_applies_to_wf02_this_release(tmp_path):
     r = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2027-01-30", "note": "old deploy workflows"}})
     w1, w2 = r.gate("WF-01", TODAY), r.gate("WF-02", TODAY)
     assert w1.kind == "block" and w1.forced
-    # WF-02 keeps the 3.1.x warn window (free-check limits only) for this release, so old deploy
-    # workflows do not turn the upgraded repo red before it records a WF-02 baseline.
-    assert w2.kind == "warn-until" and w2.forced and w2.until == date(2027, 1, 30)
-    assert w2.decide("FAIL", 3, 0, TODAY) == "warn" and "3.2.0 only" in w2.mode_text and "wf-baseline" in w2.mode_text
+    # WF-02 is class (b): new hygiene findings block; WF-01's 3.1.x window carries to its baselined findings.
+    assert w2.kind == "block-new" and w2.forced and w2.backlog_blocks_from == date(2027, 1, 30)
+    assert w2.decide("FAIL", 3, 0, TODAY) == "block" and w2.decide("FAIL", 0, 3, TODAY) == "warn"
+    assert "3.2.0 only" in w2.mode_text and "wf-baseline" in w2.mode_text
     assert "WF-01's" in w2.asked
-    # A permanent warn on WF-01 becomes a 90-day window on WF-02; a 2030 date is capped.
+    # A permanent warn on WF-01: block-new on WF-02; a 2030 date is capped.
     w2 = rollout(tmp_path, {"WF-01": {"mode": "warn", "note": "x"}}).gate("WF-02", TODAY)
-    assert w2.kind == "warn-until" and w2.until == TODAY + timedelta(days=90) and w2.forced
+    assert w2.kind == "block-new" and w2.forced and w2.decide("FAIL", 1, 0, TODAY) == "block"
+    w2 = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2030-01-01", "note": "x"}}).gate("WF-02", TODAY)
+    assert w2.backlog_blocks_from == TODAY + timedelta(days=90)
     w2 = rollout(tmp_path, {"WF-01": "block-new"}).gate("WF-02", TODAY)
     assert w2.kind == "block-new" and w2.forced
     notes = r.notes(["WF-01", "WF-02"], TODAY)
@@ -245,7 +247,7 @@ def test_verdict_forced_values_are_notes_not_errors(tmp_path):
     assert v.overall == "FAIL" and not v.policy_errors and not v.errors
     assert rows["HX-POLICY"].outcome == "PASS"
     assert rows["PR-04"].outcome == "BLOCK" and "(forced:" in rows["PR-04"].mode
-    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "WARN"    # WF-01's 3.1.x warn applies to WF-02
+    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "BLOCK"   # new hygiene findings block
     assert rows["PR-02"].outcome == "WARN" and "(forced:" in rows["PR-02"].mode
     assert {n.split(":")[0] for n in v.rollout_notes} >= {"PR-04", "WF-01", "WF-02", "PR-02"}
     assert "PR-04" not in {g["check_id"] for g in v.warn_gates}
@@ -601,3 +603,162 @@ def test_wf_baseline_command_writes_keys(tmp_path):
     assert p.returncode == 0, p.stderr
     keys = json.loads(out.read_text())["findings"]
     assert ".github/workflows/deploy.yml: deploy: no timeout-minutes" in keys
+
+
+# --------------------------------------------------------------------------- review fixes
+
+
+SECRET_PR = """name: x
+on: pull_request
+permissions: {}
+jobs:
+  build:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - run: echo ${{ secrets.TOKEN }}
+"""
+
+
+@pytest.mark.parametrize("name", [".github/workflows/a no timeout-minutes.yml", ".github/workflows/is not pinned to a full commit SHA.yml",
+                                  ".github/workflows/top-level permissions must be.yml"])
+def test_rule_id_is_not_read_from_the_message_text(name):
+    """A file name holding a hygiene rule's phrase must not relabel integrity problems as WF-02."""
+    o = G.workflow_hardening({name: SECRET_PR})
+    outs = G.split_workflow_outcome(o)
+    rules = {f["rule"] for f in outs["WF-01"].findings}
+    assert {"wf-secrets-on-pr", "wf-runner"} <= rules and outs["WF-01"].status == "FAIL"
+    assert not {"wf-secrets-on-pr", "wf-runner"} & {f.get("rule") for f in outs["WF-02"].findings}
+
+
+def test_invalid_yaml_in_an_odd_file_name_is_integrity():
+    o = G.workflow_hardening({".github/workflows/x no timeout-minutes.yml": "jobs: [\n"})
+    assert {f["rule"] for f in G.split_workflow_outcome(o)["WF-01"].findings} == {"wf-yaml"}
+
+
+def test_hygiene_problem_in_a_path_with_spaces_is_integrity():
+    o = G.workflow_hardening({".github/workflows/my deploy.yml": DEPLOY})
+    outs = G.split_workflow_outcome(o, {G.wf_baseline_key(f) for f in o.findings})
+    assert outs["WF-02"].status == "PASS" and outs["WF-01"].new_findings == 3
+    assert G.wf_baseline(o)["findings"] == []
+
+
+def test_plain_string_problem_has_no_rule_and_is_integrity():
+    o = S.Outcome("FAIL", "x", 0, 1, new_findings=1, findings=G._findings([".github/workflows/a.yml:j: no timeout-minutes"]))
+    assert G.split_workflow_outcome(o)["WF-01"].new_findings == 1
+
+
+@pytest.mark.parametrize("offset", [-87600, -13, 15, "x"])
+def test_timezone_offset_must_be_a_real_utc_offset(tmp_path, offset):
+    f = tmp_path / "rollout.yml"
+    f.write_text(yaml.safe_dump({"timezone_offset_hours": offset, "default": "block", "gates": {}}))
+    with pytest.raises(P.PolicyError, match="timezone_offset_hours"):
+        P.load_rollout(f)
+
+
+@pytest.mark.parametrize("offset", [-12, 0, 2, 14])
+def test_timezone_offset_in_range(tmp_path, offset):
+    f = tmp_path / "rollout.yml"
+    f.write_text(yaml.safe_dump({"timezone_offset_hours": offset, "default": "block", "gates": {}}))
+    assert P.load_rollout(f).offset_hours == offset
+
+
+def test_workflows_baseline_expiry_at_most_90_days(tmp_path):
+    (tmp_path / "w.json").write_text("{}")
+    far = {"baselines": {"workflows": {"file": "w.json", "expires": "2027-06-01"}}}
+    near = {"baselines": {"workflows": {"file": "w.json", "expires": "2027-03-01"}}}
+    assert any("90 days" in e for e in P.check_baselines(far, TODAY, tmp_path))
+    assert P.check_baselines(near, TODAY, tmp_path) == []
+    # 3.1.x baselines keep their rules.
+    assert P.check_baselines({"baselines": {"semgrep": {"file": "w.json", "expires": "2027-06-01"}}}, TODAY, tmp_path) == []
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_wf02_baseline_is_read_from_the_base_commit(tmp_path):
+    repo = tmp_path / "app"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    settings = repo / ".harness"
+    (settings / "baselines").mkdir(parents=True)
+    (settings / "rollout.yml").write_text(yaml.safe_dump({"default": "block", "gates": {}}))
+    (repo / ".github" / "workflows" / "ok.yml").write_text(DEPLOY.replace("deploy", "ok").replace("    steps:", "    timeout-minutes: 5\n    steps:")
+                                                          .replace("actions/checkout@v4", "actions/checkout@" + "a" * 40 + "\n        with: { persist-credentials: false }"))
+    _git(repo, "init", "-q"); _git(repo, "add", "-A"); _git(repo, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qm", "base")
+    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    # The pull request adds a hygiene problem AND a baseline covering it.
+    (repo / ".github" / "workflows" / "deploy.yml").write_text(DEPLOY)
+    (settings / "baselines" / "workflows.baseline.json").write_text(json.dumps(
+        {"findings": G.wf_baseline(G.workflow_hardening({".github/workflows/deploy.yml": DEPLOY}))["findings"]}))
+    (settings / "rollout.yml").write_text(yaml.safe_dump({"default": "block", "gates": {}, "baselines": {
+        "workflows": {"file": ".harness/baselines/workflows.baseline.json", "expires": "2027-02-01"}}}))
+    _git(repo, "add", "-A"); _git(repo, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-qm", "pr")
+    res = tmp_path / "res"
+
+    def wf02(*extra):
+        env = {**os.environ, "PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo), "HARNESS_SETTINGS_DIR": str(settings),
+               "HARNESS_HOME": str(HARNESS), "HARNESS_RESULTS_DIR": str(res), "HARNESS_FINDINGS_DIR": str(tmp_path / "f")}
+        p = subprocess.run([sys.executable, "-m", "harnesslib", "wf-guard", *extra], capture_output=True, text=True, env=env, cwd=repo)
+        assert p.returncode == 0, p.stderr
+        return next(l for l in p.stdout.splitlines() if l.startswith("WF-02:"))
+    # (plus one new finding throughout: this test repo has no .github/dependabot.yml)
+    assert "new=1 backlog=3" in wf02()                        # a push reads the checkout
+    assert "new=4 backlog=0" in wf02("--base-ref", base)      # a pull request cannot baseline itself
+
+
+def test_suppression_created_in_the_future_is_an_error(tmp_path):
+    s = _sup(tmp_path, created="2026-12-20", expires="2027-01-05")
+    assert s.errors and "in the future" in s.errors[0] and not s.active
+    f = tmp_path / "s2.yml"
+    f.write_text(yaml.safe_dump({"suppressions": [{"id": "X", "check": "PR-07", "finding": "CKV_AZURE_1", "severity": "low",
+                                                    "reason": "r", "owner": "o", "created": "2027-01-01", "expires": "2027-02-01"}]}))
+    assert "in the future" in P.load_suppressions(f, TODAY).errors[0]
+
+
+@pytest.mark.parametrize("approver", ["[dev lead]", "  [Dev lead]  ", "[DEV LEAD]"])
+def test_approver_compared_after_strip_and_casefold(tmp_path, approver):
+    s = _sup(tmp_path, approved_by=approver)
+    assert any("approver must not be the owner" in e for e in s.errors)
+
+
+@pytest.mark.parametrize("field", ["approved_by", "compensating_control"])
+def test_whitespace_only_fields_are_missing(tmp_path, field):
+    s = _sup(tmp_path, **{field: "   "})
+    assert s.errors and field in s.errors[0]
+
+
+def test_identical_sink_lines_get_different_fingerprints(tmp_path):
+    (tmp_path / "src").mkdir()
+    line = '  db.ExecuteSqlRaw("x" + n);'
+    (tmp_path / "src" / "A.cs").write_text(f"class A {{\n{line}\n  other();\n{line}\n}}\n")
+    rd = S.read_repo_file(tmp_path)
+    f1, f2 = S.finding_fingerprint(_hit(SQLI, line=2), rd), S.finding_fingerprint(_hit(SQLI, line=4), rd)
+    assert f1 != f2 and f1 == S.fingerprint("csharp-sqli", "src/A.cs", line)   # first copy keeps the plain fingerprint
+    # Unrelated edits (a line inserted above both) keep both fingerprints.
+    (tmp_path / "src" / "A.cs").write_text(f"// header\nclass A {{\n{line}\n  other();\n  more();\n{line}\n}}\n")
+    assert S.finding_fingerprint(_hit(SQLI, line=3), rd) == f1 and S.finding_fingerprint(_hit(SQLI, line=6), rd) == f2
+    # A suppression for the first copy does not cover the second.
+    rep = _report(tmp_path, [_hit(SQLI, line=3), _hit(SQLI, line=6)])
+    out = S.parse_semgrep(rep, False, set(), set(), locked=_locked(), today=date(2027, 2, 1), read_source=rd, suppressed={f1: "EX-1"})
+    assert out["PR-02-HX"].new_findings == 1
+
+
+def test_full_scan_caller_passes_wf01_and_wf02():
+    tpl = HARNESS / "templates" / "caller"
+    sha, src = "0123456789abcdef0123456789abcdef01234567", "example-owner/dotnet-security-harness"
+    files = {f".github/workflows/{f.name}": f.read_text().replace("OWNER/", "example-owner/").replace("CHANGE-ME-40-char-commit-sha", sha)
+             for f in sorted(tpl.glob("*.yml"))}
+    assert ".github/workflows/full-scan.yml" in files
+    verdict = yaml.safe_load((tpl / "pr-gate.yml").read_text())["jobs"]["verdict"]
+    outs = G.split_workflow_outcome(G.workflow_hardening(files, harness_source=src, verdict_template=verdict))
+    assert outs["WF-01"].status == "PASS" and outs["WF-02"].status == "PASS", (outs["WF-01"].detail, outs["WF-02"].detail)
+    # A full-scan call to another repo or a branch is still refused.
+    bad = dict(files)
+    bad[".github/workflows/full-scan.yml"] = bad[".github/workflows/full-scan.yml"].replace(f"@{sha}", "@main")
+    assert any(f["rule"] == "wf-harness-ref" for f in G.split_workflow_outcome(
+        G.workflow_hardening(bad, harness_source=src, verdict_template=verdict))["WF-01"].findings)
+    other = dict(files)
+    other[".github/workflows/full-scan.yml"] = other[".github/workflows/full-scan.yml"].replace(src, "someone/fork")
+    assert any(f["rule"] == "wf-harness-source" for f in G.split_workflow_outcome(
+        G.workflow_hardening(other, harness_source=src, verdict_template=verdict))["WF-01"].findings)

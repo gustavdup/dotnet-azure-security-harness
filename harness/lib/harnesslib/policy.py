@@ -255,15 +255,12 @@ def _forced(g: Gate, kind: str, why: str, until: date | None = None, backlog: da
                 forced_why=why + "; change rollout.yml: 3.3.0 refuses this value", asked=_asked(g))
 
 
-def enforce(g: Gate, today: date, free: bool = False) -> Gate:
+def enforce(g: Gate, today: date) -> Gate:
     """Apply the lock table to one gate parsed from rollout.yml. Never raises: a value that the
-    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working).
-    free: apply only the limits of a free check (the 90-day cap, the permanent-warn list)."""
+    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working)."""
     cid = g.check_id
     cap = today + timedelta(days=MAX_WARN_DAYS)
-    if free:
-        pass
-    elif cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
+    if cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
         # PR-02-HX in 3.2.0: block-new keeps the dated baseline for harness-* rules; warn modes
         # become block-new. The injection rules moving in from PR-02 never use the baseline.
         why = ("PR-02-HX always blocks from 3.3.0; this release keeps the dated Semgrep baseline for "

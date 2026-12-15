@@ -586,14 +586,25 @@ def finding_fingerprint(r: dict, read_source=None) -> str:
     code = ""
     text = read_source(path) if read_source else ""
     start, end = (r.get("start") or {}).get("line"), (r.get("end") or {}).get("line")
+    nth = 0
     if text and isinstance(start, int):
         lines = text.splitlines()
         end = end if isinstance(end, int) and end >= start else start
         code = "\n".join(lines[start - 1:end])
+        # Occurrence index: the same code earlier in the file (identical sink lines). The first
+        # keeps the plain fingerprint; a later copy gets #n, so one suppression never covers copies.
+        # Unrelated edits elsewhere do not change it.
+        want, size = _norm_code(code), end - start + 1
+        if want:
+            nth = sum(1 for i in range(0, start - 1) if _norm_code("\n".join(lines[i:i + size])) == want)
     if not code.strip():
         extra = str((r.get("extra") or {}).get("lines") or "")
         code = "" if extra.strip() in _NO_LINES else extra
-    return fingerprint(rule, path, code)
+    return fingerprint(rule, path, code + (f"#{nth}" if nth else ""))
+
+
+def _norm_code(code: str) -> str:
+    return re.sub(r"\s+", " ", code or "").strip()
 
 
 @dataclass
