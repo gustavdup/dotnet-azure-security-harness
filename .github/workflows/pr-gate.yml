@@ -1116,7 +1116,9 @@ jobs:
     name: Post results to the pull request
     # Draft mode (3.2.1): a draft updates the same comment too (coding agents read it): the draft
     # headline, the quick-check results with their fixes, and the heavy checks as not run: draft.
-    if: always() && github.event_name == 'pull_request'
+    # !cancelled() (3.3): a run cancelled by a newer push writes nothing to the comment, whatever
+    # its verdict job reported (that job runs under always() and reads the missing results as a fail).
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1147,6 +1149,9 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the 3.2.1 draft nudge counts runs on it (env, never in run:)
           PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
+          # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
+          VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # the commit people pushed, for the run history
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"
