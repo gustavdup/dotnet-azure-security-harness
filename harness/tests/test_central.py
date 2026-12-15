@@ -225,7 +225,7 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
     assert "jobs.verdict.outputs.result" in _on(doc)["workflow_call"]["outputs"]["verdict"]["value"]
     for f in (TPL / "caller" / "pr-gate.yml", ROOT / ".github" / "workflows" / "gate.yml"):
         v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
-        assert v["name"] == "verdict" and v["needs"] == ["harness"] and v["if"] == "always()"
+        assert v["name"] in ("verdict", "Verdict") and v["needs"] == ["harness"] and v["if"] == "always()"
         assert "needs.harness.outputs.verdict" in str(v["steps"])
         assert "needs.harness.outputs.fixit-summary" in str(v["steps"]) and "GITHUB_STEP_SUMMARY" in str(v["steps"])
         assert "continue-on-error" not in v

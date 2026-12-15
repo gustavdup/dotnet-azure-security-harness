@@ -73,7 +73,7 @@ jobs:
   verdict:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
     # summary is on "harness / verdict".
-    name: verdict
+    name: Verdict
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
