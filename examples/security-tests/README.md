@@ -1,4 +1,4 @@
-# Example security tests (T01 to T04)
+# Example security tests
 
 These four tests were written for the sample ASP.NET Boilerplate app that the harness was first
 tested on. They are **models**, not a test suite for your app: read them, then write your own
@@ -7,17 +7,20 @@ classes (`HarnessSampleTestBase`) and helpers that are not in this folder.
 
 | File | What it proves |
 | --- | --- |
-| `T01_UnauthenticatedRejectionTests.cs` | Every remotely callable endpoint requires a login unless it is on `anonymous-allowlist.txt` with a reason; a stale allowlist entry fails |
-| `T02_TenantIsolationTests.cs` | A user in tenant A cannot read tenant B's rows |
-| `T03_ConfigGuardTests.cs` | No committed configuration ships a template default (JWT key, pass phrase, admin password) |
-| `T04_ProductionExposureTests.cs` | Run as Production, the host exposes no developer-only surface (Swagger, job dashboard) |
-| `anonymous-allowlist.txt` | The allowlist format T01 reads: one `Type.Method # reason` per line |
+| `UnauthenticatedRejectionTests.cs` | Every remotely callable endpoint requires a login unless it is on `anonymous-allowlist.txt` with a reason; a stale allowlist entry fails |
+| `TenantIsolationTests.cs` | A user in tenant A cannot read tenant B's rows |
+| `ConfigGuardTests.cs` | No committed configuration ships a template default (JWT key, pass phrase, admin password) |
+| `ProductionExposureTests.cs` | Run as Production, the host exposes no developer-only surface (Swagger, job dashboard) |
+| `anonymous-allowlist.txt` | The allowlist format `UnauthenticatedRejectionTests` reads: one `Type.Method # reason` per line |
 
 **Why they are not compiled here.** They need the sample app (ABP modules, Entity Framework,
 seeded tenants), which is not in this repo. The harness's own fixture (`fixture-app/`) has
-small working versions of T01, T03 and T04 for a minimal API
+small working versions of the login, config and production tests for a minimal API
 (`fixture-app/test/Fixture.SecurityTests/`); pr-gate runs those on every pull request here, so the
-PR-06-SEC path is tested end to end. T02 needs a multi-tenant data model and has no fixture version.
+PR-06-SEC path is tested end to end. The tenant isolation test needs a multi-tenant data model and has no fixture version.
+
+Until 3.3 these files and tests carried T01 to T04 prefixes. fix-hints.yml still matches the old
+names until 3.4.
 
 ## How the harness finds and judges your security tests (PR-06-SEC)
 

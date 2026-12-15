@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// EXAMPLE SECURITY TEST T01. Not compiled or run in this repo (see README.md in this folder).
+// EXAMPLE SECURITY TEST UnauthenticatedRejectionTests (login required). Not compiled or run in this repo (see README.md in this folder).
 //
 // What it proves: every remotely callable endpoint (application service method, API controller action)
 // requires a login, unless it is on anonymous-allowlist.txt with a reason; a stale allowlist entry fails.
@@ -34,10 +34,10 @@ using Xunit;
 namespace HarnessSample.SecurityTests;
 
 /// <summary>
-/// T01: every remotely callable application service method (ABP dynamic Web API) and API controller
+/// every remotely callable application service method (ABP dynamic Web API) and API controller
 /// action requires authorisation, unless it is on Security/anonymous-allowlist.txt.
 /// </summary>
-public class T01_UnauthenticatedRejectionTests
+public class UnauthenticatedRejectionTests
 {
     private static readonly Assembly[] ScannedAssemblies =
     {
@@ -47,7 +47,7 @@ public class T01_UnauthenticatedRejectionTests
     };
 
     [Fact]
-    public void T01_every_remote_method_requires_authorisation_unless_allowlisted()
+    public void every_remote_method_requires_authorisation_unless_allowlisted()
     {
         var allowlist = LoadAllowlist();
         var endpoints = FindRemoteMethods().ToList();
@@ -67,7 +67,7 @@ public class T01_UnauthenticatedRejectionTests
     }
 
     [Fact]
-    public void T01_allowlist_has_no_stale_entries()
+    public void allowlist_has_no_stale_entries()
     {
         var known = FindRemoteMethods().Select(e => e.Type.FullName + "." + e.Method.Name).ToHashSet();
         var stale = LoadAllowlist().Where(entry => !known.Contains(entry)).ToList();

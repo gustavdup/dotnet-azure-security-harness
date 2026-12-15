@@ -55,7 +55,7 @@ workflows:
           title: "Unit tests", group: "Tests", tool: "xUnit", internal: false,
           protects: "Merging code that breaks the unit tests",
           turn_on: "Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead" }
-      - { id: PR-06-SEC, name: "Security tests (T01-T04 and yours)",     owner: "[Security owner]", card: test-failure, job: security-tests,
+      - { id: PR-06-SEC, name: "Security tests (the examples and yours)", owner: "[Security owner]", card: test-failure, job: security-tests,
           title: "Security tests", group: "Tests", tool: "xUnit", internal: false,
           protects: "Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings" }
       - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding, job: iac, optional: true,

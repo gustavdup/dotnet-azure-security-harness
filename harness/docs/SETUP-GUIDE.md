@@ -172,7 +172,7 @@ them with yours.
    the same folder. The solution may be a `.sln` or a `.slnx`; with more than one in `root`, set
    `solution`. The .NET SDK is the one your `global.json` pins.
    If the app has methods that are anonymous on purpose (health checks, a login page), set
-   `anonymous_allowlist_file` to the allowlist file of your security tests (the one T01 reads;
+   `anonymous_allowlist_file` to the allowlist file of your security tests (the one the login test, UnauthenticatedRejectionTests, reads;
    format `Namespace.Class.Method # reason`, one per line). The ABP-04 guard (PR-05) then accepts
    those methods. Leave it commented out when there are none.
    `.harness/stack-manifest.yml` lists what the advisory watch follows (1.7): fill it in now or
@@ -195,8 +195,8 @@ unit test project fail the gate instead, set `require_unit_tests: true` in `.har
 PR-06 then fails with `no_unit_tests_found` ("the solution has no other test projects"). Adding a
 small xUnit project to the solution is the better fix either way.
 
-**Security tests.** Security tests (T01 to T04 and yours) run in their own job, "Security tests
-(T01-T04 and yours)", as check PR-06-SEC. A test project counts when its name ends in
+**Security tests.** Security tests (the examples and yours) run in their own job, "Security tests
+(access, tenants, secrets)", as check PR-06-SEC. A test project counts when its name ends in
 `.SecurityTests` (or `.ProductionExposureTests`), or matches a pattern you add to
 `security_test_projects` in `.harness/app.yml`. With none, PR-06-SEC fails with
 `no_security_tests_found`. The four example tests in the harness repo (`examples/security-tests/`)

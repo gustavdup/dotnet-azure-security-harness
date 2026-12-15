@@ -219,7 +219,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 **Protects against:** Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings.
 
 - **When:** Pull requests
-- **Detail:** Security tests (T01-T04 and yours)
+- **Detail:** Security tests (the examples and yours)
 - **Owner:** [Security owner]; response card `test-failure`
 - **Job:** Security tests (access, tenants, secrets)
 

@@ -29,6 +29,6 @@ security_test_projects:
 # true: that fails PR-06 instead (no_unit_tests_found). [false]
 # require_unit_tests: true
 
-# ABP-04 (PR-05): methods that may be called anonymously. Reuses the T01 allowlist from the app's
+# ABP-04 (PR-05): methods that may be called anonymously. Reuses the login allowlist (UnauthenticatedRejectionTests) from the app's
 # security tests when it exists (format: Namespace.Class.Method # reason). [none]
 # anonymous_allowlist_file: test/YourApp.SecurityTests/Security/anonymous-allowlist.txt

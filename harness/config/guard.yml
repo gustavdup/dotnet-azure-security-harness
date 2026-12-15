@@ -1,10 +1,10 @@
 # Guard settings for the pr-gate scanners. Owned by CODEOWNERS.
 version: 1
 
-# Where the app lives (solution, global.json, infra/, test projects, the T01 allowlist) is in
+# Where the app lives (solution, global.json, infra/, test projects, the login allowlist) is in
 # harness/config/app.yml.
 
-# ABP-04: extra methods that may be called anonymously, for repos without the T01 allowlist
+# ABP-04: extra methods that may be called anonymously, for repos without the login allowlist
 # (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
 harness_anonymous_allowlist: []
 

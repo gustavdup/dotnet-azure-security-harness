@@ -36,7 +36,7 @@ rules:
   generic-api-key: "Treat it as leaked: revoke it at the source, then keep the new value in Key Vault or a GitHub secret."
 
   # Semgrep (PR-02, PR-02-HX, PR-05)
-  "harness-abp-*": "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to the T01 allowlist (app.yml anonymous_allowlist_file) with a reason."
+  "harness-abp-*": "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to the login allowlist (app.yml anonymous_allowlist_file) with a reason."
   harness-efcore-raw-sql-concatenation: "Use FromSqlInterpolated or parameters (SqlParameter) instead of building SQL text from strings."
   csharp-sqli: "Pass user input as a parameter (SqlParameter, FromSqlInterpolated), never by building the SQL string."
 
@@ -88,6 +88,12 @@ rules:
 
 tests:
   # The example security tests (PR-06-SEC). Your own tests show their assertion message.
+  UnauthenticatedRejectionTests.: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
+  TenantIsolationTests.: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
+  ConfigGuardTests.: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
+  ProductionExposureTests.production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
+  ProductionExposureTests.: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
+  # The same tests under their names before 3.3 (T01 to T04 prefixes). Removed in 3.4.
   T01_: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
   T02_: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
   T03_: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."

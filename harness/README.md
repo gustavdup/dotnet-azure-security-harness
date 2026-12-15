@@ -11,7 +11,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST) in product repos; once a day (05:17 UTC) in the harness repo itself, which never pages; and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
@@ -564,7 +564,7 @@ run reports INFRA.
 
 Teams only, never a page.
 
-- **Before deploy:** a production exposure test (example T04 in `examples/security-tests/`, check PR-06-SEC) fails
+- **Before deploy:** a production exposure test (example `ProductionExposureTests` in `examples/security-tests/`, check PR-06-SEC) fails
   the PR gate if Swagger or Hangfire would be served in Production.
 - **After deploy, UptimeRobot:** add a **Keyword** monitor per production URL
   (`https://<prod>/swagger/index.html`, `https://<prod>/hangfire`), keyword `swagger-ui` and
@@ -596,14 +596,14 @@ push. If no fix exists, add a suppression with a compensating control.
 
 **code-finding** (PR-01-CA, PR-02, PR-02-HX, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
-the T01 allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
-`examples/security-tests/anonymous-allowlist.txt`) with a reason; T01 then
-agrees. T01 is the authority; the Semgrep rule is the early warning.
+the login allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
+`examples/security-tests/anonymous-allowlist.txt`) with a reason; `UnauthenticatedRejectionTests` then
+agrees. That test is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
 in their own job "Security tests (access, tenants, secrets)". A security test failing is a real finding,
-not a flaky test: T01 (anonymous endpoints), T02 (tenant filter), T03 (ABP defaults), T04
-(production exposure). Skipped tests also fail: skip is not pass. To add a security test, put it
+not a flaky test: the examples cover anonymous endpoints, the tenant filter, ABP defaults and
+production exposure. Skipped tests also fail: skip is not pass. To add a security test, put it
 in any test project whose name ends in `.SecurityTests`, or add your pattern to
 `security_test_projects` in `.harness/app.yml`. If no project matches, PR-06-SEC fails
 with `no_security_tests_found`. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
@@ -672,7 +672,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.harness/suppressions.yml` | Time-limited exceptions |
 | `.harness/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `.harness/estate.yml` | Nightly settings and optional modules |
-| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), T01 allowlist path. Defaults to the repo root |
+| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), login allowlist path. Defaults to the repo root |
 | `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
 | `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id (harness only) |
@@ -681,7 +681,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/images/<tool>/Dockerfile` | Scanner image pins, one `FROM image:tag@sha256:...` line each (Dependabot updates them) |
 | `harness/github/pr-gate/<ID>-<slug>/` | Files one check owns: Gitleaks config (PR-04), Semgrep rules (PR-02, PR-05), Checkov custom checks (PR-07), the basic-auth snippet (PR-07-BASICAUTH), the security tests guide (PR-06-SEC), and the dated baselines (`*.baseline.json`: Semgrep in PR-02, Checkov in PR-07) |
 | `harness/lib/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
-| `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example tests T01 to T04 |
+| `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example security tests |
 | `harness/report/build_dashboard.py` | Offline dashboard |
 | `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (dashboard) |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |

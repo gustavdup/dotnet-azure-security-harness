@@ -4,7 +4,7 @@ using Xunit;
 namespace Fixture.SecurityTests;
 
 /// <summary>
-/// The fixture's version of example T03 (examples/security-tests/): no committed appsettings file
+/// The fixture's version of example ConfigGuardTests (examples/security-tests/): no committed appsettings file
 /// holds a secret-shaped value.
 /// </summary>
 public class ConfigGuardTests
@@ -20,7 +20,7 @@ public class ConfigGuardTests
     }
 
     [Fact]
-    public void T03a_no_committed_appsettings_holds_a_secret_value()
+    public void no_committed_appsettings_holds_a_secret_value()
     {
         var files = Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src"), "appsettings*.json", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") &&
