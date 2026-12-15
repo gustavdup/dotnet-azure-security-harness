@@ -1,95 +1,93 @@
-# Roadmap: 3.3, visibility
+# Roadmap: 3.3, solid
 
-3.2.0 shipped the controls: the lock policy, EST-07 deadlines with the KEV join, failed Dependabot security updates, Dependabot labels and groups, the Azure schema 2 with the alert and overdue rules, and the Azure names. 3.3 makes the results easy to see and act on. Items carried further out are in [ROADMAP-3.4.md](ROADMAP-3.4.md). Drills, coverage drift, escapes, effectiveness numbers, accepted risks and AI-drafted pull requests are in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
+3.3 adds no new checks or features. The three dashboards and their collectors follow in 3.3.1 (section at the end). It finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
+
+3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to rg-harness-app. rg-harness-app is upgraded once, after 3.3.1 (see that section); until then the 3.3 Azure checks run in the fresh-install resource group.
 
 The numbers in brackets are the 3.2.0 scope items (design review, December 2026).
 
-Every item is tested in two places before it is released:
+Every item is tested before release on real pull requests in the test app (harness pinned to the release candidate commit) and, where it sends or shows data, in Azure (resource group rg-harness-app). Azure changes deploy before the release that sends the rows.
 
-- **Real pull requests on the test app** (harness-test-app): one pull request per scenario named in the item, with the harness pinned to the release candidate commit.
-- **Azure** (resource group rg-harness-app): rows arrive with the expected columns, the dashboards and rules named in the item show or fire as described. Azure changes deploy before the release that sends the rows (the ingestion API drops columns the stream does not declare).
+## A. Finish and remove leftovers
 
-## 1. Plain names (7, 8)
+- **PR-02-HX step 2.** 3.2.0 keeps the dated Semgrep baseline for the harness's own rules when rollout.yml sets PR-02-HX to `block-new`. 3.3 drops it: PR-02-HX exceptions are fingerprint suppressions only.
+- **Refuse forced rollout values.** 3.2.0 shows a forced mode as a note; 3.3 makes those values (a non-block default, warn on a locked check, a warn window past 90 days) configuration errors.
+- **3.1.x shapes end.** The 3.1.x dependabot.yml group shape for app jobs, the `max_age_days_high` key in estate.yml and the WF-01 mode carried to WF-02 are accepted in 3.2.x only; 3.3 removes the code that reads them.
+- **One alert routing file.** `alert-routes.yml` and `paging-rules.yml` overlap (3.2.0 aligned them). Merge into one file with one loader; the old file name is read for one release with a note.
+- **Old GHCR package.** Remove the orphaned package left by the repository rename (documented in 3.2.0).
+- **EST-04 and EST-05 stay.** Both are built and off by default. 3.3 documents exactly what the team configures (firewall exports for EST-04, the deployed runtime endpoint for EST-05) and how they test it, in [TO-CONFIGURE.md](TO-CONFIGURE.md) and [TO-TEST.md](TO-TEST.md). They cannot be tested without the team's environment.
 
-**Design**
+**Test plan:** unit tests for each refused value and removed shape (a 3.1.x shape is a configuration error with a fix hint); the reproducer suite; an upgrade of the test app from 3.2.x that hits each removed shape and follows the CHANGELOG fix.
+
+## B. Make the existing results clear
+
+### Plain names (7, 8)
 
 - Display names only. Check ids, workflow file names, job keys and Azure row keys (`check_id`, `workflow`, `dedup_key`) stay: they are configuration keys in product repos and alert queries.
 - Workflows: `Security gate (pull requests and main)`, `Nightly security check (main, settings, updates)`, `New advisories watch (every 4 hours)`, `CodeQL code scan`, `Dependabot auto-merge (optional)`. The caller templates get the same `name:` lines.
 - The inner `verdict` job in pr-gate becomes `Results and fix-it summary`, so the checks list shows one `verdict` (the caller's, the required check).
-- `checks.yml` gains `title`, `protects`, `tool`, `group` and `internal` per check (the table in the design answers, question 10). The verdict rows carry them; the comment, the job summary, notify (`alert_title`) and the dashboards show the title with the id in small text.
-- The example security tests drop the T01 to T04 prefixes. fix-hints.yml keeps the old keys for one release.
+- `checks.yml` gains `title`, `protects`, `tool`, `group` and `internal` per check. `protects` is the "which gap it closes" column the brief asked for. The verdict rows carry them; the comment, the job summary, notify (`alert_title`) and the dashboards show the title with the id in small text.
+- The check tables in `harness/README.md`, SETUP-GUIDE and the checks reference are rewritten from `checks.yml`: plain title and what it protects against first, the tool (NuGet Audit, Semgrep, Gitleaks, Checkov) and the id in a smaller column. A unit test keeps the README table in step with `checks.yml`.
+- The example security tests drop the T01 to T04 prefixes. fix-hints.yml keeps the old keys for one release (removed in 3.4).
 
-**Test plan**
+**Test plan:** every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
 
-- Unit: every check in `checks.yml` has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old T01 to T04 fix-hint keys still resolve.
-- Test app: one clean pull request (checks list shows one `verdict`, plain job names) and one with a planted secret (the comment row reads "Secrets in code", id PR-04 in small text).
-- Azure: a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires (it matches on keys, not names).
+### Pull request comment (6, 8)
 
-## 2. Pull request comment rewrite (5, 6, 8, 14)
+- **Pass with warnings.** Headline "PASSED WITH n WARNINGS: nothing blocks yet", the warnings table open, one `::warning` annotation per warned check on the verdict job, the yellow label `harness: warnings` (repo-baseline already creates it), and a `warnings` column on the verdict row in Azure.
+- **Table.** Columns Check, Protects against, Mode, Result; groups Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions; harness internals collapsed unless failing.
+- **Clearer fix text.** Every BLOCK and WARN row says what is wrong in plain words and the next step; review every entry in fix-hints.yml against a real failure from the drills.
+- **Run history inside the one comment.** The comment stays a single comment edited in place. The latest run is shown in full at the top (headline, grouped table, fix text). Below it, each earlier run is its own collapsed dropdown (`<details>`), newest first, whose summary line reads time, commit, mode (draft quick checks or full), result, and findings new and fixed since the run before; opening it shows that run's table and fix text as it was. A cancelled or superseded run adds no dropdown and never overwrites a newer run (the marker carries the run id). GitHub caps a comment at 65,536 characters: the newest runs keep their full content, and when the cap gets close the oldest runs keep only their summary line, with a note saying so. Important with 3.2.1 drafts: a pull request goes through several draft runs and full runs, and people and coding agents need to see what changed. No new comment per run and no `minimizeComment`. A neutral check run stays deferred (GAPS.md).
 
-**Design**
+**Test plan:** a pull request with a warned check shows the headline, label and annotation; one pull request taken through two draft pushes, ready for review, a failing full run and a fix shows one comment with the latest run in full and four earlier-run dropdowns, each opening to its own table, with correct new and fixed findings; a cancelled run adds no dropdown; a pull request with enough runs to near the size cap trims the oldest to summary lines; a blocked pull request shows the grouped table; each drill's comment is read for plain-language fix text.
 
-- **History (5).** A new comment only when the result changes (overall verdict, or the set of blocking and warning findings, compared by a fingerprint in the marker). Older harness comments are minimised as OUTDATED (GraphQL `minimizeComment`). The same result on a new push edits the latest comment. A cancelled or superseded run never posts, and never overwrites a comment whose marker carries a newer run id. A collapsed "Earlier runs" list in the newest comment. Setting `pr_comment: on-change | every-run | single`, default `on-change`.
-- **Pass with warnings (6).** Headline "PASSED WITH n WARNINGS: nothing blocks yet", the warnings table open, one `::warning` annotation per warned check on the verdict job, the yellow label `harness: warnings` (repo-baseline already creates it in 3.2.0), and a `warnings` column on the verdict row in Azure.
-- **Table (8).** Columns Check, Protects against, Mode, Result; groups Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions; harness internals collapsed unless failing.
-- **Neutral check (6, 14).** An optional caller job (not the required `verdict` job, never a job that runs app code) holds `checks: write` and creates a non-required `harness warnings` check run, conclusion neutral, from a `warnings-summary` output of the reusable workflow. Old callers keep working without it; WF-01 learns the template job.
+### Alert e-mails
 
-**Test plan**
+Check in a real alert e-mail and in the portal that each rule's display name and the action group short name read well (verify-while-building item 9).
 
-- Unit: change detection (same result edits, new result posts and minimises), cancelled run posts nothing, the label is added and removed, WF-01 accepts the optional job and refuses `checks: write` on any job that checks out the pull request head.
-- Test app: push three commits to one pull request (fail, same fail, pass): two comments, the first minimised, the second edited once. A pull request with a warned check shows the label, the annotation and the neutral check.
-- Verify while building: `minimizeComment` with the job token and `pull-requests: write` on a private repo; how the neutral check and its title look in the merge box.
+## C. Prove it works
 
-## 3. Collectors, issue per finding, KEV join every 4 hours (2, 3, 4, 10)
+- **Fresh install with Azure on.** After A and B: a clean agent installs the release candidate into a new, temporary product repo using only SETUP-GUIDE, runs `setup.sh` into a new resource group with exports on, and confirms rows, the existing dashboard and every alert rule. Doc findings are fixed before release.
+- **Upgrade test (GitHub side).** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the baseline apply on both repos. The Azure side of the upgrade is tested once, after 3.3.1.
+- **Teardown test.** The fresh-install resource group is removed by tag; nothing is left behind (rules, exports, federated credentials, role assignments).
+- **Open checks closed.** Activity Log rows arrive in the workspace (export created in 3.1.3, not yet seen); the "Verify while building" list below.
 
-3.2.0 already has: EST-07 deadlines, the KEV join and failed security updates in the nightly; one `vuln_alert` row per open Dependabot alert from the nightly (schema 2); the `harness-alert-open`, `harness-overdue` and `harness-overdue-kev` rules.
+## D. Docs for the team
 
-**Design**
+- **One-page quick start for developers:** what the gate does, drafts versus ready for review, what to do when blocked, who to ask.
+- **SETUP-GUIDE trimmed** (about 1,300 lines): install path first, reference material after; BUILD-NOTES pruned to what is still true.
+- **Lists last.** After everything above, compare [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md) and [TO-TEST.md](TO-TEST.md) with [GAPS.md](GAPS.md) and the roadmaps: no item in two places, nothing done still listed, nothing open missing.
 
-- **4-hour security inbox collector.** A second job in the advisory watch with its own permissions (`pull-requests: read`, `vulnerability-alerts: read` or the reader token), so the feed job stays `contents: read`. It reads open Dependabot alerts with the same EST-07 code (deadlines, KEV join with the catalogue the watch already downloads, `dependabotUpdate` error) and sends `vuln_alert` rows every 4 hours instead of nightly, `security_pr` rows (open Dependabot pull requests: group kind, age, `verdict` conclusion on the head, review decision) and one `inbox_snapshot` marker row per run.
-- **Nightly Actions collector.** `workflow_run` rows from `GET /actions/runs` (duration, conclusion, attempt, event) and `pr_run` / `pr_check` rows from each pull request run's archive artifact. New record types, so `harness-verdict-failed-main` never fires on pull request rows.
-- **Issue per finding (4).** Nightly and watch findings that need a person open one GitHub issue each, labelled `harness-finding` plus a severity label (labels created by repo-baseline in 3.2.0), deduplicated on `dedup_key`, closed when the finding resolves, with the advisory, the fixed version, the due date and the owner from `owners.yml`. The issue job holds `issues: write` and runs no repo or harness code from the pull request. Each issue also sends a `finding_issue` row.
-- **Overdue rules cover findings.** `harness-overdue` and `harness-overdue-kev` read the latest row per `repo` and `dedup_key` for any record type with a `due` column. In 3.2.0 only `vuln_alert` rows carry `due`; once 3.3 sends `finding_issue` rows, the same rules cover findings without a rule change (the query has no record type filter).
-- **Dependabot leftovers (3).** A triage comment on Dependabot security pull requests (GHSA, severity, KEV, due date, owner), and an issue when a security fix for a harness component is waiting (HX-VERSIONS FAIL `security_fix_waiting`).
+## E. Release gate
 
-**Test plan**
+A full review of the whole harness (not only the 3.3 diff) with fixes, the reproducer suite with 0 bypassed, and the fresh install from C, all green before the tag.
 
-- Unit: row shapes for `security_pr`, `inbox_snapshot`, `workflow_run`, `pr_run`, `pr_check`, `finding_issue`; issue deduplication (a second run with the same finding edits, a resolved finding closes); least privilege of each new job (a test per workflow).
-- Test app: the 11 open Dependabot alerts give 11 `vuln_alert` rows within 4 hours; a failed security update shows its error; a planted KEV CVE pages; a harness finding opens one issue and closes it after the fix.
-- Azure: rows of each type arrive with every column; `harness-overdue` fires once for an overdue fixture and not again for the next row; no rule fires on `pr_run` rows.
+## 3.3.1: three dashboards and the collectors that feed them (2, 10)
 
-## 4. Three dashboards (10)
+A follow-up release after 3.3, so 3.3 stays a cleanup release. Collectors are nightly jobs that read data the checks do not produce (Dependabot pull requests, Actions runs, pull request gate runs) from the GitHub API and send it to Azure for the dashboards.
 
-**Design**
 
-- One build script writes three dashboards: `security-harness` ("Action needed", keeps the existing resource name so bookmarks land there), `security-harness-health` ("Harness health"), `security-harness-activity` ("Pull requests and Actions"). Panel lists as in the design answers, question 2.
-- "Action needed": open pages, main blocked, open critical and high alerts, `vuln_alert` rows with severity, KEV, due date and overdue, failed security updates, security pull requests waiting for approval, open finding issues, expiring suppressions.
+- One build script writes three dashboards: `security-harness` ("Action needed", keeps the existing resource name so bookmarks land there), `security-harness-health` ("Harness health"), `security-harness-activity` ("Pull requests and Actions"). Header links to the other two.
+- "Action needed": open pages, main blocked, open critical and high Dependabot alerts with severity, KEV, due date and overdue (`vuln_alert` rows, sent since 3.2.0), failed security updates, Dependabot security pull requests waiting for approval, expiring suppressions.
 - "Harness health": run heartbeat per workflow and repo, checks in INFRA, delivery failures, harness version per repo, update jobs, token expiry, settings drift, gates in warn mode.
-- "Pull requests and Actions": gate outcomes per day, checks that block most, warnings over time, run durations and estimated minutes, Dependabot pull requests opened and merged.
-- `dashboard.bicep`: three explicit resources (`loadJsonContent` needs a literal path), header links to the other two.
-- [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md) item 4 adds panels to these dashboards later.
+- "Pull requests and Actions": gate outcomes per day, checks that block most, warnings over time, run durations and estimated minutes (the input for the "Gate restructure (only if needed)" trigger in GAPS.md), Dependabot pull requests opened and merged.
+- **Data for them, from the nightly** (no new schedule, no new 4-hour job): `security_pr` rows (open Dependabot pull requests: group, age, `verdict` on the head, review decision), `workflow_run` rows from `GET /actions/runs` (duration, conclusion, attempt, event), and `pr_run` / `pr_check` rows from each pull request run's archive artifact, with a `mode` column (draft quick checks or full) so minutes per mode show on the dashboard. New record types, so `harness-verdict-failed-main` never fires on them. Each collector job has least privilege and runs no repo code. Schema additions deploy before 3.3.1.
+- `dashboard.bicep`: three explicit resources (`loadJsonContent` needs a literal path).
 
-**Test plan**
-
-- Unit: every panel query parses (`--queries` walks all three), panel ids are unique per dashboard, the shared variables exist, Bicep builds.
-- Azure (rg-harness-app): deploy, then check each panel shows data from the test app (no "no data" panels where rows exist), the header links open the other two dashboards, and "Action needed" lists the overdue fixture.
-
-## Also in 3.3
-
-- **PR-02-HX step 2.** 3.2.0 keeps the dated Semgrep baseline for the harness's own rules when rollout.yml sets PR-02-HX to `block-new`. 3.3 drops it: PR-02-HX exceptions are fingerprint suppressions only.
-- **Refuse forced rollout values.** 3.2.0 shows a forced mode as a note; 3.3 makes those values (a non-block default, warn on a locked check, a warn window past 90 days) configuration errors.
-- **3.1.x shapes end.** The 3.1.x dependabot.yml group shape for app jobs, the `max_age_days_high` key in estate.yml and the WF-01 mode carried to WF-02 are accepted in 3.2.x only.
+**Test plan:** every panel query parses, panel ids are unique, Bicep builds, a least-privilege test per new job. Azure: each panel shows test-app data (no "no data" panel where rows exist), header links open the other dashboards, "Action needed" lists an overdue fixture, no rule fires on `pr_run` rows.
+- **Fresh install check for 3.3.1:** the 3.3 fresh-install steps rerun for the dashboards only (setup.sh, three dashboards with data, header links).
+- **Azure upgrade of rg-harness-app (after the 3.3.1 tag).** One upgrade from the 3.1.3 install straight to 3.3.1 using only the CHANGELOG: `setup.sh --adopt`, the full setup (schema 2 and the 3.3.1 additions, alert rules, three dashboards), `--add-repo` for each repo, then the test app's `HARNESS_AZURE_SCHEMA` set to 2. Check: `vuln_alert` and collector rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
 
 ## Verify while building
 
 Carried from the 3.2.0 design review. Ticked items were settled while building 3.2.0.
 
-1. `minimizeComment` with the job token and `pull-requests: write` on a private repo.
-2. How a neutral check run and its title look in the merge box, and which workflow group it lands under.
-3. [x] A label can be added to a pull request with only `pull-requests: write` (GitHub's fine-grained permission table lists the labels endpoint under Pull requests write; 3.2.0 `labels` job).
-4. [x] GraphQL `vulnerabilityAlerts.dependabotUpdate` (linked pull request and update error) with the reader token: 3.2.0 EST-07 reads it; the test fixtures were recorded from the test app.
+1. `minimizeComment` with the job token on a private repo: no longer needed (3.3 keeps run history inside one comment).
+2. How a neutral check run looks in the merge box: no longer needed in 3.3 (neutral check deferred).
+3. [x] A label can be added to a pull request with only `pull-requests: write`.
+4. [x] GraphQL `vulnerabilityAlerts.dependabotUpdate` with the reader token.
 5. Whether `allow: dependency-type: all` lets Dependabot fix transitive npm alerts.
 6. Whether Dependabot alerts are raised for SHA-pinned actions.
-7. [x] The rule ids in the pinned Semgrep `p/csharp` pack per injection class: `harness/config/locked-rules.yml` (3.2.0). p/csharp has no OS command injection rule.
+7. [x] The rule ids in the pinned Semgrep `p/csharp` pack per injection class (`harness/config/locked-rules.yml`).
 8. Whether Azure's built-in Grafana renders dashboard-level links.
-9. Whether alert e-mails and the portal show a scheduled query rule's `displayName`; the length limit for a data collection rule name; the 12-character action group short name (3.2.0 sets display names and enforces 12 characters; not yet seen in a real alert).
+9. Whether alert e-mails and the portal show a scheduled query rule's `displayName`; the action group short name.

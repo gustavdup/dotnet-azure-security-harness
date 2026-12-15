@@ -5,6 +5,7 @@ Gap analysis of the security harness (this repo) against the original planning b
 - Date: 2026-12-15
 - Harness state checked: v3.1.2 plus merged 3.1.3 PRs #65, #67, #68 (#66 open). Product install: a test product repo pinned to v3.1.2.
 - Decision: these gaps are **not** being built now. Pick them up after 3.1.3.
+- Updated after 3.2.0: items now planned point to [ROADMAP-3.3.md](ROADMAP-3.3.md) (solid, no new features) or [ROADMAP-3.4.md](ROADMAP-3.4.md) (new features).
 - The reference repo is for ideas only. Never copy its code, names or fixtures.
 - The lists this analysis checked now live in this folder, with the section D corrections applied: [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md), [TO-TEST.md](TO-TEST.md).
 
@@ -51,17 +52,28 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 | # | Gap | Approach | When |
 |---|---|---|---|
 | 1 | 3.1.3 unfinished | Done: 3.1.3 released (#66 merged, docs, tag, test app re-pinned) | Done |
-| 2 | Private mode never proven | Private harness + private product repo, no Code Security; test Actions access and GHCR package access for callers | Before hand-over |
+| 2 | Private mode never proven | Private harness + private product repo, no Code Security; test Actions access and GHCR package access for callers | Before hand-over, once the owner's GitHub plan and subscriptions are in place (not testable in 3.3) |
 | 3 | TODO / TO-CONFIGURE / TO-TEST lists only in a temp folder | Done in 3.2.0: [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md), [TO-TEST.md](TO-TEST.md), with the corrections in section D | Done |
 | 4 | No npm/yarn gate | Low priority for the target team: front end is ASP.NET Zero MVC (yarn only installs browser libraries into `wwwroot/lib`, no SPA). Dependabot npm alerts and security updates cover it for now. If an Angular/React/Blazor app is added, build PR-01-JS (`yarn npm audit`, block High/Critical in runtime packages, warn on build-only, same suppression model) | Later |
-| 5 | Teams and W-5 unwired | Owner supplies webhook; add `productionUrls` to `setup.sh`; test once | Later |
+| 5 | Teams and W-5 unwired | Owner supplies webhook; add `productionUrls` to `setup.sh`; test once | [3.4](ROADMAP-3.4.md) item 4 |
 | 6 | No full-history secret scan | Done in 3.2.0: the manual Full security scan (every branch and tag, plus the whole-tree code checks), run at install (SETUP-GUIDE 1.6). Never scheduled | Done |
-| 7 | Planned guard rules ABP-07, FN-01, FN-02 never built | Semgrep / Checkov custom rules reporting to PR-02-HX / PR-07 | Later |
-| 8 | No GitHub 2FA or access-drift check | Add to repo-baseline verify and EST-07 (collaborators, deploy keys, webhooks, apps, runners) | Later |
-| 9 | No deploy hooks, SBOM, EST-05 | Start with publish-folder Gitleaks, hash and tag; then SBOM | Later |
-| 10 | Thin test examples, no local hook | Local pre-commit Gitleaks hook done in 3.2.0 (`harness/bin/install-hooks.sh`). Still open: low-privilege, lockout and destination-guard example tests; review checklist | Later |
+| 7 | Planned guard rules ABP-07, FN-01, FN-02 never built | Semgrep / Checkov custom rules reporting to PR-02-HX / PR-07 | [3.5](ROADMAP-3.4.md) item 1 |
+| 8 | No GitHub 2FA or access-drift check | Add to repo-baseline verify and EST-07 (collaborators, deploy keys, webhooks, apps, runners) | [3.4](ROADMAP-3.4.md) item 1 (P0 in the brief) |
+| 9 | No deploy hooks, SBOM, EST-05 | Start with publish-folder Gitleaks, hash and tag; then SBOM. EST-05 stays built and off: the team configures and tests it ([TO-CONFIGURE.md](TO-CONFIGURE.md)) | Later |
+| 10 | Thin test examples, no local hook | Local pre-commit Gitleaks hook done in 3.2.0 (`harness/bin/install-hooks.sh`). Still open: low-privilege, lockout and destination-guard example tests; review checklist | [3.5](ROADMAP-3.4.md) items 2 and 4 |
 
-Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID P1), firewall diff with real config, Defender.
+Other later items: sign-in / impossible-travel / spray alert rules are [3.4](ROADMAP-3.4.md) item 2 (some need Entra ID P1); VPN rules, firewall diff with real config (EST-04 stays built and off, the team configures it), Defender.
+
+### Deferred from 3.3 (not scheduled)
+
+Cut from the 3.3 plan to keep it a solid release with no new features. Revisit if the need shows up.
+
+| Item | Why deferred |
+|---|---|
+| Pull request comment history as separate comments (new comment only when the result changes, older ones minimised) | `minimizeComment` with the job token is unverified on private repos. 3.3 keeps the history inside the single comment instead ("Run history" section). |
+| Neutral "harness warnings" check run (optional caller job with `checks: write`) | Extra permission surface; the 3.3 warnings headline, label and annotations already show the warning state. |
+| 4-hour security inbox collector | The nightly sends one `vuln_alert` row per Dependabot alert since 3.2.0, and KEV deadlines are 2 days. 3.3 adds the Dependabot security pull request rows to the nightly instead. |
+| Triage comment on Dependabot pull requests | The Dependabot pull request body already shows the advisory and severity. |
 
 ### Gate restructure (only if needed)
 
@@ -77,13 +89,13 @@ Not planned. Revisit only if the product repo's gate uses more than about 2,000 
 ### Checks and tests
 - Local pre-commit / pre-push hook with an install script (catch a secret before push, so it never needs rotating).
 - Scheduled full-history secret scan.
-- Licence scan (copyleft check).
+- Licence scan (copyleft check). Planned: [3.5](ROADMAP-3.4.md) item 3.
 - Added-lines-only custom lint with a unit-tested script (good shape for raw SQL or `DisableFilter` rules).
 - EF Core migration order lint (inferred fit for Azure SQL).
 - Architecture tests per module (NetArchTest equivalents for ABP layering).
 - DB-level permission and visibility tests (permission matrix beyond T01/T02).
 - Destination guard (tests refuse any non-test database), disposable per-run test secrets, real-login auth proof.
-- Production-defect register with one regression test per defect; the test must fail on the defect and pass on the fix.
+- Production-defect register with one regression test per defect; the test must fail on the defect and pass on the fix. Covered by item 3 (escape tracking) of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 - Build once, promote the scanned artefact; two manual confirmations for production.
 
 ### Process and rules

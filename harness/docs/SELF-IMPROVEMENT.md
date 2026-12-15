@@ -28,14 +28,7 @@ Repair is mostly manual on purpose: automatic repair of settings or rulesets wou
 
 ### 1. Scheduled drills on real GitHub
 
-**Why first:** releases prove the harness blocks attacks on the day they ship. Between releases, a ruleset edited in the UI, a GitHub behaviour change or a scanner update can quietly stop a block, and nothing notices.
-
-- Monthly workflow (and manual) in the harness repo and, optionally, a product repo.
-- Opens short-lived PRs from a drill branch with planted problems: fake secret, private key file, SQL injection, unsafe workflow, failing security test, suppression bypass.
-- Expects each to be blocked by the right check and the merge to be refused; records the result per drill as an Azure row; closes the PRs without merging and deletes the branches.
-- A drill that is not blocked is an alert to the harness owner and a red tile on "Harness health".
-- Needs a token that can open PRs (GitHub App preferred) but never merge or change settings.
-- Effort: M.
+Moved out of this file: it is a 3.5 feature, the drill suite ([ROADMAP-3.4.md](ROADMAP-3.4.md), 3.5 item 5). Its results (a scenario that is not blocked) are still one of the signals item 7 works from.
 
 ### 2. Coverage drift check
 
