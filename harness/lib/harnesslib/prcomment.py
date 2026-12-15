@@ -206,17 +206,19 @@ class Context:
 
 
 def load_checks(path: Path | None) -> dict:
-    """check id -> its checks.yml entry, read as plain YAML so new fields need no code change.
-    {} when the file is missing or unreadable: the comment then uses the ids and fallbacks."""
+    """check id -> its display fields (title, protects, tool, group, internal) from the checks.yml
+    registry (policy.load_registry). {} when it cannot be read: the comment then uses the fallbacks."""
+    from . import policy
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) if path else None
-    except (OSError, yaml.YAMLError):
+        reg = policy.load_registry(Path(path)) if path else None
+    except (OSError, ValueError, yaml.YAMLError, policy.PolicyError):
         return {}
     out: dict = {}
-    for wf in ((data or {}).get("workflows") or {}).values() if isinstance(data, dict) else ():
-        for c in (wf or {}).get("checks") or [] if isinstance(wf, dict) else ():
-            if isinstance(c, dict) and c.get("id"):
-                out.setdefault(str(c["id"]), c)
+    for checks in (reg.workflows.values() if reg else ()):
+        for c in checks:
+            # The registry's title falls back to the id: then the comment's own fallbacks apply.
+            out.setdefault(c.id, {"title": c.title if c.title and c.title != c.id else "", "protects": c.protects,
+                                  "tool": c.tool, "group": c.group, "internal": c.internal})
     return out
 
 
