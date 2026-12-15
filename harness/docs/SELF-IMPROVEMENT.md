@@ -28,7 +28,7 @@ Repair is mostly manual on purpose: automatic repair of settings or rulesets wou
 
 ### 1. Scheduled drills on real GitHub
 
-Moved out of this file: it is a 3.4 feature, the drill suite ([ROADMAP-3.4.md](ROADMAP-3.4.md) item 2). Its results (a scenario that is not blocked) are still one of the signals item 7 works from.
+Moved out of this file: it is a 3.5 feature, the drill suite ([ROADMAP-3.4.md](ROADMAP-3.4.md), 3.5 item 5). Its results (a scenario that is not blocked) are still one of the signals item 7 works from.
 
 ### 2. Coverage drift check
 

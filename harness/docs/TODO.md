@@ -41,9 +41,9 @@ Copilot work are tracked in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), not here
 
 See [ROADMAP-3.3.md](ROADMAP-3.3.md) (solid, no new features: leftovers removed, plain names,
 the pull request comment with warnings, the three dashboards and the nightly data they need, a
-fresh install with Azure on, team docs) and [ROADMAP-3.4.md](ROADMAP-3.4.md) (new features: the
-2FA and access drift check, the drill suite, sign-in alert rules, an issue per finding, guard rules,
-more example tests, licence scan, a review checklist, Teams). The gate restructure is a
+fresh install with Azure on, team docs) and [ROADMAP-3.4.md](ROADMAP-3.4.md) (new features: 3.4 the 2FA
+and access drift check, sign-in alert rules, an issue per finding, Teams; 3.5 guard rules, more
+example tests, licence scan, a review checklist, the drill suite). The gate restructure is a
 GAPS.md item, only if gate minutes stay high after 3.2.1.
 Time-limited acceptance records are item 5 of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 
