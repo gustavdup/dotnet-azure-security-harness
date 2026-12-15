@@ -20,7 +20,9 @@
 # Needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) only when a job is switched on.
 # The decision code and settings come from the BASE commit, so a pull request cannot switch
 # auto-merge on for itself.
-name: dependabot-auto-merge
+name: Dependabot auto-merge (optional)
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
+run-name: "Dependabot auto-merge: PR #${{ github.event.pull_request.number }}"
 
 on:
   pull_request:

@@ -10,7 +10,9 @@
 #
 # State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert.
-name: advisory-watch
+name: New advisories watch (every 4 hours)
+# The run title in the Actions list: the event that started the run.
+run-name: "New advisories watch (${{ github.event_name }})"
 
 on:
   schedule:

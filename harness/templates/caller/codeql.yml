@@ -2,7 +2,9 @@
 # the central harness at a pinned release. Copy to .github/workflows/codeql.yml.
 # Keep it on every pull request to the default branch (no paths filter): the ruleset's
 # code_scanning rule (repo-baseline, Tier 1) holds a merge until CodeQL has reported.
-name: codeql
+name: CodeQL code scan
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
+run-name: "${{ github.event_name == 'pull_request' && format('CodeQL code scan: PR #{0}', github.event.pull_request.number) || format('CodeQL code scan: {0} ({1})', github.ref_name, github.event_name) }}"
 
 on:
   pull_request:
