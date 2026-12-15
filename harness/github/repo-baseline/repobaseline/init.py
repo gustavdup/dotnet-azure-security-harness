@@ -13,7 +13,8 @@ Asks (or reads from an answers file with --config FILE --yes):
 Checks every user and team exists and has write access to the repo (read-only calls), then writes:
   <settings>/baseline.toml         from the shipped baseline.toml, with these values
   <settings>/owners.yml            role -> owner, used for the owner column of every check
-  .github/CODEOWNERS               one marked block (replaced on re-run; lines outside it are kept)
+  .github/CODEOWNERS               one marked block for .github/, the build files and the settings
+                                   (replaced on re-run; lines outside it are kept)
   <settings>/rollout.yml, alert-routes.yml   role placeholders replaced, when those files exist
 Then prints the plan (dry run). With --apply it runs `plan --apply` (typed confirmation, or --yes).
 """
@@ -222,7 +223,7 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
     owners = sorted({a.dev_lead, a.security_owner})
     t = set_key(t, "codeowners", "owners", owners, mark)
-    t = set_key(t, "codeowners", "paths", ["/.github/", f"/{settings_rel}/"])
+    t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, f"/{settings_rel}/"])
     if harness_source:
         # allowed_actions "selected" also governs reusable workflows: without this the callers fail.
         pats = _array(t, "actions", "patterns_allowed")
@@ -244,11 +245,30 @@ def owners_yml(a: Answers) -> str:
     ]) + "\n"
 
 
+# Files that MSBuild, NuGet and the dotnet CLI pick up on their own during restore and build, so
+# they control what PR-01 and PR-01-CA trust (restore-time MSBuild code). Unanchored: the tools
+# look for them in every folder from a project up to the repo root. CODEOWNERS is case-sensitive,
+# so the three casings NuGet probes on Linux are listed.
+BUILD_FILE_PATTERNS = (
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "Directory.Build.rsp",
+    "Directory.Packages.props",
+    "global.json",
+    "NuGet.Config",
+    "NuGet.config",
+    "nuget.config",
+    "**/*.props",
+    "**/*.targets",
+)
+
+
 def codeowners_block(a: Answers, settings_rel: str) -> str:
     both = " ".join(sorted({a.dev_lead, a.security_owner}))
     sec = " ".join(sorted({a.dev_lead, a.security_owner}))
     rows = [
         ("/.github/", a.dev_lead if a.dev_lead == a.security_owner else both),
+        *[(p, both) for p in BUILD_FILE_PATTERNS],
         (f"/{settings_rel}/", a.dev_lead),
         (f"/{settings_rel}/rollout.yml", sec),
         (f"/{settings_rel}/suppressions.yml", sec),
@@ -258,7 +278,13 @@ def codeowners_block(a: Answers, settings_rel: str) -> str:
         (f"/{settings_rel}/baselines/", sec),
     ]
     body = [BEGIN, "# Later lines win in CODEOWNERS, so this block stays last."]
-    body += [f"{p:<40} {o}" for p, o in rows]
+    body += [f"{p:<40} {o}" for p, o in rows[:1]]
+    body.append("# Build files: restore and build run them before PR-01 and PR-01-CA are recorded.")
+    body += [f"{p:<40} {o}" for p, o in rows[1:1 + len(BUILD_FILE_PATTERNS)]]
+    body.append("# Project files are not owned by default (most pull requests touch one). Uncomment to own them too.")
+    body.append(f"# {'**/*.csproj':<38} {both}")
+    body.append("# Harness settings")
+    body += [f"{p:<40} {o}" for p, o in rows[1 + len(BUILD_FILE_PATTERNS):]]
     return "\n".join(body + [END]) + "\n"
 
 
