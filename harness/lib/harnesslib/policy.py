@@ -84,6 +84,15 @@ class PolicyError(ValueError):
     """Harness configuration error (exit code 3)."""
 
 
+class RolloutError(PolicyError):
+    """rollout.yml values the lock table refuses. `problems`: one line per value, each with its fix
+    (the verdict lists them one by one, so no fix is cut off)."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = [f"rollout.yml {p} (harness/README.md#rollout-dates)" for p in problems]
+        super().__init__("; ".join(self.problems))
+
+
 def load_yaml(path: Path) -> dict:
     try:
         data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -202,15 +211,14 @@ class Rollout:
         Raises PolicyError (a configuration error: exit 3, the verdict blocks)."""
         problems = []
         if self.default.kind != "block":
-            problems.append(f"rollout.yml default: asks {_asked(self.default)}; a check not listed always blocks. "
+            problems.append(f"default: asks {_asked(self.default)}; a check not listed always blocks. "
                             "Write `default: block` and list each gate that may warn under `gates:`")
         for g in self.gates.values():
             why = gate_problem(g, today)
             if why:
                 problems.append(why)
         if problems:
-            raise PolicyError("rollout.yml values the lock table does not allow (harness/README.md#rollout-dates): "
-                              + "; ".join(problems))
+            raise RolloutError(problems)
 
     def notes(self, check_ids, today: date | None = None) -> list[str]:
         """Kept for callers of 3.2.x: no value is forced any more (a refused value is a configuration
@@ -231,12 +239,11 @@ def gate_problem(g: Gate, today: date) -> str:
             return ""
         fix = f"{cid} always blocks. Write `{cid}: {{ mode: block }}`"
         if cid == "PR-02-HX":
-            fix += (" and move each harness-* finding that must stay for now to a PR-02-HX suppression "
-                    "(python -m harnesslib locked-findings prints them); the dated Semgrep baseline no longer covers PR-02-HX")
+            fix += ("; the dated Semgrep baseline no longer covers PR-02-HX: an exception is a PR-02-HX "
+                    "suppression (harnesslib locked-findings)")
         elif cid == "WF-01":
-            fix += (". A warn mode on WF-01 no longer carries to WF-02 (3.2.x only): list "
-                    "`WF-02: { mode: block-new }` and record the existing hygiene findings in its dated baseline "
-                    "(python -m harnesslib wf-baseline, rollout.yml baselines.workflows)")
+            fix += ("; it no longer carries to WF-02: list `WF-02: { mode: block-new }` and baseline the "
+                    "existing findings (harnesslib wf-baseline)")
         elif cid in SECRET_CHECKS or cid == "PR-04-KEYS":
             fix += "; a leaked secret is rotated, never excepted"
         return f"{cid}: asks {asked}; {fix}"

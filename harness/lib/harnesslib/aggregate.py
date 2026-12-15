@@ -169,7 +169,7 @@ def aggregate(
         expected = registry.expected(workflow, event, tiers)
         off_by_tier = registry.off_by_tier(workflow, event, tiers)
     except P.PolicyError as exc:
-        v.errors.append(str(exc))
+        v.errors.extend(getattr(exc, "problems", None) or [str(exc)])
         return v
 
     stale_skips = [f"skip allowlist entry for {cid} expired on {d}" for cid, d in registry.skip_allowlist.items() if d < today]

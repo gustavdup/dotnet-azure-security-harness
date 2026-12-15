@@ -138,12 +138,12 @@ def test_warn_until_more_than_90_days_ahead_is_refused(tmp_path):
 
 
 def test_warn_until_cap_is_counted_from_the_run_day(tmp_path):
-    """The same file is refused on one day and accepted 100 days later: the cap is today + 90."""
+    """The same file is refused on one day and accepted 110 days later: the cap is today + 90."""
     f = tmp_path / "rollout.yml"
     f.write_text(yaml.safe_dump({"default": "block", "gates": {"PR-02": {"mode": "warn-until:2027-06-30", "note": "x"}}}))
     with pytest.raises(P.PolicyError, match="at most 90 days"):
         P.load_rollout(f, NOW)
-    assert P.load_rollout(f, NOW + timedelta(days=100)).gate("PR-02").until == date(2027, 6, 30)
+    assert P.load_rollout(f, NOW + timedelta(days=110)).gate("PR-02").until == date(2027, 6, 30)
 
 
 def test_warn_until_exactly_90_days_ahead_is_accepted(tmp_path):
@@ -413,11 +413,17 @@ def test_from_the_date_locked_findings_report_to_pr02hx_and_ignore_the_baseline(
     assert not any("blocks_from" in f for f in hx.findings)
 
 
-def test_harness_rules_keep_their_baseline_this_release(tmp_path, src):
+def test_harness_rules_are_never_backlog(tmp_path, src):
+    """3.3.0 (PR-02-HX step 2): the dated Semgrep baseline no longer covers the harness's own rules."""
     rep = _report(tmp_path, [_hit(HXRULE)])
     base = {S._semgrep_fp(_hit(HXRULE))[1]}
     hx = S.parse_semgrep(rep, False, base, set(), locked=_locked(), today=date(2027, 3, 1), read_source=src)["PR-02-HX"]
-    assert hx.backlog_findings == 1 and hx.new_findings == 0
+    assert hx.status == "FAIL" and hx.new_findings == 1 and hx.backlog_findings == 0
+    assert not any(f["message"].startswith("(backlog)") for f in hx.findings)
+    # A PR-02 finding in the same baseline is still backlog.
+    out = S.parse_semgrep(_report(tmp_path, [_hit(PATHC)]), False, {S._semgrep_fp(_hit(PATHC))[1]}, set(), locked=_locked(),
+                          today=date(2027, 3, 1), read_source=src)
+    assert out["PR-02"].backlog_findings == 1 and out["PR-02"].new_findings == 0
 
 
 def test_step2_rules_are_not_routed(tmp_path, src):
@@ -778,3 +784,15 @@ def test_full_scan_caller_passes_wf01_and_wf02():
     other[".github/workflows/full-scan.yml"] = other[".github/workflows/full-scan.yml"].replace(src, "someone/fork")
     assert any(f["rule"] == "wf-harness-source" for f in G.split_workflow_outcome(
         G.workflow_hardening(other, harness_source=src, verdict_template=verdict))["WF-01"].findings)
+
+
+def test_each_refused_value_fits_one_report_cell(tmp_path):
+    """The report and the comment cut a line at 300 characters: every problem, fix included, fits."""
+    gates = {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"} for cid in P.LOCKED - P.NEVER_WARN_ONLY}
+    gates.update({cid: {"mode": "warn-until:2099-12-31", "note": "x"} for cid in P.NEW_ALWAYS_BLOCKS | {"PR-02", "PR-04"}})
+    gates["EST-07"] = {"mode": "warn", "note": "x"}
+    with pytest.raises(P.RolloutError) as exc:
+        rollout(tmp_path, gates, default="block-new")
+    assert len(exc.value.problems) == len(gates) + 1
+    for line in exc.value.problems:
+        assert len(line) <= 300, line
