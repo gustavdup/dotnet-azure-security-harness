@@ -195,7 +195,7 @@ jobs:
         if: always()
         run: python -m harnesslib job-status --job "PR-04, PR-04-KEYS" --check PR-04 --check PR-04-KEYS
 
-  # ------------------------------------------------------------------ PR-02, PR-05
+  # ------------------------------------------------------------------ PR-02, PR-02-HX, PR-05
   semgrep:
     name: Semgrep CE and ABP guard
     runs-on: ubuntu-24.04
@@ -214,6 +214,7 @@ jobs:
       - name: Start results
         run: |
           python -m harnesslib start PR-02
+          python -m harnesslib start PR-02-HX
           python -m harnesslib start PR-05
       - name: Semgrep
         env:
@@ -228,7 +229,7 @@ jobs:
           fi
           # Registry packs p/csharp and p/secrets are fetched at run time (updates.yml
           # semgrep_rules: live). "vendored" is not implemented yet and stops here with a
-          # configuration error, so PR-02 and PR-05 stay INFRA (never PASS).
+          # configuration error, so PR-02, PR-02-HX and PR-05 stay INFRA (never PASS).
           python -m harnesslib semgrep-rules || exit 3
           # The product repo's own extra rules: <settings>/semgrep-rules/, when it exists.
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
@@ -242,7 +243,7 @@ jobs:
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
              --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --disable-nosem "$@"' \
             semgrep "${extra[@]}"
-      - name: Record PR-02 and PR-05
+      - name: Record PR-02, PR-02-HX and PR-05
         if: always()
         run: python -m harnesslib parse-semgrep --report harness-out/semgrep/semgrep.json ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
       - name: Results digest (the verdict checks the artifact against it)
@@ -266,9 +267,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           overwrite: true
-      - name: Job status (the verdict's rules for PR-02, PR-05)
+      - name: Job status (the verdict's rules for PR-02, PR-02-HX, PR-05)
         if: always()
-        run: python -m harnesslib job-status --job "PR-02, PR-05" --check PR-02 --check PR-05
+        run: python -m harnesslib job-status --job "PR-02, PR-02-HX, PR-05" --check PR-02 --check PR-02-HX --check PR-05
 
   # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests)
   build-test:

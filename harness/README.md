@@ -11,7 +11,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
@@ -43,7 +43,7 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Job | Checks |
 | --- | --- |
 | Secrets (Gitleaks, key files) | PR-04, PR-04-KEYS |
-| Semgrep CE and ABP guard | PR-02, PR-05 |
+| Semgrep CE and ABP guard | PR-02 (community packs), PR-02-HX (harness rules), PR-05 |
 | Build, NuGet Audit, analysers and tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
 | Security tests (T01-T04 and yours) | PR-06-SEC |
 | Checkov and Bicep guard (infra/) | PR-07, PR-07-BASICAUTH |
@@ -269,6 +269,48 @@ Current dates (set 14 Dec 2026; suggestions until the backlog is sized on the re
 | PR-02, PR-07 backlog | block-new | 11 Jan 2027 |
 | Everything else | block | now |
 
+**Which scan sees what.** On a pull request, Semgrep scans only what the pull request changes
+(`--baseline-commit`), so its counts are this change's findings, never the backlog. A push to the
+default branch runs a full scan: its run summary shows the whole backlog per check (PR-02,
+PR-02-HX, PR-05), and that push turns red on any check in `block` mode that has findings. Checkov,
+NuGet Audit and the analysers always see the whole tree.
+
+**PR-02-HX** is the harness's own Semgrep rules (`harness-*` other than the ABP guard, today
+`harness-efcore-raw-sql-concatenation`: SQL text built from strings into EF Core raw SQL). They are
+few and precise, so the check has its own gate, `block` by default, and a backlog window on PR-02
+(the community packs p/csharp and p/secrets) no longer mutes them. If the first full scan finds
+PR-02-HX backlog you cannot fix at once, set `PR-02-HX: { mode: block-new, ... }` and put those
+findings in the dated baseline below; new ones still block.
+
+<a id="sizing-the-backlog"></a>
+
+**Sizing the backlog and writing the Semgrep baseline.** Two ways to get the fingerprints for
+`.harness/baselines/semgrep.baseline.json` (`rollout.yml` `baselines.semgrep.file`):
+
+1. From the first push to the default branch: download its run archive
+   (`gh run download <run id> -n harness-run-pr-gate-<run id>`). The file
+   `findings/harness-findings-semgrep/semgrep.baseline.json` holds every finding's fingerprint
+   from that full scan, in the baseline format. Copy it to `.harness/baselines/`.
+2. Before switching on, from your clone of the harness at the release you pin (`$H`), in the
+   product repo's root (Docker and Python 3.12 with `pip install -r $H/harness/requirements.txt`):
+
+   ```bash
+   IMG=$(sed -n 's/^FROM //p' "$H/harness/images/semgrep/Dockerfile" | head -1)
+   docker run --rm -v "$PWD":/src -v "$H/harness":/harness:ro -w /src "$IMG" semgrep scan \
+     --config p/csharp --config p/secrets --config /harness/github/pr-gate/PR-02-semgrep/rules \
+     --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --disable-nosem --json --output /src/semgrep-full.json
+   PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib semgrep-baseline --report semgrep-full.json \
+     --out .harness/baselines/semgrep.baseline.json
+   rm semgrep-full.json   # it quotes the matched code; do not commit it
+   ```
+
+   `--merge` keeps fingerprints already in the file. The command prints the count. The same
+   `semgrep-full.json` sized per rule: `python3 -c "import json,collections; print(collections.Counter(r['check_id'].rsplit('.',1)[-1] for r in json.load(open('semgrep-full.json'))['results']))"`.
+
+The baseline covers PR-02, PR-02-HX and PR-05 findings; a finding in it is backlog (warns under
+`block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
+an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
+
 <a id="alert-routes"></a>
 
 ## 6. Alert owners and routes
@@ -352,13 +394,19 @@ Each check in `harness/config/checks.yml` names a card.
 
 **secret-found** (PR-04, PR-04-KEYS, EST-07 secret alerts). Treat the secret as leaked, even in a
 PR that was never merged. Rotate it at the source the same day. Then remove it from the code
-and move it to Key Vault or a GitHub secret. Rewriting history does not undo a leak.
+and move it to Key Vault or a GitHub secret. Rewriting history does not undo a leak. Key files
+(PR-04-KEYS) come from one list, `key_file_extensions` in `harness/config/guard.yml`, which the
+Gitleaks rule `abp-key-container-file` repeats. A `.pem` counts when it holds a private key; a
+strong-name `.snk` when it holds the private key pair (`sn -k`). A public-only `.snk`
+(`sn -p key.snk public.snk`, for delay signing) passes. A file you must keep goes in
+`key_file_allowlist` in `.harness/guard.yml` with a suppression id in a comment (PR-04-KEYS only;
+the Gitleaks rule in PR-04 cannot be excepted).
 
 **vulnerable-dependency** (PR-01, PR-01-MED, PR-03, EST-06). Upgrade the package to the fixed
 version in the advisory, regenerate `packages.lock.json` (`dotnet restore --force-evaluate`), and
 push. If no fix exists, add a suppression with a compensating control.
 
-**code-finding** (PR-01-CA, PR-02, PR-05). Read the rule message. For PR-05 (ABP guard), add
+**code-finding** (PR-01-CA, PR-02, PR-02-HX, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
 the T01 allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
 `examples/security-tests/anonymous-allowlist.txt`) with a reason; T01 then
