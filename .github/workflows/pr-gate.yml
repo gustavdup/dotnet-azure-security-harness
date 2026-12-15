@@ -52,7 +52,7 @@ env:
   # job.workflow_repository). The release replaces this line with the plain pinned image
   # (harness/bin/pin-image.sh), so a release ignores the harness-image input. On main the input
   # is only for this repo's integration test; a product repo setting it fails WF-01 and the step.
-  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  HARNESS_IMAGE: 'ghcr.io/gustavdup/dotnet-security-harness:3.1.2@sha256:cf971c43e073c9300c1186b2401f17e732b4bf6c10da73a261a5126293be5a01' # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
   HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
