@@ -8,6 +8,6 @@ Drills, coverage drift, escape tracking, effectiveness numbers, accepted-risk re
 
 | Item | Why | Effort |
 |---|---|---|
-| One build per gate run | A real ASP.NET Zero app is built twice per gate run (estimated 20 to 30 billable minutes). Building once and sharing the output between the analyser, unit test and security test jobs cuts that roughly in half, without weakening the result seals. | M |
+| Gate restructure | Fewer billable minutes and faster feedback. One "Quick checks" job runs the static checks (secrets, key files, Semgrep, workflow and policy guards), so fewer jobs each round up to a whole minute. Stages: build and test run only after Quick checks pass; a skipped stage reads "not run: fix Quick checks first" and never counts as PASS. One build per gate run, shared by the analyser, unit test and security test jobs without weakening the result seals (a real ASP.NET Zero app is built twice today, an estimated 20 to 30 billable minutes). The nightly skips its expensive parts when main is unchanged since its last success and there are no new advisories. | M to L |
 | Id aliases or workflow file renames (major version only, if still wanted) | 3.2 changes display names only. Renaming check ids or workflow files breaks installed `rollout.yml` / `suppressions.yml` keys, Azure row keys, alert queries and every caller at its next pin bump, so it needs aliases and a major version. | L |
 | Anything 3.3 defers | Listed with the reason in the 3.3 CHANGELOG. | n/a |
