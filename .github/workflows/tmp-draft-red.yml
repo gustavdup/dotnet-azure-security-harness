@@ -1,0 +1,12 @@
+# Throwaway: an unpinned action so the draft quick checks (WF-02) find a problem. Never merged.
+name: tmp-draft-red
+on: workflow_dispatch
+permissions: {}
+jobs:
+  x:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
