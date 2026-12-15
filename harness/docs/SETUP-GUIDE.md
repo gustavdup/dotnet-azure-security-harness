@@ -388,7 +388,7 @@ pull request to the default branch (no `paths` filter). Opt out with
 `require_code_scanning = false` under `[branch_ruleset]`.
 
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped,
+`New dependencies review (needs GitHub Code Security)` jobs run instead of showing as skipped,
 and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 ### 1.6 Rollout dates
@@ -443,7 +443,7 @@ repo-baseline (1.3) does this. To check or do it by hand:
 2. Tick "Require branches to be up to date before merging".
 
 `verdict` is the small job in your `pr-gate.yml` caller. It passes only when the harness verdict
-passed; the full fix-it summary is on the `harness / verdict` check. Each scan job also shows its
+passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its
 own result in the pull request's checks list. A job is red when one of its checks would block the
 verdict, or could not finish. It stays green, with a warning, when the check's gate is still in
 warn mode. Findings show as annotations on the files. These job results help the author see what
@@ -455,8 +455,9 @@ results, skipped tests and INFRA.
 ### 1.9 Open the pull request
 
 1. Push the branch and open a pull request to the default branch.
-2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
-   `harness / verdict` summary for the full list.
+2. Wait for the "Security gate (pull requests and main)" run. A red job in the checks list tells
+   you which check failed. Read the
+   `Security checks / Results and fix-it summary` summary for the full list.
 3. Fix or suppress anything that blocks (only `.harness/suppressions.yml` entries count; see
    `harness/README.md#suppressions`), or set the rollout dates (1.6). Merge.
 
@@ -541,9 +542,13 @@ A draft pull request runs the **quick checks** only: secrets and key files (PR-0
 Semgrep (PR-02, PR-02-HX, PR-05), and the workflow and policy guards (PR-09, WF-01, WF-02,
 HX-SUPPRESS, HX-POLICY, HX-RESULTS). The build, NuGet Audit, analysers, unit and security tests,
 Checkov, dependency review and CodeQL wait. Their rows read "not run:
-draft", and the `verdict` check stays red on a draft on purpose: "Draft: quick checks only. Full
-checks run when marked ready for review." Marking the pull request ready (`gh pr ready`) runs the
-full gate on its head commit; every later push to it runs the full gate too. The one pull
+draft". The required check does not run on a draft (3.3): the caller's verdict job reports
+as **Draft: quick checks** instead, green when the quick checks pass and red when they find
+something, with one plain line: "Draft: quick checks passed. The full security checks run when you
+mark this pull request ready for review (gh pr ready). Merging needs the full checks." (or "Draft:
+N problems found, see below."). The required `verdict` shows as "Expected, waiting for status",
+which never counts as passed. Marking the pull request ready (`gh pr ready`) runs the full gate on
+its head commit, which reports `verdict`; every later push to it runs the full gate too. The one pull
 request comment is updated on drafts as well: the draft headline, the quick-check results with
 their fixes, and the checks not run, so a coding agent can read what to fix.
 
@@ -559,15 +564,21 @@ suggests converting it to a draft while iterating.
 | Mistake | What happens |
 | --- | --- |
 | Forget to open as a draft | Every push runs the full gate: more Actions minutes, same safety |
-| Forget to mark ready | `verdict` stays red; the pull request cannot merge until it is marked ready and the full gate passes |
+| Forget to mark ready | `verdict` stays "expected"; the pull request cannot merge until it is marked ready and the full gate passes |
 | Mark ready too early | The full gate runs; convert back with `gh pr ready --undo` to iterate cheaply |
 | A caller without `ready_for_review` | Marking ready starts no run; push a commit (or update the caller) to run the full gate |
 
 Forgetting costs minutes, never safety: a draft verdict is never a pass, and the draft flag comes
-from GitHub's event payload, not from anything in the pull request.
+from GitHub's event payload, not from anything in the pull request. The job's name and its exit
+code read the same harness output, so only a full run's pass can turn `verdict` green, and WF-01
+holds the caller's verdict job (its name expression included) to the template.
 
-**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped, and
-`verdict` red with the draft message. Mark it ready: a new run with every job.
+**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped,
+"Draft: quick checks" green (or red with the problems), and in the merge box `verdict` expected,
+waiting for status. Mark it ready: a new run with every job, and `verdict` reports.
+
+**Upgrading from 3.2.1:** copy the `verdict` job from the 3.3 caller template (its `name:` is now an
+expression). WF-01 fails an older verdict job as "differs from the template job".
 
 ---
 
@@ -1255,7 +1266,7 @@ Never use a real secret or a real password: make values up.
 2. For each plant below, create a branch (`git switch -c drill/pr-04`), make the change, push,
    and open a pull request. One plant per pull request shows each gate on its own; one pull
    request with every plant shows them all at once.
-3. Read the `harness / verdict` summary and the pull request comment. Close the pull request and
+3. Read the `Security checks / Results and fix-it summary` summary and the pull request comment. Close the pull request and
    delete the branch.
 
 Expected result per plant (each one alone on top of the default branch):
@@ -1294,7 +1305,7 @@ Try each of these on top of the matching plant above; each must still block:
 | `PR-04: { mode: warn, ... }` in `.harness/rollout.yml` | The verdict fails with a configuration error (`CONFIG_ERROR`, "mode warn is not allowed for secrets checks") |
 
 In the pull request's checks list, the job that owns each failing check turns red (for example
-"Secrets (Gitleaks, key files)" for PR-04, "SDK currency and workflow hardening" for PR-09, WF-01
+"Secrets and private keys in code" for PR-04, "Pipeline safety and .NET version" for PR-09, WF-01
 and HX-SUPPRESS), and `verdict` fails. Each failed test is listed by name under PR-06 or
 PR-06-SEC in the verdict summary, and as an annotation on its job.
 
