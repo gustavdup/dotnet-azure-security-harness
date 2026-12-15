@@ -28,7 +28,7 @@ github_alerts:                        # EST-07
   # Open critical, high and KEV alerts not yet due are listed at once (detail and a run warning),
   # without failing. A Dependabot security update that failed (no pull request, an error) fails
   # at once: nothing fixes that alert on its own. Code scanning uses the critical and high values.
-  # The 3.1.x key max_age_days_high still works for 3.2.x only (it sets critical and high); replace it.
+  # The 3.1.x key max_age_days_high is refused from 3.3.0 (EST-07 reports a configuration error).
   deadlines:
     kev: 2
     critical: 7

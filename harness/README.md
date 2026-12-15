@@ -118,8 +118,24 @@ comment on the pull request and edits it on every push (it finds its own comment
 marker `<!-- harness-verdict -->`). It starts with the verdict, then a table of the blocking
 checks: what is wrong in plain language, where (file and line, at most 10 per check, then "+N
 more"), and how to fix it. Each check links to its job log. Then the checks that could not run
-(INFRA), and, collapsed, the warn-only checks with the date they start blocking and the checks
-that passed. It never decides anything: `verdict` does.
+(INFRA), the warnings with the date each starts blocking, and every check in one table grouped as
+Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions (Check, Protects
+against, Mode, Result; the harness's own internal checks collapsed unless one fails). It never
+decides anything: `verdict` does.
+
+- **Passed with warnings** (3.3). A pass with warned checks reads "PASSED WITH n WARNINGS: nothing
+  blocks yet", with the warnings table open. The `verdict` job gets one warning annotation per
+  warned check, and the comment job adds the yellow label `harness: warnings` (repo-baseline
+  creates it) and removes it once the pull request has no warnings or something blocks. In Azure
+  the check rows of a passed verdict carry `warnings`, the number of warned checks (schema 2).
+- **Run history** (3.3). The comment shows the latest run in full. Each earlier run is its own
+  collapsed line, newest first: time, commit, draft (quick checks) or full checks, the result, and
+  the findings new and fixed since the run before (only checks that ran in both runs are
+  compared, so a draft never reads as everything fixed). Opening it shows that run's tables as
+  they were. A run cancelled by a newer push writes nothing, and a run never overwrites a newer
+  one (each run's hidden state carries its run id). One comment holds at most 65,536 characters:
+  near that, the oldest runs keep only their summary line, with a note. The hidden state holds
+  short hashes of the findings, never their text.
 
 - Fix text comes from `harness/config/fix-hints.yml`, by rule id, test name, reason or check id.
   Add a hint there (a reviewed change, like any harness config).
@@ -776,7 +792,9 @@ too, so this can hold back a security fix that needs a new major; EST-07 then re
 `open-pull-requests-limit` is 5 per harness job, 0 on an app job while its version updates are off
 and 3 when on (`app_open_pull_requests_limit`); GitHub caps open security update pull requests at
 10 per repo, whatever the file says. Any other group fails WF-01. The 3.1.x app shape (three
-groups, limit 5) is still accepted in 3.2.x.
+groups) was accepted in 3.2.x only: from 3.3.0 WF-01 refuses it, with no baseline, and names the
+groups to copy from `harness/templates/dependabot/dependabot.yml`. The 3.1.x limit (5) on an app
+job with version updates on is still accepted.
 
 **Labels.** The `labels` job in `dependabot-auto-merge.yml` adds `security-update` to a pull request
 from a security group and `routine-update` to one from any other group (an ungrouped one gets no
