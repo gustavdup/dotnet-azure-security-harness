@@ -145,10 +145,15 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
      owner: "[Dev lead]"
      approved_by: "[Security owner]"   # must not be the owner
      created: 2027-01-04               # required
-     expires: 2027-02-03               # at most 7 days for critical, 30 days for high
+     expires: 2027-02-03               # at most 7 days for critical, 30 high, 90 medium, 180 low
    ```
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
+
+   `approved_by` must differ from `owner`, but the harness compares the text as written: the role
+   names `[Dev lead]` and `[Security owner]` pass even when `.harness/owners.yml` maps both to the
+   same person. For a real second pair of eyes, give the two roles different people in `init`, and
+   rely on the code owner review of the pull request that adds the entry.
 4. The gate reads the file on every run and applies an active entry only where it has a way to:
 
    | check | finding | how it is applied |
