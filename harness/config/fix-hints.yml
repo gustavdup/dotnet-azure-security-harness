@@ -100,12 +100,6 @@ tests:
   ProductionExposureTests.production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
   ProductionExposureTests.swagger_is_not_mapped_in_production: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
   ProductionExposureTests.hangfire_dashboard_is_not_mapped_in_production: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
-  # The same tests under their names before 3.3 (T01 to T04 prefixes). Removed in 3.4.
-  T01_: "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to Security/anonymous-allowlist.txt with a reason."
-  T02_: "A query returns another tenant's rows. Keep the tenant filter on (no IgnoreQueryFilters, no raw SQL without TenantId)."
-  T03_: "Remove the template default from config or code, rotate the value, and read it from Key Vault or configuration."
-  T04_ProductionExposureTests.T04_production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
-  T04_: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
 
 reasons:
   "PR-01:nuget_audit_high_or_critical": "Upgrade {package} to the fixed version named in {advisory}, regenerate packages.lock.json (dotnet restore --force-evaluate), and push. If the advisory names no fixed version, add a dated suppression (harness/README.md#suppressions)."

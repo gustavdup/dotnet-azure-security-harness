@@ -19,9 +19,6 @@ small working versions of the login, config and production tests for a minimal A
 (`fixture-app/test/Fixture.SecurityTests/`); pr-gate runs those on every pull request here, so the
 PR-06-SEC path is tested end to end. The tenant isolation test needs a multi-tenant data model and has no fixture version.
 
-Until 3.3 these files and tests carried T01 to T04 prefixes. fix-hints.yml still matches the old
-names until 3.4.
-
 ## How the harness finds and judges your security tests (PR-06-SEC)
 
 - Put them in a test project whose `.csproj` name matches `security_test_projects` in
