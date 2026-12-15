@@ -9,6 +9,7 @@ name: gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]   # 3.2.1 draft mode
     branches: [main]
   push:
     branches: [main]
@@ -65,6 +66,7 @@ jobs:
       harness-image: ${{ needs.build.outputs.ref }}
       settings-dir: .harness
       selftest: true           # the harness's own suites and actionlint (HX-SELFTEST, HX-ACTIONLINT)
+      draft-quick-checks: true # 3.2.1: drafts run the quick checks only
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
 

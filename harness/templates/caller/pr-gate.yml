@@ -9,6 +9,9 @@ name: pr-gate
 
 on:
   pull_request:
+    # ready_for_review: a draft runs the quick checks only (draft-quick-checks below); marking it
+    # ready runs the full gate on its head commit. Work in drafts, mark ready to merge (3.2.1).
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]  # your default branch (repo-baseline init sets it)
   push:
     branches: [main]  # your default branch (repo-baseline init sets it)
@@ -27,6 +30,7 @@ jobs:
     uses: OWNER/dotnet-security-harness/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
+      draft-quick-checks: true # 3.2.1: drafts run the quick checks only; their verdict is never a pass
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
 

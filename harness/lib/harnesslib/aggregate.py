@@ -33,6 +33,13 @@ from . import policy as P
 from .result import FINDINGS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+# 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
+# pass (it must not satisfy the required check). Its own exit code, never 0.
+EXIT_DRAFT = 4
+# The pr-gate jobs a draft runs (secrets and key files, Semgrep, workflow and policy guards). Every
+# other job's checks show "not run: draft".
+DRAFT_JOBS = frozenset({"secrets", "semgrep", "policy"})
+DRAFT_REASON = "draft"
 POLICY_CHECK = "HX-POLICY"
 RESULTS_CHECK = "HX-RESULTS"
 MAX_REPORT_FINDINGS = 30
@@ -50,7 +57,7 @@ class Row:
     owner: str
     card: str
     status: str  # raw status from the file, or MISSING
-    outcome: str  # PASS | WARN | BLOCK | INFRA | NOT_CONFIGURED
+    outcome: str  # PASS | WARN | BLOCK | INFRA | NOT_CONFIGURED | NOT_RUN (draft)
     reason: str
     mode: str
     passed: int = 0
@@ -71,7 +78,7 @@ class Verdict:
     event: str
     today: str
     exit_code: int
-    overall: str  # PASS | FAIL | INFRA | CONFIG_ERROR
+    overall: str  # PASS | FAIL | INFRA | CONFIG_ERROR | DRAFT
     rows: list[Row] = field(default_factory=list)
     not_configured: list[str] = field(default_factory=list)
     unexpected: list[str] = field(default_factory=list)
@@ -139,6 +146,7 @@ def aggregate(
     findings_dir: Path | None = None,
     central_dir: Path | None = None,
     digests: dict[str, str] | None = None,
+    draft: bool = False,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
@@ -190,6 +198,9 @@ def aggregate(
         r = results.get(c.id)
         gate = rollout.gate(c.id, today)
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
+        if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
+            # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
+            outcome, reason = "NOT_RUN", DRAFT_REASON
         if r is None and owners.get(c.id) in rejected:
             # Its job's results were refused (HX-RESULTS): say so, not just "missing". Never a pass,
             # whatever the gate's rollout mode, and no findings are read from that job.
@@ -250,6 +261,9 @@ def aggregate(
         outcomes.append("BLOCK")
     if "BLOCK" in outcomes:
         v.exit_code, v.overall = EXIT_FAIL, "FAIL"
+    elif draft:
+        # Quick checks found nothing that blocks, but a draft verdict is never a pass.
+        v.exit_code, v.overall = EXIT_DRAFT, "DRAFT"
     elif "INFRA" in outcomes:
         v.exit_code, v.overall = EXIT_INFRA, "INFRA"
     elif not any(o in ("PASS", "WARN") for o in outcomes):
