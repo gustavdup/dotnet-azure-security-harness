@@ -4,7 +4,7 @@
 # That run is the integration test. On push to main (and for a fork pull request, which may not push
 # packages) the called jobs use this checkout's harness/ instead. HX-SELFTEST and HX-ACTIONLINT run
 # here because this checkout holds the harness (harness/config/checks.yml).
-# `verdict` is the only required status check (ruleset); the fix-it summary is on
+# The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the only required status check (ruleset); the fix-it summary is on
 # "Security checks / Results and fix-it summary".
 name: Security gate (pull requests and main)
 # The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
@@ -78,10 +78,10 @@ jobs:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
     # summary is on "Security checks / Results and fix-it summary". On a draft pull request
     # (draft-quick-checks) the harness verdict is draft-pass or draft-fail and this job reports
-    # as "Draft: quick checks" instead (green or red), so the required `verdict` shows as expected
-    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
+    # as "Draft verdict" instead (green or red), so the required "Final verdict" shows as expected
+    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns "Final verdict" green.
     # WF-01 accepts exactly this job (name expression included).
-    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
+    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
@@ -100,8 +100,8 @@ jobs:
           printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
           case "$RESULT" in
             pass) echo "harness verdict: pass"; exit 0 ;;
-            draft-pass) echo "::notice title=Draft: quick checks::$DRAFT_MESSAGE"; exit 0 ;;
-            draft-fail) echo "::error title=Draft: quick checks::$DRAFT_MESSAGE"; exit 1 ;;
+            draft-pass) echo "::notice title=Draft verdict::$DRAFT_MESSAGE"; exit 0 ;;
+            draft-fail) echo "::error title=Draft verdict::$DRAFT_MESSAGE"; exit 1 ;;
           esac
           echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
           exit 1

@@ -11,11 +11,11 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
 | `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST) in product repos; once a day (05:17 UTC) in the harness repo itself, which never pages; and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
-| `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
+| `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
@@ -101,8 +101,8 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 
 On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
 Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
-is `DRAFT`, never a pass. The caller's verdict job then reports as "Draft: quick checks" (green
-when the quick checks pass, red when they find something), and the required `verdict` waits as
+is `DRAFT`, never a pass. The caller's verdict job then reports as "Draft verdict" (green when
+the quick checks pass, red when they find something), and the required "Final verdict" waits as
 "expected" until the full run (3.3). Mark the pull request ready for review to run the full gate
 (SETUP-GUIDE 1.13).
 
@@ -121,10 +121,10 @@ more"), and how to fix it. Each check links to its job log. Then the checks that
 (INFRA), the warnings with the date each starts blocking, and every check in one table grouped as
 Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions (Check, Protects
 against, Mode, Result; the harness's own internal checks collapsed unless one fails). It never
-decides anything: `verdict` does.
+decides anything: "Final verdict" does.
 
 - **Passed with warnings** (3.3). A pass with warned checks reads "PASSED WITH n WARNINGS: nothing
-  blocks yet", with the warnings table open. The `verdict` job gets one warning annotation per
+  blocks yet", with the warnings table open. The "Final verdict" check gets one warning annotation per
   warned check, and the comment job adds the yellow label `harness: warnings` (repo-baseline
   creates it) and removes it once the pull request has no warnings or something blocks. In Azure
   the check rows of a passed verdict carry `warnings`, the number of warned checks (schema 2).
@@ -183,13 +183,14 @@ decides anything: `verdict` does.
   copy of it.
 - No AI is involved. Anyone with Copilot can also use GitHub's built-in "Explain error" on a
   failed job.
-- Where the same summary is: the run's **Summary** page, under the `verdict` job and the caller's
-  `verdict` job (job summaries), plus one annotation per blocking check on the `verdict` check.
+- Where the same summary is: the run's **Summary** page, under the "Results and fix-it summary"
+  job and the caller's "Final verdict" job (job summaries), plus one annotation per blocking check
+  on the "Final verdict" check.
   The check run's own "output" field (the Checks API) stays empty: writing it needs
   `checks: write` on the caller's `verdict` job, which every product repo would have to add, so
   it is not done.
 
-Only `verdict` is required. It reads the result files, not the job colours, so it also fails on a
+Only "Final verdict" is required. It reads the result files, not the job colours, so it also fails on a
 missing result, a skipped test or a crashed job.
 
 Then open the run's **Summary** tab. The `verdict` job writes one table, followed by the findings
@@ -852,10 +853,10 @@ A component with no advisory source (the Bicep CLI) shows "not detectable". The 
 **Auto-merge (optional, off).** `.harness/updates.yml` sets `auto_merge` per update job:
 `off` (default), `patch`, or `patch-and-minor`. With every job `off`, the `dependabot-auto-merge`
 workflow reads the file and does nothing else. When a job allows the update type, the workflow
-runs `gh pr merge --auto --squash`: GitHub merges once `verdict` and the approvals the ruleset asks
+runs `gh pr merge --auto --squash`: GitHub merges once "Final verdict" and the approvals the ruleset asks
 for are in. Never auto-merged, enforced in `harnesslib/updates.py` and tested: semver-major
 updates, unknown update types, the docker ecosystem (scanner images), pull requests not opened by
-Dependabot, and any `main` where `verdict` is not a required check. A grouped pull request is
+Dependabot, and any `main` where "Final verdict" is not a required check. A grouped pull request is
 judged by every dependency in it (fetch-metadata's `updated-dependencies-json`), not only by the
 highest update type: one major or unknown update keeps the whole group waiting, and a
 `<job>-major` group is never taken. An app job's security groups (`<job>-security`,
@@ -922,20 +923,25 @@ repo's `main` the image pin is empty and the jobs use this repo's own `harness/`
 named like a harness workflow, or any call passing `settings-dir` or `harness-image`) must be
 this harness (the source written into the image at release), pinned to a full commit SHA, and
 one of them must be `pr-gate.yml`. A branch, a tag or another repo fails WF-01; the product's
-own reusable workflows and pinned third-party ones are not affected. Exactly one job may be named
-`verdict` (job id or `name:`), the caller's, and it must match the template's `verdict` job (needs
+own reusable workflows and pinned third-party ones are not affected. Exactly one job may have the
+job id `verdict` or the name "Final verdict" (or the old name `verdict`), the caller's, and a job
+name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
 version and source, for example `3.1.3 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
-`Security checks / Results and fix-it summary` (with the fix-it summary). The caller template adds a small job named
-`verdict` that passes only when that verdict passed (output `verdict` of the reusable workflow),
-so the required status check stays `verdict` in every repo, as in `baseline.toml`. This repo runs
+`Security checks / Results and fix-it summary` (with the fix-it summary). The caller template adds a
+small job (job id `verdict`) that passes only when that verdict passed (output `verdict` of the
+reusable workflow). It shows as **"Final verdict"** on a full run and as **"Draft verdict"** on a
+draft, so the required status check is "Final verdict" in every repo, as in `baseline.toml`.
+GitHub matches the name exactly; "Draft verdict" never satisfies it, and an old caller that still
+reports `verdict` leaves it expected (3.3: copy the caller template and switch the ruleset with
+repo-baseline, SETUP-GUIDE 1.8). This repo runs
 the gate the same way, from `.github/workflows/gate.yml`: `pr-gate.yml` has no triggers of its
 own, so each pull request runs the gate once. The baseline ruleset binds the check to the GitHub
-Actions app (`status_checks_integration_id = 15368`): a `verdict` status from another app or the
+Actions app (`status_checks_integration_id = 15368`): a "Final verdict" status from another app or the
 commit status API does not satisfy it.
 
 <a id="trust-boundaries"></a>
@@ -1097,7 +1103,7 @@ fails (it prints how to install it and lets the commit through).
 A change to the harness is a pull request to this repo, reviewed by the security owner, then a
 release. Product repos get it through their Dependabot `github-actions` job, which bumps the
 pinned SHA and the version comment in the callers; that bump is an ordinary pull request in the
-product repo, gated by its own `verdict`.
+product repo, gated by its own "Final verdict".
 
 <a id="releasing-the-harness"></a>
 ### Releasing the harness

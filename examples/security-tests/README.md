@@ -25,7 +25,7 @@ PR-06-SEC path is tested end to end. T02 needs a multi-tenant data model and has
   `.harness/app.yml` (defaults `*.SecurityTests` and `*.ProductionExposureTests`). `test_globs`
   says where test projects are; the project must be in the solution named there.
 - Every xUnit test in those projects counts; there is nothing to register.
-- A failed test fails PR-06-SEC and so the `verdict`.
+- A failed test fails PR-06-SEC and so the "Final verdict".
 - A skipped or not-run test is a **FAIL**, never a pass.
 - A crash or a build error of the test project is **ERROR/INFRA**, never a pass.
 - No matching project is a **FAIL** (`no_security_tests_found`).

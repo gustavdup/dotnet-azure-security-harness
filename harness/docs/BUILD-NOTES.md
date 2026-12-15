@@ -18,7 +18,7 @@ Step-by-step setup for the team is in `harness/docs/SETUP-GUIDE.md`. Day-to-day 
 
 | Path | What |
 | --- | --- |
-| `.github/workflows/pr-gate.yml` | `pull_request` and push to `main` (never `pull_request_target`). Jobs: `secrets` (Gitleaks binary image in git range and dir mode, key-file check), `semgrep` (CE image, `p/csharp`, `p/secrets`, harness rules, `--baseline-commit` on PRs), `build-test` (NuGet Audit restore, build with security analysers, xUnit), `iac` (Checkov with HX_AZURE_1, basic-auth guard), `policy` (SDK currency, workflow hardening), `dependency-review` (Tier 1), `verdict` (single required check), `notify` (push to `main` only, holds the secrets and the Azure OIDC). |
+| `.github/workflows/pr-gate.yml` | `pull_request` and push to `main` (never `pull_request_target`). Jobs: `secrets` (Gitleaks binary image in git range and dir mode, key-file check), `semgrep` (CE image, `p/csharp`, `p/secrets`, harness rules, `--baseline-commit` on PRs), `build-test` (NuGet Audit restore, build with security analysers, xUnit), `iac` (Checkov with HX_AZURE_1, basic-auth guard), `policy` (SDK currency, workflow hardening), `dependency-review` (Tier 1), `verdict` (single required check, shown by the caller as "Final verdict"), `notify` (push to `main` only, holds the secrets and the Azure OIDC). |
 | `.github/workflows/codeql.yml` | CodeQL C#, `build-mode: none`, only when `HARNESS_CODE_SECURITY` is `true`. |
 | `.github/workflows/advisory-watch.yml` | Cron `17 */4 * * *`, manual run with a seed option. Vendored tool with `--baseline-if-missing`, state in `actions/cache`, shared notify step, heartbeat on completion, run archive with dashboard. |
 | `.github/workflows/nightly-estate.yml` | `0 0 * * *`. EST-01 KEV sweep, EST-02 .NET currency, EST-06 dependency rescan, EST-07 Dependabot/GHAS summary, GH-BASELINE, AW-HEARTBEAT, optional EST-04 FortiGate diff and EST-05 deployed runtime (NOT_CONFIGURED by default). |
@@ -264,7 +264,7 @@ Deviations, with reasons:
    never from release-note keywords. The Bicep CLI has no advisory source: "not detectable".
 6. **Docker auto-merge is refused at load time** as well as in the decision: `auto_merge` other
    than off on the docker job is a configuration error.
-7. **The auto-merge workflow checks that `verdict` is a required check** on the base branch
+7. **The auto-merge workflow checks that "Final verdict" is a required check** on the base branch
    (rulesets and classic protection) before `gh pr merge --auto`. Without one, auto-merge would
    merge at once.
 9. **Gap: JavaScript packages have no gate check.** `src/HarnessSample.Web.Mvc/yarn.lock` had 41

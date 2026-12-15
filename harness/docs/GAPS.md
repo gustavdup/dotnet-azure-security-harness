@@ -18,7 +18,7 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 | Brief item | Status | Evidence |
 |---|---|---|
 | 1.1 Close entry/persistence gaps | Deferred by design | Incident clean-up out of scope; harness flags new privilege only |
-| 1.2 Shift-left CI | Done | `pr-gate.yml`, single required `verdict`; 13 drills passed |
+| 1.2 Shift-left CI | Done | `pr-gate.yml`, single required `Final verdict`; 13 drills passed |
 | 1.3 Daily checks | Done | `nightly-estate.yml` daily; `advisory-watch.yml` every 4 hours |
 | 1.4 Reuse reference harnesses | Partial | Patterns rebuilt; mapping table condensed |
 | 1.5 Lean, quick wins first | Done | Rollout modes in `rollout.yml`; free tier works |
@@ -146,7 +146,7 @@ Not planned. Revisit only if the product repo's gate uses more than about 2,000 
 
 | Capability | Evidence | Why it matters |
 |---|---|---|
-| One fail-closed required check | `verdict`; missing or skipped result fails | Reference security jobs are mostly advisory |
+| One fail-closed required check | `Final verdict`; missing or skipped result fails | Reference security jobs are mostly advisory |
 | Dated warn-to-block rollout with "blocks soon" notices | `rollout.yml` | Reference has a dated calendar for one gate only |
 | Central expiring exceptions with caps and a second approver | `suppressions.yml`, HX-POLICY | Reference allowlists never expire |
 | Scanner-level ignores refused | HX-SUPPRESS, `--disable-nosem`, `--ignore-gitleaks-allow` | Reference relies on ignore files and inline comments |
