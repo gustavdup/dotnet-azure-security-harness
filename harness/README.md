@@ -340,15 +340,16 @@ with such a finding says at the top of the comment "Blocks soon: ... PR-02-HX ..
 Semgrep injection rules", with the count. From the date those findings report to PR-02-HX: they
 block whatever PR-02's mode, and the dated baseline does not cover them. The exception is a
 PR-02-HX suppression for one finding (section 3): run Semgrep as in "Sizing the backlog" below,
-then `python -m harnesslib locked-findings semgrep-full.json` in the product repo's root prints a
+then `PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib locked-findings semgrep-full.json` in the
+product repo's root prints a
 ready-to-paste entry per finding (fill in `reason` and `compensating_control`). A product repo
 may lock more rules: list their ids under `add:` in `.harness/locked-rules.yml`; they report to
 PR-02-HX at once. It cannot remove one.
 
 **WF-02 backlog.** WF-02 (workflow hygiene) is `block-new`: a product repo whose older deploy
 workflows lack timeouts or pins can record those findings once and fix them over time.
-`python -m harnesslib wf-baseline --out .harness/baselines/workflows.baseline.json` (run in the
-product repo's root) writes today's WF-02 findings; add `workflows: { file: ..., expires: ...,
+`PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib wf-baseline --out
+.harness/baselines/workflows.baseline.json` (run in the product repo's root, `$H` as below) writes today's WF-02 findings; add `workflows: { file: ..., expires: ...,
 owner: ... }` under `baselines:` in rollout.yml. A finding in the file warns; any other blocks.
 WF-01 (gate integrity) has no baseline.
 

@@ -23,7 +23,7 @@
 # The schedule is set in ONE place: harness/config/updates.yml `schedule` (weekly by default;
 # for an app entry with version updates on, app_version_updates sets the interval).
 # Dependabot only reads this file, so every entry repeats it, and the harness checks that they
-# match: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL with the value to set when the
+# match: WF-02 in the pr-gate and HX-VERSIONS in the nightly FAIL with the value to set when the
 # two files disagree (harness/README.md, "Versions and updates").
 #
 # Every entry has a 7-day cooldown: a new release must be 7 days old before Dependabot opens a

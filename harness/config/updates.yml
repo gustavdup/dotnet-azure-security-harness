@@ -24,7 +24,7 @@
 #   cooldown_days                          a release must be this many days old (version updates)
 #   open_pull_requests_limit               open version update pull requests per job
 #   Dependabot only reads .github/dependabot.yml, so every entry there repeats these values. They
-#   are checked, not generated: WF-01 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
+#   are checked, not generated: WF-02 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
 #   differs and say which value to set. To change the schedule, edit it here AND in every entry
 #   of dependabot.yml in the same pull request.
 #   Security updates do not follow the schedule or the cooldown: Dependabot opens them as soon as

@@ -205,8 +205,16 @@ class Rollout:
         if own is None and check_id == "WF-02" and "WF-01" in self.gates and self.gates["WF-01"].kind != "block":
             # 3.1.x had one workflow guard. A rollout.yml that relaxed WF-01 relaxes its hygiene
             # part, WF-02, for this release; WF-01 (gate integrity) is locked.
+            # Only the warn-window limits of a free check apply (not class b), so an upgraded repo whose
+            # old deploy workflows needed WF-01 relaxed does not turn red before it records a baseline.
             w = self.gates["WF-01"]
-            own = Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=f"WF-01's {_asked(w)}")
+            g = enforce(Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=_asked(w)), today,
+                        free=True)
+            why = ("3.1.x WF-01 mode applied to WF-02 for 3.2.0 only; from 3.3.0 new findings always block: record "
+                   "existing ones with harnesslib wf-baseline")
+            g.forced, g.asked = True, f"WF-01's {g.asked}"
+            g.forced_why = why + (f"; {g.forced_why}" if g.forced_why else "")
+            return g
         if own is None and check_id == "WF-02":
             # New in 3.2.0, so no 3.1.x rollout.yml lists it: block-new, so its dated baseline works
             # without a rollout change. With no baseline every finding is new and blocks.
@@ -246,12 +254,15 @@ def _forced(g: Gate, kind: str, why: str, until: date | None = None, backlog: da
                 forced_why=why + "; change rollout.yml: 3.3.0 refuses this value", asked=_asked(g))
 
 
-def enforce(g: Gate, today: date) -> Gate:
+def enforce(g: Gate, today: date, free: bool = False) -> Gate:
     """Apply the lock table to one gate parsed from rollout.yml. Never raises: a value that the
-    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working)."""
+    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working).
+    free: apply only the limits of a free check (the 90-day cap, the permanent-warn list)."""
     cid = g.check_id
     cap = today + timedelta(days=MAX_WARN_DAYS)
-    if cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
+    if free:
+        pass
+    elif cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
         # PR-02-HX in 3.2.0: block-new keeps the dated baseline for harness-* rules; warn modes
         # become block-new. The injection rules moving in from PR-02 never use the baseline.
         why = ("PR-02-HX always blocks from 3.3.0; this release keeps the dated Semgrep baseline for "
@@ -260,11 +271,11 @@ def enforce(g: Gate, today: date) -> Gate:
             return Gate(cid, "block-new", backlog_blocks_from=g.backlog_blocks_from, owner=g.owner, note=g.note,
                         forced=True, forced_why=why, asked=_asked(g))
         return _forced(g, "block-new", why)
-    if cid in LOCKED:
+    elif cid in LOCKED:
         if g.kind == "block" and not g.backlog_blocks_from:
             return g
         return _forced(g, "block", "this check always blocks")
-    if cid in NEW_ALWAYS_BLOCKS:
+    elif cid in NEW_ALWAYS_BLOCKS:
         if g.kind in ("block", "block-new"):
             return g
         if g.kind == "warn-until":

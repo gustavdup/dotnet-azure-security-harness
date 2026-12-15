@@ -335,7 +335,7 @@ to 1.6 do not need the ruleset.
    folder, npm for every `package.json` in the repo (`**/*` with exclude-paths, so there is no
    folder to set; a repo with no `package.json` needs no change), and GitHub Actions, which bumps
    the harness release SHA and its `# vX.Y.Z` comment in the callers. Each has a matching entry in
-   `.harness/updates.yml`; WF-01 fails when the two disagree. App version updates (NuGet, npm)
+   `.harness/updates.yml`; WF-02 fails when the two disagree. App version updates (NuGet, npm)
    are off by default; app security updates arrive at once, grouped. See
    `harness/README.md#versions-and-updates`, "Who updates what". The harness's own components
    (its Python packages, scanner images and actions) are updated in the harness repo and reach

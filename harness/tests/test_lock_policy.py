@@ -173,8 +173,16 @@ def test_wf01_warn_mode_applies_to_wf02_this_release(tmp_path):
     r = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2027-01-30", "note": "old deploy workflows"}})
     w1, w2 = r.gate("WF-01", TODAY), r.gate("WF-02", TODAY)
     assert w1.kind == "block" and w1.forced
-    assert w2.kind == "block-new" and w2.forced and w2.backlog_blocks_from == date(2027, 1, 30)
+    # WF-02 keeps the 3.1.x warn window (free-check limits only) for this release, so old deploy
+    # workflows do not turn the upgraded repo red before it records a WF-02 baseline.
+    assert w2.kind == "warn-until" and w2.forced and w2.until == date(2027, 1, 30)
+    assert w2.decide("FAIL", 3, 0, TODAY) == "warn" and "3.2.0 only" in w2.mode_text and "wf-baseline" in w2.mode_text
     assert "WF-01's" in w2.asked
+    # A permanent warn on WF-01 becomes a 90-day window on WF-02; a 2030 date is capped.
+    w2 = rollout(tmp_path, {"WF-01": {"mode": "warn", "note": "x"}}).gate("WF-02", TODAY)
+    assert w2.kind == "warn-until" and w2.until == TODAY + timedelta(days=90) and w2.forced
+    w2 = rollout(tmp_path, {"WF-01": "block-new"}).gate("WF-02", TODAY)
+    assert w2.kind == "block-new" and w2.forced
     notes = r.notes(["WF-01", "WF-02"], TODAY)
     assert any(n.startswith("WF-01:") for n in notes) and any(n.startswith("WF-02:") and "WF-01's" in n for n in notes)
 
@@ -237,7 +245,7 @@ def test_verdict_forced_values_are_notes_not_errors(tmp_path):
     assert v.overall == "FAIL" and not v.policy_errors and not v.errors
     assert rows["HX-POLICY"].outcome == "PASS"
     assert rows["PR-04"].outcome == "BLOCK" and "(forced:" in rows["PR-04"].mode
-    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "BLOCK"   # WF-02 new finding blocks
+    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "WARN"    # WF-01's 3.1.x warn applies to WF-02
     assert rows["PR-02"].outcome == "WARN" and "(forced:" in rows["PR-02"].mode
     assert {n.split(":")[0] for n in v.rollout_notes} >= {"PR-04", "WF-01", "WF-02", "PR-02"}
     assert "PR-04" not in {g["check_id"] for g in v.warn_gates}

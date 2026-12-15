@@ -1,5 +1,5 @@
 # Dependabot for a product repo that uses the central harness. Follows .harness/updates.yml
-# (WF-01 checks they agree). The github-actions job bumps the harness release SHA in the callers.
+# (WF-02 checks they agree). The github-actions job bumps the harness release SHA in the callers.
 version: 2
 updates:
   - package-ecosystem: nuget
