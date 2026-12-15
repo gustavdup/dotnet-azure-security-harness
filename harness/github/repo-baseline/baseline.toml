@@ -240,16 +240,9 @@ paths = [
   "/.harness/",
 ]
 
-[dependabot]
-schedule_interval = "weekly"
-schedule_day = "monday"
-schedule_time = "06:00"
-timezone = "Africa/Johannesburg"
-# Folder Dependabot scans for NuGet projects. The ASP.NET Zero and Boilerplate
-# templates keep the solution under aspnet-core/, so "/" may find nothing.
-# Set this to the folder holding the .sln. # VERIFY against the real repo layout
-nuget_directory = "/"
-open_pull_requests_limit = 10
+# [dependabot] (3.1.x) is gone: it disagreed with updates.yml. .github/dependabot.yml comes from
+# harness/templates/dependabot/dependabot.yml and follows <settings>/updates.yml (WF-01 checks).
+# An old [dependabot] section in a copy of this file is ignored.
 
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing
@@ -262,4 +255,14 @@ label = [
   { name = "github-actions", color = "000000", description = "GitHub Actions pins" },
   { name = "harness", color = "5319e7", description = "Harness tooling dependencies" },
   { name = "scanner-images", color = "1d76db", description = "Pinned scanner container images" },
+  # Set by the harness (3.2.0): the dependabot-auto-merge labels job, the PR comment and the
+  # security inbox collector. Created here so they have a colour and a description.
+  { name = "security-update", color = "b60205", description = "Dependabot security update (grouped)" },
+  { name = "routine-update", color = "c5def5", description = "Dependabot version update (grouped)" },
+  { name = "harness-release", color = "5319e7", description = "Bumps the security harness release pin" },
+  { name = "harness: warnings", color = "fbca04", description = "Harness verdict passed with warnings" },
+  { name = "harness-finding", color = "d93f0b", description = "A harness finding that needs a person" },
+  { name = "severity:critical", color = "b60205", description = "Critical severity" },
+  { name = "severity:high", color = "d93f0b", description = "High severity" },
+  { name = "kev", color = "000000", description = "Listed in CISA KEV (exploited in the wild)" },
 ]

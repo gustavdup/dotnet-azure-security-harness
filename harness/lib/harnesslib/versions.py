@@ -4,7 +4,7 @@ HX-VERSIONS (nightly-estate, rollout mode block-new):
 
 - new findings (they turn the nightly red):
     an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`
-    (default from the updates.yml schedule: daily 2, weekly 8, monthly 32 days);
+    (default from the updates.yml schedule: daily 4 (weekdays only), weekly 8, monthly 32 days);
     a component whose pinned version has a GitHub advisory fixed in a newer release;
     inventory drift: a workflow uses an action, runner or image that versions.yml does not list,
     or updates.yml and dependabot.yml disagree (jobs, schedule, the three groups per job);

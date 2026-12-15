@@ -12,7 +12,8 @@ schedule:
   time: "06:00"
   timezone: Africa/Johannesburg
   cooldown_days: 7               # a release must be a week old before Dependabot proposes it
-  open_pull_requests_limit: 5
+  open_pull_requests_limit: 5    # harness jobs (the release pin)
+  app_open_pull_requests_limit: 3  # app jobs, when their version updates are on (3.2.0; 3.1.x used 5)
 
 jobs:
   nuget:

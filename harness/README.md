@@ -624,7 +624,8 @@ in the harness repo):
   `dependabot.yml` entry to match (WF-01 says what to set). `off` is
   `open-pull-requests-limit: 0`, which GitHub documents as the way to prevent version updates for
   one ecosystem. Security updates still arrive.
-- `app_security_updates` is `on`: one grouped pull request per ecosystem as soon as a fix exists.
+- `app_security_updates` is `on`: grouped pull requests as soon as a fix exists (npm: one for
+  production and one for development dependencies; NuGet: one).
   These are never auto-merged, because a person checks the app. Setting it to `off` is refused:
   dependabot.yml has no per-ecosystem switch for security updates, only the repo-wide setting.
 - **Vulnerability reporting does not depend on Dependabot pull requests.**
@@ -652,33 +653,45 @@ the directory to add or the exclude-paths line to write. It skips `node_modules`
 
 App Dockerfiles are not checked; they have no update job yet.
 
-**Grouped pull requests.** Every job has three groups, named after the job id. Version groups
-apply to app jobs only once the team switches their version updates on:
+**Grouped pull requests.** Groups are named after the job id. Version groups apply to app jobs
+only once the team switches their version updates on.
 
 | Group | What | When |
 | --- | --- | --- |
-| `<job>-security` | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown. App jobs: never auto-merged |
-| `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule (weekly, Monday 06:00 SAST) |
-| `<job>-major` | Version updates, major, one separate pull request | On the schedule; never auto-merged |
+| `<job>-security` (harness jobs, `nuget`) | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown. App jobs: never auto-merged |
+| `npm-security-prod`, `npm-security-dev` | npm security updates split by `dependency-type` (production, development), so a broken dev tool does not hold back a production fix | As above |
+| `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule |
+| `<job>-major` (harness jobs) | Version updates, major, one separate pull request | On the schedule; never auto-merged |
+| `nuget-abp`, `nuget-microsoft`, `nuget-test-tools` | App NuGet version updates, minor and patch: `Abp*`; `Microsoft.*` and `System.*`; `xunit*`, `coverlet*`, `Shouldly`. Listed before `nuget-minor-patch` (Dependabot uses the first group a package matches) | On the app's `app_version_updates` interval |
 
-So a job has at most one security, one minor-and-patch and one major pull request open, instead of
-one per package. `open-pull-requests-limit: 5` caps version update pull requests per harness job (0 on
-an app job while its version updates are off); GitHub caps open security update pull requests at 10
-per repo, whatever the file says.
+App jobs have no major group: a major arrives as its own pull request. `Abp*` and `Microsoft.*`
+majors are ignored for NuGet (planned upgrades). GitHub applies `ignore` rules to security updates
+too, so this can hold back a security fix that needs a new major; EST-07 then reports the alert.
+`open-pull-requests-limit` is 5 per harness job, 0 on an app job while its version updates are off
+and 3 when on (`app_open_pull_requests_limit`); GitHub caps open security update pull requests at
+10 per repo, whatever the file says. Any other group fails WF-01. The 3.1.x app shape (three
+groups, limit 5) is still accepted in 3.2.x.
+
+**Labels.** The `labels` job in `dependabot-auto-merge.yml` adds `security-update` to a pull request
+from a security group and `routine-update` to one from any other group (an ungrouped one gets no
+label). It holds only `pull-requests: write` and checks out nothing. repo-baseline creates the
+labels (`baseline.toml` `[labels]`).
 
 **The schedule (one place).** `schedule` in `.harness/updates.yml` sets how often version
 updates arrive: `interval` daily, weekly (default, with `day`) or monthly, plus `time`,
-`timezone`, `cooldown_days` (7) and `open_pull_requests_limit` (5). Dependabot only reads
+`timezone`, `cooldown_days` (7), `open_pull_requests_limit` (5, harness jobs) and
+`app_open_pull_requests_limit` (3). Dependabot only reads
 `.github/dependabot.yml`, so every entry there repeats these values. The two files are checked, not
 generated: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL when an entry differs, lacks
-one of its three groups or has an extra group, and the message says which value to set. To change
+one of its groups or has an extra group, and the message says which value to set. To change
 the schedule, edit `updates.yml` and every entry in `dependabot.yml` in the same pull request.
 HX-VERSIONS takes its limits from the interval unless `estate.yml` sets them: no successful run in
-2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
+4 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
 monthly).
 
-Every job runs weekly on Monday at 06:00 SAST with a 7-day cooldown: a release must be a week old
-before Dependabot opens a version update. Security updates ignore the schedule and the cooldown
+In the harness repo every job runs daily at 06:00 SAST (from 3.2.0) with a 7-day cooldown: a
+release must be a week old before Dependabot opens a version update, and a harness fix is proposed
+on the first day the cooldown allows. The product template stays weekly. Security updates ignore the schedule and the cooldown
 (GitHub's Dependabot options reference lists both as "version updates only"). Not covered by
 Dependabot, so the nightly check watches them: the .NET SDK in `global.json` (also EST-02), the
 Bicep CLI, and the runner label. The Semgrep rule packs and Bicep API versions are listed with a
@@ -721,7 +734,8 @@ updates, unknown update types, the docker ecosystem (scanner images), pull reque
 Dependabot, and any `main` where `verdict` is not a required check. A grouped pull request is
 judged by every dependency in it (fetch-metadata's `updated-dependencies-json`), not only by the
 highest update type: one major or unknown update keeps the whole group waiting, and a
-`<job>-major` group is never taken. An app job's `<job>-security` group is never taken either; a
+`<job>-major` group is never taken. An app job's security groups (`<job>-security`,
+`npm-security-prod`, `npm-security-dev`) are never taken either; a
 harness job's security group of patch or minor fixes follows the job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
 `.harness/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still

@@ -103,14 +103,7 @@ DEFAULTS: dict = {
         "expect_default_subject_template": True,
     },
     "codeowners": {"owners": [], "paths": []},
-    "dependabot": {
-        "schedule_interval": "weekly",
-        "schedule_day": "monday",
-        "schedule_time": "06:00",
-        "timezone": "UTC",
-        "nuget_directory": "/",
-        "open_pull_requests_limit": 10,
-    },
+    # [dependabot] (3.1.x) is no longer read: `generate` copies harness/templates/dependabot.
 }
 
 ENV_DEFAULTS: dict = {

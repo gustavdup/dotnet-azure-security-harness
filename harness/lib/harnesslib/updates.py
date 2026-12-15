@@ -15,8 +15,11 @@ not in workflow expressions:
 
 The `schedule` in updates.yml is the one place the team sets how often version updates arrive.
 Dependabot only reads .github/dependabot.yml, so `schedule_drift` checks that every entry there
-repeats it and has the three groups (`<job>-security`, `<job>-minor-patch`, `<job>-major`).
-WF-01 and HX-VERSIONS report the mismatches.
+repeats it and carries one of the agreed group shapes (expected_groups): harness jobs
+`<job>-security`, `<job>-minor-patch`, `<job>-major`; app jobs from 3.2.0 split security updates
+(npm: production and development) and group version updates (NuGet: ABP, Microsoft, test tools,
+then the rest; majors one pull request each). The 3.1.x three-group shape is still accepted for
+app jobs in 3.2.x. WF-01 and HX-VERSIONS report the mismatches.
 """
 from __future__ import annotations
 
@@ -38,11 +41,18 @@ KINDS = ("harness", "app")
 APP_VERSION_UPDATES = ("off", "weekly", "monthly")
 APP_SECURITY_UPDATES = ("on", "off")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-# Group kinds, in the order dependabot.yml lists them. The group name is "<job id>-<kind>".
-GROUP_KINDS = ("security", "minor-patch", "major")
+# Group kinds. The group name is "<job id>-<kind>". Longest first, so "security-prod" is not read
+# as "security".
+GROUP_KINDS = ("security-prod", "security-dev", "security", "minor-patch", "major", "abp", "microsoft", "test-tools")
+SECURITY_KINDS = ("security-prod", "security-dev", "security")
 # How long a job may go without a successful Dependabot run before HX-VERSIONS fails, and how long
 # an update pull request may stay open before it warns, when estate.yml does not say.
-RUN_LIMIT_DAYS = {"daily": 2, "weekly": 8, "monthly": 32}
+# open-pull-requests-limit for an app job with version updates on, from 3.2.0 (three people cannot
+# review more). updates.yml schedule.app_open_pull_requests_limit sets it.
+APP_PR_LIMIT = 3
+# Daily: 4, because GitHub runs daily Dependabot jobs on weekdays only (Monday to Friday, options
+# reference): on a Monday night the last run is Friday's.
+RUN_LIMIT_DAYS = {"daily": 4, "weekly": 8, "monthly": 32}
 PR_OPEN_WARN_DAYS = {"daily": 7, "weekly": 14, "monthly": 35}
 
 
@@ -115,6 +125,12 @@ class Schedule:
     timezone: str = "Africa/Johannesburg"
     cooldown_days: int = 7
     open_pull_requests_limit: int = 5
+    # Open version update pull requests per APP job when its version updates are on (3.2.0: 3).
+    # None (an updates.yml from 3.1.x without the key): the shared open_pull_requests_limit.
+    app_open_pull_requests_limit: int | None = None
+
+    def app_limit(self) -> int:
+        return self.open_pull_requests_limit if self.app_open_pull_requests_limit is None else self.app_open_pull_requests_limit
 
     def run_limit_days(self) -> int:
         return RUN_LIMIT_DAYS[self.interval]
@@ -174,12 +190,16 @@ def _schedule(raw, where: str) -> Schedule:
     try:
         cooldown = int(raw.get("cooldown_days", d.cooldown_days))
         limit = int(raw.get("open_pull_requests_limit", d.open_pull_requests_limit))
+        app_limit = raw.get("app_open_pull_requests_limit")
+        app_limit = None if app_limit is None else int(app_limit)
     except (TypeError, ValueError):
-        raise PolicyError(f"{where}: schedule.cooldown_days and schedule.open_pull_requests_limit must be whole numbers") from None
-    if cooldown < 0 or limit < 0:
-        raise PolicyError(f"{where}: schedule.cooldown_days and schedule.open_pull_requests_limit cannot be negative")
+        raise PolicyError(f"{where}: schedule.cooldown_days, open_pull_requests_limit and app_open_pull_requests_limit "
+                          "must be whole numbers") from None
+    if cooldown < 0 or limit < 0 or (app_limit is not None and app_limit < 0):
+        raise PolicyError(f"{where}: schedule.cooldown_days, open_pull_requests_limit and app_open_pull_requests_limit cannot be negative")
     return Schedule(interval=interval, day=day if interval == "weekly" else "", time=time,
-                    timezone=str(raw.get("timezone", d.timezone)).strip(), cooldown_days=cooldown, open_pull_requests_limit=limit)
+                    timezone=str(raw.get("timezone", d.timezone)).strip(), cooldown_days=cooldown, open_pull_requests_limit=limit,
+                    app_open_pull_requests_limit=app_limit)
 
 
 def load_updates(path: Path) -> UpdatesConfig:
@@ -251,13 +271,56 @@ def config_drift(cfg: UpdatesConfig, entries: list[tuple[str, list[str]]]) -> li
     return problems
 
 
-def expected_groups(job_id: str) -> dict[str, dict]:
-    """The groups every dependabot.yml entry carries, named after its updates.yml job."""
+def legacy_groups(job_id: str) -> dict[str, dict]:
+    """The 3.1.x shape: one security, one minor-and-patch and one major group. Still the shape of
+    every harness job; accepted for app jobs in 3.2.x so an installed repo does not fail WF-01."""
     return {
         f"{job_id}-security": {"applies-to": "security-updates", "patterns": ["*"]},
         f"{job_id}-minor-patch": {"applies-to": "version-updates", "update-types": ["minor", "patch"], "patterns": ["*"]},
         f"{job_id}-major": {"applies-to": "version-updates", "update-types": ["major"], "patterns": ["*"]},
     }
+
+
+_MINOR_PATCH = ["minor", "patch"]
+# Version update groups for NuGet app jobs (3.2.0). Listed before <job>-minor-patch: Dependabot puts
+# a dependency in the FIRST group it matches. No major group: majors arrive one pull request each.
+NUGET_VERSION_GROUPS = {
+    "abp": ["Abp*"],                                  # ASP.NET Zero / ABP packages move together
+    "microsoft": ["Microsoft.*", "System.*"],         # .NET and EF Core packages move together
+    "test-tools": ["xunit*", "coverlet*", "Shouldly"],
+}
+
+
+def expected_groups(job) -> dict[str, dict]:
+    """The groups a dependabot.yml entry carries for one updates.yml job (an UpdateJob, or a job id
+    for the harness shape), in order. App jobs (3.2.0):
+      npm:   <job>-security-prod and <job>-security-dev (dependency-type production / development),
+             so a broken dev tool does not hold back a production fix; then <job>-minor-patch.
+      nuget: <job>-security; <job>-abp, <job>-microsoft, <job>-test-tools, <job>-minor-patch.
+      other: <job>-security, <job>-minor-patch.
+    Version groups only take minor and patch: majors are not grouped (one pull request each)."""
+    if isinstance(job, str) or job.kind != "app":
+        return legacy_groups(job if isinstance(job, str) else job.id)
+    jid = job.id
+    out: dict[str, dict] = {}
+    if job.ecosystem == "npm":
+        out[f"{jid}-security-prod"] = {"applies-to": "security-updates", "dependency-type": "production", "patterns": ["*"]}
+        out[f"{jid}-security-dev"] = {"applies-to": "security-updates", "dependency-type": "development", "patterns": ["*"]}
+    else:
+        out[f"{jid}-security"] = {"applies-to": "security-updates", "patterns": ["*"]}
+    if job.ecosystem == "nuget":
+        for kind, pats in NUGET_VERSION_GROUPS.items():
+            out[f"{jid}-{kind}"] = {"applies-to": "version-updates", "update-types": _MINOR_PATCH, "patterns": pats}
+    out[f"{jid}-minor-patch"] = {"applies-to": "version-updates", "update-types": _MINOR_PATCH, "patterns": ["*"]}
+    return out
+
+
+def accepted_group_shapes(job) -> list[dict[str, dict]]:
+    """The shapes WF-01 and HX-VERSIONS accept, the current one first. App jobs: the 3.1.x shape too,
+    for the 3.2.x releases."""
+    cur = expected_groups(job)
+    legacy = legacy_groups(job.id)
+    return [cur] if cur == legacy else [cur, legacy]
 
 
 def _norm_group(g) -> dict:
@@ -303,23 +366,45 @@ def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
             problems.append(f"{where}: cooldown.default-days is {cd if cd is not None else 'missing'}, updates.yml says "
                             f"{s.cooldown_days}. Set `default-days: {s.cooldown_days}`; {fix}")
         lim = u.get("open-pull-requests-limit")
-        want_lim = s.open_pull_requests_limit if job.versions_on else 0
-        why = "" if job.versions_on else " (app_version_updates: off; 0 stops version updates, security updates still come)"
-        if lim != want_lim:
+        if not job.versions_on:
+            ok_lims, why = [0], " (app_version_updates: off; 0 stops version updates, security updates still come)"
+        elif job.kind == "app":
+            # 3.2.0 caps app jobs at app_open_pull_requests_limit (3); the 3.1.x value (the shared
+            # limit) is still accepted in 3.2.x.
+            ok_lims = [s.app_limit(), s.open_pull_requests_limit]
+            if s.app_open_pull_requests_limit is None:
+                ok_lims.append(APP_PR_LIMIT)   # a 3.1.x updates.yml next to a 3.2.0 dependabot.yml
+            ok_lims, why = list(dict.fromkeys(ok_lims)), " (app job with version updates on)"
+        else:
+            ok_lims, why = [s.open_pull_requests_limit], ""
+        if lim not in ok_lims:
             problems.append(f"{where}: open-pull-requests-limit is {lim if lim is not None else 'missing'}, updates.yml says "
-                            f"{want_lim}{why}. Set `open-pull-requests-limit: {want_lim}`; {fix}")
-        groups = u.get("groups") or {}
-        want_groups = expected_groups(job.id)
-        for name, want in want_groups.items():
-            if name not in groups:
-                problems.append(f"{where}: group {name} is missing. Add it as {json.dumps(want)} "
-                                "(harness/README.md, \"Versions and updates\")")
-            elif _norm_group(groups[name]) != _norm_group(want):
-                problems.append(f"{where}: group {name} is {json.dumps(groups[name])}, expected {json.dumps(want)}")
-        for name in groups:
-            if name not in want_groups:
-                problems.append(f"{where}: group {name} is not one of {', '.join(want_groups)}. Remove it: one security, "
-                                "one minor-and-patch and one major group per job is the agreed shape")
+                            f"{ok_lims[0]}{why}. Set `open-pull-requests-limit: {ok_lims[0]}`; {fix}")
+        problems += _group_problems(where, job, u.get("groups") or {})
+    return problems
+
+
+def _group_problems(where: str, job: UpdateJob, groups: dict) -> list[str]:
+    """[] when the entry's groups are exactly one accepted shape (names and settings; order is not
+    checked here), else what differs from the current shape. Any other group is refused, so the
+    number of pull requests per job stays known."""
+    have = {n: _norm_group(g) for n, g in groups.items()}
+    shapes = accepted_group_shapes(job)
+    if any(have == {n: _norm_group(g) for n, g in shape.items()} for shape in shapes):
+        return []
+    want_groups = shapes[0]
+    also = (" (the 3.1.x shape " + ", ".join(shapes[1]) + " is also accepted in 3.2.x)") if len(shapes) > 1 else ""
+    problems = []
+    for name, want in want_groups.items():
+        if name not in groups:
+            problems.append(f"{where}: group {name} is missing. Add it as {json.dumps(want)} "
+                            f"(harness/README.md, \"Versions and updates\"){also}")
+        elif _norm_group(groups[name]) != _norm_group(want):
+            problems.append(f"{where}: group {name} is {json.dumps(groups[name])}, expected {json.dumps(want)}")
+    for name in groups:
+        if name not in want_groups:
+            problems.append(f"{where}: group {name} is not one of {', '.join(want_groups)}. Remove it: the groups per job "
+                            f"are an agreed shape, so the number of pull requests stays known{also}")
     return problems
 
 
@@ -433,11 +518,27 @@ def manifest_coverage(repo: Path, dependabot_yml: Path) -> list[str]:
 
 
 def group_kind(group: str) -> str:
-    """'npm-minor-patch' -> 'minor-patch'; '' when the name is not one of the agreed groups."""
+    """'npm-minor-patch' -> 'minor-patch', 'npm-security-prod' -> 'security-prod'; '' when the name
+    is not one of the agreed groups."""
     for kind in GROUP_KINDS:
         if str(group or "").endswith("-" + kind):
             return kind
     return ""
+
+
+def is_security_group(group: str) -> bool:
+    return group_kind(group) in SECURITY_KINDS
+
+
+def update_label(group: str) -> str:
+    """The label for a Dependabot pull request, from its dependency group: security-update for a
+    security group, routine-update for any other agreed group, '' for an ungrouped one (a lone
+    security update cannot be told from a routine one, and calling a fix routine is worse than no
+    label). The dependabot-auto-merge workflow repeats this rule in shell (no checkout there)."""
+    kind = group_kind(group)
+    if not kind:
+        return ""
+    return "security-update" if kind in SECURITY_KINDS else "routine-update"
 
 
 # --------------------------------------------------------------------------- auto-merge
@@ -491,7 +592,7 @@ def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, upda
         return Decision(False, f"no single update job in updates.yml matches {eco} {directory or '?'}")
     if group_kind(dependency_group) == "major":
         return Decision(False, f"group {dependency_group} holds major updates; never auto-merged", job.id)
-    if job.kind == "app" and group_kind(dependency_group) == "security":
+    if job.kind == "app" and is_security_group(dependency_group):
         return Decision(False, f"app security updates ({dependency_group}) are never auto-merged: a person checks the app", job.id)
     level = update_level(update_type)
     if level == "major":
