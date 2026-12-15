@@ -48,7 +48,7 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | Build, NuGet Audit, analysers and tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
 | Security tests (T01-T04 and yours) | PR-06-SEC |
 | Checkov and Bicep guard (infra/) | PR-07, PR-07-BASICAUTH |
-| SDK currency and workflow hardening | PR-09, WF-01, HX-SUPPRESS |
+| SDK currency and workflow hardening | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
 | Dependency review (needs Code Security, skipped when off) | PR-03 (Tier 1 only) |
 
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
@@ -89,7 +89,7 @@ that passed. It never decides anything: `verdict` does.
   - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
     is a direct or a transitive reference. PR-03 names the package, version, advisory and the
     manifest file from the dependency review step.
-  - WF-01 gives a fix for the exact problem (continue-on-error on the verdict job,
+  - WF-01 and WF-02 give a fix for the exact problem (continue-on-error on the verdict job,
     pull_request_target, a harness call at a branch, an unpinned action, and so on).
   - A failed build (PR-01-CA INFRA `build_failed`) lists the first compile errors with file and
     line under "Could not run".
@@ -193,6 +193,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
    | PR-03 | GHSA id | the dependency review action's `allow-ghsas` |
    | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
    | EST-07 | GHSA id | the open Dependabot alert no longer counts |
+   | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
 
    An entry for any other check fails HX-POLICY: an exception that is accepted but never applied
    would only look like one. Backlog for PR-02 and PR-07 goes in a dated baseline (rollout.yml
@@ -203,8 +204,9 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 **Scanner-level suppressions do not count.** suppressions.yml is the only place for an
 exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo's
 `.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
-finding unless an active PR-07 entry covers it. PR-04, PR-04-KEYS and HX-SUPPRESS always block:
-rollout.yml cannot put them in warn mode, and the report shows `block (forced)` if it tries.
+finding unless an active PR-07 entry covers it. The checks in the lock table (section 5) always
+block: rollout.yml cannot put them in warn mode, and the report shows `block (forced: ...)` if it
+tries.
 
 HX-SUPPRESS (the suppression audit, in the policy job, always blocking) fails on each of these,
 anywhere in the repo, with the file and line:
@@ -257,6 +259,36 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 - `warn-until:YYYY-MM-DD`: warns before the date, blocks from 00:00 SAST on the date.
 - `warn`: always warns, never blocks. Needs a `note` saying why. Not allowed for PR-04 or PR-04-KEYS (secrets must be able to block). Every run, the PR comment and the dashboard list it as "always warns", so it stays visible.
 
+**The lock table** (3.2.0, `harnesslib/policy.py`) limits what each gate may be set to:
+
+| Class | Checks | Allowed modes |
+| --- | --- | --- |
+| Always blocks | PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, AW-HEARTBEAT, GH-BASELINE | `block` only |
+| New findings always block | PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02 | `block` or `block-new`: existing findings wait in a dated baseline or a suppression |
+| Free | every other check | any mode, with two limits: a `warn-until` date at most 90 days ahead, and `warn` with no date only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05 |
+
+`default` must be `block`. EST-01, AW-HEARTBEAT and GH-BASELINE are locked because a warning is
+never sent: in warn mode the nightly's KEV page or a quiet advisory watch would go unnoticed.
+
+A value the table does not allow is **forced, not refused, in 3.2.0**, so a rollout.yml that
+worked on 3.1.x keeps working: the gate runs with the forced mode, the run summary, the pull
+request comment ("Mode forced: ...") and an annotation say what was asked and what runs, and 3.3.0
+will refuse the value. What is forced: any mode other than `block` on an always-blocks check;
+`warn` or `warn-until:D` on a new-findings check (runs as `block-new`, with `backlog_blocks_from: D`
+for a date); a `warn-until` date more than 90 days ahead (runs as today + 90 days); `warn` on a
+check outside the short list (runs as `warn-until` today + 90 days); a `default` other than
+`block` (unlisted checks block). The 90-day limits are counted from the day of the run, so until
+3.3.0 refuses such values they keep the gate warning; the forced note is the signal to fix
+rollout.yml. Mode `warn` on PR-04 or PR-04-KEYS, and `warn` without a note, stay configuration
+errors, as before.
+
+Two 3.2.0 transitions: a rollout.yml that sets WF-01 to a warn mode and has no WF-02 entry
+applies that mode to WF-02 as `block-new` (forced): new hygiene findings block, and the window
+applies only to findings in the WF-02 baseline, since 3.1.x had one workflow check; and
+PR-02-HX set to `block-new` keeps the dated Semgrep baseline for the `harness-*` rules this
+release (forced note), so a repo that followed the 3.1.x advice below does not turn red. From
+3.3.0 a PR-02-HX exception is a fingerprint suppression only.
+
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
 the Azure dashboard show every gate still in warn mode with the days left. From 14 days before a
 flip, every pull request run whose findings would then block says so at the top of the comment
@@ -295,12 +327,35 @@ default branch runs a full scan: its run summary shows the whole backlog per che
 PR-02-HX, PR-05), and that push turns red on any check in `block` mode that has findings. Checkov,
 NuGet Audit and the analysers always see the whole tree.
 
-**PR-02-HX** is the harness's own Semgrep rules (`harness-*` other than the ABP guard, today
-`harness-efcore-raw-sql-concatenation`: SQL text built from strings into EF Core raw SQL). They are
-few and precise, so the check has its own gate, `block` by default, and a backlog window on PR-02
-(the community packs p/csharp and p/secrets) no longer mutes them. If the first full scan finds
-PR-02-HX backlog you cannot fix at once, set `PR-02-HX: { mode: block-new, ... }` and put those
-findings in the dated baseline below; new ones still block.
+**PR-02-HX** ("Injection flaws", always blocks) is the harness's own Semgrep rules (`harness-*`
+other than the ABP guard, today `harness-efcore-raw-sql-concatenation`: SQL text built from
+strings into EF Core raw SQL) and, from the dates in `harness/config/locked-rules.yml`, the
+community injection rules. Step 1, from 1 February 2027: SQL injection (`csharp-sqli`), unsafe
+deserialisation (the BinaryFormatter, FsPickler, LosFormatter, NetDataContractSerializer and
+SoapFormatter rules) and XXE (three rules). p/csharp has no OS command injection rule today.
+Step 2 (path traversal, `unsafe-path-combine`; and `razor-template-injection`, as p/csharp has no
+XSS rule) is listed but not routed. The rule ids are read from the p/csharp pack, which the gate
+fetches from the Semgrep registry each run, so they are stable by name only.
+
+Until a step's date its rules stay in PR-02 (its mode and baseline apply, as before), and every run
+with such a finding says at the top of the comment "Blocks soon: ... PR-02-HX ... takes over the
+Semgrep injection rules", with the count. From the date those findings report to PR-02-HX: they
+block whatever PR-02's mode, and the dated baseline does not cover them. The exception is a
+PR-02-HX suppression for one finding (section 3): run Semgrep as in "Sizing the backlog" below,
+then `PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib locked-findings semgrep-full.json` in the
+product repo's root prints a
+ready-to-paste entry per finding (fill in `reason` and `compensating_control`). A product repo
+may lock more rules: list their ids under `add:` in `.harness/locked-rules.yml`; they report to
+PR-02-HX at once. It cannot remove one.
+
+**WF-02 backlog.** WF-02 (workflow hygiene) is `block-new`: a product repo whose older deploy
+workflows lack timeouts or pins can record those findings once and fix them over time.
+`PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib wf-baseline --out
+.harness/baselines/workflows.baseline.json` (run in the product repo's root, `$H` as below) writes today's WF-02 findings; add `workflows: { file: ..., expires: ...,
+owner: ... }` under `baselines:` in rollout.yml, `expires` at most 90 days ahead. A finding in the
+file warns; any other blocks. On a pull request the baseline is read from the base commit, so a
+pull request cannot baseline its own new findings: the baseline lands in its own reviewed change first.
+WF-01 (gate integrity) has no baseline.
 
 <a id="sizing-the-backlog"></a>
 
@@ -327,7 +382,8 @@ findings in the dated baseline below; new ones still block.
    `--merge` keeps fingerprints already in the file. The command prints the count. The same
    `semgrep-full.json` sized per rule: `python3 -c "import json,collections; print(collections.Counter(r['check_id'].rsplit('.',1)[-1] for r in json.load(open('semgrep-full.json'))['results']))"`.
 
-The baseline covers PR-02, PR-02-HX and PR-05 findings; a finding in it is backlog (warns under
+The baseline covers PR-02, PR-02-HX (`harness-*` rules, this release) and PR-05 findings, but not a
+locked injection rule's findings once its date has come; a finding in it is backlog (warns under
 `block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
 an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
 
@@ -405,7 +461,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-3 | App Service or Function deploy or config change by a non-pipeline identity | `harness-w3-app-change-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
 | W-4 | Diagnostic settings or monitoring changed or deleted | `harness-w4-diagnostic-settings-changed` | [Security owner] | Restore from Bicep, then find who changed it. Treat as an incident until explained. |
 | W-5 | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | KEV match on an internet-facing component | advisory-watch and EST-01, through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | KEV match on a component we run or ship (only KEV pages) | advisory-watch, EST-01, and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 
 ### Not wake-up (Teams and e-mail, working hours)
 
@@ -419,12 +475,17 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | N-6 | Key Vault access policy or RBAC change (Sev 1, daytime) | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | N-7 | Advisory match that is not in KEV | [Security owner]; [Network owner] for Fortinet | Read the advisory. Record affected or not affected. |
 | N-8 | Role assignment at subscription scope, new app registration or consent grant | [Entra admin] | Confirm with the actor the same working day. |
+| N-9 | Critical advisory on an internet-facing component, not in KEV (`paging-rules.yml` `notify_when`) | [Security owner]; [Network owner] for Fortinet | Record affected or not the same working day. Escalated if still open after 24 hours. |
+| N-10 | Dependabot alert overdue (EST-07: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update | [Security owner] | Apply the fix or a suppression (capped by severity), or change the parent package Dependabot could not move. |
 
 ### How the GitHub side routes
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources, only with `page=true`.
+- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources (`cisa_kev`, `EST-01`,
+  `dependabot-kev`), only with `page=true`. A critical advisory on an internet-facing component
+  that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
+  hours (`notify_when` in `paging-rules.yml`, `notify_escalation` in `alert-routes.yml`).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule `harness-w6-kev-page`
   turns that row into an SMS and voice page through `ag-harness-page` (with escalation).
 - `teams`: Teams post plus a `HarnessResults_CL` row.
@@ -499,9 +560,11 @@ the two `basicPublishingCredentialsPolicies` children (`harness/github/pr-gate/P
 band that includes the latest security release, or move off an out-of-support channel. PR-09
 blocks only when the pull request changes `global.json`; otherwise it warns.
 
-**gate-drift** (WF-01, GH-BASELINE). Someone weakened a workflow or a repo setting. WF-01: fix
-the workflow (permissions, SHA pins, `persist-credentials: false`, timeouts, no secrets on PR
-jobs). GH-BASELINE: from the product checkout, run
+**gate-drift** (WF-01, WF-02, GH-BASELINE). Someone weakened a workflow or a repo setting. WF-01
+(gate integrity: the `verdict` job, the harness source and pin, `pull_request_target`, secrets or
+self-hosted runners on pull request jobs) always blocks: undo the change. WF-02 (hygiene:
+permissions, SHA pins, `persist-credentials: false`, timeouts, `dependabot.yml`): fix the
+workflow, or put existing findings in older workflows in the dated baseline (section 5). GH-BASELINE: from the product checkout, run
 `repo-baseline --config .harness/baseline.toml plan --repo OWNER/APP`, review, then add `--apply`.
 
 **advisory-match** (advisory-watch, EST-01). See W-6 or N-7 above.
@@ -616,16 +679,21 @@ in the harness repo):
 - **App updates** are the team's choice, per ecosystem, because a version update can break the
   app. In `updates.yml`, set `app_version_updates: off | weekly | monthly` (default `off`) on the
   `nuget` or `npm` job, and set `open-pull-requests-limit` and the interval in that
-  `dependabot.yml` entry to match (WF-01 says what to set). `off` is
+  `dependabot.yml` entry to match (WF-02 says what to set). `off` is
   `open-pull-requests-limit: 0`, which GitHub documents as the way to prevent version updates for
   one ecosystem. Security updates still arrive.
-- `app_security_updates` is `on`: one grouped pull request per ecosystem as soon as a fix exists.
+- `app_security_updates` is `on`: grouped pull requests as soon as a fix exists (npm: one for
+  production and one for development dependencies; NuGet: one).
   These are never auto-merged, because a person checks the app. Setting it to `off` is refused:
   dependabot.yml has no per-ecosystem switch for security updates, only the repo-wide setting.
 - **Vulnerability reporting does not depend on Dependabot pull requests.**
   - NuGet Audit (PR-01) blocks a pull request that brings in a package with a known High or
     Critical vulnerability.
-  - EST-07 reports open Dependabot alerts every night.
+  - EST-07 reports open Dependabot alerts every night, each with a due date from first detection
+    (KEV 2 days or the KEV due date, critical 7, high 30, medium 90; `estate.yml` `deadlines`). It
+    fails when an alert is overdue or when Dependabot could not make its security update; open
+    critical, high and KEV alerts not yet due are listed the first night without failing. The
+    per-alert list is in the run archive (`dependabot-alerts.json`).
   - Dependabot alerts are raised whether or not any update pull request is open.
 
 **Installing the harness in your repo.** Check that `.github/dependabot.yml` covers your projects.
@@ -643,33 +711,45 @@ the directory to add or the exclude-paths line to write. It skips `node_modules`
 
 App Dockerfiles are not checked; they have no update job yet.
 
-**Grouped pull requests.** Every job has three groups, named after the job id. Version groups
-apply to app jobs only once the team switches their version updates on:
+**Grouped pull requests.** Groups are named after the job id. Version groups apply to app jobs
+only once the team switches their version updates on.
 
 | Group | What | When |
 | --- | --- | --- |
-| `<job>-security` | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown. App jobs: never auto-merged |
-| `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule (weekly, Monday 06:00 SAST) |
-| `<job>-major` | Version updates, major, one separate pull request | On the schedule; never auto-merged |
+| `<job>-security` (harness jobs, `nuget`) | Security updates, every package of the job in one pull request | As soon as an alert has a fix: no schedule, no cooldown. App jobs: never auto-merged |
+| `npm-security-prod`, `npm-security-dev` | npm security updates split by `dependency-type` (production, development), so a broken dev tool does not hold back a production fix | As above |
+| `<job>-minor-patch` | Version updates, minor and patch, one pull request | On the schedule |
+| `<job>-major` (harness jobs) | Version updates, major, one separate pull request | On the schedule; never auto-merged |
+| `nuget-abp`, `nuget-microsoft`, `nuget-test-tools` | App NuGet version updates, minor and patch: `Abp*`; `Microsoft.*` and `System.*`; `xunit*`, `coverlet*`, `Shouldly`. Listed before `nuget-minor-patch` (Dependabot uses the first group a package matches) | On the app's `app_version_updates` interval |
 
-So a job has at most one security, one minor-and-patch and one major pull request open, instead of
-one per package. `open-pull-requests-limit: 5` caps version update pull requests per harness job (0 on
-an app job while its version updates are off); GitHub caps open security update pull requests at 10
-per repo, whatever the file says.
+App jobs have no major group: a major arrives as its own pull request. `Abp*` and `Microsoft.*`
+majors are ignored for NuGet (planned upgrades). GitHub applies `ignore` rules to security updates
+too, so this can hold back a security fix that needs a new major; EST-07 then reports the alert.
+`open-pull-requests-limit` is 5 per harness job, 0 on an app job while its version updates are off
+and 3 when on (`app_open_pull_requests_limit`); GitHub caps open security update pull requests at
+10 per repo, whatever the file says. Any other group fails WF-01. The 3.1.x app shape (three
+groups, limit 5) is still accepted in 3.2.x.
+
+**Labels.** The `labels` job in `dependabot-auto-merge.yml` adds `security-update` to a pull request
+from a security group and `routine-update` to one from any other group (an ungrouped one gets no
+label). It holds only `pull-requests: write` and checks out nothing. repo-baseline creates the
+labels (`baseline.toml` `[labels]`).
 
 **The schedule (one place).** `schedule` in `.harness/updates.yml` sets how often version
 updates arrive: `interval` daily, weekly (default, with `day`) or monthly, plus `time`,
-`timezone`, `cooldown_days` (7) and `open_pull_requests_limit` (5). Dependabot only reads
+`timezone`, `cooldown_days` (7), `open_pull_requests_limit` (5, harness jobs) and
+`app_open_pull_requests_limit` (3). Dependabot only reads
 `.github/dependabot.yml`, so every entry there repeats these values. The two files are checked, not
-generated: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL when an entry differs, lacks
-one of its three groups or has an extra group, and the message says which value to set. To change
+generated: WF-02 in the pr-gate and HX-VERSIONS in the nightly FAIL when an entry differs, lacks
+one of its groups or has an extra group, and the message says which value to set. To change
 the schedule, edit `updates.yml` and every entry in `dependabot.yml` in the same pull request.
 HX-VERSIONS takes its limits from the interval unless `estate.yml` sets them: no successful run in
-2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
+4 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
 monthly).
 
-Every job runs weekly on Monday at 06:00 SAST with a 7-day cooldown: a release must be a week old
-before Dependabot opens a version update. Security updates ignore the schedule and the cooldown
+In the harness repo every job runs daily at 06:00 SAST (from 3.2.0) with a 7-day cooldown: a
+release must be a week old before Dependabot opens a version update, and a harness fix is proposed
+on the first day the cooldown allows. The product template stays weekly. Security updates ignore the schedule and the cooldown
 (GitHub's Dependabot options reference lists both as "version updates only"). Not covered by
 Dependabot, so the nightly check watches them: the .NET SDK in `global.json` (also EST-02), the
 Bicep CLI, and the runner label. The Semgrep rule packs and Bicep API versions are listed with a
@@ -712,7 +792,8 @@ updates, unknown update types, the docker ecosystem (scanner images), pull reque
 Dependabot, and any `main` where `verdict` is not a required check. A grouped pull request is
 judged by every dependency in it (fetch-metadata's `updated-dependencies-json`), not only by the
 highest update type: one major or unknown update keeps the whole group waiting, and a
-`<job>-major` group is never taken. An app job's `<job>-security` group is never taken either; a
+`<job>-major` group is never taken. An app job's security groups (`<job>-security`,
+`npm-security-prod`, `npm-security-dev`) are never taken either; a
 harness job's security group of patch or minor fixes follows the job's setting like any other. Turning it on also needs the
 repo setting "Allow auto-merge" and `allow_auto_merge = true` in
 `.harness/baseline.toml` (SETUP-GUIDE 1.4). The ruleset's approval rule still

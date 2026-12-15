@@ -22,24 +22,28 @@
 #   day:      monday ... sunday            weekly only
 #   time, timezone                         when Dependabot looks
 #   cooldown_days                          a release must be this many days old (version updates)
-#   open_pull_requests_limit               open version update pull requests per job
+#   open_pull_requests_limit               open version update pull requests per harness job
+#   app_open_pull_requests_limit           the same for an app job with version updates on (default:
+#                                          open_pull_requests_limit; 3 from 3.2.0)
 #   Dependabot only reads .github/dependabot.yml, so every entry there repeats these values. They
-#   are checked, not generated: WF-01 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
+#   are checked, not generated: WF-02 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
 #   differs and say which value to set. To change the schedule, edit it here AND in every entry
 #   of dependabot.yml in the same pull request.
 #   Security updates do not follow the schedule or the cooldown: Dependabot opens them as soon as
 #   an alert has a fix, one grouped pull request per job (<job>-security).
 #   HX-VERSIONS derives its limits from the interval unless estate.yml sets them: a job with no
-#   successful run in 2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns
+#   successful run in 4 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns
 #   (daily / weekly / monthly).
 #
 # jobs: one entry per Dependabot update job in .github/dependabot.yml, matched on ecosystem and
 # directories. HX-VERSIONS fails when the two files disagree, and when a manifest in the repo
 # (package.json, a lock file, a project file, requirements*.txt, a scanner image Dockerfile) is
 # covered by no entry. The app jobs (nuget at "/", npm at "**/*") need no project paths, so they
-# work when the harness is copied into another repo. Each dependabot.yml entry has three
-# groups named after its job id: <job>-security, <job>-minor-patch and <job>-major, so a job opens
-# at most one security, one minor-and-patch and one major pull request at a time.
+# work when the harness is copied into another repo. Each dependabot.yml entry has groups named
+# after its job id. Harness jobs: <job>-security, <job>-minor-patch and <job>-major. App jobs
+# (3.2.0): npm-security-prod and npm-security-dev (dependency-type), nuget-security; version groups
+# nuget-abp, nuget-microsoft, nuget-test-tools and <job>-minor-patch, majors one pull request each.
+# Any other group fails WF-01, so the number of pull requests per job stays known.
 #
 #   auto_merge: off | patch | patch-and-minor      default off for every job
 #     off              every update pull request waits for a person
@@ -66,12 +70,12 @@ version: 1
 semgrep_rules: live
 
 schedule:
-  interval: weekly
-  day: monday
+  interval: daily                 # harness pins: a fix is proposed as soon as the cooldown allows (3.2.0)
   time: "06:00"
   timezone: Africa/Johannesburg
   cooldown_days: 7
-  open_pull_requests_limit: 5
+  open_pull_requests_limit: 5     # harness jobs
+  app_open_pull_requests_limit: 3 # app jobs, when their version updates are on
 
 jobs:
   # ---- app packages: the team's choice

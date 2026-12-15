@@ -393,7 +393,9 @@ def test_old_group_pr_warns_with_its_group(monkeypatch):
 def test_run_limit_follows_the_schedule(tmp_path):
     from harnesslib import updates as U
     upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
-    assert upd.schedule.interval == "weekly" and V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
+    assert upd.schedule.interval == "daily" and V._run_limit({}, upd) == 4 and V._pr_warn({}, upd) == 7
+    upd.schedule.interval = "weekly"
+    assert V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
     upd.schedule.interval = "monthly"
     assert V._run_limit({}, upd) == 32 and V._pr_warn({}, upd) == 35
     assert V._run_limit({"max_days_since_update_run": 3}, upd) == 3
@@ -494,3 +496,48 @@ def test_manifest_coverage(tmp_path):
 def test_shipped_repo_manifests_are_all_covered():
     from harnesslib import updates as U
     assert U.manifest_coverage(REPO, REPO / ".github" / "dependabot.yml") == []
+
+
+def test_new_group_branches_map_to_their_job():
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    for branch, job in (("dependabot/npm_and_yarn/npm-security-prod-1a2b3c4d5e", "npm"),
+                        ("dependabot/npm_and_yarn/npm-security-dev-1a2b3c4d5e", "npm"),
+                        ("dependabot/nuget/nuget-abp-1a2b3c4d5e", "nuget"),
+                        ("dependabot/nuget/nuget-microsoft-1a2b3c4d5e", "nuget"),
+                        ("dependabot/nuget/nuget-test-tools-1a2b3c4d5e", "nuget")):
+        pr = {"head": {"ref": branch}}
+        assert V.pr_group(pr) == branch.rsplit("/", 1)[1].rsplit("-", 1)[0]
+        assert V.pr_job(pr, upd.jobs).id == job, branch
+
+
+def test_daily_jobs_do_not_miss_over_a_weekend():
+    """Daily Dependabot jobs run Monday to Friday only: Friday's run must still count on Monday night."""
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    monday = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
+    friday = "2026-12-11T04:05:00Z"
+    runs = [{"display_title": "pip in /harness - Update #1", "conclusion": "success", "created_at": friday, "updated_at": friday}]
+    assert monday - timedelta(days=V._run_limit({}, upd)) <= datetime(2026, 12, 11, tzinfo=timezone.utc)
+    row = next(r for r in V._job_rows(upd, runs, "", [], "", monday, {}, {}) if r["id"] == "pip-harness")
+    assert row["state"] == "PASS", row
+
+
+def test_failed_security_update_run_warns_instead_of_not_tracked():
+    """The test app on 15 Dec 2026: app version updates off, the grouped npm security update run
+    failed (security_update_not_possible) and HX-VERSIONS showed NOT_TRACKED. Now a WARN that
+    points to EST-07 (which fails on the alerts with the GHSA and the error type)."""
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    title = ("npm_and_yarn in /src/Sample.Web.Mvc for braces, glob, minimatch, minimatch, picomatch, summernote "
+             "- Update #1791994397")
+    assert V.security_run_deps(title) == ["braces", "glob", "minimatch", "minimatch", "picomatch", "summernote"]
+    assert V.security_run_deps("github_actions in /. - Update #1791993958") is None
+    failed = {"display_title": title, "conclusion": "failure", "created_at": "2026-12-14T00:48:24Z"}
+    rows = V._job_rows(upd, [failed], "", [], "", NOW, {}, {})
+    npm = next(r for r in rows if r["id"] == "npm")
+    assert npm["state"] == "WARN" and "last security update run failed" in npm["note"]
+    assert "braces, glob, minimatch, picomatch, summernote" in npm["note"] and "EST-07" in npm["note"]
+    # a later successful security run clears it
+    ok = {**failed, "conclusion": "success", "created_at": "2026-12-14T00:58:00Z"}
+    assert next(r for r in V._job_rows(upd, [failed, ok], "", [], "", NOW, {}, {}) if r["id"] == "npm")["state"] == "PASS"

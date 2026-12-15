@@ -1,0 +1,101 @@
+{
+ "data": {
+  "repository": {
+   "vulnerabilityAlerts": {
+    "totalCount": 11,
+    "nodes": [
+     {
+      "number": 1,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 2,
+      "dependabotUpdate": null
+     },
+     {
+      "number": 5,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 11,
+      "dependabotUpdate": {
+       "error": {
+        "title": "Dependabot cannot update braces to a non-vulnerable version",
+        "errorType": "security_update_not_possible",
+        "body": "Could not find a compatible non-vulnerable version. Has it been released yet?"
+       },
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 12,
+      "dependabotUpdate": {
+       "error": {
+        "title": "Dependabot cannot update braces to a non-vulnerable version",
+        "errorType": "security_update_not_possible",
+        "body": "Could not find a compatible non-vulnerable version. Has it been released yet?"
+       },
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 15,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 18,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 20,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 21,
+      "dependabotUpdate": {
+       "error": {
+        "title": "Dependabot cannot update braces to a non-vulnerable version",
+        "errorType": "security_update_not_possible",
+        "body": "Could not find a compatible non-vulnerable version. Has it been released yet?"
+       },
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 23,
+      "dependabotUpdate": {
+       "error": {
+        "title": "Dependabot cannot update braces to a non-vulnerable version",
+        "errorType": "security_update_not_possible",
+        "body": "Could not find a compatible non-vulnerable version. Has it been released yet?"
+       },
+       "pullRequest": null
+      }
+     },
+     {
+      "number": 24,
+      "dependabotUpdate": {
+       "error": null,
+       "pullRequest": null
+      }
+     }
+    ]
+   }
+  }
+ }
+}

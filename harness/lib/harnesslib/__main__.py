@@ -10,10 +10,12 @@ import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import aggregate as A
@@ -93,6 +95,32 @@ def _with_start(check_id: str, fn) -> int:
     return _finish(check_id, o)
 
 
+_NEXT = re.compile(r'<https://api\.github\.com(/[^>]+)>;\s*rel="next"')
+
+
+def gh_get_page(path: str, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON, next path or None) for one page of a GitHub list, following the Link
+    header (cursor pagination). Same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    req = urllib.request.Request("https://api.github.com" + path, headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            m = _NEXT.search(r.headers.get("Link") or "")
+            return r.status, json.loads(r.read().decode("utf-8")), (m.group(1) if m else None)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None, None
+    except ValueError:
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None, None
+
+
 def gh_get(path: str, token_from: tuple[str, str] | None = None):
     """(status, parsed JSON) for one GitHub API GET. token_from is (name, token) from tokens.pick;
     without it, GH_API_TOKEN (the job token). Raises tokens.TokenRejected when a token SECRET is
@@ -111,6 +139,27 @@ def gh_get(path: str, token_from: tuple[str, str] | None = None):
             raise tokens.TokenRejected(tokens.rejected_message(name)) from None
         return exc.code, None
     except ValueError:  # http.client refuses the header; its message would hold the token
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None
+
+
+def gh_graphql(query: str, variables: dict, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON) for one GitHub GraphQL query, with the same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    data = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/graphql", data=data, method="POST", headers={
+        "Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None
+    except ValueError:
         raise tokens.TokenRejected(tokens.unusable_message(name)) from None
     except (urllib.error.URLError, TimeoutError):
         return 0, None
@@ -370,7 +419,10 @@ def cmd_parse_semgrep(a):
     baseline = set()
     if a.baseline and Path(a.baseline).exists():
         baseline = set(json.loads(Path(a.baseline).read_text(encoding="utf-8")).get("fingerprints") or [])
-    outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow)
+    today = _today()
+    suppressed = policy.fingerprint_suppressions(policy.load_suppressions(S("suppressions.yml"), today).active)
+    outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
+                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO))
     for cid, o in outs.items():
         _finish(cid, o)
     if not a.diff_aware and Path(a.report).is_file():
@@ -451,8 +503,103 @@ def cmd_wf_guard(a):
     source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
     tpl = HOME / "templates" / "caller" / "pr-gate.yml"
     template = ((yaml_load(tpl).get("jobs") or {}).get("verdict")) if tpl.exists() else None
-    return _with_start("WF-01", lambda: guards.with_dependabot_sync(
-        guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync))
+    # One run, two checks: WF-01 (gate integrity, locked) and WF-02 (workflow hygiene, dated baseline).
+    for cid in ("WF-01", "WF-02"):
+        result.start(RESULTS, cid)
+    try:
+        both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
+        outs = guards.split_workflow_outcome(both, _wf_baseline(getattr(a, "base_ref", "") or ""))
+    except tokens.TokenRejected as exc:
+        o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
+        outs = {"WF-01": o, "WF-02": o}
+    except Exception as exc:  # anything unexpected: both checks stay INFRA, never PASS
+        o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
+        outs = {"WF-01": o, "WF-02": o}
+    for cid in ("WF-01", "WF-02"):
+        _finish(cid, outs[cid])
+    return 0
+
+
+def _git_show(ref: str, rel: str) -> str | None:
+    out = subprocess.run(["git", "-C", str(REPO), "show", f"{ref}:{rel}"], capture_output=True, check=False)
+    return out.stdout.decode("utf-8", errors="replace") if out.returncode == 0 else None
+
+
+def _wf_baseline(base_ref: str = "") -> set[str]:
+    """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one.
+    On a pull request (base_ref: the base commit) both rollout.yml and the baseline file are read
+    from the base, so a pull request cannot baseline its own new findings. HX-POLICY fails when the
+    baseline is listed but expired, missing or more than 90 days ahead."""
+    rollout_path = S("rollout.yml")
+    if base_ref:
+        try:
+            rel = rollout_path.resolve().relative_to(REPO.resolve()).as_posix()
+        except ValueError:
+            rel = ""   # the harness default (not in the repo): no product baseline
+        text = _git_show(base_ref, rel) if rel else None
+        raw = (yaml_text(text) if text else None) or {}
+    else:
+        raw = policy.load_yaml(rollout_path) or {}
+    b = ((raw if isinstance(raw, dict) else {}).get("baselines") or {}).get("workflows") or {}
+    rel = b.get("file") if isinstance(b, dict) else None
+    if not rel:
+        return set()
+    if base_ref:
+        text = _git_show(base_ref, str(rel))
+    else:
+        f = REPO / rel
+        text = f.read_text(encoding="utf-8") if f.is_file() else None
+    if not text:
+        return set()
+    data = json.loads(text)
+    return {str(k) for k in (data.get("findings") or [])}
+
+
+def cmd_wf_baseline(a):
+    """Write a WF-02 dated-baseline file from the workflows as they are now (harness/README.md#rollout-dates)."""
+    files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
+    sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
+    data = guards.wf_baseline(guards.with_dependabot_sync(guards.workflow_hardening(files), sync))
+    out = Path(a.out)
+    if out.exists() and a.merge:
+        data["findings"] = sorted(set(json.loads(out.read_text(encoding="utf-8")).get("findings") or []) | set(data["findings"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    print(f"wrote {out}: {len(data['findings'])} WF-02 findings. Set rollout.yml baselines.workflows.file to it and an "
+          f"expires date. WF-01 (gate integrity) has no baseline: fix those.")
+    return 0
+
+
+def _locked_rules():
+    return scanners.load_locked_rules(CENTRAL / "locked-rules.yml", SETTINGS / "locked-rules.yml")
+
+
+def cmd_locked_findings(a):
+    """Ready-to-paste PR-02-HX suppressions.yml entries for every finding of a locked rule in a
+    Semgrep JSON report (run in the repo root: the fingerprint reads each finding's lines)."""
+    today = _today()
+    found = scanners.locked_findings(Path(a.report), _locked_rules(), today, scanners.read_repo_file(REPO))
+    if not found:
+        print("# No finding of a locked rule (PR-02-HX, or a rule moving into it) in this report.")
+        return 0
+    expires = today + timedelta(days=policy.MAX_LIFE_DAYS["high"])
+    print("# PR-02-HX suppressions: paste under `suppressions:` in .harness/suppressions.yml, then fill in reason and")
+    print("# compensating_control, and have someone other than the owner approve the pull request (CODEOWNERS).")
+    print("# A fix is better: each entry ends when the code on its line changes, and lasts at most 30 days (high).")
+    for f in found:
+        when = f" (reports to PR-02-HX from {f['blocks_from']})" if f["blocks_from"] else ""
+        print(f"  # {f['rule']} ({f['class']}) at {f['path']}:{f['line']}{when}")
+        print(f"  - id: PR02HX-{f['fingerprint'][:8]}")
+        print("    check: PR-02-HX")
+        print(f"    finding: {f['fingerprint']}")
+        print("    severity: high")
+        print('    reason: "TODO: why this finding is not exploitable, or why it cannot be fixed yet"')
+        print('    compensating_control: "TODO: what reduces the risk until it is fixed"')
+        print(f'    owner: "{a.owner}"')
+        print(f'    approved_by: "{a.approver}"')
+        print(f"    created: {today.isoformat()}")
+        print(f"    expires: {expires.isoformat()}")
+    return 0
 
 
 def _tracked_files() -> list[str]:
@@ -496,6 +643,14 @@ def yaml_load(p: Path) -> dict:
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
 
+def yaml_text(text: str):
+    import yaml
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+
+
 def cmd_currency(a):
     cfg = policy.load_yaml(S("estate.yml")).get("dotnet_currency") or {}
     app = _app()
@@ -525,8 +680,25 @@ def cmd_estate(a):
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
             reader = tokens.pick(os.environ, "EST-07")
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
-            return estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
-                                        {s.finding for s in sup.active})
+            from advisory_watch.feeds.cisa_kev import URL
+            try:
+                kev = http_json(URL)
+            except Exception as exc:  # the KEV join is extra: without it alerts are classed by severity
+                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}); alerts classed by severity only", file=sys.stderr)
+                kev = None
+            rep: dict = {}
+            o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
+                                     {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
+                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader))
+            if a.alerts_out and rep:
+                Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+            n = (rep.get("summary") or {}).get("not_yet_due_critical_high")
+            if n:
+                # Seen on the run page the first night; does not change the check's outcome.
+                print(report.annotation("warning", f"EST-07: {n} critical, high or KEV Dependabot alert(s) open, not yet due; "
+                                                   f"nearest due {rep['summary'].get('nearest_due')}", title="EST-07 not yet due"))
+            return o
     elif a.check == "AW-HEARTBEAT":
         def run():
             return estate.watch_heartbeat(gh_get, repo, now, cfg.get("advisory_watch_heartbeat") or {})
@@ -728,6 +900,8 @@ def cmd_aggregate(a):
     print(md)
     for u in v.upcoming_blocks:
         print(report.annotation("warning", A.upcoming_text(u), title=f"blocks soon: {u['check_id']}"))
+    for n in v.rollout_notes:
+        print(report.annotation("warning", n, title="rollout.yml value forced"))
     return v.exit_code
 
 
@@ -757,7 +931,10 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
                           passed=row.get("passed", 0), total=row.get("total", 0))
         if row["outcome"] == "WARN":
             continue  # warnings live in the summary and the dashboard, not in channels
-        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url))
+        sev = (notify.finding_severity(result.read_findings(FINDINGS, row["check_id"]))
+               if row["check_id"] in notify.FINDING_SEVERITY_CHECKS else None)
+        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url,
+                                              severity=sev))
     return out
 
 
@@ -792,6 +969,56 @@ def _versions_rows(ver: dict) -> list[dict]:
     return rows
 
 
+# notify sends all Azure rows in one Logs Ingestion call (1 MB). A worst-case vuln_alert row is about
+# 1.2 KB (test_full_batch_stays_under_the_ingestion_limit), so 500 leaves room for the other rows.
+MAX_VULN_ROWS = 500
+
+
+def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict], str]:
+    """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
+    Sent only when notify.schema_level() >= 2 (see cmd_notify).
+
+    dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
+    harness/azure/results/main.bicep (overdueBase) see one item per alert. due is the end of the
+    due day as a datetime: EST-07 calls an alert overdue when today is after its due date, so the
+    row carries <due date + 1 day>T00:00:00Z and `due < TimeGenerated` turns true on the first run
+    after the due day, the same night EST-07 fails. Suppressed alerts are state Acknowledged (the
+    overdue rules only look at Open). Above MAX_VULN_ROWS the most urgent are kept (overdue, KEV,
+    nearest due, oldest) and the second value says how many were left out."""
+    now = now or datetime.now(timezone.utc)
+    repo = str(rep.get("repository") or "") or None
+    rows = []
+    for r in rep.get("dependabot_alerts") or []:
+        num = r.get("number")
+        if not isinstance(num, int):
+            continue
+        due = None
+        if r.get("due"):
+            due = (datetime.fromisoformat(str(r["due"])[:10]) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            first = datetime.strptime(str(r.get("first_detected")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            age = max(0, (now - first).days)
+        except ValueError:
+            age = None
+        rows.append({"RecordType": "vuln_alert", "check_id": "EST-07", **({"repo": repo} if repo else {}),
+                     "dedup_key": f"EST-07:dependabot:{num}",
+                     "state": "Acknowledged" if r.get("suppressed") else "Open",
+                     "severity": r.get("severity"), "kev": bool(r.get("kev")), "due": due,
+                     "package": r.get("package"), "ecosystem": r.get("ecosystem") or None,
+                     "ghsa": r.get("ghsa") or None, "cve": (r.get("cves") or [None])[0],
+                     "scope": r.get("scope") or None, "fix_version": r.get("fixed_version"),
+                     "age_days": age, "update_error": r.get("update_error"),
+                     "pr_number": r.get("pr_number") if isinstance(r.get("pr_number"), int) else None,
+                     "url": r.get("url")})
+    rows.sort(key=lambda x: (x["state"] != "Open", not (x["due"] and x["due"] <= now.strftime("%Y-%m-%dT%H:%M:%SZ")),
+                             not x["kev"], x["due"] or "9999", -(x["age_days"] or 0)))
+    note = ""
+    if len(rows) > MAX_VULN_ROWS:
+        note = f"vuln_alert rows: sent the {MAX_VULN_ROWS} most urgent of {len(rows)} open Dependabot alerts"
+        rows = rows[:MAX_VULN_ROWS]
+    return rows, note
+
+
 def cmd_notify(a):
     routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
@@ -809,6 +1036,14 @@ def cmd_notify(a):
     ver = Path(a.archive) / "versions.json"
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
+    # Schema 2 rows only when the workspace declares their columns (HARNESS_AZURE_SCHEMA >= 2);
+    # a 3.1.3 install's stream would drop them.
+    alerts = Path(a.archive) / "dependabot-alerts.json"
+    if notify.schema_level() >= 2 and alerts.exists():
+        vrows, note = _vuln_alert_rows(json.loads(alerts.read_text(encoding="utf-8")))
+        rows += vrows
+        if note:
+            print(f"::notice::{note}")
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
     return run.exit_code
@@ -894,7 +1129,14 @@ def main(argv=None) -> int:
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("iac-scope", help="the folder Checkov scans, or none (records PR-07 for app.yml infra_dir: none)")
     s.set_defaults(fn=cmd_iac_scope)
-    s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)")
+    s.add_argument("--base-ref", default="", help="pull request base commit: read the WF-02 baseline from it")
+    s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")
+    s.add_argument("--out", required=True); s.add_argument("--merge", action="store_true"); s.set_defaults(fn=cmd_wf_baseline)
+    s = sub.add_parser("locked-findings", help="print ready-to-paste PR-02-HX suppressions for the locked findings in a Semgrep JSON report")
+    s.add_argument("report"); s.add_argument("--owner", default="[Dev lead]"); s.add_argument("--approver", default="[Security owner]")
+    s.set_defaults(fn=cmd_locked_findings)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
     s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")
@@ -906,6 +1148,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
+    s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
     s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)

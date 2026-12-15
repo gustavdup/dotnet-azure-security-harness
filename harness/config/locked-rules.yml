@@ -1,0 +1,47 @@
+# Community Semgrep rules that move into PR-02-HX ("Injection flaws", always blocks), in two steps
+# (harness/README.md#rollout-dates). Read from the harness image only; a product repo may ADD rule
+# ids in .harness/locked-rules.yml (`add:`), never remove one.
+#
+# Where the ids come from: the pr-gate fetches the p/csharp and p/secrets packs from the Semgrep
+# registry on every run (updates.yml semgrep_rules: live); the pack is not pinned. These ids were
+# read from the pack itself (https://semgrep.dev/c/p/csharp, 27 rules, fetched 2026-12-14 and again
+# 2026-12-15 with the same ids). They are stable by name only: if the registry renames a rule, its
+# findings stay in PR-02 until this list follows. Semgrep reports the full dotted id; the harness
+# matches on the last segment (the rule name), as its fingerprints do.
+#
+# Before a step's enforce_from date its rules stay in PR-02 (its rollout mode and dated baseline
+# apply, as in 3.1.x) and every run that finds one says "Blocks soon" for PR-02-HX. From the date
+# (00:00 SAST) their findings report to PR-02-HX: they always block, the dated baseline no longer
+# covers them, and the only exception is a PR-02-HX suppression for that one finding (fingerprint,
+# approved_by, compensating_control, high or critical). `python -m harnesslib locked-findings
+# <semgrep json>` prints ready-to-paste entries.
+version: 1
+
+steps:
+  1:
+    enforce_from: 2027-02-01   # announced in 3.2.0; enforced from this date
+    classes:
+      sql-injection:
+        - csharp.lang.security.sqli.csharp-sqli.csharp-sqli
+      # p/csharp has no OS command injection rule today (checked 2026-12-15). Listed so a rule the
+      # pack adds can be routed by adding its id here.
+      os-command-injection: []
+      unsafe-deserialisation:
+        - csharp.lang.security.insecure-deserialization.binary-formatter.insecure-binaryformatter-deserialization
+        - csharp.lang.security.insecure-deserialization.fs-pickler.insecure-fspickler-deserialization
+        - csharp.lang.security.insecure-deserialization.los-formatter.insecure-losformatter-deserialization
+        - csharp.lang.security.insecure-deserialization.net-data-contract.insecure-netdatacontract-deserialization
+        - csharp.lang.security.insecure-deserialization.soap-formatter.insecure-soapformatter-deserialization
+      xxe:
+        - csharp.lang.security.xxe.xmldocument-unsafe-parser-override.xmldocument-unsafe-parser-override
+        - csharp.lang.security.xxe.xmlreadersettings-unsafe-parser-override.xmlreadersettings-unsafe-parser-override
+        - csharp.lang.security.xxe.xmltextreader-unsafe-defaults.xmltextreader-unsafe-defaults
+  2:
+    # Not routed yet: decided after a full scan of a real app shows the false-positive rate.
+    enforce_from: null
+    classes:
+      path-traversal:
+        - csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine
+      # p/csharp has no XSS rule (Html.Raw, HtmlString) today; the nearest is Razor template injection.
+      xss:
+        - csharp.dotnet.security.razor-template-injection.razor-template-injection

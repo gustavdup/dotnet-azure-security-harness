@@ -11,6 +11,12 @@
 # (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
 # a group keeps the whole pull request waiting, and a <job>-major group is never taken.
 #
+# The `labels` job runs on every Dependabot pull request, auto-merge on or off: it adds
+# security-update (a security group) or routine-update (any other agreed group) from the pull
+# request's dependency group, so a reviewer can rank it. It holds only pull-requests: write, checks
+# out nothing and runs no repo or harness code; the rule is harnesslib/updates.py update_label,
+# repeated in shell and kept equal by a test. An ungrouped pull request gets no label.
+#
 # Needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) only when a job is switched on.
 # The decision code and settings come from the BASE commit, so a pull request cannot switch
 # auto-merge on for itself.
@@ -106,6 +112,45 @@ jobs:
           HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
       - id: cfg
         run: python -m harnesslib automerge --config-only >> "$GITHUB_OUTPUT"
+
+  labels:
+    name: Label the update (security or routine)
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Adding a label to a pull request needs Issues or Pull requests write (GitHub's permission
+      # table for POST /repos/{owner}/{repo}/issues/{number}/labels). Nothing else: no checkout.
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ github.token }}
+      - name: Add security-update or routine-update
+        env:
+          GROUP: ${{ steps.meta.outputs.dependency-group }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # harnesslib/updates.py update_label: the group kinds (GROUP_KINDS, SECURITY_KINDS).
+          case "$GROUP" in
+            *-security|*-security-prod|*-security-dev) label=security-update ;;
+            *-minor-patch|*-major|*-abp|*-microsoft|*-test-tools) label=routine-update ;;
+            *) label="" ;;
+          esac
+          if [ -z "$label" ]; then
+            echo "not a grouped update (or an unknown group): no label"
+            exit 0
+          fi
+          # The labels exist when repo-baseline has run (baseline.toml [labels]). A failure here is
+          # a warning, never a failed workflow.
+          if gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$label" >/dev/null; then
+            echo "added label $label"
+          else
+            echo "::warning title=labels::could not add the label $label to this pull request (run repo-baseline apply to create it)"
+          fi
 
   merge:
     name: Turn on auto-merge when allowed

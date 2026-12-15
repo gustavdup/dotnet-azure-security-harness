@@ -86,6 +86,9 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 //                   kev, age_days, conclusion (verdict on the head), pr_state (review decision)
 //   vuln_alert      open Dependabot alert: package, ecosystem, ghsa, cve, severity, fix_version,
 //                   dependency_scope, age_days, pr_number or update_error, kev, due, state
+//                   (EST-07, nightly; dedup_key EST-07:dependabot:<alert number>; due is the end
+//                   of the due day, so due < TimeGenerated turns true the night EST-07 calls it
+//                   overdue; suppressed alerts are sent as Acknowledged)
 //   inbox_snapshot  one marker row per collector run (no rows is not the same as did not run)
 //   workflow_run    an Actions run: workflow_file, event, conclusion, attempt, duration_s, pr_number
 //   pr_run          a pull request gate run: pr_number, overall, warnings, duration_s, event
