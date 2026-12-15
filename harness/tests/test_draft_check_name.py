@@ -95,7 +95,8 @@ def _run_inner(tmp_path, draft: str, exit_code: str, verdict: dict | None) -> tu
         vj.unlink(missing_ok=True)
     else:
         vj.write_text(json.dumps(verdict))
-    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(LIB), "DRAFT": draft, "GITHUB_OUTPUT": str(out)}
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(LIB), "DRAFT": draft, "GITHUB_OUTPUT": str(out),
+           "GITHUB_WORKSPACE": str(tmp_path)}   # the step runs outside the checkout, with absolute paths
     if exit_code:
         env["VERDICT_EXIT"] = exit_code
     import sys
