@@ -1042,6 +1042,7 @@ jobs:
         env:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         run: bash "$HARNESS_HOME/bin/notify.sh" pr-gate "harness-out/archive/verdict.json" ""
       - name: Save notify state
         if: always()

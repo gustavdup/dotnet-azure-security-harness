@@ -15,12 +15,15 @@
       "value": ""
     },
     "retentionDays": {
-      "value": 30
+      "value": 365
     },
     "evaluationFrequencyMinutes": {
       "value": 15
     },
     "missedRunRulesEnabled": {
+      "value": true
+    },
+    "securityRulesEnabled": {
       "value": true
     }
   }
