@@ -98,7 +98,7 @@ def test_comment_and_check_output_say_draft(tmp_path):
     rows = [{"check_id": "PR-04", "outcome": "PASS", "name": "Secrets"},
             {"check_id": "PR-01", "outcome": "NOT_RUN", "reason": "draft", "name": "NuGet Audit"}]
     body = PC.render(_verdict("DRAFT", rows), PC.Hints(), PC.Context())
-    assert "DRAFT: quick checks only (not a pass)" in body and "Full checks run when marked ready for review" in body
+    assert "### Security harness: Draft: quick checks passed" in body and "run when you mark this pull request ready for review" in body
     assert "Not run in a draft: PR-01 NuGet Audit" in body
     vp = tmp_path / "v.json"
     vp.write_text(__import__("json").dumps(_verdict("DRAFT", rows)))
@@ -147,7 +147,7 @@ def test_a_draft_comment_shows_quick_check_fixes_and_what_did_not_run():
             {"check_id": "PR-06", "outcome": "NOT_RUN", "reason": "draft", "name": "Unit tests"}]
     body = PC.render({"overall": "FAIL", "rows": rows, "commit": "a" * 40}, hints, PC.Context())
     assert body.startswith(PC.MARKER)                       # the same sticky comment, edited in place
-    assert "Draft: quick checks only. Full checks run when marked ready for review" in body
+    assert "run when you mark this pull request ready for review" in body
     assert "| PR-04" in body or "PR-04" in body.split("**Blocking**")[1]
     blocking = body.split("**Blocking**")[1]
     assert "src/Token.cs:2" in blocking and hints.find("PR-04", "secrets_found", rule="github-pat").fix[:20] in blocking

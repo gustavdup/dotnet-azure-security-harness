@@ -18,8 +18,14 @@ on:
   workflow_call:
     outputs:
       verdict:
-        description: pass or fail; empty when the verdict did not finish. The caller's `verdict` job reads it.
+        description: >-
+          pass or fail on a full run; draft-pass or draft-fail on a draft pull request (draft-quick-checks),
+          never pass; empty when the verdict did not finish. The caller's `verdict` job reads it, for its
+          exit code and for its name (a draft-* result reports as "Draft: quick checks", not `verdict`).
         value: ${{ jobs.verdict.outputs.result }}
+      draft-message:
+        description: On a draft, one plain line for the caller's job (quick checks passed, or N problems found, and the next step).
+        value: ${{ jobs.verdict.outputs.draft-message }}
       fixit-summary:
         description: The fix-it summary (markdown) for the caller's `verdict` job summary.
         value: ${{ jobs.verdict.outputs.summary }}
@@ -899,6 +905,7 @@ jobs:
       actions: read                    # job log links in the fix-it summary (jobs API)
     outputs:
       result: ${{ steps.final.outputs.result }}
+      draft-message: ${{ steps.final.outputs.message }}
       summary: ${{ steps.fixit.outputs.summary }}
       notes: ${{ steps.fixit.outputs.notes }}
     steps:
@@ -978,7 +985,18 @@ jobs:
           overwrite: true
       - name: Verdict
         id: final
+        env:
+          # The same event-payload flag as the Aggregate step: never from repo content.
+          DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
+          if [ "$DRAFT" = "true" ]; then
+            # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft: quick
+            # checks" (green or red), and the required `verdict` waits for the full run after ready for review.
+            out=$(python -m harnesslib.draftstatus --verdict harness-out/archive/verdict.json --exit "${VERDICT_EXIT:-3}") || out=""
+            printf '%s\n' "$out" | grep -E '^(result|problems|message)=' >> "$GITHUB_OUTPUT" || echo "result=draft-fail" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$out" | grep -qx 'result=draft-pass'
+            exit $?
+          fi
           if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass" >> "$GITHUB_OUTPUT"; else echo "result=fail" >> "$GITHUB_OUTPUT"; fi
           exit "${VERDICT_EXIT:-3}"
 
@@ -1024,6 +1042,7 @@ jobs:
           PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
           # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
           VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # the commit people pushed, for the run history
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"
