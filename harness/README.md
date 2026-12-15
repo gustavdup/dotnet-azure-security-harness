@@ -1009,6 +1009,16 @@ digest output is its seals. The verdict refuses a result file that does not matc
 under none. The Record steps use a fixed shell, Python and harness path from the harness step's
 outputs, not from `$GITHUB_ENV`, and read the restore and build exit codes from step outputs.
 
+Python never imports from the working folder or the user site (3.3.0). Every harness workflow sets
+`PYTHONSAFEPATH=1` and `PYTHONNOUSERSITE=1` at the top, `harness/bin/setup-job.sh` writes both to
+`$GITHUB_ENV`, and the harness scripts start Python with `-P`. So a `harnesslib/`, `json.py` or
+`pip/` that a pull request adds anywhere in the checkout is never imported in place of the harness
+or the standard library, in any job. The jobs that run none of the app's code (secrets, Semgrep,
+IaC, policy, the verdict, the comment) take Python and the harness path from `$GITHUB_ENV`, which
+only the harness step writes there; only the build and security test jobs need the fixed paths
+above. The verdict and comment jobs also run their Python steps from `$RUNNER_TEMP`, outside the
+checkout, and the comment job checks nothing out when the harness image is pinned.
+
 | Check | Recorded after | Trusts (pull request code that ran before it in the same job) |
 |---|---|---|
 | PR-01, PR-01-MED | restore | the restore: MSBuild evaluation and any target hooked into restore |

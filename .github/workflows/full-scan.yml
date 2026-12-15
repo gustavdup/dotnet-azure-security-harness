@@ -41,6 +41,11 @@ env:
   # this line with the plain pinned image (harness/bin/pin-image.sh).
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
+  # pip/) nor from the user site: harness/README.md#trust-boundaries. Set here so it holds before the
+  # first Python call of every job; the harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
 
 jobs:
   # ------------------------------------------------------------------ a. secrets in all history
