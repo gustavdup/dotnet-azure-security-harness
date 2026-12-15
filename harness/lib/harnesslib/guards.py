@@ -24,10 +24,33 @@ from .scanners import Outcome
 _PROBLEM = re.compile(r"^(?P<file>[^:\s]+)(?::(?P<line>\d+))?[: ]\s*(?P<msg>.*)$")
 
 
+class Problem(str):
+    """A workflow problem whose rule id and file are set where it is found, never read back from its
+    text (a file name can hold any text, so matching on the message could relabel a problem)."""
+    rule: str
+    file: str | None
+
+    def __new__(cls, rule: str, file: str | None, text: str):
+        o = super().__new__(cls, text)
+        o.rule, o.file = rule, file
+        return o
+
+
+def _P(rule: str, file: str | None, text: str) -> Problem:
+    return Problem(rule, file, text)
+
+
 def _findings(problems: list[str]) -> list[dict]:
-    """File and line (when the problem text starts with path:line) for annotations."""
+    """File and line (when the problem text starts with path:line) for annotations. A Problem
+    carries its own file and rule; plain text is parsed for display only and has no rule."""
     out = []
     for p in problems:
+        if isinstance(p, Problem):
+            msg = str(p)
+            if p.file and msg.startswith(p.file + ":"):
+                msg = msg[len(p.file) + 1:].lstrip()
+            out.append({"file": p.file, "line": None, "message": msg, "rule": p.rule})
+            continue
         m = _PROBLEM.match(p)
         out.append({"file": m.group("file"), "line": int(m.group("line")) if m.group("line") else None, "message": m.group("msg")}
                    if m else {"file": None, "line": None, "message": p})
@@ -97,7 +120,8 @@ def _on(doc: dict):
     return doc.get("on", doc.get(True))
 
 
-HARNESS_WORKFLOWS = ("pr-gate.yml", "nightly-estate.yml", "advisory-watch.yml", "codeql.yml", "dependabot-auto-merge.yml")
+HARNESS_WORKFLOWS = ("pr-gate.yml", "nightly-estate.yml", "advisory-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
+                     "full-scan.yml")
 HARNESS_INPUTS = ("settings-dir", "harness-image")
 
 
@@ -137,8 +161,8 @@ def _name_could_be_verdict(job: dict) -> bool:
 
 def _expression_verdict_problem(path: str, jname, job: dict) -> list[str]:
     if _name_could_be_verdict(job):
-        return [f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an expression that could render as "
-                f"`verdict` (the required check); give it a literal name"]
+        return [_P("wf-verdict-name-expression", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an "
+                   f"expression that could render as `verdict` (the required check); give it a literal name")]
     return []
 
 
@@ -188,22 +212,24 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
             if not _is_harness_call(ref, job, source):
                 continue
             if "harness-image" in (job.get("with") or {}):
-                problems.append(f"{path}:{jname}: sets harness-image; a product repo runs the image its harness release pins")
+                problems.append(_P("wf-harness-image", path, f"{path}:{jname}: sets harness-image; a product repo runs the image its harness release pins"))
             if ref.startswith("./"):
-                problems.append(f"{path}:{jname}: calls a local workflow ({ref}) with harness inputs; the harness must come from {source}")
+                problems.append(_P("wf-harness-source", path, f"{path}:{jname}: calls a local workflow ({ref}) with harness inputs; "
+                                                     f"the harness must come from {source}"))
                 continue
             target, _, at = ref.partition("@")
             if not target.lower().startswith(prefix):
-                problems.append(f"{path}:{jname}: calls {target}, which is not the approved harness source {source}")
+                problems.append(_P("wf-harness-source", path, f"{path}:{jname}: calls {target}, which is not the approved harness source {source}"))
                 continue
             if not re.fullmatch(r"[0-9a-f]{40}", at):
-                problems.append(f"{path}:{jname}: calls the harness at {at or 'no ref'}, a branch or tag; pin a release "
-                                f"commit SHA with its version comment (# vX.Y.Z)")
+                problems.append(_P("wf-harness-ref", path, f"{path}:{jname}: calls the harness at {at or 'no ref'}, a branch or "
+                                                          f"tag; pin a release commit SHA with its version comment (# vX.Y.Z)"))
                 continue
             if target.lower() == prefix + "pr-gate.yml":
                 gate_calls.append((path, str(jname)))
     if not gate_calls:
-        problems.append(f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit")
+        problems.append(_P("wf-harness-missing", ".github/workflows",
+                           f".github/workflows: no workflow calls {source}/.github/workflows/pr-gate.yml at a release commit"))
     problems += verdict_problems(gate_calls, verdicts, verdict_template)
     return problems
 
@@ -213,26 +239,27 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
     """The one required check `verdict`: one job, in the gate caller's workflow, shaped like the template."""
     out = []
     if not verdicts:
-        return [".github/workflows: no `verdict` job; copy it from harness/templates/caller/pr-gate.yml (it is the required check)"]
+        return [_P("wf-verdict-duplicate", ".github/workflows", ".github/workflows: no `verdict` job; copy it from "
+                   "harness/templates/caller/pr-gate.yml (it is the required check)")]
     if len(verdicts) > 1:
         names = ", ".join(f"{p}:{j}" for p, j, _ in verdicts)
-        out.append(f".github/workflows: {len(verdicts)} jobs are named verdict ({names}); only the gate caller's may be, "
-                   f"or another workflow can satisfy the required check")
+        out.append(_P("wf-verdict-duplicate", ".github/workflows", f".github/workflows: {len(verdicts)} jobs are named verdict "
+                      f"({names}); only the gate caller's may be, or another workflow can satisfy the required check"))
     gate_files = {p: j for p, j in gate_calls}
     for path, jname, job in verdicts:
         if path not in gate_files:
             if len(verdicts) == 1:
-                out.append(f"{path}:{jname}: the `verdict` job is not in the workflow that calls the harness pr-gate")
+                out.append(_P("wf-verdict-placement", path, f"{path}:{jname}: the `verdict` job is not in the workflow that calls the harness pr-gate"))
             continue
         caller = gate_files[path]
         if caller not in _norm(job.get("needs")):
-            out.append(f"{path}:{jname}: verdict must need the harness call ({caller})")
+            out.append(_P("wf-verdict-needs", path, f"{path}:{jname}: verdict must need the harness call ({caller})"))
         if str(job.get("if", "")).replace("${{", "").replace("}}", "").strip() != "always()":
-            out.append(f"{path}:{jname}: verdict must have if: always() (a skipped verdict is no verdict)")
+            out.append(_P("wf-verdict-if", path, f"{path}:{jname}: verdict must have if: always() (a skipped verdict is no verdict)"))
         if "continue-on-error" in job:
-            out.append(f"{path}:{jname}: verdict must not set continue-on-error")
+            out.append(_P("wf-verdict-continue-on-error", path, f"{path}:{jname}: verdict must not set continue-on-error"))
         if f"needs.{caller}.outputs.verdict" not in yaml.safe_dump(job.get("steps") or []):
-            out.append(f"{path}:{jname}: verdict must read needs.{caller}.outputs.verdict")
+            out.append(_P("wf-verdict-output", path, f"{path}:{jname}: verdict must read needs.{caller}.outputs.verdict"))
         if template is not None:
             want = yaml.safe_load(yaml.safe_dump(template).replace("needs.harness.", f"needs.{caller}."))
             want["needs"] = [caller]
@@ -240,8 +267,8 @@ def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str
             have["needs"] = _norm(have.get("needs"))
             if have != want:
                 diff = sorted(k for k in set(want) | set(have) if want.get(k) != have.get(k))
-                out.append(f"{path}:{jname}: verdict differs from the template job (harness/templates/caller/pr-gate.yml) "
-                           f"in: {', '.join(diff)}; copy the template's verdict job")
+                out.append(_P("wf-verdict-template", path, f"{path}:{jname}: verdict differs from the template job "
+                              f"(harness/templates/caller/pr-gate.yml) in: {', '.join(diff)}; copy the template's verdict job"))
     return out
 
 
@@ -259,7 +286,7 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
             if not isinstance(job, dict):
                 continue
             if _is_verdict(jname, job) and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
-                out.append(f"{path}:{jname}: a job named verdict; only the gate's may be (the required check)")
+                out.append(_P("wf-verdict-duplicate", path, f"{path}:{jname}: a job named verdict; only the gate's may be (the required check)"))
             elif not _is_verdict(jname, job):
                 out += _expression_verdict_problem(path, jname, job)
     return out
@@ -276,16 +303,16 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         try:
             doc = yaml.safe_load(text)
         except yaml.YAMLError as exc:
-            problems.append(f"{path}: not valid YAML ({str(exc)[:80]})")
+            problems.append(_P("wf-yaml", path, f"{path}: not valid YAML ({str(exc)[:80]})"))
             continue
         if not isinstance(doc, dict):
             continue
         on = _on(doc)
         events = set(on) if isinstance(on, (dict, list)) else {on} if isinstance(on, str) else set()
         if "pull_request_target" in events:
-            problems.append(f"{path}: uses pull_request_target")
+            problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"))
         if doc.get("permissions", None) != {}:
-            problems.append(f"{path}: top-level permissions must be {{}}")
+            problems.append(_P("wf-top-permissions", path, f"{path}: top-level permissions must be {{}}"))
         on_pr = "pull_request" in events
         for jname, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
@@ -293,38 +320,39 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
             if "uses" in job:  # reusable workflow call
                 ref = str(job["uses"])
                 if not ref.startswith("./") and not _SHA.match(ref):
-                    problems.append(f"{path}:{jname}: reusable workflow not pinned to a commit SHA")
+                    problems.append(_P("wf-reusable-unpinned", path, f"{path}:{jname}: reusable workflow not pinned to a commit SHA"))
                 continue
             if "timeout-minutes" not in job:
-                problems.append(f"{path}:{jname}: no timeout-minutes")
+                problems.append(_P("wf-timeout", path, f"{path}:{jname}: no timeout-minutes"))
             runs_on = str(job.get("runs-on", ""))
             if on_pr and ("self-hosted" in runs_on or "vnet" in runs_on.lower()):
-                problems.append(f"{path}:{jname}: a pull_request workflow must not use a self-hosted or VNet runner")
+                problems.append(_P("wf-runner", path, f"{path}:{jname}: a pull_request workflow must not use a self-hosted or VNet runner"))
             job_text = yaml.safe_dump(job)
             if on_pr and _SECRET.search(job_text) and not _NOT_PR.search(str(job.get("if", ""))):
                 # A job that can run on pull_request must not read secrets, unless its `if`
                 # excludes pull_request events explicitly.
-                problems.append(f"{path}:{jname}: references secrets but can run on pull_request")
+                problems.append(_P("wf-secrets-on-pr", path, f"{path}:{jname}: references secrets but can run on pull_request"))
             for step in job.get("steps") or []:
                 uses = str(step.get("uses", "")) if isinstance(step, dict) else ""
                 if not uses or uses.startswith("./") or uses.startswith("docker://"):
                     if uses.startswith("docker://") and "@sha256:" not in uses:
-                        problems.append(f"{path}:{jname}: docker action {uses} not pinned by digest")
+                        problems.append(_P("wf-docker-unpinned", path, f"{path}:{jname}: docker action {uses} not pinned by digest"))
                     continue
                 if not _SHA.match(uses.split()[0]):
-                    problems.append(f"{path}:{jname}: {uses} is not pinned to a full commit SHA")
+                    problems.append(_P("wf-action-unpinned", path, f"{path}:{jname}: {uses} is not pinned to a full commit SHA"))
                 if uses.startswith("actions/checkout@") and (step.get("with") or {}).get("persist-credentials") is not False:
-                    problems.append(f"{path}:{jname}: actions/checkout without persist-credentials: false")
+                    problems.append(_P("wf-persist-credentials", path, f"{path}:{jname}: actions/checkout without persist-credentials: false"))
     n = max(1, len(files))
     if problems:
-        found = [{**f, "rule": wf_rule(f["message"])} if wf_rule(f["message"]) else f for f in _findings(problems)]
+        found = _findings(problems)   # the rule comes with each Problem; a plain string has none (WF-01)
         return Outcome("FAIL", "workflow_hardening", 0, n, new_findings=len(problems), detail="; ".join(problems[:8]),
                        findings=found)
     return Outcome("PASS", "ok", n, n)
 
 
-# WF-01 rule ids, by the problem text (first match wins). The pull request comment looks each one up
-# in fix-hints.yml `rules:`, so a problem gets its own fix, not the general hardening list.
+# The workflow guard's rule ids, with a phrase of their text: the list of known rules (fix-hints.yml
+# `rules:` has one fix per id). The rule of a finding is set where the problem is found (Problem);
+# wf_rule() maps text to an id for older callers only and never decides WF-01 vs WF-02.
 WF_RULES = (
     ("wf-verdict-continue-on-error", "verdict must not set continue-on-error"),
     ("wf-verdict-template", "differs from the template job"),
@@ -367,6 +395,11 @@ WF_HYGIENE_RULES = frozenset({"wf-timeout", "wf-top-permissions", "wf-persist-cr
 WF_INTEGRITY_RULES = frozenset(r for r, _ in WF_RULES) - WF_HYGIENE_RULES
 
 
+# A workflow path WF-02 accepts. Anything else (spaces, unusual characters) is reported as WF-01:
+# an odd file name is no reason to relax a finding.
+_SAFE_PATH = re.compile(r"[A-Za-z0-9._/-]+")
+
+
 def wf_baseline_key(f: dict) -> str:
     """A WF-02 finding's key in the dated baseline: the problem text, which names the file, the job
     and what is wrong (an action ref, say), never a line number."""
@@ -382,7 +415,7 @@ def split_workflow_outcome(o: Outcome, baseline: set[str] | None = None) -> dict
         return {"WF-01": o, "WF-02": Outcome(o.status, o.reason, detail=o.detail)}
     integ, hyg, backlog = [], [], []
     for f in o.findings:
-        if f.get("rule") in WF_HYGIENE_RULES:
+        if f.get("rule") in WF_HYGIENE_RULES and _SAFE_PATH.fullmatch(str(f.get("file") or "")):
             if baseline and wf_baseline_key(f) in baseline:
                 backlog.append({**f, "message": "(backlog) " + str(f.get("message", ""))})
             else:
@@ -406,7 +439,8 @@ def split_workflow_outcome(o: Outcome, baseline: set[str] | None = None) -> dict
 
 def wf_baseline(o: Outcome, note: str = "") -> dict:
     """A dated-baseline file for WF-02 (rollout.yml baselines.workflows) holding today's hygiene findings."""
-    keys = sorted({wf_baseline_key(f) for f in o.findings if f.get("rule") in WF_HYGIENE_RULES})
+    keys = sorted({wf_baseline_key(f) for f in o.findings
+                   if f.get("rule") in WF_HYGIENE_RULES and _SAFE_PATH.fullmatch(str(f.get("file") or ""))})
     return {"note": note or "WF-02 workflow hygiene backlog (harnesslib wf-baseline). Expiry in rollout.yml baselines.workflows.",
             "findings": keys}
 

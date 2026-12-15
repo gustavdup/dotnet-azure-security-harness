@@ -65,6 +65,8 @@ LOCKED_BACKLOG_UNTIL_330 = frozenset({"PR-02-HX"})
 # estate modules) or that have no security meaning on their own (unit tests).
 PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"})
 MAX_WARN_DAYS = 90
+# Baselines new in 3.2.0 whose expiry may be at most MAX_WARN_DAYS ahead (older ones keep 3.1.x rules).
+CAPPED_BASELINES = frozenset({"workflows"})
 # Kept for callers of 3.1.x: the checks that always block.
 FORCE_BLOCK = LOCKED
 SEVERITIES = ("critical", "high", "medium", "low")
@@ -205,13 +207,12 @@ class Rollout:
         if own is None and check_id == "WF-02" and "WF-01" in self.gates and self.gates["WF-01"].kind != "block":
             # 3.1.x had one workflow guard. A rollout.yml that relaxed WF-01 relaxes its hygiene
             # part, WF-02, for this release; WF-01 (gate integrity) is locked.
-            # Only the warn-window limits of a free check apply (not class b), so an upgraded repo whose
-            # old deploy workflows needed WF-01 relaxed does not turn red before it records a baseline.
+            # WF-02 is class (b): new hygiene findings block; the carried warn window applies only to
+            # findings in its dated baseline (record them with harnesslib wf-baseline).
             w = self.gates["WF-01"]
-            g = enforce(Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=_asked(w)), today,
-                        free=True)
-            why = ("3.1.x WF-01 mode applied to WF-02 for 3.2.0 only; from 3.3.0 new findings always block: record "
-                   "existing ones with harnesslib wf-baseline")
+            g = enforce(Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=_asked(w)), today)
+            why = ("3.1.x WF-01 mode carried to WF-02 for 3.2.0 only: new findings block, the window applies to "
+                   "findings in the WF-02 baseline (harnesslib wf-baseline)")
             g.forced, g.asked = True, f"WF-01's {g.asked}"
             g.forced_why = why + (f"; {g.forced_why}" if g.forced_why else "")
             return g
@@ -324,7 +325,15 @@ def load_rollout(path: Path) -> Rollout:
         raise PolicyError("rollout.yml: 'gates' must be a mapping")
     gates = {cid: parse_mode(cid, raw) for cid, raw in gates_raw.items()}
     default = parse_mode("default", data.get("default", "block"))
-    return Rollout(float(data.get("timezone_offset_hours", 2)), gates, default)
+    try:
+        offset = float(data.get("timezone_offset_hours", 2))
+    except (TypeError, ValueError):
+        raise PolicyError("rollout.yml: timezone_offset_hours must be a number of hours (-12 to 14)") from None
+    if not -12 <= offset <= 14:
+        # "Today" decides every date (suppression expiry, warn windows, locked-rule dates): a real
+        # UTC offset only, so the file cannot move the policy date by years.
+        raise PolicyError(f"rollout.yml: timezone_offset_hours {offset:g} is not a real UTC offset (-12 to 14)")
+    return Rollout(offset, gates, default)
 
 
 # --------------------------------------------------------------------------- suppressions
@@ -389,7 +398,7 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
         s = Suppression(
             id=sid, check=str(e["check"]), finding=str(e["finding"]), reason=str(e["reason"]),
             owner=str(e["owner"]), expires=expires, severity=str(e.get("severity") or "").lower(),
-            created=created, approved_by=str(e.get("approved_by") or ""),
+            created=created, approved_by=str(e.get("approved_by") or "").strip(),
             nuget_advisory_url=str(e.get("nuget_advisory_url") or ""),
             compensating_control=str(e.get("compensating_control") or "").strip(),
         )
@@ -414,10 +423,13 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             if problem:
                 out.errors.append(f"{where}: {problem}")
                 continue
+        if s.created > today:
+            out.errors.append(f"{where}: created {s.created} is in the future; use the day the entry is added")
+            continue
         if s.created > s.expires:
             out.errors.append(f"{where}: created {s.created} is after expires {s.expires}")
             continue
-        if s.approved_by and s.approved_by == s.owner:
+        if s.approved_by and s.approved_by.casefold() == s.owner.strip().casefold():
             # A text compare: role names ("[Dev lead]", "[Security owner]") count as different even
             # when owners.yml maps both to the same person (harness/README.md#suppressions).
             out.errors.append(f"{where}: approver must not be the owner")
@@ -471,6 +483,9 @@ def check_baselines(data: dict, today: date, root: Path) -> list[str]:
             continue
         if exp < today:
             errors.append(f"baseline {name} ({b['file']}) expired on {exp}; owner {b.get('owner', '?')}")
+        if name in CAPPED_BASELINES and exp > today + timedelta(days=MAX_WARN_DAYS):
+            errors.append(f"baseline {name}: expires {exp} is more than {MAX_WARN_DAYS} days ahead; set a date by "
+                          f"{(today + timedelta(days=MAX_WARN_DAYS)).isoformat()} (renew it with a reviewed change)")
         if not (root / b["file"]).exists():
             errors.append(f"baseline {name}: file {b['file']} is missing")
     return errors
