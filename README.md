@@ -10,7 +10,7 @@ release; the harness code runs from a versioned container image pinned by digest
 | --- | --- |
 | `.github/workflows/` | The reusable workflows (`pr-gate`, `nightly-estate`, `advisory-watch`, `codeql`, `dependabot-auto-merge`; the four other than `codeql` run harness code from the image), this repo's own `gate` caller, and `release` |
 | `harness/` | The harness: code, config defaults, scanners, tests, docs. Operator guide: [harness/README.md](harness/README.md); setup: [harness/docs/SETUP-GUIDE.md](harness/docs/SETUP-GUIDE.md); known gaps: [harness/docs/GAPS.md](harness/docs/GAPS.md); next: [harness/docs/ROADMAP-3.3.md](harness/docs/ROADMAP-3.3.md) |
-| `harness/templates/` | What a product repo copies: the caller workflows, the `.harness/` settings folder, `dependabot.yml` |
+| `harness/templates/` | What a product repo copies: the caller workflows, the `.harness/` settings folder, `dependabot.yml`, the optional local secret hook (`githooks/`, installed by `harness/bin/install-hooks.sh`) |
 | `.harness/` | This repo's own settings (the fixture's `app.yml`, the repo baseline) |
 | `fixture-app/` | A tiny ASP.NET Core app with unit and security tests and Bicep, so every gate check has something to check here. Not a product |
 | `examples/security-tests/` | Example security tests T01 to T04, written for the sample app the harness was first tested on. Models for your own tests, not for copying |

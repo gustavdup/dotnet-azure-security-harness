@@ -1,0 +1,82 @@
+#!/bin/sh
+# Security harness: local secret check before each commit (harness/README.md#local-secret-hook).
+#
+# Runs Gitleaks on the STAGED changes only, with the same rules as the pull request gate's secret
+# check (PR-04): .githooks/gitleaks.toml is a copy of the harness's PR-04 config, written by
+# harness/bin/install-hooks.sh. Like the gate, `gitleaks:allow` comments and .gitleaksignore files
+# are ignored. Output is redacted: file, line and rule, never the value.
+#
+# A convenience, not the control: the pull request gate stays the enforcement. This hook never
+# blocks when Gitleaks is missing, too old, or fails to run; it prints how to fix that and lets the
+# commit through. Skip it once with `git commit --no-verify` (the gate still checks the push).
+#
+# POSIX sh: runs under Git for Windows (Git Bash), macOS and Linux.
+
+hook_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+config="${HARNESS_GITLEAKS_CONFIG:-$hook_dir/gitleaks.toml}"
+gitleaks_bin="${HARNESS_GITLEAKS:-gitleaks}"
+found_code=42
+
+say() { printf '%s\n' "harness pre-commit: $*" >&2; }
+
+hint() {
+  say "$1"
+  say "  install Gitleaks 8 (8.19 or later):"
+  say "    macOS:   brew install gitleaks"
+  say "    Windows: winget install --id Gitleaks.Gitleaks"
+  say "    Linux:   download a release binary from the gitleaks project on GitHub"
+  say "    Docker (one-off check, the version the gate pins):"
+  say "      docker run --rm -v \"\$PWD:/repo\" zricethezav/gitleaks:v8.30.1 git --pre-commit --staged --redact -v -c /repo/.githooks/gitleaks.toml /repo"
+  say "  Commit allowed: the pull request gate still checks for secrets."
+}
+
+if [ "${HARNESS_SKIP_SECRET_HOOK:-}" = "1" ]; then
+  say "skipped (HARNESS_SKIP_SECRET_HOOK=1); the pull request gate still checks for secrets."
+  exit 0
+fi
+
+if ! command -v "$gitleaks_bin" >/dev/null 2>&1; then
+  hint "Gitleaks is not installed, so staged changes were not checked for secrets."
+  exit 0
+fi
+
+# `gitleaks git --pre-commit --staged` needs Gitleaks 8.19 or later (older versions have no `git` command).
+if ! "$gitleaks_bin" git --help >/dev/null 2>&1; then
+  hint "this Gitleaks ($("$gitleaks_bin" version 2>/dev/null || echo unknown version)) is too old: it has no 'git' command."
+  exit 0
+fi
+
+if [ ! -f "$config" ]; then
+  say "no $config: the hook is installed without the harness rules."
+  say "  Run harness/bin/install-hooks.sh from the harness release tree to copy them. Commit allowed."
+  exit 0
+fi
+
+# Like the gate, --gitleaks-ignore-path is an empty folder. Gitleaks 8 still reads a .gitleaksignore
+# at the top of the repo, which can hide a finding here; the gate fails HX-SUPPRESS on that file.
+if [ -e .gitleaksignore ]; then
+  say "WARNING: .gitleaksignore at the top of the repo may hide findings from this hook. The harness"
+  say "  does not allow secret exceptions: the pull request gate fails HX-SUPPRESS on that file. Remove it."
+fi
+noignore=$(mktemp -d 2>/dev/null || mktemp -d -t harness-hook)
+trap 'rmdir "$noignore" 2>/dev/null' EXIT INT TERM
+
+"$gitleaks_bin" git --pre-commit --staged --config "$config" --redact --verbose --no-banner --no-color \
+  --ignore-gitleaks-allow --gitleaks-ignore-path "$noignore" --exit-code "$found_code" --log-level warn .
+code=$?
+
+if [ "$code" -eq 0 ]; then
+  exit 0
+fi
+if [ "$code" -eq "$found_code" ]; then
+  say "COMMIT BLOCKED: a secret is staged (file, line and rule above; the value is redacted)."
+  say "  Remove it from the staged file (git restore --staged <file>, then edit), and keep it in a secret"
+  say "  store (Key Vault, user-secrets, a pipeline secret) instead. Nothing has left this machine yet,"
+  say "  so there is nothing to rotate unless it was committed or pushed before."
+  say "  A false positive? The rules live in the harness (PR-04); ask the harness owner. Skipping with"
+  say "  git commit --no-verify only moves the failure to the pull request gate."
+  exit 1
+fi
+say "Gitleaks could not run (exit $code), so staged changes were not checked. Commit allowed;"
+say "  the pull request gate still checks for secrets."
+exit 0

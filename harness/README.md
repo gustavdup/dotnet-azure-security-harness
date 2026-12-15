@@ -849,6 +849,47 @@ repo `OWNER/APP`, cloned side by side.
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>`, and
    `repo-baseline oidc --repo OWNER/APP` prints its subject.
+7. Optional: the local secret hook (next section), so a secret is caught on the developer's machine
+   before it is ever pushed.
+
+<a id="local-secret-hook"></a>
+### Local secret hook
+
+A Git pre-commit hook that runs Gitleaks on the staged changes, with the same rules as PR-04. A
+secret caught there never leaves the machine, so it never needs rotating. It is a convenience: the
+pull request gate stays the enforcement, and the hook never blocks when Gitleaks is missing or
+fails (it prints how to install it and lets the commit through).
+
+- **Install** from the release tree, like `repo-baseline init`:
+  ```sh
+  ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
+  ```
+  It writes `.githooks/` in the product repo: `pre-commit` (POSIX sh, runs under Git for Windows),
+  `gitleaks.toml` (a copy of the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml`
+  with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
+  endings. It turns the hook on in that clone (`git config core.hooksPath .githooks`), and with
+  `--msbuild` adds the import below to `Directory.Build.targets` (or prints it when the file exists).
+  Commit `.githooks/` in a pull request. Re-run the script after each harness upgrade, so the copied
+  rules follow the gate.
+- **Every other clone** turns it on with its first local build, through the import in the root
+  `Directory.Build.targets`:
+  ```xml
+  <Import Project="$(MSBuildThisFileDirectory).githooks/githooks.targets" Condition="Exists('$(MSBuildThisFileDirectory).githooks/githooks.targets')" />
+  ```
+  The target sets `core.hooksPath` only on a developer build (not when `CI`, `GITHUB_ACTIONS` or
+  `TF_BUILD` is set, not in a design-time build), only when `core.hooksPath` is not set already and
+  the clone has no `.git/hooks/pre-commit` of its own. It never fails a build and says nothing unless
+  it changed the setting. Without the import: `git config core.hooksPath .githooks` once per clone.
+- **What it shows:** file, line and rule for each finding; the value is always redacted. Like the
+  gate it ignores `gitleaks:allow` comments. Gitleaks 8 still reads a `.gitleaksignore` at the top of
+  the repo, so the hook warns about one (the gate fails HX-SUPPRESS on it).
+- **Each developer** needs Gitleaks 8.19 or later: `brew install gitleaks`, `winget install --id
+  Gitleaks.Gitleaks`, or a release binary. The hook prints a Docker one-liner as well.
+- **Skipping:** `git commit --no-verify` skips it for one commit, and `-p:HarnessGitHooks=false` keeps a
+  build from turning it on. To keep it off in one clone: `git config core.hooksPath .git/hooks`. The
+  push is still checked by PR-04.
+- **Ownership:** the hook runs on every developer's machine, so `/.githooks/` is in the CODEOWNERS
+  block `repo-baseline init` writes (from 3.2.0; re-run init or add the line by hand).
 
 <a id="changing-the-harness"></a>
 ### Changing the harness
