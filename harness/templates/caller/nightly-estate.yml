@@ -1,7 +1,7 @@
 # Security harness: the nightly estate sweep (00:23 UTC), run by the central harness at a pinned
 # release. Copy to .github/workflows/nightly-estate.yml; same pin as pr-gate.yml.
 name: Nightly security check (main, settings, updates)
-# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+# The run title in the Actions list: the event that started the run.
 run-name: "Nightly security check (${{ github.event_name }})"
 
 on:
