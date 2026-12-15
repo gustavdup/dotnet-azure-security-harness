@@ -654,7 +654,7 @@ HISTORY_TAG = "<!-- harness-history -->"
 NOTES_TAG = "<!-- harness-notes -->"
 COMMENT_LIMIT = 65536          # GitHub's limit for a comment body, in characters
 COMMENT_BUDGET = 64000         # what this code fills, leaving room for the notes
-MAX_KEYS = 300                 # finding fingerprints kept for change detection
+MAX_KEYS = 200                 # finding fingerprints kept for change detection
 RAN = ("PASS", "WARN", "BLOCK")
 _STATE_RE = re.compile(r"<!-- harness-state ([A-Za-z0-9_=-]+) -->")
 _RUN_RE = re.compile(r"<!-- harness-run ([A-Za-z0-9_=-]+) -->")
@@ -842,7 +842,12 @@ def compose(latest_state: dict, latest_content: str, entries: list) -> str:
     """The comment: the marker, the latest run in full, then the earlier runs newest first. Past
     COMMENT_BUDGET the oldest runs keep only their summary line (with a note); runs that do not fit
     even as one line are left out (with a note). Entries are (state, text) as parse() returns them."""
-    top = f"{MARKER}\n{STATE_TAG}{_b64(latest_state)} -->\n{latest_content.strip(chr(10))}\n"
+    head_tag = f"{MARKER}\n{STATE_TAG}{_b64(latest_state)} -->\n"
+    content = latest_content.strip("\n")
+    if len(head_tag) + len(content) > COMMENT_BUDGET - 2000:
+        # The latest run alone near the limit: cut it (the run summary has it all), keep room for the history.
+        content = content[:COMMENT_BUDGET - 2000 - len(head_tag)] + "\n\n(cut to fit; see the run summary)"
+    top = f"{head_tag}{content}\n"
     if not entries:
         return top
     head = f"\n{HISTORY_TAG}\n**Earlier runs** ({len(entries)}, newest first)\n\n"
@@ -910,9 +915,10 @@ def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str,
     if p.state and theirs > mine:
         return Plan(skip=f"the comment already shows a newer run ({theirs[0]} attempt {theirs[1]}); this run ({mine[0]}) adds nothing")
     entries = list(p.entries)
-    if p.state and theirs[0] == mine[0]:
-        # The same run again (a re-run attempt): replace it in place, compared with the same run before.
-        base = {"keys": p.state.get("base_keys"), "ran": p.state.get("base_ran")} if p.state.get("base_keys") is not None else None
+    same = bool(p.state) and theirs[0] == mine[0]
+    if same:
+        # The same run again (a re-run attempt): replaced in place; it keeps its new and fixed counts.
+        base = None
     else:
         base = p.state if (p.state or {}).get("verdict") else None
         if base:
@@ -920,15 +926,15 @@ def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str,
     st = new_state(verdict, base, run_id, attempt, url, now, head_sha=head_sha if re.fullmatch(r"[0-9a-f]{40}", head_sha or "") else "")
     if not verdict:
         st["new"] = st["fixed"] = None
-    st["first"] = p.state is None and not entries
-    if base and isinstance(base.get("keys"), list):
-        st["base_keys"], st["base_ran"] = base["keys"], base.get("ran") or []
+    if same and verdict:
+        st["new"], st["fixed"] = p.state.get("new"), p.state.get("fixed")
+    st["first"] = (p.state is None or (same and bool(p.state.get("first")))) and not entries
     return Plan(body=compose(st, render_latest(st), entries), state=st)
 
 
 def _bare(st: dict) -> dict:
     """A run's state without the fingerprints (only the latest run needs them)."""
-    return {k: v for k, v in st.items() if k not in ("keys", "ran", "base_keys", "base_ran")}
+    return {k: v for k, v in st.items() if k not in ("keys", "ran")}
 
 
 # --------------------------------------------------------------------------- GitHub

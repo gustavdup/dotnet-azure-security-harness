@@ -1009,7 +1009,9 @@ jobs:
     name: PR comment (fix-it summary)
     # Draft mode (3.2.1): a draft updates the same comment too (coding agents read it): the draft
     # headline, the quick-check results with their fixes, and the heavy checks as not run: draft.
-    if: always() && github.event_name == 'pull_request'
+    # !cancelled() (3.3): a run cancelled by a newer push writes nothing to the comment, whatever
+    # its verdict job reported (that job runs under always() and reads the missing results as a fail).
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

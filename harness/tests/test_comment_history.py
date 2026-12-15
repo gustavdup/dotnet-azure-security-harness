@@ -327,3 +327,19 @@ def test_a_run_after_a_crashed_run_is_not_called_the_first_run():
     pl = P.plan(b2, _v(), _latest, "12", "1", "u")
     assert P.summary_line(pl.state).endswith("not compared")
     assert P.summary_line(P.parse(pl.body).entries[0][0]).endswith("first run")
+
+
+def test_a_latest_run_at_the_size_limit_keeps_the_history_markers():
+    many = {"PR-02": [{**SQLI, "file": f"src/F{i}.cs"} for i in range(400)]}
+    body = P.plan(None, _v(block=many), lambda st: "x" * 60000, "1", "1", "u").body
+    body = P.plan(body, _v(block=many), lambda st: "y" * 60000, "2", "1", "u").body
+    assert len(body) <= P.COMMENT_LIMIT and P.HISTORY_TAG in body
+    assert [st["run"] for st, _ in P.parse(body).entries] == ["1"]
+
+
+def test_the_comment_job_is_skipped_on_a_cancelled_run():
+    import yaml
+    wf = yaml.safe_load((HARNESS.parent / ".github" / "workflows" / "pr-gate.yml").read_text())
+    job = wf["jobs"]["comment"]
+    assert "!cancelled()" in job["if"] and "always()" not in job["if"]
+    assert job["steps"][-1]["env"]["VERDICT_JOB_RESULT"] == "${{ needs.verdict.result }}"
