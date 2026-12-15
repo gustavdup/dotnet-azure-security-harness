@@ -149,6 +149,23 @@ def test_suppression_rules(tmp_path):
     assert "at most 30 days" in P.load_suppressions(_sup(tmp_path, long), date(2027, 1, 1)).errors[0]
 
 
+def test_suppression_caps_for_medium_and_low(tmp_path):
+    """medium at most 90 days, low at most 180 (created to expires)."""
+    ok_med = ENTRY.format(exp="2027-03-01")                                         # 90 days
+    assert P.load_suppressions(_sup(tmp_path, ok_med), date(2027, 1, 1)).errors == []
+    long_med = ENTRY.format(exp="2027-03-02")
+    assert "at most 90 days" in P.load_suppressions(_sup(tmp_path, long_med), date(2027, 1, 1)).errors[0]
+    ok_low = ENTRY.format(exp="2027-05-30").replace("severity: medium", "severity: low")  # 180 days
+    assert P.load_suppressions(_sup(tmp_path, ok_low), date(2027, 1, 1)).errors == []
+    long_low = ENTRY.format(exp="2027-05-31").replace("severity: medium", "severity: low")
+    assert "at most 180 days" in P.load_suppressions(_sup(tmp_path, long_low), date(2027, 1, 1)).errors[0]
+
+
+def test_approver_compare_is_by_text_not_by_person(tmp_path):
+    """Documented limit (README#suppressions): role names that owners.yml maps to one person still pass."""
+    assert P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13")), date(2027, 1, 1)).errors == []
+
+
 def test_suppression_needs_created_and_severity_so_the_caps_always_apply(tmp_path):
     no_dates = ENTRY.format(exp="2099-01-01").replace("    severity: medium\n", "").replace("    created: 2026-12-01\n", "")
     out = P.load_suppressions(_sup(tmp_path, no_dates), date(2027, 1, 1))

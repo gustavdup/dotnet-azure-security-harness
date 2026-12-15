@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import harness_version
-from .aggregate import JobStatus, Row, Verdict
+from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED"}
 
@@ -59,6 +59,10 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
+    if v.upcoming_blocks:
+        lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
+                  f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]
+        lines += [f"- {_cell(upcoming_text(u))}" for u in v.upcoming_blocks] + [""]
     if v.errors:
         lines += ["**Configuration or result-file errors:**", ""] + [f"- {_cell(e)}" for e in v.errors] + [""]
     if v.rows:

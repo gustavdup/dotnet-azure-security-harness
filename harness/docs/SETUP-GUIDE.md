@@ -183,6 +183,12 @@ it for you; to do it by hand first:
 Secrets go on the `harness-main` environment, so a pull request job can never read them. The
 harness jobs that need them (notify, the nightly, the watch) run in that environment.
 
+A **repository** secret of the same name works as well: the caller passes the secret by name
+(`BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}`), and GitHub hands the reusable workflow's
+`harness-main` job the environment secret when one exists, else the repository secret (on a name
+clash the environment secret wins; GitHub docs, "Reuse workflows"). Prefer the environment: a repository
+secret can be read by any workflow on any branch that names it.
+
 | Name | Kind | Where | Value | Needed for |
 | --- | --- | --- | --- | --- |
 | `HARNESS_CODE_SECURITY` | Variable | Set by repo-baseline (1.3, 1.5) | `true` or `false` | Tier 1 (1.5) |
@@ -201,7 +207,8 @@ tokens > Generate. Resource owner: the org. Repository access: only this repo. E
 
 - `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, and EST-07): Repository permissions, all
   **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
-  Issues (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. A missing
+  Issues (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it INFRA, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
   reported as the feature being off.
@@ -260,6 +267,26 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    clone it would plan the harness repo's Dependabot labels instead of the app's. For a scripted
    run: `init --repo OWNER/APP --config answers.toml --yes` (here `--config` is the
    answers file). Commit the files it wrote.
+
+   The answers file is TOML with these keys (any other key is refused):
+
+   | Key | Value | Default |
+   | --- | --- | --- |
+   | `dev_lead` | `@login` or `@org/team` (required) | |
+   | `security_owner` | `@login` or `@org/team` (required) | |
+   | `network_owner` | `@login` or `@org/team` | the security owner |
+   | `required_approvals` | 0 to 6; 0 only with `test_repo = true` | 1 |
+   | `require_code_owner_review` | `true` or `false` | `true` |
+   | `require_last_push_approval` | `true` or `false` | `true` |
+   | `prod_reviewers` | list of `@login` or `@org/team`, at most 6 | `[]` |
+   | `prevent_self_review` | `true` or `false`; refused with a single person as prod reviewer | `true` |
+   | `tier` | `free` (no paid GitHub security products) or `ghas` (Code Security and/or Secret Protection bought; see 1.5) | `free` |
+   | `plan` | the GitHub plan of the repo owner: `free`, `pro`, `team` or `enterprise`. A repo under a personal account is `free` or `pro` (your account's plan); an org repo is the org's plan. It decides what a private repo can have: rulesets and environments need `pro`, `team` or `enterprise`; required reviewers on environments need `enterprise`. On a public repo all of these work on any plan | `team` |
+   | `test_repo` | `true` for a one-person test repo: allows 0 approvals, marks the values `# TEST REPO`, and drops the one-person code owner warning | `false` |
+
+   With one person as both code owners and `require_code_owner_review = true`, that person cannot
+   get their own change to the code-owned paths approved (nobody approves their own pull request).
+   `init` warns about this outside a test repo; in a test repo with 0 approvals nothing blocks.
 2. Dry run, changes nothing (`--config` goes before the subcommand):
    ```sh
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve
@@ -337,8 +364,16 @@ from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
 | Only one of them | `tier = "ghas"`, and under `[harness_variables]` set the other to `false` |
 | Nothing, but the repo is public | `tier = "free"` is enough: with "auto", both are `true`, because these features are free on public repos |
 
+With `HARNESS_CODE_SECURITY` true, `plan --apply` also adds a `code_scanning` rule to the
+default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level): a high or
+critical CodeQL alert on a pull request then blocks the merge, and GitHub holds the merge until
+the CodeQL analysis of the pull request has finished. Keep `.github/workflows/codeql.yml` on every
+pull request to the default branch (no `paths` filter). Opt out with
+`require_code_scanning = false` under `[branch_ruleset]`.
+
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped.
+`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped,
+and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 ### 1.6 Rollout dates
 
@@ -721,7 +756,10 @@ az identity federated-credential create --subscription $SUB -g $RG --identity-na
 ```
 
 One credential per product repo and environment: each repo that sends results gets its own, named
-after the repo, on the same identity.
+`github-<owner>-<repo>-<environment>`, on the same identity. `harness/azure/setup.sh` (stage E1)
+and `repo-baseline oidc --repo $REPO --environment harness-main` use exactly this name and this
+managed identity; the `oidc` command prints the ready `az identity federated-credential create`
+line.
 
 **The subject must be exactly what GitHub puts in the token.** GitHub now issues **immutable
 subjects** for many repos: `repo:<owner>@<owner id>/<repo>@<repo id>:environment:harness-main`,
@@ -1383,8 +1421,8 @@ Part 5, Fire drill
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` | Recommended | nightly GH-BASELINE and EST-07; HX-VERSIONS reads its expiry | One fine-grained token, read-only: Administration, Variables, Secret scanning alerts, Dependabot alerts, Code scanning alerts (`harness/README.md` "Reader tokens") |
-| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE and EST-07; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts (1.2) |
+| `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
 Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`

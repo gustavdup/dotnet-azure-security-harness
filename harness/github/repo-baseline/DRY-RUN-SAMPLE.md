@@ -257,30 +257,47 @@ JSON
 ```
 
 ## OIDC
-Federated credentials to create in Entra ID (one per environment, one app
-registration or user-assigned managed identity per environment):
+Federated credentials to create in Entra ID, one per environment, on the user-assigned
+managed identity GitHub Actions logs in as (harness/azure/setup.sh stage E1 creates the
+identity id-harness-github and these credentials with the same names):
+Subject prefix: repo:example-owner/example-repo (classic form, not read from GitHub)
 
 - environment `dev`
+  - name:     github-example-owner-example-repo-dev
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:dev
   - audience: api://AzureADTokenExchange
-  - Azure CLI (run by the Entra admin; <app-object-id> is the identity for this environment):
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
-    az ad app federated-credential create --id <app-object-id> \
-      --parameters '{"name": "github-example-repo-dev", "issuer": "https://token.actions.githubusercontent.com", "subject": "repo:example-owner/example-repo:environment:dev", "audiences": ["api://AzureADTokenExchange"]}'
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-dev --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:dev' --audiences api://AzureADTokenExchange
     ```
 - environment `prod`
+  - name:     github-example-owner-example-repo-prod
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:prod
   - audience: api://AzureADTokenExchange
-  - Azure CLI (run by the Entra admin; <app-object-id> is the identity for this environment):
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
-    az ad app federated-credential create --id <app-object-id> \
-      --parameters '{"name": "github-example-repo-prod", "issuer": "https://token.actions.githubusercontent.com", "subject": "repo:example-owner/example-repo:environment:prod", "audiences": ["api://AzureADTokenExchange"]}'
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-prod --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:prod' --audiences api://AzureADTokenExchange
+    ```
+- environment `harness-main`
+  - name:     github-example-owner-example-repo-harness-main
+  - issuer:   https://token.actions.githubusercontent.com
+  - subject:  repo:example-owner/example-repo:environment:harness-main
+  - audience: api://AzureADTokenExchange
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
+    ```
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-harness-main --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:harness-main' --audiences api://AzureADTokenExchange
     ```
 
-For a user-assigned managed identity instead of an app registration:
-`az identity federated-credential create --name <name> --identity-name <identity> --resource-group <rg> --issuer <issuer> --subject <subject> --audiences <audience>`
+With an app registration instead of the managed identity, use the same name, issuer,
+subject and audience with `az ad app federated-credential create --id <app-object-id>`.
 
 Subject claim implications:
 - Every deploy job must set `environment: <name>`. A job without it gets a
@@ -580,30 +597,47 @@ JSON
 ```
 
 ## OIDC
-Federated credentials to create in Entra ID (one per environment, one app
-registration or user-assigned managed identity per environment):
+Federated credentials to create in Entra ID, one per environment, on the user-assigned
+managed identity GitHub Actions logs in as (harness/azure/setup.sh stage E1 creates the
+identity id-harness-github and these credentials with the same names):
+Subject prefix: repo:example-owner/example-repo (classic form, not read from GitHub)
 
 - environment `dev`
+  - name:     github-example-owner-example-repo-dev
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:dev
   - audience: api://AzureADTokenExchange
-  - Azure CLI (run by the Entra admin; <app-object-id> is the identity for this environment):
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
-    az ad app federated-credential create --id <app-object-id> \
-      --parameters '{"name": "github-example-repo-dev", "issuer": "https://token.actions.githubusercontent.com", "subject": "repo:example-owner/example-repo:environment:dev", "audiences": ["api://AzureADTokenExchange"]}'
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-dev --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:dev' --audiences api://AzureADTokenExchange
     ```
 - environment `prod`
+  - name:     github-example-owner-example-repo-prod
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:prod
   - audience: api://AzureADTokenExchange
-  - Azure CLI (run by the Entra admin; <app-object-id> is the identity for this environment):
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
-    az ad app federated-credential create --id <app-object-id> \
-      --parameters '{"name": "github-example-repo-prod", "issuer": "https://token.actions.githubusercontent.com", "subject": "repo:example-owner/example-repo:environment:prod", "audiences": ["api://AzureADTokenExchange"]}'
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-prod --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:prod' --audiences api://AzureADTokenExchange
+    ```
+- environment `harness-main`
+  - name:     github-example-owner-example-repo-harness-main
+  - issuer:   https://token.actions.githubusercontent.com
+  - subject:  repo:example-owner/example-repo:environment:harness-main
+  - audience: api://AzureADTokenExchange
+  - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
+    ```
+    az identity federated-credential create --resource-group <rg> --identity-name <identity> \
+      --name github-example-owner-example-repo-harness-main --issuer https://token.actions.githubusercontent.com \
+      --subject 'repo:example-owner/example-repo:environment:harness-main' --audiences api://AzureADTokenExchange
     ```
 
-For a user-assigned managed identity instead of an app registration:
-`az identity federated-credential create --name <name> --identity-name <identity> --resource-group <rg> --issuer <issuer> --subject <subject> --audiences <audience>`
+With an app registration instead of the managed identity, use the same name, issuer,
+subject and audience with `az ad app federated-credential create --id <app-object-id>`.
 
 Subject claim implications:
 - Every deploy job must set `environment: <name>`. A job without it gets a
