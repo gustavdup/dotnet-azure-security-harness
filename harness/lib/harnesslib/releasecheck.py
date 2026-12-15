@@ -485,8 +485,9 @@ def main(argv=None) -> int:
                            live_run, a.repo, a.tag, a.main_ref)
         title = f"Release check {a.tag}"
         if a.output and exit_code(rows) == 0:
+            cfg = parse_config(git.show(git.commit(f"refs/tags/{a.tag}") or "", CONFIG_PATH))   # as verify read it
             with open(a.output, "a", encoding="utf-8") as fh:
-                fh.write(f"ref={ref}\n")
+                fh.write(f"ref={ref}\nattestation={cfg.attestation}\nreason={cfg.reason}\n")
     print(render(rows))
     if a.summary:
         with open(a.summary, "a", encoding="utf-8") as fh:

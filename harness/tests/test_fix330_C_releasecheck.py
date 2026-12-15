@@ -273,3 +273,21 @@ def test_preflight_refuses_unreviewed_main_commit(repo):
 def test_markdown_escapes_details():
     md = R.markdown([R.Row("pins", "FAIL", "a | b <img src=x> `c` [l](u)")], "t")
     assert "<img" not in md and "\\|" in md and "\\[l\\]" in md
+
+
+def test_cli_verify_writes_outputs_only_when_ok(repo, tmp_path, monkeypatch):
+    x = git(repo, "rev-parse", "main")
+    release_commit(repo, "v3.3.0")
+    api = Api(x)
+    monkeypatch.setattr(R, "live_gh_get", api.get)
+    monkeypatch.setattr(R, "live_download", lambda repo_, keep=None: api.download)
+    monkeypatch.setattr(R, "live_run", attest_ok)
+    out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
+    args = ["verify", "v3.3.0", "--repo", REPO, "--git", str(repo), "--main-ref", "refs/heads/main",
+            "--output", str(out), "--summary", str(summary)]
+    assert R.main(args) == 0
+    assert out.read_text() == f"ref={REF}\nattestation=required\nreason=\n"
+    assert "| PASS | attested |" in summary.read_text()
+    out.unlink()
+    monkeypatch.setattr(R, "live_run", attest_fail)
+    assert R.main(args) == 1 and not out.exists()
