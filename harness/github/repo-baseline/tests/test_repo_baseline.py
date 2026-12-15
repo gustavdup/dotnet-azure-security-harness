@@ -487,6 +487,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
                                                     "secret_scanning_push_protection": {"status": "enabled"},
                                                     "code_security": {"status": "enabled"}}}),
         f"{b}/vulnerability-alerts": Response(204),
+        "orgs/o": Response(200, {"login": "o", "two_factor_requirement_enabled": True}),
         f"{b}/automated-security-fixes": Response(200, {"enabled": True, "paused": False}),
         f"{b}/code-scanning/default-setup": Response(200, {"state": "configured",
                                                            "languages": ["csharp", "actions"]}),
@@ -805,6 +806,95 @@ class VerifyTests(unittest.TestCase):
             self.assertIn("STATUS=PASS", p.read_text())
             for key in ("CHECK_ID", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS", "RUN_ID", "COMMIT"):
                 self.assertIn(f"{key}=", p.read_text())
+
+
+class TwoFactorTests(unittest.TestCase):
+    """access.two_factor_required (3.3.0): org PASS/FAIL/INFRA; personal account NOT_CONFIGURED, never PASS."""
+
+    def cfg(self, **over):
+        return base_cfg(tier="ghas", plan="enterprise", **over)
+
+    def row(self, rows):
+        return next(r for r in rows if r.id == "access.two_factor_required")
+
+    def test_org_requires_two_factor_passes(self):
+        cfg = self.cfg()
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        self.assertEqual(self.row(rows).status, V.PASS)
+
+    def test_org_without_two_factor_fails(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["orgs/o"] = Response(200, {"login": "o", "two_factor_requirement_enabled": False})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual(self.row(rows).status, V.FAIL)
+        self.assertEqual(V.summarise(rows)["status"], "FAIL")
+
+    def test_org_field_hidden_or_unreadable_is_infra(self):
+        """Non-owners get the org object without the field; 403 and 404 cannot be read either."""
+        cfg = self.cfg()
+        for resp in (Response(200, {"login": "o"}), Response(403, {"message": "Resource not accessible by integration"}),
+                     Response(404, {"message": "Not Found"}), Response(0, None, "gh api failed")):
+            routes = compliant_routes(cfg)
+            routes["orgs/o"] = resp
+            rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+            row = self.row(rows)
+            self.assertEqual(row.status, V.INFRA, resp)
+            self.assertIn("Administration: read", row.detail)
+            self.assertNotEqual(V.summarise(rows)["status"], "PASS")
+
+    def test_personal_account_is_not_configured_never_pass(self):
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data["owner"] = {"type": "User"}
+        runner = FakeRunner(routes)
+        rows, _ = V.run_verify(cfg, "o", "r", runner)
+        row = self.row(rows)
+        self.assertEqual(row.status, V.NOT_CONFIGURED)
+        self.assertIn("personal account", row.detail)
+        self.assertNotIn("orgs/o", runner.calls)
+        s = V.summarise(rows)
+        # The rest of the repo is compliant: the run may be green, but the row is not counted as a
+        # pass and the reason says what was not checked.
+        self.assertEqual(s["not_configured"], 1)
+        self.assertEqual(s["passed"], s["total"])
+        self.assertEqual(s["passed"], sum(1 for r in rows if r.status == V.PASS))
+        self.assertIn("not_configured=1", s["reason"])
+        report = V.render_report(rows, s, "o/r", None, "")
+        self.assertIn("| `access.two_factor_required` | NOT_CONFIGURED |", report)
+
+    def test_result_file_detail_names_the_not_configured_reason(self):
+        import sys as _s
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data["owner"] = {"type": "User"}
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        rows.append(V.Row("labels", V.INFRA, "x"))
+        d = V.result_detail(rows)
+        self.assertIn("access.two_factor_required NOT_CONFIGURED: personal account: GitHub has no setting", d)
+        self.assertIn("INFRA: labels", d)
+        self.assertLessEqual(len(d), 400)
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "GH-BASELINE.result"
+            s = V.summarise(rows)
+            V.write_result(p, "GH-BASELINE", s["status"], s["reason"], s["passed"], s["total"], s["fails"], detail=d)
+            _s.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+            from harnesslib import result as R
+            r = R.read(p)
+            self.assertEqual(r.detail, d)
+
+    def test_not_configured_alone_is_never_pass(self):
+        s = V.summarise([V.Row("access.two_factor_required", V.NOT_CONFIGURED, "personal account")])
+        self.assertEqual((s["status"], s["reason"]), ("INFRA", "no_checks"))
+
+    def test_off_in_config_is_skipped(self):
+        cfg = self.cfg(access={"require_two_factor": False})
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        self.assertEqual(self.row(rows).status, V.SKIPPED)
+
+    def test_config_rejects_non_bool(self):
+        with self.assertRaises(C.ConfigError):
+            self.cfg(access={"require_two_factor": "yes"})
 
 
 class GenerateTests(unittest.TestCase):

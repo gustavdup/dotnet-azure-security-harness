@@ -1047,6 +1047,14 @@ def cmd_notify(a):
         rows += vrows
         if note:
             print(f"::notice::{note}")
+    # GH-ACCESS inventory rows (access_entry, existing columns only; harnesslib/access.py azure_rows).
+    acc = Path(a.archive) / "access.json"
+    if acc.exists():
+        from . import access
+        arows, note = access.azure_rows(json.loads(acc.read_text(encoding="utf-8")))
+        rows += arows
+        if note:
+            print(f"::notice::{note}")
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
     return run.exit_code

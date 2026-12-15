@@ -11,6 +11,7 @@
 /harness/                         @CHANGE-ME-org/harness-owners
 /harness/config/rollout.yml       @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/suppressions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/config/accepted-access.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/**/*.baseline.json      @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 # Infrastructure as code

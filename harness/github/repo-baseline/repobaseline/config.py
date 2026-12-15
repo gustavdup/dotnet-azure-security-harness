@@ -103,6 +103,9 @@ DEFAULTS: dict = {
         "expect_default_subject_template": True,
     },
     "codeowners": {"owners": [], "paths": []},
+    # Who can sign in: verify checks that an organisation owner requires two-factor authentication.
+    # A personal-account repo has no such setting; the row is NOT_CONFIGURED there, never PASS.
+    "access": {"require_two_factor": True},
     # [dependabot] (3.1.x) is no longer read: `generate` copies harness/templates/dependabot.
 }
 
@@ -264,6 +267,8 @@ def validate(cfg: dict) -> None:
         errors.append("actions.default_workflow_permissions must be read or write")
     if act["allowed_actions"] not in ("all", "local_only", "selected"):
         errors.append("actions.allowed_actions must be all, local_only or selected")
+    if not isinstance(cfg["access"]["require_two_factor"], bool):
+        errors.append("access.require_two_factor must be true or false")
     if errors:
         raise ConfigError("invalid config:\n  - " + "\n  - ".join(errors))
 
