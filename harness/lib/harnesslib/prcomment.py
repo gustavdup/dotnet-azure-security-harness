@@ -4,9 +4,11 @@ One sticky comment per pull request, found by the hidden marker MARKER and edite
 is rendered from the verdict job's verdict.json only (rows, findings, warn gates), so it never
 decides anything: the `verdict` check does.
 
-Content: the verdict line; a table of the blocking checks (what is wrong in plain language, where,
-how to fix it, with a link to the job log); the checks that could not run (INFRA); then the warn
-only and passed checks, collapsed. Fix text comes from harness/config/fix-hints.yml.
+Content: the verdict line ("PASSED WITH n WARNINGS" when checks warned); a table of the blocking
+checks (what is wrong in plain language, where, how to fix it, with a link to the job log); the
+checks that could not run (INFRA); the warnings (open on a pass); every check grouped (Check,
+Protects against, Mode, Result). Fix text comes from harness/config/fix-hints.yml. Below the latest
+run, the earlier runs of the pull request, one collapsed dropdown each (3.3, "run history").
 
 Safety:
 - No secret values. Gitleaks findings show the rule and file:line only. A test's assertion
