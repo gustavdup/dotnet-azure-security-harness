@@ -21,8 +21,10 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -170,6 +172,8 @@ class Context:
     # GHSA id -> {package name (lower case): [first patched versions, '' for a range with none]},
     # from the GitHub advisory database (fixed_versions). An advisory not here was not looked up.
     fixed: dict = field(default_factory=dict)
+    # 3.2.1: gate runs of this pull request's workflow in the last hour (None: not counted).
+    recent_runs: int | None = None
 
 
 def _job_link(check: str, ctx: Context, text: str = "") -> str:
@@ -391,8 +395,17 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                  f"block{'' if len(block) + len(untrusted) != 1 else 's'} this pull request"),
         "INFRA": f"INFRA: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run (not a pass)",
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
+        "DRAFT": "DRAFT: quick checks only (not a pass)",
     }.get(overall, esc(overall or "unknown"))
     lines += [f"### Security harness: {head}", ""]
+    if overall != "DRAFT" and ctx.recent_runs is not None and ctx.recent_runs >= NUDGE_RUNS:
+        lines += [NUDGE_TEXT.format(n=int(ctx.recent_runs)), ""]
+    not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
+    if overall == "DRAFT" or not_run:
+        lines += ["Draft: quick checks only. Full checks run when marked ready for review. Mark the pull request ready for review (`gh pr ready`) to run them; "
+                  "quick-check failures below still need fixing.", ""]
+        if not_run:
+            lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
     commit = str(verdict.get("commit") or "")[:12]
     meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
     links = [f"[run summary]({ctx.run_url})" if ctx.run_url else "", f"[how to read this]({ctx.readme_url})"]
@@ -485,6 +498,42 @@ def api_call(method: str, path: str, token: str, body: dict | None = None):
         return 0, None
 
 
+NUDGE_RUNS = 3
+NUDGE_TEXT = ("Tip: {n} gate runs on this pull request in the last hour. While you iterate, convert it to a draft "
+              "(`gh pr ready --undo`): drafts run the quick checks only. Mark it ready (`gh pr ready`) for the full gate.")
+
+
+def recent_runs(api, repo: str, run_id: str, branch: str, now: datetime | None = None, pr: int | None = None,
+                action: str = "") -> int | None:
+    """Full gate runs of this run's workflow on this branch in the last hour, this run included
+    (3.2.1 nudge). Runs from before the pull request was last marked ready (its draft runs) do not
+    count, and the ready_for_review run itself never nudges. None when it cannot be read: then no
+    nudge, never an error."""
+    if not (repo and run_id and branch and pr) or action == "ready_for_review":
+        return None
+    try:
+        now = now or datetime.now(timezone.utc)
+        since_dt = now - timedelta(hours=1)
+        st, events = api("GET", f"/repos/{repo}/issues/{int(pr)}/events?per_page=100")
+        if st != 200 or not isinstance(events, list):
+            return None
+        ready = [str(e.get("created_at") or "") for e in events if isinstance(e, dict) and e.get("event") == "ready_for_review"]
+        if ready:
+            last = datetime.strptime(max(ready), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            since_dt = max(since_dt, last)
+        st, run = api("GET", f"/repos/{repo}/actions/runs/{run_id}")
+        wid = (run or {}).get("workflow_id") if st == 200 and isinstance(run, dict) else None
+        if not isinstance(wid, int):
+            return None
+        since = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        st, data = api("GET", f"/repos/{repo}/actions/workflows/{wid}/runs?event=pull_request&per_page=1"
+                              f"&branch={urllib.parse.quote(branch, safe='')}&created=%3E%3D{since}")
+        n = (data or {}).get("total_count") if st == 200 and isinstance(data, dict) else None
+        return n if isinstance(n, int) else None
+    except Exception:  # noqa: BLE001 - a tip never breaks the comment
+        return None
+
+
 def job_urls(api, repo: str, run_id: str, attempt: str) -> dict:
     """Job name -> log URL for this run attempt (needs actions: read). {} when unavailable."""
     out: dict = {}
@@ -568,6 +617,7 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
     _docs(ctx, verdict, server, repo)
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
+        ctx.recent_runs = recent_runs(api, repo, run_id, env.get("HEAD_REF", ""), pr=pr, action=env.get("PR_ACTION", ""))
     ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx)
     if out:
@@ -633,6 +683,9 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
     if verdict is None:
         notes.append(report.annotation("error", "The verdict report is missing (cancelled or crashed). This is not a pass.",
                                        title="verdict"))
+    elif verdict.get("overall") == "DRAFT":
+        notes.append(report.annotation("notice", "Draft: quick checks only. Full checks run when marked ready for review "
+                                       "(gh pr ready). A draft verdict is never a pass.", title="verdict: draft"))
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:

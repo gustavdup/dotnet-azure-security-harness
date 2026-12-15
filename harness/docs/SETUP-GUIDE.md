@@ -533,6 +533,40 @@ the enforcement.
 is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.
 Unstage it afterwards.
 
+### 1.13 Work in drafts, mark ready to merge (3.2.1)
+
+**Where:** every pull request. **Who:** every developer and every coding agent.
+
+A draft pull request runs the **quick checks** only: secrets and key files (PR-04, PR-04-KEYS),
+Semgrep (PR-02, PR-02-HX, PR-05), and the workflow and policy guards (PR-09, WF-01, WF-02,
+HX-SUPPRESS, HX-POLICY, HX-RESULTS). The build, NuGet Audit, analysers, unit and security tests,
+Checkov, dependency review, CodeQL and the pull request comment wait. Their rows read "not run:
+draft", and the `verdict` check stays red on a draft on purpose: "Draft: quick checks only. Full
+checks run when marked ready for review." Marking the pull request ready (`gh pr ready`) runs the
+full gate on its head commit; every later push to it runs the full gate too.
+
+1. Make sure the callers list `ready_for_review` (the 3.2.1 `pr-gate.yml` and `codeql.yml`
+   templates do) and pass `draft-quick-checks: true` in `pr-gate.yml`.
+2. Agents: paste `harness/templates/agents/draft-pull-requests.md` into `AGENTS.md`, `CLAUDE.md`
+   or the Copilot instructions file (.github/copilot-instructions.md).
+3. People: open pull requests with **Create draft pull request**, mark them ready when done.
+
+When a pull request that is not a draft has 3 or more gate runs within an hour, the comment
+suggests converting it to a draft while iterating.
+
+| Mistake | What happens |
+| --- | --- |
+| Forget to open as a draft | Every push runs the full gate: more Actions minutes, same safety |
+| Forget to mark ready | `verdict` stays red; the pull request cannot merge until it is marked ready and the full gate passes |
+| Mark ready too early | The full gate runs; convert back with `gh pr ready --undo` to iterate cheaply |
+| A caller without `ready_for_review` | Marking ready starts no run; push a commit (or update the caller) to run the full gate |
+
+Forgetting costs minutes, never safety: a draft verdict is never a pass, and the draft flag comes
+from GitHub's event payload, not from anything in the pull request.
+
+**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped, and
+`verdict` red with the draft message. Mark it ready: a new run with every job.
+
 ---
 
 ## 2. Azure

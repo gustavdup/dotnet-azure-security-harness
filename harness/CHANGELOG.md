@@ -7,6 +7,42 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.2.1 (15 Dec 2026)
+
+**Draft mode.** An agent or developer iterating on a pull request no longer pays for the full gate
+on every push.
+
+- **Drafts run the quick checks only** (callers with `draft-quick-checks: true`): secrets and key
+  files, Semgrep, and the workflow and policy guards. The build, NuGet Audit, analysers, unit and
+  security tests, Checkov, dependency review and the pull request comment are skipped and show
+  "not run: draft", never PASS. The draft flag is read from GitHub's event payload
+  (`github.event.pull_request.draft`), never from repo content.
+- **A draft verdict is never a pass.** Overall `DRAFT` (exit code 4), so the required `verdict`
+  check stays red with "Draft: quick checks only. Full checks run when marked ready for review."
+  A quick-check failure still blocks and shows as usual.
+- **Ready for review runs the full gate.** The `pr-gate` and `codeql` caller templates and
+  `gate.yml` add `ready_for_review` to the `pull_request` types; every later push to a pull
+  request that is not a draft runs the full gate. CodeQL skips drafts and runs when the pull
+  request is marked ready, so the code scanning rule has results for the commit that merges.
+  Push to main is unchanged.
+- **Nudge.** When a pull request that is not a draft has 3 or more gate runs within an hour, the
+  comment suggests converting it to a draft while iterating.
+- **Agent snippet:** `harness/templates/agents/draft-pull-requests.md` for `AGENTS.md`,
+  `CLAUDE.md` or `.github/copilot-instructions.md`. SETUP-GUIDE 1.13 "Work in drafts, mark ready
+  to merge".
+
+### Upgrading from 3.2.0
+1. Bump the callers to v3.2.1 (Dependabot or by hand). Without the next two steps nothing changes:
+   every pull request still runs the full gate.
+2. `.github/workflows/pr-gate.yml`: under `pull_request:` add
+   `types: [opened, synchronize, reopened, ready_for_review]`, and under the harness job's `with:`
+   add `draft-quick-checks: true` (copy both from `harness/templates/caller/pr-gate.yml`).
+   Add the `types:` line before or with the input: with the input and without the type, marking a
+   draft ready starts no run (push a commit to run the full gate).
+3. `.github/workflows/codeql.yml`: the same `types:` line and the harness job's
+   `if: github.event_name != 'pull_request' || !github.event.pull_request.draft`.
+4. Optional: paste the agent snippet into the repo's agent instructions.
+
 ## 3.2.0 (15 Dec 2026)
 
 **Controls first.** A lock table for gate modes, deadlines for security alerts with the KEV

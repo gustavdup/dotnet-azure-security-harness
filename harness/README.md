@@ -52,6 +52,11 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 | SDK currency and workflow hardening | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
 | Dependency review (needs Code Security, skipped when off) | PR-03 (Tier 1 only) |
 
+On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
+Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
+is `DRAFT`, never a pass. Mark the pull request ready for review to run the full gate
+(SETUP-GUIDE 1.13).
+
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the
 file and line where the tool gives them. Findings at the same file and line share one annotation.

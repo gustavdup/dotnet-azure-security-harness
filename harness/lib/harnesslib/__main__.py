@@ -887,7 +887,7 @@ def cmd_aggregate(a):
             job, _, value = x.partition("=")
             digests[job] = result.DUPLICATE if job in digests else value
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, repo_root=REPO, central_dir=CENTRAL,
-                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests)
+                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft)
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "verdict.json").write_text(report.verdict_json(v), encoding="utf-8")
@@ -1177,6 +1177,8 @@ def main(argv=None) -> int:
     s.add_argument("--findings", help="findings sidecar folder (display only)")
     s.add_argument("--digest", action="append",
                    help="JOB=VALUE, once per job, from that job's results-digest output: its artifact must match it")
+    s.add_argument("--draft", action="store_true", help="3.2.1: a draft pull request (from the event payload): only the "
+                   "quick-check jobs ran; the others show not run: draft and the verdict is never a pass")
     s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
                    "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
     s.set_defaults(fn=cmd_aggregate)
