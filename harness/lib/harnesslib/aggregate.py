@@ -82,6 +82,8 @@ class Verdict:
     # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
     # comment, the report and an annotation warn before a date turns every pull request red.
     upcoming_blocks: list[dict] = field(default_factory=list)
+    # Rollout values the lock table changed ("(forced: ...)"): shown, never an error in 3.2.0.
+    rollout_notes: list[str] = field(default_factory=list)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
     commit: str = ""
@@ -183,9 +185,10 @@ def aggregate(
         any_r = next(iter(results.values()))
         v.run_id, v.commit = any_r.run_id, any_r.commit
 
+    pending_locked: list[dict] = []
     for c in expected:
         r = results.get(c.id)
-        gate = rollout.gate(c.id)
+        gate = rollout.gate(c.id, today)
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
         if r is None and owners.get(c.id) in rejected:
             # Its job's results were refused (HX-RESULTS): say so, not just "missing". Never a pass,
@@ -201,7 +204,10 @@ def aggregate(
         )
         row.page = c.page_on_fail and outcome == "BLOCK" and r is not None and r.status == "FAIL"
         if outcome != "PASS" and r is not None:
-            row.findings = findings_for(c.id)[:MAX_REPORT_FINDINGS]
+            all_found = findings_for(c.id)
+            row.findings = all_found[:MAX_REPORT_FINDINGS]
+            # PR-02 findings of a locked rule that moves into PR-02-HX on a date (display only).
+            pending_locked += [x for x in all_found if isinstance(x, dict) and x.get("blocks_from")]
         v.rows.append(row)
         if outcome == "NOT_CONFIGURED":
             v.not_configured.append(f"{c.id} ({c.name})")
@@ -218,12 +224,14 @@ def aggregate(
         v.not_configured.append(f"{c.id} ({c.name})")
 
     v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
+    v.upcoming_blocks += locked_announcements(pending_locked, today)
+    v.rollout_notes = rollout.notes([c.id for c in expected] + [POLICY_CHECK, RESULTS_CHECK], today)
 
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
         check_id=POLICY_CHECK, name="Suppressions, baselines and skip allowlist", owner="[Security owner]",
         card="gate-drift", status="FAIL" if v.policy_errors else "PASS", outcome=pol_outcome,
-        reason="; ".join(v.policy_errors)[:500] if v.policy_errors else "ok", mode="block",
+        reason="; ".join(v.policy_errors)[:500] if v.policy_errors else "ok", mode=rollout.gate(POLICY_CHECK, today).mode_text,
         passed=0 if v.policy_errors else 1, total=1, new_findings=len(v.policy_errors),
     ))
 
@@ -236,7 +244,7 @@ def aggregate(
         tampered = TAMPERED in rejected.values()
         v.rows.append(Row(check_id=RESULTS_CHECK, name="Result files readable and unchanged", owner="[Dev lead]",
                           card="gate-drift", status="FAIL", outcome="BLOCK",
-                          reason=RESULTS_TAMPERED if tampered else RESULTS_UNREADABLE, mode="block",
+                          reason=RESULTS_TAMPERED if tampered else RESULTS_UNREADABLE, mode=rollout.gate(RESULTS_CHECK, today).mode_text,
                           detail="; ".join(v.errors)[:500],
                           findings=[{"file": None, "line": None, "message": e[:300]} for e in v.errors[:MAX_REPORT_FINDINGS]]))
         outcomes.append("BLOCK")
@@ -278,7 +286,7 @@ def upcoming_blocks(rows: list[Row], rollout: P.Rollout, registry: P.Registry, r
     out: list[dict] = []
     by_id = {r.check_id: r for r in rows}
     for c in registry.workflows.get("pr-gate", []):
-        g = rollout.gate(c.id)
+        g = rollout.gate(c.id, today)
         d = g.flip_date()
         if d is None or g.kind == "warn" or not 0 < (d - today).days <= days:
             continue
@@ -304,9 +312,32 @@ def upcoming_blocks(rows: list[Row], rollout: P.Rollout, registry: P.Registry, r
     return sorted(out, key=lambda x: (x["days_left"], x["check_id"]))
 
 
+def locked_announcements(pending: list[dict], today: date) -> list[dict]:
+    """"Blocks soon" for PR-02-HX: this run's PR-02 findings of community rules that move into
+    PR-02-HX (always blocks) on their locked-rules.yml date. Announced from the release on, not
+    only in the last 14 days, so teams have the whole window to fix or except them."""
+    by_date: dict[str, int] = {}
+    for x in pending:
+        try:
+            d = P.to_date(x.get("blocks_from"), "blocks_from")
+        except P.PolicyError:
+            continue
+        if d > today:
+            by_date[d.isoformat()] = by_date.get(d.isoformat(), 0) + 1
+    return [{"kind": "locked", "check_id": "PR-02-HX", "name": "Injection flaws (always blocks)", "date": d,
+             "days_left": (date.fromisoformat(d) - today).days, "findings": n, "what": "findings", "owner": "[Security owner]"}
+            for d, n in sorted(by_date.items())]
+
+
 def upcoming_text(u: dict) -> str:
     """One plain line: "In 13 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings"."""
     when = f"In {u['days_left']} day{'s' if u['days_left'] != 1 else ''} ({u['date']})"
+    if u.get("kind") == "locked":
+        n = u.get("findings") or 0
+        return (f"{when} PR-02-HX (injection flaws, always blocks) takes over the Semgrep injection rules (SQL, "
+                f"deserialisation, XXE): {n} finding{'s' if n != 1 else ''} in this run will block then, whatever "
+                f"PR-02's mode or baseline. Fix {'them' if n != 1 else 'it'}, or add a PR-02-HX suppression "
+                f"(python -m harnesslib locked-findings prints the entries)")
     if u["kind"] == "baseline":
         return (f"{when} the {u['name']} expires: HX-POLICY then blocks every pull request until it is renewed "
                 f"or the backlog it covers is fixed")

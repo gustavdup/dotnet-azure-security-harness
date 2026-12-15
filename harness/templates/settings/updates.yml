@@ -1,5 +1,5 @@
 # Update settings for this product repo (harness README "Versions and updates"). Dependabot reads
-# only .github/dependabot.yml; WF-01 fails when it does not follow this file (jobs, schedule,
+# only .github/dependabot.yml; WF-02 fails when it does not follow this file (jobs, schedule,
 # groups). Copy .github/dependabot.yml from harness/templates/dependabot/ and keep both in step.
 version: 1
 
