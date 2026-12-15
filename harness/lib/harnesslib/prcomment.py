@@ -53,6 +53,8 @@ CHECK_JOB = {
     "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
+TAMPER_REASON = "results_changed_after_seal"  # aggregate.RESULTS_TAMPERED
+UNTRUSTED = ("results_not_trusted", "results_not_verified")  # aggregate.UNTRUSTED_REASON values
 TEST_FALLBACK = "See the test's message; fix the code or the test."
 
 
@@ -163,6 +165,7 @@ class Context:
     job_urls: dict = field(default_factory=dict)  # job name -> html_url
     dependabot: bool = False
     readme_url: str = "harness/README.md"
+    rollout_url: str = "harness/README.md#rollout-dates"
     fork: bool = False
 
 
@@ -214,8 +217,10 @@ def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bo
     if f.get("package"):
         sev = esc(f.get("severity") or ("High or Critical" if check == "PR-01" else "Moderate" if check == "PR-01-MED" else ""), 20)
         if dependabot:
-            return _fmt(f"This update brings in a package with a known {sev} vulnerability: {{package}} version {{version}} ({{advisory}})", f, job_link)
-        return _fmt(f"{{package}} {{version}} has a known {sev} vulnerability ({{advisory}})", f, job_link)
+            return _fmt(f"This update brings in a package with a known {sev} vulnerability: {{package}} version {{version}} ({{advisory}})", f, job_link) + (
+                f"; in {esc(f['via'], 200)}" if f.get("via") else "")
+        via = f"; brought in by {esc(f['via'], 200)}" if f.get("via") else ""
+        return _fmt(f"{{package}} {{version}} has a known {sev} vulnerability ({{advisory}})", f, job_link) + via
     if check in ("PR-04",) or (f.get("rule") and str(f.get("message", "")).startswith("secret (")):
         return f"Secret found by rule {code(f.get('rule') or '?')} (value not shown)"
     if f.get("rule") and check == "PR-02":
@@ -258,6 +263,21 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
     return out
 
 
+def _upcoming_text(u: dict) -> str:
+    from .aggregate import upcoming_text
+    try:
+        return upcoming_text(u)
+    except (KeyError, TypeError):
+        return str(u.get("check_id", ""))
+
+
+def _docs(ctx: Context, verdict: dict | None, server: str, repo: str) -> None:
+    """Doc links at the harness release that ran (doclinks.harness_url), not the product repo."""
+    v = verdict or {}
+    ctx.readme_url = doclinks.harness_url("reading-the-results", server, v.get("harness_source") or "", v.get("harness_version") or "", repo)
+    ctx.rollout_url = doclinks.harness_url("rollout-dates", server, v.get("harness_source") or "", v.get("harness_version") or "", repo)
+
+
 def _block_date(r: dict, warn_gates: list) -> str:
     for g in warn_gates:
         if g.get("check_id") == r["check_id"]:
@@ -276,7 +296,11 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                   f"Open the [run]({ctx.run_url}) and re-run the failed jobs." if ctx.run_url else "Re-run the workflow."]
         return "\n".join(lines) + "\n"
     rows = [r for r in verdict.get("rows") or [] if isinstance(r, dict) and r.get("check_id")]
-    block = [r for r in rows if r.get("outcome") == "BLOCK"]
+    results_row = next((r for r in rows if r["check_id"] == "HX-RESULTS" and r.get("outcome") == "BLOCK"), None)
+    tampered = bool(results_row and results_row.get("reason") == TAMPER_REASON)
+    # Checks whose job's results were refused: listed with HX-RESULTS, never as findings.
+    untrusted = [r for r in rows if r.get("outcome") == "BLOCK" and r.get("reason") in UNTRUSTED]
+    block = [r for r in rows if r.get("outcome") == "BLOCK" and r not in untrusted and not (tampered and r is results_row)]
     infra = [r for r in rows if r.get("outcome") == "INFRA"]
     warn = [r for r in rows if r.get("outcome") == "WARN"]
     passed = [r for r in rows if r.get("outcome") == "PASS"]
@@ -284,7 +308,9 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     overall = verdict.get("overall", "")
     head = {
         "PASS": "PASS: nothing blocks this pull request",
-        "FAIL": f"FAIL: {len(block)} check{'s' if len(block) != 1 else ''} block{'' if len(block) != 1 else 's'} this pull request",
+        "FAIL": ("FAIL: the harness's results were changed by code in this pull request" if tampered else
+                 f"FAIL: {len(block) + len(untrusted)} check{'s' if len(block) + len(untrusted) != 1 else ''} "
+                 f"block{'' if len(block) + len(untrusted) != 1 else 's'} this pull request"),
         "INFRA": f"INFRA: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run (not a pass)",
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
     }.get(overall, esc(overall or "unknown"))
@@ -295,8 +321,25 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines += [", ".join(m for m in meta if m) + ". " + " · ".join(x for x in links if x), ""]
     if ctx.dependabot and (block or infra):
         lines += ["This is a Dependabot update. The findings below come with the new package versions.", ""]
+    upcoming = [u for u in verdict.get("upcoming_blocks") or [] if isinstance(u, dict)]
+    if upcoming:
+        lines += [f"**Blocks soon:** {esc(_upcoming_text(u), 300)}." for u in upcoming[:5]]
+        lines += [f"Fix them before then, or move the date in rollout.yml with a reviewed change ([rollout dates]({ctx.rollout_url})).", ""]
     if overall == "CONFIG_ERROR":
         lines += [f"- {esc(e)}" for e in verdict.get("errors") or []] + [""]
+    if tampered:
+        h = hints.find("HX-RESULTS", TAMPER_REASON)
+        lines += ["**Results changed after they were sealed (blocked on purpose)**", "",
+                  _fmt(h.what, {}, _job_link("HX-RESULTS", ctx)) if h.what else "Code in this pull request changed the harness's results.",
+                  "", f"Fix: {_fmt(h.fix, {}, _job_link('HX-RESULTS', ctx))}" if h.fix else "", ""]
+        lines += [f"- {esc(e.get('message', ''), 250)}" for e in (results_row.get("findings") or [])[:5]]
+        if untrusted:
+            lines += ["", "Not counted because of this (each blocks until the results are trusted again, whatever its "
+                      "rollout mode): " + ", ".join(f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 60)}"
+                                                    for r in untrusted)]
+        lines.append("")
+    elif untrusted:
+        block = untrusted + block
     if block:
         lines += ["**Blocking**", "", "| Check | What is wrong | Where | Fix |", "|---|---|---|---|"]
         for r in block:
@@ -310,6 +353,12 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
             what = _fmt(h.what, {}, job_link) if h.what and h.level == "reason" else esc(r.get("reason", "") or "infra", 120)
             fix = _fmt(h.fix, {}, job_link) if h.fix and h.level == "reason" else f"Open the {job_link} log and re-run the job."
             lines.append(f"- {_check_label(r, ctx)}: could not run: {what} {fix}")
+            found = [normalise(x) for x in r.get("findings") or [] if isinstance(x, dict)]
+            if found:
+                # For a failed build: the first compile errors, so nobody has to dig in the log.
+                lines += [f"  - {_where(x) or 'no file'}: {esc(x.get('message', ''), 200)}" for x in found[:5]]
+                if len(found) > 5:
+                    lines.append(f"  - +{len(found) - 5} more in the {_job_link(r['check_id'], ctx)} log")
         lines.append("")
     if warn:
         lines += [f"<details><summary>Warn only ({len(warn)}): these do not block yet</summary>", "",
@@ -432,8 +481,8 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
         verdict = None
     fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
     ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
-                  dependabot=author == "dependabot[bot]", fork=fork,
-                  readme_url=doclinks.url("reading-the-results", server, repo))
+                  dependabot=author == "dependabot[bot]", fork=fork)
+    _docs(ctx, verdict, server, repo)
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
     body = render(verdict, hints, ctx)
@@ -476,8 +525,8 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         verdict = None
     fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
     ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
-                  dependabot=author == "dependabot[bot]", fork=fork,
-                  readme_url=doclinks.url("reading-the-results", server, repo))
+                  dependabot=author == "dependabot[bot]", fork=fork)
+    _docs(ctx, verdict, server, repo)
     if repo and run_id and token and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
     body = render(verdict, hints, ctx).replace(MARKER, "", 1).lstrip("\n")

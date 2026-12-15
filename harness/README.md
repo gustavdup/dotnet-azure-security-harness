@@ -84,8 +84,38 @@ that passed. It never decides anything: `verdict` does.
   and `pull-requests: write` for the comment. It reads no secrets. It checks out the pull
   request's `harness/` folder like the other jobs; the token is passed to the one posting step
   only. A pull request from a branch in this repo is written by someone who can already comment.
+- What each kind of row says (3.1.3):
+  - A vulnerable package (PR-01, PR-01-MED) names the project that brings it in, and whether it
+    is a direct or a transitive reference. PR-03 names the package, version, advisory and the
+    manifest file from the dependency review step.
+  - WF-01 gives a fix for the exact problem (continue-on-error on the verdict job,
+    pull_request_target, a harness call at a branch, an unpinned action, and so on).
+  - A failed build (PR-01-CA INFRA `build_failed`) lists the first compile errors with file and
+    line under "Could not run".
+  - A check with no result says so ("No result: the job that runs this check did not report it"),
+    not the text of a finding.
+  - **Results changed after they were sealed.** When code in the pull request (a test, a build
+    step, an MSBuild target) changed the harness's result files or job outputs, HX-RESULTS blocks
+    with its own section: "blocked on purpose", what to remove, and that a re-run does not help.
+    The checks of that job are listed as "not counted", never as findings, and block whatever
+    their rollout mode. A job that crashed before it sealed its results says "published no seal"
+    instead, which a re-run fixes.
+  - **Blocks soon.** Within 14 days of a `warn-until` or `backlog_blocks_from` date, a warn gate
+    that has findings in this run gets a line at the top: "In 13 days (2026-12-28) PR-07-BASICAUTH
+    will block: 2 existing findings". The same line is in the run summary and an annotation. A
+    dated baseline that expires within 14 days is listed too (HX-POLICY then blocks every pull
+    request). The nightly run lists the same dates as annotations (it cannot see pull request
+    findings). See [section 5](#rollout-dates) for what to do.
+- The "how to read this" link points at this README in the harness repo at the release the run
+  used (`<harness repo>/blob/v<version>/harness/README.md`), not at the product repo, which has no
+  copy of it.
 - No AI is involved. Anyone with Copilot can also use GitHub's built-in "Explain error" on a
   failed job.
+- Where the same summary is: the run's **Summary** page, under the `verdict` job and the caller's
+  `verdict` job (job summaries), plus one annotation per blocking check on the `verdict` check.
+  The check run's own "output" field (the Checks API) stays empty: writing it needs
+  `checks: write` on the caller's `verdict` job, which every product repo would have to add, so
+  it is not done.
 
 Only `verdict` is required. It reads the result files, not the job colours, so it also fails on a
 missing result, a skipped test or a crashed job.
@@ -208,7 +238,23 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 - `warn`: always warns, never blocks. Needs a `note` saying why. Not allowed for PR-04 or PR-04-KEYS (secrets must be able to block). Every run, the PR comment and the dashboard list it as "always warns", so it stays visible.
 
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
-the Azure dashboard show every gate still in warn mode with the days left.
+the Azure dashboard show every gate still in warn mode with the days left. From 14 days before a
+flip, every pull request run whose findings would then block says so at the top of the comment
+("In 13 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings"), the run summary lists
+it under "Blocks soon", and the nightly adds an annotation for each gate and dated baseline that
+flips within 14 days.
+
+**Working the backlog before a flip.** On the first push to the default branch (a full scan),
+read each warn gate's count in the run summary. Then, per gate:
+
+1. Fix what you can in ordinary pull requests while the gate warns.
+2. For findings that must stay for now: PR-02 and PR-07 backlog goes into the dated baseline
+   (`baselines:` in rollout.yml, the fingerprint file for Semgrep and Checkov's own
+   baseline), package advisories into dated suppressions (section 3).
+3. When the "Blocks soon" line appears and the count is not zero, either finish the work or move
+   the date with a reviewed pull request (one extension per gate). Do not let the date pass with
+   findings left: every pull request turns red on that day, including ones that do not touch the
+   code with the findings.
 
 To move a date, open a pull request that changes `rollout.yml`. CODEOWNERS asks the dev lead and
 the security owner. Allow one extension per gate.
