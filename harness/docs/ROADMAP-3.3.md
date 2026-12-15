@@ -1,6 +1,6 @@
 # Roadmap: 3.3, solid
 
-3.3 adds no new checks or features. The three dashboards and their collectors follow in 3.3.1 (section at the end). It finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
+3.3 adds no new checks or features. The three dashboards, their collectors and the GitHub 2FA and access drift check follow in 3.3.1 (section at the end). It finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
 
 3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to rg-harness-app. rg-harness-app is upgraded once, after 3.3.1 (see that section); until then the 3.3 Azure checks run in the fresh-install resource group.
 
@@ -26,11 +26,14 @@ Every item is tested before release on real pull requests in the test app (harne
 - Display names only. Check ids, workflow file names, job keys and Azure row keys (`check_id`, `workflow`, `dedup_key`) stay: they are configuration keys in product repos and alert queries.
 - Workflows: `Security gate (pull requests and main)`, `Nightly security check (main, settings, updates)`, `New advisories watch (every 4 hours)`, `CodeQL code scan`, `Dependabot auto-merge (optional)`. The caller templates get the same `name:` lines.
 - The inner `verdict` job in pr-gate becomes `Results and fix-it summary`, so the checks list shows one `verdict` (the caller's, the required check).
+- Job display names, plain words first and the tool in the job's small text: `Build the harness image (this repo only)`, `Security checks` (the caller's group job), `Secrets and private keys in code`, `Code security scan (injection, unsafe patterns)`, `Build, vulnerable packages and unit tests`, `Security tests (access, tenants, secrets)`, `Azure infrastructure settings`, `Pipeline safety and .NET version`, `Harness self-test (this repo only)`, `New dependencies review (needs GitHub Code Security)`, `Post results to the pull request`, `Send alerts (main branch only)`. Draft-mode jobs follow the same style.
+- The required check shows as `Verdict` if GitHub still matches it to the `verdict` rule (tested on a throwaway pull request first). If not, it stays `verdict` and the upgrade steps (ruleset first, then callers) are written up for a later release. The job id stays `verdict` either way.
+- **Draft pull requests are not red.** On a draft, the caller's gate job reports under its own name, `Draft: quick checks` (green or red on the quick checks only), and the required check is not reported, so the merge box shows it as expected and waiting, never as passed. It is never made green, neutral or skipped on a draft, because GitHub counts all three as passing for a required check. The draft summary says in plain words that the full checks run when the pull request is marked ready for review and that merging needs them. WF-01 accepts only this exact name form in the caller template.
 - `checks.yml` gains `title`, `protects`, `tool`, `group` and `internal` per check. `protects` is the "which gap it closes" column the brief asked for. The verdict rows carry them; the comment, the job summary, notify (`alert_title`) and the dashboards show the title with the id in small text.
 - The check tables in `harness/README.md`, SETUP-GUIDE and the checks reference are rewritten from `checks.yml`: plain title and what it protects against first, the tool (NuGet Audit, Semgrep, Gitleaks, Checkov) and the id in a smaller column. A unit test keeps the README table in step with `checks.yml`.
 - The example security tests drop the T01 to T04 prefixes. fix-hints.yml keeps the old keys for one release (removed in 3.4).
 
-**Test plan:** every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
+**Test plan:** a draft pull request shows `Draft: quick checks` and the required check as expected (not failed, not passed), and ready for review always produces the required check from a full run (reproducers: a skipped, neutral or renamed job never passes the required check; the draft flag cannot be forged from pull request content). Every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
 
 ### Pull request comment (6, 8)
 
@@ -62,9 +65,9 @@ Check in a real alert e-mail and in the portal that each rule's display name and
 
 A full review of the whole harness (not only the 3.3 diff) with fixes, the reproducer suite with 0 bypassed, and the fresh install from C, all green before the tag.
 
-## 3.3.1: three dashboards and the collectors that feed them (2, 10)
+## 3.3.1: dashboards, collectors and the access drift check (2, 10)
 
-A follow-up release after 3.3, so 3.3 stays a cleanup release. Collectors are nightly jobs that read data the checks do not produce (Dependabot pull requests, Actions runs, pull request gate runs) from the GitHub API and send it to Azure for the dashboards.
+A follow-up release after 3.3, so 3.3 stays a cleanup release. Both parts are built alongside 3.3 and merge after the 3.3 tag. Collectors are nightly jobs that read data the checks do not produce (Dependabot pull requests, Actions runs, pull request gate runs) from the GitHub API and send it to Azure for the dashboards.
 
 
 - One build script writes three dashboards: `security-harness` ("Action needed", keeps the existing resource name so bookmarks land there), `security-harness-health` ("Harness health"), `security-harness-activity` ("Pull requests and Actions"). Header links to the other two.
@@ -75,8 +78,21 @@ A follow-up release after 3.3, so 3.3 stays a cleanup release. Collectors are ni
 - `dashboard.bicep`: three explicit resources (`loadJsonContent` needs a literal path).
 
 **Test plan:** every panel query parses, panel ids are unique, Bicep builds, a least-privilege test per new job. Azure: each panel shows test-app data (no "no data" panel where rows exist), header links open the other dashboards, "Action needed" lists an overdue fixture, no rule fires on `pr_run` rows.
-- **Fresh install check for 3.3.1:** the 3.3 fresh-install steps rerun for the dashboards only (setup.sh, three dashboards with data, header links).
-- **Azure upgrade of rg-harness-app (after the 3.3.1 tag).** One upgrade from the 3.1.3 install straight to 3.3.1 using only the CHANGELOG: `setup.sh --adopt`, the full setup (schema 2 and the 3.3.1 additions, alert rules, three dashboards), `--add-repo` for each repo, then the test app's `HARNESS_AZURE_SCHEMA` set to 2. Check: `vuln_alert` and collector rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
+
+### GitHub 2FA and access drift check (moved from 3.4)
+
+The brief lists MFA on the Git platform as P0. Access drift is who or what can get into the repos, as opposed to settings drift (GH-BASELINE) and new code no check covers (SELF-IMPROVEMENT.md).
+
+- **repo-baseline verify:** two-factor required where the owner is an organization. On a personal-account repo it reports NOT_CONFIGURED with the reason, never PASS.
+- **A new nightly check:** collaborators and their permission, outside collaborators, deploy keys (and whether they can write), webhooks (host only, never secrets), installed GitHub Apps and their permissions where readable, self-hosted runners. New entries since the last run are findings: a new admin, a write deploy key or a new webhook is high, a new read collaborator is a warning. The first run records a baseline and is never a pass by itself.
+- An `accepted access` list with owner and expiry, like suppressions, stops repeat findings.
+- An endpoint the token cannot read reports INFRA or NOT_CONFIGURED with the permission it needs, never PASS.
+- Findings show in the nightly summary and Azure rows like the other estate checks, with fix hints and a `checks.yml` entry.
+
+**Test plan:** detection unit tests from recorded fixtures (read-only calls on the real repos; nothing is created); a reproducer that a token which cannot read never passes; on the test repos, the first nightly records the baseline and a later run with no change reports nothing new. Azure: the rows arrive after the rg-harness-app upgrade.
+
+- **Fresh install check for 3.3.1:** the 3.3 fresh-install steps rerun for the dashboards and the access drift check only (setup.sh, three dashboards with data, header links, the access check's baseline run).
+- **Azure upgrade of rg-harness-app (after the 3.3.1 tag).** One upgrade from the 3.1.3 install straight to 3.3.1 using only the CHANGELOG: `setup.sh --adopt`, the full setup (schema 2 and the 3.3.1 additions, alert rules, three dashboards), `--add-repo` for each repo, then the test app's `HARNESS_AZURE_SCHEMA` set to 2. Check: `vuln_alert`, collector and access drift rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
 
 ## Verify while building
 
