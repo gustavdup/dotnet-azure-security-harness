@@ -1,7 +1,8 @@
-import pytest
 import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 from harnesslib import dotnet_currency as D
 from harnesslib import estate as E
@@ -317,12 +318,28 @@ def test_est07_suppression_covers_overdue_and_failed_update(fixtures):
     assert o.status == "PASS" and "could not fix" not in o.detail
 
 
-def test_est07_deadline_config_and_old_key_alias():
+def test_est07_deadline_config():
     assert E.deadlines({}) == (E.DEADLINE_DAYS, [])
-    days, notes = E.deadlines({"max_age_days_high": 7})
-    assert days["critical"] == days["high"] == 7 and days["medium"] == 90 and "deprecated" in notes[0]
-    days, notes = E.deadlines({"deadlines": {"high": 14}, "max_age_days_high": 7})
-    assert days["high"] == 14 and days["critical"] == 7 and "ignored" in notes[0]
+    days, notes = E.deadlines({"deadlines": {"high": 14}})
+    assert days["high"] == 14 and days["critical"] == 7 and notes == []
+
+
+@pytest.mark.parametrize("cfg,high", [({"max_age_days_high": 7}, 7), ({"max_age_days_high": "x"}, 30),
+                                      ({"deadlines": {"high": 14}, "max_age_days_high": 7}, 14)])
+def test_est07_old_key_is_refused_with_the_line_to_write(cfg, high):
+    """3.3.0: the 3.1.x key max_age_days_high (3.2.x only) is a configuration error, even next to deadlines."""
+    with pytest.raises(E.DeadlineError) as exc:
+        E.deadlines(cfg)
+    msg = str(exc.value)
+    assert "max_age_days_high" in msg and "removed in 3.3.0" in msg and "Delete it" in msg
+    assert f"`deadlines: {{kev: 2, critical: 7, high: {high}, medium: 90}}`" in msg
+    assert len(msg) <= 300   # EST-07 shows the first 300 characters
+
+
+def test_est07_old_key_makes_the_check_a_configuration_error_never_a_pass(fixtures):
+    o = E.github_alerts(lambda path: (200, []), "o/r", {}, datetime(2026, 12, 15, tzinfo=timezone.utc),
+                        {"max_age_days_high": 30}, set())
+    assert o.status == "INFRA" and o.reason == "configuration_error" and "max_age_days_high" in o.detail
 
 
 def test_est07_shipped_estate_yml_uses_the_defaults():
@@ -444,4 +461,4 @@ def test_est07_graphql_follows_cursors(fixtures):
 def test_est07_bad_deadline_is_a_config_error_not_a_pass(cfg):
     o = E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, cfg, set())
     assert (o.status, o.reason) == ("INFRA", "configuration_error")
-    assert any(w in o.detail for w in ("1 to 365", "not one of", "mapping"))
+    assert any(w in o.detail for w in ("1 to 365", "not one of", "mapping", "removed in 3.3.0"))
