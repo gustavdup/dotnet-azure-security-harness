@@ -40,7 +40,38 @@ def test_old_and_new_test_names_get_the_same_fix_hint():
         "The web host did not start in Production")
 
 
-def test_the_gitleaks_allowlist_names_the_renamed_config_test():
-    toml = (ROOT / "harness" / "github" / "pr-gate" / "PR-04-gitleaks" / "gitleaks.toml").read_text()
-    assert "examples/security-tests/ConfigGuardTests\\.cs$" in toml and "T03_ConfigGuardTests" not in toml
+def _examples_allowlist():
+    import tomllib
+    cfg = tomllib.loads((ROOT / "harness" / "github" / "pr-gate" / "PR-04-gitleaks" / "gitleaks.toml").read_text())
+    out = []
+    for rule in cfg.get("rules") or []:
+        for al in rule.get("allowlists") or []:
+            out += [(rule["id"], p) for p in al.get("paths") or [] if "examples/" in p]
+    return out
+
+
+def test_the_examples_allowlist_is_exact_paths_old_and_new():
+    entries = _examples_allowlist()
+    assert {p for _, p in entries} == {r"(^|/)examples/security-tests/ConfigGuardTests\.cs$",
+                                       r"(^|/)examples/security-tests/T03_ConfigGuardTests\.cs$"}, entries
+    for _, p in entries:
+        # An exact file: anchored at a path start and the end, no wildcard, class or alternation in the name.
+        body = p[len("(^|/)"):-1]
+        assert p.startswith("(^|/)") and p.endswith("$") and not re.search(r"[*+?\[\]{}|()]|\.(?![a-z])", body.replace("\\.", "")), p
     assert (EXAMPLES / "ConfigGuardTests.cs").exists()
+
+
+def test_a_secret_next_to_the_allowlisted_files_is_still_caught():
+    """Reproducer: only the two exact files are allowlisted (Go RE2 and Python agree on these patterns)."""
+    pats = [re.compile(p) for _, p in _examples_allowlist()]
+    allowed = ["examples/security-tests/ConfigGuardTests.cs", "examples/security-tests/T03_ConfigGuardTests.cs",
+               "product/examples/security-tests/ConfigGuardTests.cs"]
+    caught = ["examples/security-tests/UnauthenticatedRejectionTests.cs", "examples/security-tests/Other.cs",
+              "examples/security-tests/ConfigGuardTests.cs.bak", "examples/security-tests/XConfigGuardTests.cs",
+              "examples/security-tests/ConfigGuardTestsXcs", "examples/security-tests/T03_ConfigGuardTests.json",
+              "examples/security-tests/sub/ConfigGuardTests.cs", "examples/security-tests/appsettings.json",
+              "src/App/ConfigGuardTests.cs"]
+    for path in allowed:
+        assert any(p.search(path) for p in pats), path
+    for path in caught:
+        assert not any(p.search(path) for p in pats), path

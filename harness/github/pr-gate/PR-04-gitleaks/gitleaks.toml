@@ -34,7 +34,9 @@ secretGroup = 1
 keywords = ["123qwe"]
 [[rules.allowlists]]
 description = "Tests assert that the template password is absent, so they must name it"
-paths = ['''(?i)(^|/)test/[^/]+\.Tests?/''', '''(?i)(^|/)test/[^/]+(SecurityTests|ExposureTests)/''', '''(^|/)examples/security-tests/ConfigGuardTests\.cs$''']
+# The example config test by exact path. The old name (T03_ConfigGuardTests.cs, before 3.3) stays
+# for one release so a repo that copied it keeps its entry; removed in 3.4.
+paths = ['''(?i)(^|/)test/[^/]+\.Tests?/''', '''(?i)(^|/)test/[^/]+(SecurityTests|ExposureTests)/''', '''(^|/)examples/security-tests/ConfigGuardTests\.cs$''', '''(^|/)examples/security-tests/T03_ConfigGuardTests\.cs$''']
 
 # ABP-06: password-like values in JSON settings files.
 [[rules]]
