@@ -65,6 +65,9 @@ DEFAULTS: dict = {
         "block_deletion": True,
         "require_linear_history": True,
         "require_signed_commits": False,
+        # "auto": add the code_scanning rule (CodeQL, security alerts high or higher, errors) when
+        # CodeQL runs on every pull request (payloads.code_scanning_rule_wanted). false: never.
+        "require_code_scanning": "auto",
     },
     "tag_ruleset": {
         "name": "baseline-release-tags",
@@ -239,6 +242,8 @@ def validate(cfg: dict) -> None:
         errors.append("branch_ruleset.required_approvals must be an integer from 0 to 10")
     if not all(isinstance(c, str) and c for c in br["required_status_checks"]):
         errors.append("branch_ruleset.required_status_checks must be non-empty strings")
+    if br.get("require_code_scanning", "auto") not in ("auto", True, False):
+        errors.append("branch_ruleset.require_code_scanning must be \"auto\", true or false")
     iid = br["status_checks_integration_id"]
     if isinstance(iid, bool) or not isinstance(iid, int) or iid < 0:
         errors.append("branch_ruleset.status_checks_integration_id must be a GitHub App id (0 for any source)")

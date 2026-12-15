@@ -131,6 +131,16 @@ def test_github_alerts():
     assert E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, {}, set()).status == "PASS"
 
 
+def test_github_alerts_before_first_codeql_analysis():
+    """Code scanning answers 404 until CodeQL has analysed the default branch: INFRA with that reason."""
+    get = lambda p: (404, None) if "code-scanning" in p else (200, [])  # noqa: E731
+    o = E.github_alerts(get, "o/r", {"code_security": True}, NOW, {}, set())
+    assert (o.status, o.reason) == ("INFRA", "no_codeql_analysis_on_default_branch")
+    assert "no CodeQL analysis on the default branch yet" in o.detail
+    other = lambda p: (500, None) if "code-scanning" in p else (200, [])  # noqa: E731
+    assert E.github_alerts(other, "o/r", {"code_security": True}, NOW, {}, set()).reason == "github_api_error"
+
+
 def test_watch_heartbeat_ten_hours():
     def runs(hours):
         ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")

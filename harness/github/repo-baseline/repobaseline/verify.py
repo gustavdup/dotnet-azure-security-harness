@@ -354,7 +354,8 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
 
     # Rulesets ----------------------------------------------------------------
     cap = caps["rulesets"]
-    branch_exp = P.branch_ruleset_payload(cfg)
+    branch_exp = P.branch_ruleset_payload(cfg, ctx)
+    cs_wanted, cs_reason = P.code_scanning_rule_wanted(cfg, ctx)
     tag_exp = P.tag_ruleset_payload(cfg)
     if not cap.available:
         rows.append(Row("ruleset.branch", SKIPPED, cap.reason))
@@ -364,6 +365,8 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         k, w = classify(r, admin)
         if k == "ok" and isinstance(r.data, list):
             rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin)
+            if not cs_wanted:
+                rows.append(Row("ruleset.branch.code_scanning", SKIPPED, f"not required: {cs_reason}"))
             rows += _check_ruleset("ruleset.tag", tag_exp, r.data, runner, base, admin)
         else:
             reason = w or "unexpected response"
