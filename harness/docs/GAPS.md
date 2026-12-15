@@ -141,3 +141,29 @@ Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID
 | Install and release tooling, multi-repo | `repo-baseline init`, `setup.sh`, release workflow, templates | Reference is one repo with a manual install guide |
 | Self-tests block | HX-SELFTEST, HX-ACTIONLINT | Reference script tests are not a gate |
 | Proven by planted defects | 13 real drill PRs | Reference documents open known failures |
+
+## F. Idea: coverage drift check (not built)
+
+A nightly check that inventories the repo and reports anything new that the harness does not cover. Warn only, never block; routed to the harness owner and the "Harness health" dashboard. Optionally also an information-only note on the PR that adds it.
+
+| New in the codebase | Why uncovered | Signal |
+|---|---|---|
+| New ecosystem | No gate or Dependabot entry | `package.json` with an SPA, `Dockerfile`, `requirements.txt` |
+| New project type | Type-specific rules missing | Azure Functions, Blazor, worker service |
+| Infra outside `infra_dir` | Checkov scans that folder only | `.bicep`, `.tf`, ARM JSON elsewhere |
+| Solution or project not in `app.yml` | Not built or analysed | second `.sln`/`.slnx`, stray `.csproj` |
+| Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
+| New public endpoints | No security test covers them | controllers or app service methods outside the T01 allowlist |
+| New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |
+| New workflows | Not harness callers | workflows using `secrets.` or `azure/login` |
+| New languages | No Semgrep rules | `.ts`, `.py`, `.ps1` |
+
+Design notes:
+- Detection is deterministic code (same answer every run, no licence, covered by self-tests). No AI in the detection.
+- Compare the inventory with `app.yml`, `checks.yml`, Dependabot config and rule sets; report only new, uncovered items. An "accepted gaps" list (owner, expiry) stops repeat noise.
+- Extends what HX-VERSIONS already does for package ecosystems.
+- Endpoint detection is the hard part (needs ABP routing conventions). Everything else is S/M effort; endpoints M.
+
+### Copilot for the fix, not the detection
+
+When a gap is found, the nightly opens one issue per gap (label `harness-coverage`, max about 3 a night) and assigns it to the Copilot coding agent, which drafts a PR: Dependabot entry, `app.yml` / `test_globs` fix, or, most valuable, the missing security test for a new endpoint. The PR goes through the normal gate and code-owner review and is never auto-merged. Needs a paid Copilot plan (Pro+, Business or Enterprise) and uses Actions minutes. Same pattern as Copilot fix PRs for nightly security findings.
