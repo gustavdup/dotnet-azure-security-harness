@@ -2,7 +2,7 @@
 
 One sticky comment per pull request, found by the hidden marker MARKER and edited in place. It
 is rendered from the verdict job's verdict.json only (rows, findings, warn gates), so it never
-decides anything: the `verdict` check does.
+decides anything: the "Final verdict" check (the caller's `verdict` job) does.
 
 Content: the verdict line ("PASSED WITH n WARNINGS" when checks warned); a table of the blocking
 checks (what is wrong in plain language, where, how to fix it, with a link to the job log); the
@@ -559,7 +559,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     }.get(overall, esc(overall or "unknown"))
     not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
     if overall == "DRAFT" or not_run:
-        # 3.3 draft wording (draftstatus, the "Draft: quick checks" check): headline, then the next step.
+        # 3.3 draft wording (draftstatus, the "Draft verdict" check): headline, then the next step.
         draft_msg = draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2]
         head = esc(draft_msg.split(". ", 1)[0], 120)
     lines += [f"### Security harness: {head}", ""]
