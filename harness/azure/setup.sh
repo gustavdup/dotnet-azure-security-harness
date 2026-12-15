@@ -36,12 +36,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
+YES=0; DRY=0; CONFIG_GIVEN=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
 
 usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG="$2"; shift 2 ;;
+    --config) CONFIG="$2"; CONFIG_GIVEN=1; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --teardown) TEARDOWN=1; shift ;;
@@ -90,10 +90,20 @@ save_config() {
 }
 
 TTY=/dev/tty
+# No questions: with --yes, with --dry-run --config F (a dry run changes nothing, so the answers in F
+# are enough), or when stdin is not a terminal. A required answer that is missing then stops with
+# the key to set instead of waiting for input.
+NOASK=0
+if [ "$YES" = 1 ] || { [ "$DRY" = 1 ] && [ "$CONFIG_GIVEN" = 1 ]; } || [ ! -t 0 ]; then NOASK=1; fi
 ask() {  # ask KEY "question" default [validator-regex] [help]
   local key="$1" q="$2" def cur ans re="${4:-}"
   cur="$(get "$key")"; def="${cur:-$3}"
-  if [ "$YES" = 1 ]; then put "$key" "$def"; return; fi
+  if [ "$NOASK" = 1 ]; then
+    if [ -n "$re" ] && ! printf '%s\n' "$def" | grep -Eq "$re"; then
+      die "$key is missing or not valid in $CONFIG (no terminal to ask: ${q})"
+    fi
+    put "$key" "$def"; return
+  fi
   [ -n "${5:-}" ] && printf '   %s\n' "$5" > "$TTY"
   while :; do
     printf '%s [%s]: ' "$q" "$def" > "$TTY"
@@ -118,8 +128,8 @@ S() { printf -- '--subscription %s' "$(get SUBSCRIPTION_ID)"; }
 
 collect() {
   load_config "$CONFIG"
-  if [ "$YES" = 1 ] && [ ! -f "$CONFIG" ]; then die "--yes needs answers: $CONFIG not found (copy setup.env.example)"; fi
-  [ "$YES" = 0 ] && say "Answers are saved to $CONFIG. Press Enter to keep the value in brackets, '-' for empty."
+  if [ "$NOASK" = 1 ] && [ ! -f "$CONFIG" ]; then die "no terminal to ask and no answers: $CONFIG not found (copy setup.env.example)"; fi
+  [ "$NOASK" = 0 ] && say "Answers are saved to $CONFIG. Press Enter to keep the value in brackets, '-' for empty."
   collect_place
   ask EMAILS "Alert e-mail addresses, comma separated (all three action groups)" "" '^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$'
   ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 27:XXXXXXXXX for 0XX XXX XXXX)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
@@ -136,7 +146,7 @@ collect() {
   [ -n "$(other_w4)" ] && act_default=no
   ask RECOMMENDED "Use the recommended settings? (rules every 15 minutes, Activity Log $( [ "$act_default" = yes ] && echo 'and Entra audit export' || echo 'export off (another install watches it), Entra audit export'), missed-run and security rules on, harness rows kept 365 days, no Teams, no escalation)" "yes" "$yesno" \
       "No: answer each setting. Every setting can also be set in $CONFIG (see setup.env.example)."
-  if [ "$YES" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then
+  if [ "$NOASK" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then
     ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)" "15" '^(5|10|15)$' \
         "15 means an alert can arrive up to 15 minutes later."
     ask RETENTION_DAYS "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)" "30" "$days30_730"
@@ -165,8 +175,12 @@ collect() {
   printf '%s\n' "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" | grep -Eq "^$|$days30_730" || die "HARNESS_ACTIVITY_RETENTION_DAYS must be empty or 30 to 730"
   [ -n "$(get ESCALATION_WAIT_MINUTES)" ] || put ESCALATION_WAIT_MINUTES 15
   if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:-}" ]; then
-    [ "$YES" = 1 ] && die "USE_TEAMS=yes needs TEAMS_WEBHOOK_URL in the environment with --yes"
-    printf 'Teams Workflows webhook URL (hidden, not saved): ' > "$TTY"; IFS= read -rs TEAMS_WEBHOOK_URL < "$TTY"; echo > "$TTY"
+    # A dry run only shows the plan: it needs no webhook URL.
+    [ "$NOASK" = 1 ] && [ "$DRY" = 1 ] && TEAMS_WEBHOOK_URL="(not needed for a dry run)"
+    [ "$NOASK" = 1 ] && [ -z "${TEAMS_WEBHOOK_URL:-}" ] && die "USE_TEAMS=yes needs TEAMS_WEBHOOK_URL in the environment when nothing is asked"
+    if [ -z "${TEAMS_WEBHOOK_URL:-}" ]; then
+      printf 'Teams Workflows webhook URL (hidden, not saved): ' > "$TTY"; IFS= read -rs TEAMS_WEBHOOK_URL < "$TTY"; echo > "$TTY"
+    fi
   fi
   TEAMS_WEBHOOK_URL="${TEAMS_WEBHOOK_URL:-}"
   [ "$(get USE_TEAMS)" = yes ] && [ -z "$TEAMS_WEBHOOK_URL" ] && die "USE_TEAMS=yes but no webhook URL: an empty URL would silently skip the Teams Logic App"
@@ -182,7 +196,7 @@ collect_place() {
     local cur; cur="$(az account show --query id -o tsv 2>/dev/null || true)"
     if [ -n "$cur" ]; then put SUBSCRIPTION_ID "$cur"
     else
-      [ "$YES" = 0 ] && az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv | sed 's/^/   /' > "$TTY"
+      [ "$NOASK" = 0 ] && az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv | sed 's/^/   /' > "$TTY"
       ask SUBSCRIPTION_ID "Subscription id" "" '^[0-9a-f-]{36}$'
     fi
   fi
@@ -886,7 +900,7 @@ collect_adopt_place() {
   [ -n "$(get TENANT_ID)" ] || put TENANT_ID "$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv)"
   put_default WORKSPACE_MODE new
   if [ -z "$(get RESOURCE_GROUP)" ]; then
-    [ "$YES" = 1 ] && die "--adopt --yes needs RESOURCE_GROUP in $CONFIG"
+    [ "$NOASK" = 1 ] && die "RESOURCE_GROUP is missing in $CONFIG (no terminal to ask)"
     ask RESOURCE_GROUP "Resource group of the existing install" "rg-harness" '^[-A-Za-z0-9_.()]{1,90}$'
   fi
   [ -n "$(get LOCATION)" ] || put LOCATION "$(az group show $(S) -n "$(get RESOURCE_GROUP)" --query location -o tsv 2>/dev/null || true)"
@@ -894,7 +908,7 @@ collect_adopt_place() {
 
 # ------------------------------------------------------------------------------------- teardown
 teardown() {
-  step "Teardown plan"
+  step "Teardown plan$( [ "$DRY" = 1 ] && echo ' (dry run: nothing is deleted)')"
   cat <<EOF
  1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS
  2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS
@@ -902,6 +916,7 @@ teardown() {
  4 $( [ "$(get WORKSPACE_MODE)" = existing ] && echo "Harness resources in $RG (tag harness-install=$STEM, or the names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboard $DASHBOARD, table, identity); the workspace and group are kept" || echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME")
  5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
 EOF
+  [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing deleted."; exit 0; }
   confirm "Delete these? Type the resource group name to confirm" "$RG"
   # Only a setting that sends to this install's workspace: never another install's export.
   local t

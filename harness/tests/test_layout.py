@@ -485,7 +485,7 @@ def test_setup_asks_few_questions_with_recommended_settings():
     text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
     collect = re.search(r"^collect\(\) \{.*?^\}", text, re.M | re.S).group(0)
     place = re.search(r"^collect_place\(\) \{.*?^\}", text, re.M | re.S).group(0)
-    recommended = collect.split('if [ "$YES" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then')[0]
+    recommended = collect.split('if [ "$NOASK" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then')[0]
     asked = re.findall(r"\bask ([A-Z_]+)", recommended + place)
     assert set(asked) == {"SUBSCRIPTION_ID", "WORKSPACE_ID", "RESOURCE_GROUP", "LOCATION", "EMAILS", "PAGE_SMS", "PAGE_VOICE",
                           "BACKUP_SMS", "BACKUP_VOICE", "GITHUB_REPO", "RECOMMENDED"}, asked
@@ -569,3 +569,39 @@ def test_setup_refuses_when_an_existing_group_cannot_be_listed(tmp_path):
     # A group that does not exist yet cannot be listed either: that is a new install.
     p, calls, _ = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1"})
     assert p.returncode == 0 and "dcr-harness-app-results" in p.stdout
+
+
+def _setup_no_yes(tmp_path, *args, extra="", env=None):
+    """setup.sh without --yes, stdin from /dev/null (no terminal to answer on)."""
+    import os
+    _setup(tmp_path, "--dry-run")  # writes the shims
+    cfg = tmp_path / "setup.env"
+    cfg.write_text(_SETUP_ENV + extra)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    e = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "SHIM_LOG": str(log), **(env or {})}
+    with open(os.devnull) as devnull:
+        p = subprocess.run(["bash", str(ROOT / "harness" / "azure" / "setup.sh"), "--config", str(cfg), *args],
+                           stdin=devnull, capture_output=True, text=True, env=e, timeout=120, start_new_session=True)
+    return p, log.read_text()
+
+
+def test_setup_dry_run_from_a_config_never_prompts(tmp_path):
+    """The owner ran `setup.sh --config F --dry-run` without --yes and it waited for a terminal."""
+    p, calls = _setup_no_yes(tmp_path, "--dry-run")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Dry run: nothing changed." in p.stdout and "deployment" not in calls and "variable set" not in calls
+    # Teams on: a dry run needs no webhook URL.
+    p, _ = _setup_no_yes(tmp_path, "--dry-run", extra="USE_TEAMS='yes'\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    # A required answer missing: a clear message naming the key, not a hang.
+    p, _ = _setup_no_yes(tmp_path, "--dry-run", extra="GITHUB_REPO=''\n")
+    assert p.returncode != 0 and "GITHUB_REPO is missing or not valid in" in p.stderr
+    # Teardown and --adopt dry runs ask nothing and delete or write nothing.
+    p, calls = _setup_no_yes(tmp_path, "--teardown", "--dry-run")
+    assert p.returncode == 0 and "Dry run: nothing deleted." in p.stdout and "delete" not in calls
+    p, _ = _setup_no_yes(tmp_path, "--adopt", "--dry-run", env={"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _OLD_INSTALL})
+    assert p.returncode == 0 and "Dry run" in p.stdout
+    # Without --dry-run and without --yes nothing is applied when nobody can confirm.
+    p, calls = _setup_no_yes(tmp_path)
+    assert p.returncode != 0 and "deployment" not in calls

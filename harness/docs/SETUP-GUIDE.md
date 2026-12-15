@@ -609,6 +609,15 @@ harness/azure/setup.sh --dry-run   # answer the questions, see the plan, change 
 harness/azure/setup.sh             # the same questions (your answers are the defaults), then apply
 ```
 
+With answers in a file, a dry run asks nothing (it only reads `setup.env` and prints the plan);
+the same happens whenever stdin is not a terminal. A required answer that is missing stops the run
+with the key to set.
+
+```sh
+harness/azure/setup.sh --config harness/azure/setup.env --dry-run   # no questions, change nothing
+harness/azure/setup.sh --config harness/azure/setup.env --yes       # no questions, apply
+```
+
 It asks for (3.2.0): the resource group, the region (only when the group does not exist yet),
 e-mail, SMS and voice contacts for the page and backup groups (all optional; phone numbers as
 `countrycode:number`, without `+` and the leading 0), the GitHub repository (detected with `gh`),
@@ -643,7 +652,9 @@ there (`law-harness`, `dcr-harness-results`, `id-harness-github`, `ag-harness-*`
 `la-harness-*`, `harness-*` rules); the plan marks it "kept". Those resources are updated in
 place (display names, action group short names, tags); none is recreated, so the DCR id, the
 identity's client id and every repo variable stay the same. `setup.sh --adopt` does the same
-reading and writes the names to `setup.env` without deploying anything (`--dry-run` shows them).
+reading and writes the names to `setup.env` without deploying anything
+(`harness/azure/setup.sh --config harness/azure/setup.env --adopt --dry-run` shows them, then run
+it without `--dry-run`; `--teardown --dry-run` likewise only prints its plan).
 If the group holds more than one workspace or identity and `setup.env` names none, setup refuses
 and asks you to set the name.
 
