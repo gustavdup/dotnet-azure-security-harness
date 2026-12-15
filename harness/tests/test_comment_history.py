@@ -78,7 +78,7 @@ def test_draft_and_full_runs_compare_only_checks_that_ran_in_both():
 def test_fingerprints_hold_no_finding_text():
     keys, _ = P.fingerprints(_v(block={"PR-04": [SECRET]}))
     blob = json.dumps(keys)
-    assert "appsettings" not in blob and "abp-" not in blob and all(re.fullmatch(r"[A-Z0-9-]+:[0-9a-f]{12}(#\d+)?", k) for k in keys)
+    assert "appsettings" not in blob and "abp-" not in blob and all(re.fullmatch(r"[A-Z0-9-]+:[0-9a-f~][0-9a-f]{11}(#\d+)?", k) for k in keys)
 
 
 # --------------------------------------------------------------------------- the cancelled-run rule
@@ -312,3 +312,10 @@ def test_the_summary_shows_the_pushed_commit_not_the_merge_commit():
     pl = P.plan(None, _v(commit="m" * 40), _latest, "10", "1", "u", head_sha="b" * 40)
     assert pl.state["commit"] == "b" * 40
     assert P.plan(None, _v(commit="c" * 40), _latest, "10", "1", "u", head_sha="not-a-sha").state["commit"] == "c" * 40
+
+
+def test_a_check_seen_without_findings_on_one_side_is_not_compared():
+    """A row that lost its findings sidecar (detail only) vs the same check with findings: no new or fixed."""
+    k1, r1 = P.fingerprints(_v(block={"PR-04": []}))
+    k2, r2 = P.fingerprints(_v(block={"PR-04": [SECRET], "PR-06": [{"test": "T.A", "message": "test failed: T.A"}]}))
+    assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (1, 0)
