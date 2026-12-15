@@ -127,12 +127,13 @@ class Schedule:
     timezone: str = "Africa/Johannesburg"
     cooldown_days: int = 7
     open_pull_requests_limit: int = 5
-    # Open version update pull requests per APP job when its version updates are on (3.2.0: 3).
-    # None (an updates.yml from 3.1.x without the key): the shared open_pull_requests_limit.
+    # Open version update pull requests per APP job when its version updates are on. None (not set):
+    # APP_PR_LIMIT (3). 3.2.x fell back to the shared open_pull_requests_limit (the 3.1.x value);
+    # 3.3.0 does not.
     app_open_pull_requests_limit: int | None = None
 
     def app_limit(self) -> int:
-        return self.open_pull_requests_limit if self.app_open_pull_requests_limit is None else self.app_open_pull_requests_limit
+        return APP_PR_LIMIT if self.app_open_pull_requests_limit is None else self.app_open_pull_requests_limit
 
     def run_limit_days(self) -> int:
         return RUN_LIMIT_DAYS[self.interval]
@@ -370,12 +371,12 @@ def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
         if not job.versions_on:
             ok_lims, why = [0], " (app_version_updates: off; 0 stops version updates, security updates still come)"
         elif job.kind == "app":
-            # 3.2.0 caps app jobs at app_open_pull_requests_limit (3); the 3.1.x value (the shared
-            # limit) is still accepted in 3.2.x.
-            ok_lims = [s.app_limit(), s.open_pull_requests_limit]
-            if s.app_open_pull_requests_limit is None:
-                ok_lims.append(APP_PR_LIMIT)   # a 3.1.x updates.yml next to a 3.2.0 dependabot.yml
-            ok_lims, why = list(dict.fromkeys(ok_lims)), " (app job with version updates on)"
+            # app_open_pull_requests_limit (3 when not set). The 3.1.x value, the shared limit, was
+            # accepted in 3.2.x only and is refused from 3.3.0 (below, with the fix).
+            ok_lims, why = [s.app_limit()], " (app job with version updates on)"
+            if lim == s.open_pull_requests_limit and lim != s.app_limit():
+                why += (f"; {lim} is the shared open_pull_requests_limit, the 3.1.x value for app jobs, accepted in "
+                        f"3.2.x only and refused from 3.3.0 (or set schedule.app_open_pull_requests_limit in updates.yml)")
         else:
             ok_lims, why = [s.open_pull_requests_limit], ""
         if lim not in ok_lims:

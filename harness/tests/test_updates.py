@@ -239,7 +239,7 @@ def test_schedule_defaults_when_absent(tmp_path):
     p.write_text("version: 1\njobs: {}\n")
     s = U.load_updates(p).schedule
     assert (s.interval, s.day, s.time, s.cooldown_days, s.open_pull_requests_limit) == ("weekly", "monday", "06:00", 7, 5)
-    assert s.app_open_pull_requests_limit is None and s.app_limit() == 5   # a 3.1.x updates.yml: the shared limit
+    assert s.app_open_pull_requests_limit is None and s.app_limit() == 3   # 3.3.0: never the shared limit
 
 
 # ---------------------------------------------------------------- auto-merge of grouped pull requests
@@ -407,9 +407,9 @@ def test_313_app_group_shape_goes_to_wf01_so_no_baseline_hides_it(tmp_path):
     assert out["WF-02"].status == "PASS"
 
 
-def test_app_open_pull_requests_limit_from_313_still_accepted(tmp_path):
-    """Not a group shape: a 3.1.x updates.yml (no app_open_pull_requests_limit) with version updates on
-    takes the shared limit (5) or 3. Unchanged in 3.3.0."""
+def test_app_open_pull_requests_limit_from_313_is_refused(tmp_path):
+    """A 3.1.x updates.yml (no app_open_pull_requests_limit) with version updates on: 3.2.x accepted
+    the shared limit (5) for an app job; 3.3.0 wants 3 and says the 5 is the 3.1.x value."""
     data = yaml.safe_load(V313_UPDATES)
     data["jobs"]["nuget"]["app_version_updates"] = "weekly"
     old = tmp_path / "updates.yml"
@@ -417,13 +417,33 @@ def test_app_open_pull_requests_limit_from_313_still_accepted(tmp_path):
     dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
     nuget = next(u for u in dep["updates"] if u["package-ecosystem"] == "nuget")
     d = tmp_path / "dependabot.yml"
-    for lim in (5, 3):
-        nuget["open-pull-requests-limit"] = lim
-        d.write_text(yaml.safe_dump(dep))
-        assert not any("open-pull-requests-limit" in x for x in U.sync_problems(old, d)), lim
+    nuget["open-pull-requests-limit"] = 3
+    d.write_text(yaml.safe_dump(dep))
+    assert not any("open-pull-requests-limit" in x for x in U.sync_problems(old, d))
+    nuget["open-pull-requests-limit"] = 5
+    d.write_text(yaml.safe_dump(dep))
+    msg = next(x for x in U.sync_problems(old, d) if "open-pull-requests-limit" in x)
+    assert "open-pull-requests-limit is 5, updates.yml says 3" in msg and "refused from 3.3.0" in msg
+    assert "Set `open-pull-requests-limit: 3`" in msg and "app_open_pull_requests_limit" in msg
     nuget["open-pull-requests-limit"] = 10
     d.write_text(yaml.safe_dump(dep))
-    assert any("open-pull-requests-limit is 10, updates.yml says 5" in x for x in U.sync_problems(old, d))
+    msg = next(x for x in U.sync_problems(old, d) if "open-pull-requests-limit" in x)
+    assert "updates.yml says 3" in msg and "3.1.x" not in msg
+
+
+def test_app_limit_set_explicitly_is_the_only_value(tmp_path):
+    data = yaml.safe_load(V313_UPDATES)
+    data["jobs"]["nuget"]["app_version_updates"] = "weekly"
+    data["schedule"]["app_open_pull_requests_limit"] = 5
+    u = tmp_path / "updates.yml"
+    u.write_text(yaml.safe_dump(data))
+    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    nuget = next(x for x in dep["updates"] if x["package-ecosystem"] == "nuget")
+    d = tmp_path / "dependabot.yml"
+    for lim, ok in ((5, True), (3, False)):
+        nuget["open-pull-requests-limit"] = lim
+        d.write_text(yaml.safe_dump(dep))
+        assert (not any("open-pull-requests-limit" in x for x in U.sync_problems(u, d))) == ok, lim
 
 
 def test_a_mixed_or_extra_group_is_refused(tmp_path):
