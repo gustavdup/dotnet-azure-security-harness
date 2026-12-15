@@ -448,7 +448,8 @@ def cmd_semgrep_baseline(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out}: {len(data['fingerprints'])} fingerprints. Set rollout.yml baselines.semgrep.file to it and "
-          f"an expires date; the baseline covers PR-02, PR-02-HX and PR-05 backlog findings.")
+          f"an expires date; the baseline covers PR-02 and PR-05 backlog findings. PR-02-HX findings are never backlog: "
+          f"an exception is a PR-02-HX suppression (python -m harnesslib locked-findings).")
     return 0
 
 
@@ -900,8 +901,6 @@ def cmd_aggregate(a):
     print(md)
     for u in v.upcoming_blocks:
         print(report.annotation("warning", A.upcoming_text(u), title=f"blocks soon: {u['check_id']}"))
-    for n in v.rollout_notes:
-        print(report.annotation("warning", n, title="rollout.yml value forced"))
     return v.exit_code
 
 

@@ -20,6 +20,50 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
+### What each check protects against
+
+One row per check in `harness/config/checks.yml`, grouped. Details per check: [docs/CHECKS.md](docs/CHECKS.md).
+
+<!-- generated:check-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Check | Protects against | When | <sub>Tool and id</sub> |
+| --- | --- | --- | --- |
+| **Secrets** | | | |
+| Secrets in code | Passwords, keys and tokens committed to the repository | Pull requests | <sub>Gitleaks, `PR-04`</sub> |
+| Private key files | Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository | Pull requests | <sub>Harness file check, `PR-04-KEYS`</sub> |
+| **Dependencies** | | | |
+| Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
+| Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
+| New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
+| .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
+| Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
+| Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| **Code** | | | |
+| Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
+| Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
+| Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
+| ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| **Tests** | | | |
+| Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
+| Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| **Infrastructure** | | | |
+| Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
+| Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| **Pipeline and exceptions** | | | |
+| .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
+| Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
+| Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
+| Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
+| Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
+| Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
+| Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
+| Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+<!-- end generated:check-table -->
+
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
 change it, change `max_hours_since_success` in `.harness/estate.yml` (`harness/config/estate.yml`
 in the harness repo) and the UptimeRobot
@@ -42,15 +86,18 @@ within minutes, by `harness/azure/alerts/`. GitHub holds no identity that can re
 Start with the pull request's checks list. Each scan job applies the verdict's rules to its own
 checks (`harnesslib job-status`), so the job that found the problem is red:
 
-| Job | Checks |
-| --- | --- |
-| Secrets and private keys in code | PR-04, PR-04-KEYS |
-| Code security scan (injection, unsafe patterns) | PR-02 (community packs), PR-02-HX (harness rules), PR-05 |
-| Build, vulnerable packages and unit tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
-| Security tests (access, tenants, secrets) | PR-06-SEC |
-| Azure infrastructure settings | PR-07, PR-07-BASICAUTH |
-| Pipeline safety and .NET version | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
-| New dependencies review (needs GitHub Code Security) | PR-03 (Tier 1 only) |
+<!-- generated:job-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Job | Checks | <sub>Ids</sub> |
+| --- | --- | --- |
+| Secrets and private keys in code | Secrets in code, Private key files | <sub>`PR-04`, `PR-04-KEYS`</sub> |
+| Code security scan (injection, unsafe patterns) | Code security scan (community rules), Code security scan (harness rules), ABP framework rules | <sub>`PR-02`, `PR-02-HX`, `PR-05`</sub> |
+| Build, vulnerable packages and unit tests | Vulnerable packages (High, Critical), Build and .NET security analysers, Vulnerable packages (Moderate), Unit tests | <sub>`PR-01`, `PR-01-CA`, `PR-01-MED`, `PR-06`</sub> |
+| Security tests (access, tenants, secrets) | Security tests | <sub>`PR-06-SEC`</sub> |
+| Azure infrastructure settings | Azure infrastructure settings, Basic-auth publishing on web apps | <sub>`PR-07`, `PR-07-BASICAUTH`</sub> |
+| Pipeline safety and .NET version | .NET SDK version, Security gate wiring, Workflow hygiene, Switched-off or ignored scanners | <sub>`PR-09`, `WF-01`, `WF-02`, `HX-SUPPRESS`</sub> |
+| Harness self-test (this repo only) | Harness self-test, Workflow file errors | <sub>`HX-SELFTEST`, `HX-ACTIONLINT`</sub> |
+| New dependencies review (needs GitHub Code Security) | New dependencies review | <sub>`PR-03`</sub> |
+<!-- end generated:job-table -->
 
 On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
 Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
@@ -229,8 +276,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo's
 `.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
 finding unless an active PR-07 entry covers it. The checks in the lock table (section 5) always
-block: rollout.yml cannot put them in warn mode, and the report shows `block (forced: ...)` if it
-tries.
+block: a rollout.yml that puts them in any other mode is a configuration error.
 
 HX-SUPPRESS (the suppression audit, in the policy job, always blocking) fails on each of these,
 anywhere in the repo, with the file and line:
@@ -294,24 +340,17 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 `default` must be `block`. EST-01, AW-HEARTBEAT and GH-BASELINE are locked because a warning is
 never sent: in warn mode the nightly's KEV page or a quiet advisory watch would go unnoticed.
 
-A value the table does not allow is **forced, not refused, in 3.2.0**, so a rollout.yml that
-worked on 3.1.x keeps working: the gate runs with the forced mode, the run summary, the pull
-request comment ("Mode forced: ...") and an annotation say what was asked and what runs, and 3.3.0
-will refuse the value. What is forced: any mode other than `block` on an always-blocks check;
-`warn` or `warn-until:D` on a new-findings check (runs as `block-new`, with `backlog_blocks_from: D`
-for a date); a `warn-until` date more than 90 days ahead (runs as today + 90 days); `warn` on a
-check outside the short list (runs as `warn-until` today + 90 days); a `default` other than
-`block` (unlisted checks block). The 90-day limits are counted from the day of the run, so until
-3.3.0 refuses such values they keep the gate warning; the forced note is the signal to fix
-rollout.yml. Mode `warn` on PR-04 or PR-04-KEYS, and `warn` without a note, stay configuration
-errors, as before.
+A value the table does not allow is a **configuration error** (3.3.0): the verdict is
+CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.
+Refused: any mode other than `block` on an always-blocks check; `warn` or `warn-until` on a
+new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until` date more than 90
+days ahead; `warn` on a check outside the short list; a `default` other than `block`. The 90 days
+are counted from the day of the run. 3.2.x ran these values as a "forced" mode with a note.
 
-Two 3.2.0 transitions: a rollout.yml that sets WF-01 to a warn mode and has no WF-02 entry
-applies that mode to WF-02 as `block-new` (forced): new hygiene findings block, and the window
-applies only to findings in the WF-02 baseline, since 3.1.x had one workflow check; and
-PR-02-HX set to `block-new` keeps the dated Semgrep baseline for the `harness-*` rules this
-release (forced note), so a repo that followed the 3.1.x advice below does not turn red. From
-3.3.0 a PR-02-HX exception is a fingerprint suppression only.
+Two 3.2.x transitions ended in 3.3.0. A warn mode on WF-01 no longer carries to WF-02: WF-01 is
+`block` only, and an unlisted WF-02 runs as `block-new` (existing hygiene findings go in its dated
+baseline, `python -m harnesslib wf-baseline`). And the dated Semgrep baseline no longer covers
+PR-02-HX: a PR-02-HX finding is never backlog, and its only exception is a fingerprint suppression.
 
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
 the Azure dashboard show every gate still in warn mode with the days left. From 14 days before a
@@ -406,8 +445,8 @@ WF-01 (gate integrity) has no baseline.
    `--merge` keeps fingerprints already in the file. The command prints the count. The same
    `semgrep-full.json` sized per rule: `python3 -c "import json,collections; print(collections.Counter(r['check_id'].rsplit('.',1)[-1] for r in json.load(open('semgrep-full.json'))['results']))"`.
 
-The baseline covers PR-02, PR-02-HX (`harness-*` rules, this release) and PR-05 findings, but not a
-locked injection rule's findings once its date has come; a finding in it is backlog (warns under
+The baseline covers PR-02 and PR-05 findings, never PR-02-HX ones (the `harness-*` rules, and a
+locked injection rule's findings once its date has come); a finding in it is backlog (warns under
 `block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
 an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
 

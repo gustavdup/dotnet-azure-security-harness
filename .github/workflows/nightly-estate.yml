@@ -30,7 +30,7 @@
 # (a pasted newline) is removed; a secret GitHub still rejects is INFRA with what to do.
 # HX-VERSIONS warns 14 days before either secret expires.
 name: Nightly security check (main, settings, updates)
-# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+# The run title in the Actions list: the event that started the run.
 run-name: "Nightly security check (${{ github.event_name }})"
 
 on:

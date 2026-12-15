@@ -2,7 +2,7 @@
 # it), run by the central harness at a pinned release. Copy to
 # .github/workflows/dependabot-auto-merge.yml.
 name: Dependabot auto-merge (optional)
-# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
 run-name: "Dependabot auto-merge: PR #${{ github.event.pull_request.number }}"
 
 on:
