@@ -258,7 +258,14 @@ def test_selftest_job_feeds_the_verdict():
     wf = _y.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text())
     job = wf["jobs"]["selftest"]
     assert "selftest" in wf["jobs"]["verdict"]["needs"]
-    assert job["permissions"] == {"contents": "read"} and "if" not in job  # every event: a skip never passes
+    assert job["permissions"] == {"contents": "read"}
+    # 3.2.0: skipped unless the caller asks for it. Only gate.yml (the harness repo) does; a skip
+    # there never passes, because a central run expects HX-SELFTEST (test_aggregate).
+    assert job["if"] == "inputs.selftest"
+    inp = (wf.get("on") or wf[True])["workflow_call"]["inputs"]["selftest"]
+    assert inp["type"] == "boolean" and inp["default"] is False
+    gate = _y.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/gate.yml").read_text())
+    assert gate["jobs"]["harness"]["with"]["selftest"] is True
     text = _y.safe_dump(job)
     assert "secrets." not in text and "--require-hashes" in text
     for suite in ("harness", "advisory-watch", "repo-baseline"):
@@ -322,6 +329,11 @@ def test_pr_gate_runs_scanners_with_their_own_suppressions_switched_off():
     wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-gate.yml").read_text()
     assert wf.count("--ignore-gitleaks-allow") == 1 and '"${noallow[@]}"' in wf and "--gitleaks-ignore-path /noignore" in wf
     assert "--disable-nosem" in wf
+    # 3.2.0: gitleaks reads <source>/.gitleaksignore even with --gitleaks-ignore-path, so the
+    # secrets job deletes every ignore file from its checkout before the first gitleaks run.
+    secrets = wf[wf.index("\n  secrets:"):wf.index("\n  semgrep:")]
+    delete = secrets.index("find . -name .gitleaksignore -not -path './.git/*' -print -delete")
+    assert delete < secrets.index('"$GITLEAKS_IMAGE"')
     assert "--exclude harness" not in wf and "harnesslib semgrep-excludes" in wf
     assert "harnesslib suppression-audit" in wf and "--check HX-SUPPRESS" in wf
 

@@ -3,6 +3,7 @@ projects, dependency review, WF-01 fixes, compile errors, doc links)."""
 import json
 from dataclasses import asdict
 from datetime import date
+from pathlib import Path
 
 from harnesslib import aggregate as A
 from harnesslib import doclinks
@@ -60,6 +61,8 @@ def test_a_tampered_job_marks_its_checks_untrusted_and_the_comment_says_so(tmp_p
     assert "Results changed after they were sealed (blocked on purpose)" in top
     assert "This is blocked on purpose" in top and "A re-run does not help" in top
     assert "Not counted because of this" in top and "PR-01-CA" in top
+    # 3.2.0: long check names are not cut mid-word (PR-06 read "...except the security t...").
+    assert "xUnit unit tests (all test projects except the security tests)" in top
     assert "A unit test failed" not in body and "A .NET security analyser flagged" not in body
     assert "A result file could not be read" not in body
     assert "**Blocking**" not in top          # nothing else blocks
@@ -178,3 +181,43 @@ def test_doc_links_point_at_the_harness_release_not_the_product_repo():
     P._docs(ctx, {"harness_version": "3.1.3", "harness_source": src}, server, app)
     assert ctx.readme_url.startswith(f"{server}/{src}/blob/v3.1.3/")
     assert ctx.rollout_url.endswith("#rollout-dates")
+
+
+def test_package_hints_name_the_fixed_version_and_say_no_fix_only_when_there_is_none():
+    """3.2.0 upgrade finding: System.Data.SqlClient 4.8.5 has a fix (4.8.6), so the hint names it."""
+    from harnesslib import prcomment as P
+    adv = "https://github.com/advisories/GHSA-98g6-xh36-x2p7"
+    nofix = "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"
+    verdict = {"rows": [
+        {"check_id": "PR-01", "outcome": "BLOCK", "reason": "nuget_audit_high_or_critical", "name": "NuGet", "findings": [
+            {"package": "System.Data.SqlClient", "version": "4.8.5", "advisory": adv, "rule": "NU1904"},
+            {"package": "Some.Lib", "version": "1.0.0", "advisory": nofix, "rule": "NU1904"},
+            {"package": "Other.Lib", "version": "2.0.0", "advisory": "https://github.com/advisories/GHSA-zzzz-zzzz-zzzz", "rule": "NU1904"}]},
+        {"check_id": "PR-03", "outcome": "BLOCK", "reason": "dependency_review_failed", "name": "Dependency review", "findings": [
+            {"package": "System.Data.SqlClient", "version": "4.8.5", "advisory": adv, "rule": "dependency-review"}]}]}
+    calls = []
+
+    def api(method, path, body=None):
+        calls.append(path)
+        if path == "/advisories/GHSA-98g6-xh36-x2p7":
+            return 200, {"vulnerabilities": [
+                {"package": {"ecosystem": "nuget", "name": "System.Data.SqlClient"}, "first_patched_version": "4.2.1"},
+                {"package": {"ecosystem": "nuget", "name": "System.Data.SqlClient"}, "first_patched_version": "4.8.6"}]}
+        if path == "/advisories/GHSA-aaaa-bbbb-cccc":
+            return 200, {"vulnerabilities": [{"package": {"name": "Some.Lib"}, "first_patched_version": None}]}
+        return 500, None
+    ctx = P.Context()
+    ctx.fixed = P.fixed_versions(api, verdict)
+    assert sorted(calls) == ["/advisories/GHSA-98g6-xh36-x2p7", "/advisories/GHSA-aaaa-bbbb-cccc", "/advisories/GHSA-zzzz-zzzz-zzzz"]
+    hints = P.Hints.load(Path(__file__).resolve().parents[1] / "config" / "fix-hints.yml")
+    body = P.render(verdict, hints, ctx)
+    sql = [line for line in body.splitlines() if "System.Data.SqlClient" in line]
+    assert len(sql) == 2 and all("4.8.6 or later (fixed in 4.8.6" in line for line in sql)
+    assert all("no fixed version" not in line.lower() for line in sql)
+    some = next(line for line in body.splitlines() if "Some.Lib" in line)
+    assert "has no fixed version of" in some and "PR-01 suppression" in some
+    other = next(line for line in body.splitlines() if "Other.Lib" in line)   # lookup failed: read the advisory
+    assert "fixed version" in other and "If the advisory names no fixed version" in other and "has no fixed version" not in other
+    ctx.dependabot = True
+    dep = P.render(verdict, hints, ctx)
+    assert "Fixed in 4.8.6: update" in dep

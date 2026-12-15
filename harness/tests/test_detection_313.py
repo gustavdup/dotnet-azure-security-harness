@@ -68,6 +68,10 @@ def test_harness_semgrep_rules_report_to_pr02_hx(tmp_path):
     assert set(out) == {"PR-02", "PR-02-HX", "PR-05"}
     assert out["PR-02-HX"].new_findings == 1 and out["PR-02-HX"].findings[0]["rule"] == "harness-efcore-raw-sql-concatenation"
     assert out["PR-02"].new_findings == 1 and out["PR-05"].new_findings == 1
+    # 3.2.0: the PR-02-HX finding carries the harness rule's message (the comment's "what is wrong"
+    # cell showed only the rule id); a community PR-02 finding still carries the rule id only.
+    assert out["PR-02-HX"].findings[0]["message"] == "harness-efcore-raw-sql-concatenation: m"
+    assert out["PR-02"].findings[0]["message"] == "csharp-sqli"
     reg = Pol.load_registry(HARNESS / "config" / "checks.yml")
     assert reg.owners("pr-gate")["PR-02-HX"] == "semgrep"
     rollout = Pol.load_rollout(HARNESS / "config" / "rollout.yml")

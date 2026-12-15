@@ -51,7 +51,8 @@ def test_notify_escalation_matches_paging_rules(path, rules):
     assert {e["item"] for e in raw} <= ids
 
 
-def test_critical_internet_facing_never_pages_in_the_notify_step():
+def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")   # a product repo (the harness repo never pages)
     routes = N.load_routes(ROUTES[0])
     p = N.AWP.make(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                    title="t", summary="s", component_id="c", advisory_id="CVE-1", url=None, run_url=None,

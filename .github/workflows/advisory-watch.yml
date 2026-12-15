@@ -3,9 +3,10 @@
 # Database) and matches them against harness/github/advisory-watch/stack-manifest.yml.
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
-# Cadence: ONE value, the cron below (17 */4 * * *: 00:17, 04:17, ... UTC, 6 runs a day).
-# If you change it, change AW-HEARTBEAT's max_hours_since_success in harness/config/estate.yml
-# and the UptimeRobot heartbeat interval to match (today 10 hours: two missed runs plus slack).
+# Cadence. Product repos: their caller (harness/templates/caller/advisory-watch.yml) runs it every
+# 4 hours (17 */4 * * *); AW-HEARTBEAT's max_hours_since_success (10) and the UptimeRobot heartbeat
+# interval match that. This repo (the cron below, 3.2.0): once a day at 05:17 UTC. Its manifest is
+# the example stack, it never pages (notify.route_for) and its own AW-HEARTBEAT allows 30 hours.
 #
 # State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert.
@@ -13,7 +14,7 @@ name: advisory-watch
 
 on:
   schedule:
-    - cron: "17 */4 * * *"
+    - cron: "17 5 * * *"   # the harness repo only; product repos keep every 4 hours in their caller
   workflow_dispatch:
     inputs:
       baseline:

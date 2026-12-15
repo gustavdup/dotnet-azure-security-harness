@@ -205,9 +205,10 @@ def test_settings_templates_load_and_dependabot_follows_updates():
     assert set(guard) <= {"version", "harness_anonymous_allowlist", "key_file_allowlist"}
 
 
-def test_product_inventory_tracks_the_harness_release_and_the_sdk(tmp_path):
+def test_product_inventory_tracks_the_harness_release(tmp_path):
     comps = V.load_inventory(ROOT / "harness" / "config" / "versions.product.yml")
-    assert {c.id for c in comps} == {"@harness", "dotnet-sdk"}
+    # 3.2.0: no dotnet-sdk row; EST-02 (nightly) and PR-09 (pull requests) report the SDK once each.
+    assert {c.id for c in comps} == {"@harness"}
     harness = next(c for c in comps if c.id == "@harness")
     harness.id = SRC
     wf = tmp_path / ".github" / "workflows"
@@ -275,3 +276,34 @@ def test_hx_versions_warns_when_the_callers_miss_the_default_branch(tmp_path):
     gate = tmp_path / ".github/workflows/pr-gate.yml"
     gate.write_text(gate.read_text().replace("branches: [main]", "branches: [main, 'mas*']"))
     assert ".github/workflows/pr-gate.yml" not in {f for f, _ in V.caller_branch_problems(tmp_path, "master")}
+
+
+def test_hx_versions_warns_when_the_harness_pin_is_not_a_release_commit(tmp_path):
+    """3.2.0: WF-01 accepts any 40-hex commit of the approved source; the nightly says when the
+    pinned commit is not the commit of the release named in its version comment."""
+    src, rel, other = "o/dotnet-security-harness", "a" * 40, "b" * 40
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    call = "jobs:\n  harness:\n    uses: {src}/.github/workflows/{f}.yml@{sha} # {c}\n"
+    (wf / "pr-gate.yml").write_text(call.format(src=src, f="pr-gate", sha=rel, c="v3.2.0"))
+    (wf / "nightly-estate.yml").write_text(call.format(src=src, f="nightly-estate", sha=other, c="v3.2.0"))
+    (wf / "advisory-watch.yml").write_text(call.format(src=src, f="advisory-watch", sha=rel, c="v9.9.9"))
+    (wf / "codeql.yml").write_text(call.format(src=src, f="codeql", sha=rel, c="latest"))
+    calls = []
+
+    def gh(path):
+        calls.append(path)
+        if path == f"/repos/{src}/git/ref/tags/v3.2.0":   # an annotated tag
+            return 200, {"object": {"type": "tag", "sha": "t" * 40}}
+        if path == f"/repos/{src}/git/tags/{'t' * 40}":
+            return 200, {"object": {"type": "commit", "sha": rel}}
+        return 404, None
+    rows = {r["name"]: r for r in V.caller_pin_rows(V.Lookups(gh, None, None), tmp_path, src)}
+    assert ".github/workflows/pr-gate.yml" not in rows                       # the release commit
+    assert rows[".github/workflows/nightly-estate.yml"]["state"] == "WARN"
+    assert "not the v3.2.0 release commit" in rows[".github/workflows/nightly-estate.yml"]["note"]
+    assert "has no tag v9.9.9" in rows[".github/workflows/advisory-watch.yml"]["note"]
+    assert "without a '# vX.Y.Z' comment" in rows[".github/workflows/codeql.yml"]["note"]
+    assert calls.count(f"/repos/{src}/git/ref/tags/v3.2.0") == 1             # one lookup per tag
+    err = V.caller_pin_rows(V.Lookups(lambda p: (500, None), None, None), tmp_path, src)
+    assert any(r["state"] == "INFRA" for r in err)

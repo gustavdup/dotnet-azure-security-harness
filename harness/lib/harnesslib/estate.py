@@ -15,7 +15,11 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from . import paths
 from .scanners import Outcome
+
+# AW-HEARTBEAT limit in the harness repo itself, whose own watch runs once a day (3.2.0).
+CENTRAL_WATCH_MAX_HOURS = 30.0
 
 HERE = Path(__file__).resolve().parent
 AW = HERE.parents[1] / "github" / "advisory-watch"
@@ -414,6 +418,9 @@ NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default b
 def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict) -> Outcome:
     wf = cfg.get("workflow_file", "advisory-watch.yml")
     limit = float(cfg.get("max_hours_since_success", 10))
+    if paths.is_central():
+        # The harness repo runs its own watch once a day (3.2.0); product repos every 4 hours.
+        limit = max(limit, CENTRAL_WATCH_MAX_HOURS)
     code, body = gh_get(f"/repos/{repo}/actions/workflows/{wf}/runs?status=success&per_page=1")
     if code == 404:
         return Outcome("FAIL", "watch_workflow_missing", 0, 1, new_findings=1, detail=f"{wf} not found")
