@@ -119,6 +119,13 @@ require_linear_history = true
 # signing key set up, and Dependabot or bot commits must be signed too. Turn on
 # once all three have signing set up.
 require_signed_commits = false
+# Code scanning merge protection: a code_scanning rule (tool CodeQL, security alerts high or
+# higher, alerts at error level) so a CodeQL finding blocks the merge. "auto" adds it only when
+# CodeQL runs on every pull request: Code Security available (public repo, or tier = "ghas"),
+# security.code_scanning not "off", and HARNESS_CODE_SECURITY true. GitHub also blocks while the
+# analysis is in progress or when CodeQL is not configured, so the rule is never sent without
+# Code Security. false: never add it.
+require_code_scanning = "auto"
 # No bypass list. Admins follow the same rules. For three people there is no
 # separate break-glass role; an admin can switch the ruleset to "evaluate" in
 # an emergency, and verify reports that as drift the next night.

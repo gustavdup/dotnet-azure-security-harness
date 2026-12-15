@@ -140,7 +140,7 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     # 2 and 3. Rulesets --------------------------------------------------------
     cap = caps["rulesets"]
     if cap.available:
-        steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg), ctx, existing))
+        steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg, ctx), ctx, existing))
         steps.append(_ruleset_step("Release-tag ruleset", P.tag_ruleset_payload(cfg), ctx, existing))
     else:
         steps.append(Step("skip", "Branch and tag rulesets", note=cap.reason))

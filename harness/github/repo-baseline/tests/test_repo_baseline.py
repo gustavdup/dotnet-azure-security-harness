@@ -149,6 +149,29 @@ class PayloadTests(unittest.TestCase):
         checks = P.branch_ruleset_payload(anyapp)["rules"][1]["parameters"]["required_status_checks"]
         self.assertEqual(checks, [{"context": "verdict"}])
 
+    def test_code_scanning_rule(self):
+        """Code scanning merge protection: CodeQL, security alerts high or higher, errors. Only when
+        CodeQL runs on every pull request; a required tool that never reports blocks every merge."""
+        cfg = base_cfg()
+        rule = {"type": "code_scanning", "parameters": {"code_scanning_tools": [
+            {"tool": "CodeQL", "security_alerts_threshold": "high_or_higher", "alerts_threshold": "errors"}]}}
+        self.assertIn(rule, P.branch_ruleset_payload(cfg, ctx(visibility="public"))["rules"])
+        self.assertIn(rule, P.branch_ruleset_payload(cfg, ctx(tier="ghas"))["rules"])
+        for c, why in ((ctx(), "not available"), (None, "repo unknown")):
+            self.assertNotIn(rule, P.branch_ruleset_payload(cfg, c)["rules"])
+            self.assertIn(why, P.code_scanning_rule_wanted(cfg, c)[1])
+        off = base_cfg(security={"code_scanning": "off"})
+        self.assertFalse(P.code_scanning_rule_wanted(off, ctx(visibility="public"))[0])
+        novar = base_cfg(harness_variables={"code_security": False})
+        self.assertIn("HARNESS_CODE_SECURITY", P.code_scanning_rule_wanted(novar, ctx(visibility="public"))[1])
+        forced = base_cfg(harness_variables={"code_security": False}, branch_ruleset={"require_code_scanning": True})
+        self.assertTrue(P.code_scanning_rule_wanted(forced, ctx(visibility="public"))[0])
+        self.assertFalse(P.code_scanning_rule_wanted(forced, ctx())[0])  # never without Code Security
+        never = base_cfg(branch_ruleset={"require_code_scanning": False})
+        self.assertFalse(P.code_scanning_rule_wanted(never, ctx(visibility="public"))[0])
+        with self.assertRaises(C.ConfigError):
+            base_cfg(branch_ruleset={"require_code_scanning": "yes"})
+
     def test_signed_commits_off_by_default(self):
         types = [r["type"] for r in P.branch_ruleset_payload(base_cfg())["rules"]]
         self.assertNotIn("required_signatures", types)
@@ -439,7 +462,7 @@ class GraphqlFakeRunner(FakeRunner):
 def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, Response]:
     b = "repos/o/r"
     c = ctx(visibility=visibility, plan=cfg["plan"], tier=cfg["tier"])
-    branch = P.branch_ruleset_payload(cfg)
+    branch = P.branch_ruleset_payload(cfg, c)
     tag = P.tag_ruleset_payload(cfg)
     prod = cfg["environments"]["prod"]
     r = {
@@ -499,6 +522,25 @@ class VerifyTests(unittest.TestCase):
         s = V.summarise(rows)
         self.assertEqual((s["status"], s["exit"]), ("PASS", 0))
         self.assertEqual(s["passed"], s["total"])
+
+    def test_code_scanning_rule_checked_when_codeql_runs(self):
+        """tier ghas: the ruleset must carry the code_scanning rule; a ruleset without it fails."""
+        cfg = self.cfg()
+        types = [r["type"] for r in P.branch_ruleset_payload(cfg, ctx(tier="ghas", plan="enterprise"))["rules"]]
+        self.assertIn("code_scanning", types)
+        routes = compliant_routes(cfg)
+        ruleset = routes["repos/o/r/rulesets/1"].data
+        ruleset["rules"] = [r for r in ruleset["rules"] if r["type"] != "code_scanning"]
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        row = next(r for r in rows if r.id == "ruleset.branch.code_scanning")
+        self.assertEqual((row.status, row.detail), (V.FAIL, "rule missing"))
+
+    def test_code_scanning_rule_skipped_without_code_security(self):
+        cfg = base_cfg(tier="free", plan="enterprise")
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
+        row = next(r for r in rows if r.id == "ruleset.branch.code_scanning")
+        self.assertEqual(row.status, V.SKIPPED)
+        self.assertIn("Code Security is not available", row.detail)
 
     def test_verify_only_gets(self):
         cfg = self.cfg()

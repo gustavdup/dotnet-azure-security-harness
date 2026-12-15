@@ -174,6 +174,7 @@ repo owner. Both can be overridden on the command line with `--tier` and `--plan
 | Secret scanning, push protection | **Skipped**, reason printed. Gitleaks in CI covers secrets | Applied | GitHub Secret Protection. Buying it is an org owner or billing manager task |
 | CodeQL default or advanced setup | **Skipped**, reason printed. Semgrep CE in CI covers static analysis | Applied | GitHub Code Security. Org code security configurations can override repo settings (org admin) |
 | Private vulnerability reporting | Not applicable on a private repo # VERIFY | Same | Public repos only |
+| Ruleset `code_scanning` rule (CodeQL, security alerts high or higher, alerts at error level) | **Skipped** (verify row `ruleset.branch.code_scanning`), reason printed: a required CodeQL result would never arrive and would block every merge | Applied when `HARNESS_CODE_SECURITY` is true and `security.code_scanning` is not `off` (`branch_ruleset.require_code_scanning`, default `"auto"`) | GitHub Code Security (free on public repos) |
 
 On a **public** repo, secret scanning, push protection, CodeQL and private
 vulnerability reporting are free, so they are applied and checked on either tier.

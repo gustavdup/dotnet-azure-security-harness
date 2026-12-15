@@ -12,7 +12,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
 | `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files), Semgrep CE and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), security tests T01 to T04 and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check `verdict` |
-| `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Through the code scanning rule in the ruleset (Tier 1) |
+| `codeql` | Pull requests, pushes to `main`, Mondays 03:41 SAST | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
@@ -180,7 +180,7 @@ Two repository variables (Settings > Secrets and variables > Actions > Variables
 
 | Variable | `true` means | What changes |
 | --- | --- | --- |
-| `HARNESS_CODE_SECURITY` | GitHub Code Security is bought for this repo | `codeql.yml` runs; the `dependency-review` job runs on pull requests (PR-03); the nightly reads code scanning alerts; repo-baseline verifies the Tier 1 settings |
+| `HARNESS_CODE_SECURITY` | GitHub Code Security is bought for this repo | `codeql.yml` runs; repo-baseline adds the `code_scanning` rule to the default-branch ruleset, so a high or critical CodeQL alert blocks the merge; the `dependency-review` job runs on pull requests (PR-03); the nightly reads code scanning alerts; repo-baseline verifies the Tier 1 settings |
 | `HARNESS_SECRET_PROTECTION` | GitHub Secret Protection is bought | The nightly reads secret scanning alerts; repo-baseline verifies push protection |
 
 Unset or anything other than `true` means off. Gitleaks and Semgrep CE run in both tiers.

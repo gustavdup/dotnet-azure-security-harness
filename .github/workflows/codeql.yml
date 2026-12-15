@@ -3,9 +3,11 @@
 # and Semgrep CE (pr-gate PR-02) carries static analysis.
 #
 # build-mode: none needs no build and skips generated code. Results go to the Security tab.
-# Blocking: add the "Code scanning results" rule (high or higher) to the main ruleset
-# (harness/github/repo-baseline tier = ghas). CodeQL is not one of the verdict's inputs because a
-# separate workflow's result cannot be read reliably from inside pr-gate.
+# Blocking: repo-baseline adds a code_scanning rule (CodeQL, security alerts high or higher) to the
+# default-branch ruleset when HARNESS_CODE_SECURITY is true (branch_ruleset.require_code_scanning).
+# GitHub holds a merge while the analysis runs, so keep this workflow on every pull request to the
+# default branch: no paths filter. CodeQL is not one of the verdict's inputs because a separate
+# workflow's result cannot be read reliably from inside pr-gate.
 name: codeql
 
 on:

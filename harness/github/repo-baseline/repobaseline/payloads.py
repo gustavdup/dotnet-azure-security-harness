@@ -141,7 +141,46 @@ def code_scanning_default_setup_payload(cfg: dict) -> dict:
 
 # ---------------------------------------------------------------- rulesets
 
-def branch_ruleset_rules(cfg: dict) -> list[dict]:
+# Code scanning merge protection (rule type code_scanning, REST "Create a repository ruleset").
+# GitHub blocks the merge when CodeQL finds an alert at or above these thresholds, while its
+# analysis of the pull request is still in progress, or when CodeQL is not configured for the repo.
+CODE_SCANNING_TOOL = "CodeQL"
+CODE_SCANNING_SECURITY_THRESHOLD = "high_or_higher"   # none | critical | high_or_higher | medium_or_higher | all
+CODE_SCANNING_ALERTS_THRESHOLD = "errors"             # none | errors | errors_and_warnings | all
+
+
+def code_scanning_rule_wanted(cfg: dict, ctx: Context | None) -> tuple[bool, str]:
+    """(wanted, reason) for the ruleset's code_scanning rule.
+
+    branch_ruleset.require_code_scanning "auto" (default): on when CodeQL runs on every pull
+    request, that is when Code Security is available (a public repo, or tier = "ghas"),
+    security.code_scanning is not "off", and HARNESS_CODE_SECURITY is true (the harness codeql
+    workflow runs only then). A required tool that never reports blocks every merge, so the rule
+    is never sent when the feature is not available, even with require_code_scanning = true."""
+    want = cfg["branch_ruleset"].get("require_code_scanning", "auto")
+    if want is False:
+        return False, "branch_ruleset.require_code_scanning = false"
+    if ctx is None:
+        return False, "repo unknown"
+    if not capabilities(ctx)["code_security"].available:
+        return False, ("Code Security is not available (private repo without tier = \"ghas\"); "
+                       "a required CodeQL result would never arrive and would block every merge")
+    if cfg["security"]["code_scanning"] == "off":
+        return False, "security.code_scanning = \"off\": CodeQL does not run"
+    if want == "auto" and harness_variables(cfg, ctx).get("HARNESS_CODE_SECURITY") != "true":
+        return False, "HARNESS_CODE_SECURITY is false: the harness codeql workflow is skipped"
+    return True, ""
+
+
+def code_scanning_rule() -> dict:
+    return {"type": "code_scanning", "parameters": {"code_scanning_tools": [{
+        "tool": CODE_SCANNING_TOOL,
+        "security_alerts_threshold": CODE_SCANNING_SECURITY_THRESHOLD,
+        "alerts_threshold": CODE_SCANNING_ALERTS_THRESHOLD,
+    }]}}
+
+
+def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
     br = cfg["branch_ruleset"]
     rules: list[dict] = []
     merge_methods = ["squash", "rebase"] if br["require_linear_history"] else ["merge", "squash", "rebase"]
@@ -177,17 +216,19 @@ def branch_ruleset_rules(cfg: dict) -> list[dict]:
         rules.append({"type": "required_linear_history"})
     if br["require_signed_commits"]:
         rules.append({"type": "required_signatures"})
+    if code_scanning_rule_wanted(cfg, ctx)[0]:
+        rules.append(code_scanning_rule())
     return rules
 
 
-def branch_ruleset_payload(cfg: dict) -> dict:
+def branch_ruleset_payload(cfg: dict, ctx: Context | None = None) -> dict:
     return {
         "name": cfg["branch_ruleset"]["name"],
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-        "rules": branch_ruleset_rules(cfg),
+        "rules": branch_ruleset_rules(cfg, ctx),
     }
 
 

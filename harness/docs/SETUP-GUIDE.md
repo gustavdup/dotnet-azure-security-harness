@@ -337,8 +337,16 @@ from `tier`; do not set them by hand (GH-BASELINE fails when they drift).
 | Only one of them | `tier = "ghas"`, and under `[harness_variables]` set the other to `false` |
 | Nothing, but the repo is public | `tier = "free"` is enough: with "auto", both are `true`, because these features are free on public repos |
 
+With `HARNESS_CODE_SECURITY` true, `plan --apply` also adds a `code_scanning` rule to the
+default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level): a high or
+critical CodeQL alert on a pull request then blocks the merge, and GitHub holds the merge until
+the CodeQL analysis of the pull request has finished. Keep `.github/workflows/codeql.yml` on every
+pull request to the default branch (no `paths` filter). Opt out with
+`require_code_scanning = false` under `[branch_ruleset]`.
+
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped.
+`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped,
+and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 ### 1.6 Rollout dates
 
