@@ -455,7 +455,10 @@ def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
     in updates.yml and the gate says what to copy across."""
     if not problems:
         return o
-    found = [{"file": ".github/dependabot.yml", "line": None, "message": p, "rule": "wf-dependabot-drift"} for p in problems]
+    # A removed 3.1.x shape is a configuration error, reported under WF-01 (no baseline), not hygiene.
+    from .updates import REMOVED_SHAPE
+    found = [{"file": ".github/dependabot.yml", "line": None, "message": p,
+              "rule": "wf-dependabot-removed-shape" if REMOVED_SHAPE in p else "wf-dependabot-drift"} for p in problems]
     detail = "; ".join(problems[:4]) + (f"; {o.detail}" if o.status == "FAIL" and o.detail else "")
     return Outcome("FAIL", "workflow_hardening+dependabot_config_drift" if o.status == "FAIL" else "dependabot_config_drift", o.passed, o.total + 1,
                    new_findings=(o.new_findings if o.status == "FAIL" else 0) + len(problems), detail=detail[:900],

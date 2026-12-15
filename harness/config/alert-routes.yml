@@ -1,6 +1,7 @@
 # One list of what wakes someone up and what waits for the morning (harness/README.md#alert-routes, refined
 # 14 Dec 2026). Used by:
 #   - harness/lib/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
+#   - harness/github/advisory-watch: the `advisory_watch` section decides when a match pages;
 #   - harness/azure/alerts/ (Azure side): each rule there names its item id below and its action group;
 #   - harness/README.md and harness/azure/alerts/README.md: the same list, with owner and first step.
 # Changing a route is a reviewed change (CODEOWNERS).
@@ -49,7 +50,7 @@ not_wake_up:
   - { id: N-5, name: "Role assignment at resource group scope", owner: "[Entra admin]", first_step: "Confirm with the actor; remove if not approved." }
   - { id: N-6, name: "Key Vault access policy or RBAC change (Sev 1, daytime)", owner: "[Security owner]", first_step: "Confirm with the actor the same day; revert if not approved." }
   - { id: N-7, name: "Advisory match that is not in KEV", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory. Record affected or not affected." }
-  - { id: N-9, name: "Critical advisory on an internet-facing component, not in KEV (paging-rules.yml notify_when critical-internet-facing)", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory and record affected or not the same working day. Escalated if still open after 24 hours." }
+  - { id: N-9, name: "Critical advisory on an internet-facing component, not in KEV (alert-routes.yml advisory_watch.notify_when critical-internet-facing)", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory and record affected or not the same working day. Escalated if still open after 24 hours." }
   - { id: N-10, name: "Dependabot alert overdue (EST-07 deadline: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update", owner: "[Security owner]", first_step: "Open the alert, apply the fix or the suppression (suppressions.yml, capped by severity), or change the parent package Dependabot could not move." }
   - { id: N-8, name: "Role assignment at subscription scope, new app registration or consent grant", owner: "[Entra admin]", first_step: "Confirm with the actor the same working day." }
 
@@ -65,13 +66,10 @@ github:
   # A page is only valid for these sources, all KEV (exploited in the wild): cisa_kev (advisory
   # watch), EST-01 (nightly KEV sweep) and dependabot-kev (an app Dependabot alert whose CVE is in
   # KEV; sent by the security inbox collector, whose check id is added to page_allowed_checks with
-  # it). Only KEV pages: harness/github/advisory-watch/paging-rules.yml page_when must agree (tested).
+  # it). Only KEV pages: advisory_watch.page_when below must agree (enforced in code and tested).
   page_allowed_sources: [cisa_kev, EST-01, dependabot-kev]
   # Never a page: a critical advisory on an internet-facing component (not KEV) goes to the teams
-  # route and is escalated when still open after escalate_if_open_hours (an Azure alert rule).
-  # Must match paging-rules.yml notify_when (same name, route and hours; tested).
-  notify_escalation:
-    - { name: critical-internet-facing, route: teams, escalate_if_open_hours: 24, item: N-9 }
+  # route and is escalated when still open (advisory_watch.notify_when below, the one place).
   severity_route:
     critical: teams
     high: teams
@@ -87,3 +85,34 @@ github:
   infra_route: teams
   retry:
     max_attempts: 3             # a failed Teams post is retried on the next runs; after 3 it is INFRA
+
+# Advisory watch (harness/github/advisory-watch): when a match pages. Merged here from
+# paging-rules.yml in 3.3.0, so routing lives in one file. A match pages when ANY page_when rule
+# holds; every other match goes to the teams route. Enforced in code whatever this file says: only
+# KEV pages (a page_when rule without `kev: true` is a configuration error) and a low-confidence
+# match never pages. github.page_allowed_sources (above) lists the KEV sources the notify step
+# accepts a page from.
+advisory_watch:
+  page_when:
+    - name: kev-any-component         # P-6: exploited in the wild, in something we run
+      kev: true
+      feeds: [cisa_kev]
+      confidence: high
+  # Not a page: these go to the teams route (Teams, and e-mail on ag-harness-notify) and are
+  # escalated when still open after escalate_if_open_hours (an Azure alert rule). `item` is the
+  # not_wake_up entry above.
+  notify_when:
+    - name: critical-internet-facing  # critical advisory, reachable from the internet, not KEV
+      severity: [critical]
+      internet_facing: true
+      confidence: high
+      route: teams
+      escalate_if_open_hours: 24
+      item: N-9
+  # Confidence when the product is named exactly but a version cannot be compared (manifest
+  # version "unknown", or the feed gives no range). "high" lets a KEV entry for FortiOS page while
+  # the FortiOS version is still unknown. Set to "low" to page only on confirmed version matches.
+  unknown_version_confidence: high
+  infra:
+    escalate_after_consecutive: 2     # two INFRA runs in a row for one feed -> Teams alert
+    escalation_severity: high

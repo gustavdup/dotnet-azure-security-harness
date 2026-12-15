@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import harness_version
 from . import policy as P
-from .result import FINDINGS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
@@ -89,7 +89,8 @@ class Verdict:
     # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
     # comment, the report and an annotation warn before a date turns every pull request red.
     upcoming_blocks: list[dict] = field(default_factory=list)
-    # Rollout values the lock table changed ("(forced: ...)"): shown, never an error in 3.2.0.
+    # 3.2.x: rollout values the lock table forced. Always empty from 3.3.0 (a refused value is a
+    # configuration error); kept so the verdict JSON keeps its shape.
     rollout_notes: list[str] = field(default_factory=list)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
@@ -159,7 +160,7 @@ def aggregate(
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        rollout = P.load_rollout(f("rollout.yml"))
+        rollout = P.load_rollout(f("rollout.yml"), now)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
         today = rollout.today(now)
         v.today = today.isoformat()
@@ -168,7 +169,7 @@ def aggregate(
         expected = registry.expected(workflow, event, tiers)
         off_by_tier = registry.off_by_tier(workflow, event, tiers)
     except P.PolicyError as exc:
-        v.errors.append(str(exc))
+        v.errors.extend(getattr(exc, "problems", None) or [str(exc)])
         return v
 
     stale_skips = [f"skip allowlist entry for {cid} expired on {d}" for cid, d in registry.skip_allowlist.items() if d < today]
@@ -181,9 +182,20 @@ def aggregate(
     if owned:
         # The verdict job's layout: one folder per job artifact, each check only from its own job.
         results, read_errors = read_owned(results_dir, owners, digests, rejected)
+    elif digests is not None and owners:
+        # The verdict job passed the job seals, but the results are not one folder per job (a
+        # download that put a single artifact flat, say): ownership and seals cannot be checked, so
+        # nothing is read and HX-RESULTS blocks. Never fall back to reading files by name.
+        results, read_errors = {}, [f"result files are not in one folder per job ({RESULTS_ARTIFACT}<job>/) in {Path(results_dir).name}/: "
+                                    "ownership and seals cannot be checked, so no result is read (the verdict job's download "
+                                    "steps must put each job's artifact in its own folder)"]
     else:
         results, read_errors = read_dir(results_dir)
     v.errors.extend(read_errors)
+    if owned and findings_dir:
+        # Findings are display only, but each is attributed through its job's artifact folder name
+        # alone. A file anywhere else cannot be attributed: an error, never dropped or guessed.
+        v.errors.extend(stray_findings(Path(findings_dir), set(owners.values())))
 
     def findings_for(cid: str):
         if owned and findings_dir and owners.get(cid):
@@ -236,7 +248,6 @@ def aggregate(
 
     v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
     v.upcoming_blocks += locked_announcements(pending_locked, today)
-    v.rollout_notes = rollout.notes([c.id for c in expected] + [POLICY_CHECK, RESULTS_CHECK], today)
 
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
@@ -281,6 +292,20 @@ def aggregate(
         for g in v.warn_gates:
             g["owner"] = P.apply_owners(str(g.get("owner", "")), owners)
     return v
+
+
+def stray_findings(findings_dir: Path, jobs: set[str]) -> list[str]:
+    """Findings files the verdict cannot attribute to a job: anything outside a
+    harness-findings-<job>/ folder of a job that reports checks. [] when the layout is per job."""
+    if not findings_dir.is_dir():
+        return []
+    known = {f"{FINDINGS_ARTIFACT}{j}" for j in jobs}
+    bad = sorted(p.relative_to(findings_dir).as_posix() for p in findings_dir.rglob("*")
+                 if p.is_file() and p.relative_to(findings_dir).parts[0] not in known)
+    if not bad:
+        return []
+    return [f"findings files outside a job's folder ({FINDINGS_ARTIFACT}<job>/) cannot be attributed to a job: "
+            f"{', '.join(bad[:5])}{' and more' if len(bad) > 5 else ''}"]
 
 
 def _findings_count(r: Row | None) -> int:

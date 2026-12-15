@@ -1,7 +1,7 @@
 # advisory-watch configuration. Paths are relative to this file.
 check_id: advisory-watch
 manifest: stack-manifest.yml
-paging_rules: paging-rules.yml
+alert_routes: ../../config/alert-routes.yml   # paging rules: its advisory_watch section (the workflow passes the product's own with --rules)
 state_dir: .state            # state.json lives here; persisted by actions/cache in CI
 
 http:

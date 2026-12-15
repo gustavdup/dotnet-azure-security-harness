@@ -89,6 +89,10 @@ class Routes:
 def load_routes(path: Path) -> Routes:
     data = P.load_yaml(path)
     g = data.get("github") or {}
+    if "notify_escalation" in g:
+        # 3.3.0: the escalation is recorded once, in advisory_watch.notify_when.
+        raise P.PolicyError("alert-routes.yml: github.notify_escalation was merged into advisory_watch.notify_when in 3.3.0. "
+                            "Delete it (see harness/templates/settings/alert-routes.yml)")
     sev = g.get("severity_route") or {}
     for k, v in sev.items():
         if v not in ("page", "teams", "summary"):

@@ -11,7 +11,7 @@
 # State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert.
 name: New advisories watch (every 4 hours)
-# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+# The run title in the Actions list: the event that started the run.
 run-name: "New advisories watch (${{ github.event_name }})"
 
 on:
@@ -161,6 +161,9 @@ jobs:
           if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
           # The product's stack manifest (<settings>/stack-manifest.yml), else the harness example.
           args+=(--manifest "$(python -m harnesslib path stack-manifest.yml)")
+          # The paging rules: the advisory_watch section of <settings>/alert-routes.yml, else the
+          # harness's.
+          args+=(--rules "$(python -m harnesslib path alert-routes.yml)")
           cd "$HARNESS_HOME/github/advisory-watch"
           set +e
           python -m advisory_watch "${args[@]}"
