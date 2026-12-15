@@ -650,10 +650,12 @@ key includes the permission, so a later change from read to admin is new again. 
 the token cannot read is INFRA and names the permission. Give BASELINE_TOKEN read-only Administration
 and Webhooks (SETUP-GUIDE 1.2). An organisation's apps need an owner's token or the organisation
 permission Administration: read. On a personal account, apps are NOT_CONFIGURED because GitHub has
-no API for them, so review Settings > Applications by hand. After reviewing the first baseline, commit
+no API for them, so review Settings > Applications by hand. After the first baseline, remove what is not
+expected, accept every expected high entry in `accepted-access.yml`, then commit
 `baseline_recorded_at: <date>` to `.harness/accepted-access.yml` (the first run's detail gives the line).
 Without that line, losing the saved state (the actions cache) records a new baseline and lists the high
-entries it absorbed. With it, a lost or malformed state is never a new baseline: the run compares with
+entries it absorbed. With it, a category with no saved state (a lost or malformed state, or a category
+that could not be read on the night the state was rebuilt) is never a new baseline: the run compares with
 `accepted-access.yml` only, and every high entry not accepted there is FAIL `state_lost` and stays a
 finding every night until it is accepted or removed (read and triage entries are taken into the new
 baseline and listed; with nothing unaccepted the run is still `state_lost`, shown as INFRA). The cache

@@ -285,7 +285,10 @@ def run(
         else:
             title = "Advisory watch baseline for a new feed"
             lead = "A feed had its first good run."
-        alerts.append(
+        # First in the list, so the stable sort below keeps it ahead of equal-severity alerts: a
+        # per-run post cap must never cut the one post that names what was absorbed.
+        alerts.insert(
+            0,
             (
                 _status_payload(
                     check, "state", "INFRA", rules.infra_escalation_severity, title,

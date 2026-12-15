@@ -154,8 +154,6 @@ class Http:
         raise FeedRefused(f"{url}: more than {MAX_REDIRECTS} redirects")
 
     def get(self, url: str, params: dict | None = None, headers: dict | None = None) -> HttpResponse:
-        import requests
-
         check_url(url)
         last_exc: Exception | None = None
         for attempt in range(self.retries + 1):
@@ -163,7 +161,7 @@ class Http:
                 resp = self._once(url, params, headers)
             except FeedRefused:
                 raise
-            except (requests.RequestException, FeedError) as exc:
+            except (OSError, FeedError) as exc:   # requests.RequestException is an OSError
                 last_exc = exc
             else:
                 if resp.status < 400:
