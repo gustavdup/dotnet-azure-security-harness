@@ -415,7 +415,7 @@ pip install --require-hashes -r harness/requirements.txt -r harness/requirements
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (for example 3.1.1). Every job
+**The harness version.** `harness/VERSION` holds one semver value (for example 3.1.2). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
@@ -601,7 +601,7 @@ own reusable workflows and pinned third-party ones are not affected. Exactly one
 `verdict` (job id or `name:`), the caller's, and it must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `3.1.1 (OWNER/dotnet-security-harness)`; anything else (for
+version and source, for example `3.1.2 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -640,10 +640,31 @@ outputs, not from `$GITHUB_ENV`, and read the restore and build exit codes from 
 Code from the pull request runs as the runner user, which on a GitHub-hosted runner can use
 `sudo`, so before a check is recorded it can change anything in that job, including the
 harness copy in `$RUNNER_TEMP`. That is inherent to running the app's code at all: those rows are
-only as trustworthy as the code that ran before them, and code review (CODEOWNERS on `.github/`
-and the build files) is the control. What the seals rule out is the common case: a unit test or a
-build target rewriting a result recorded before it ran. The nightly's EST-06 restores the default
-branch (already reviewed) in the same job as the other nightly checks, so those trust the merged code.
+only as trustworthy as the code that ran before them, and code review is the control. What the
+seals rule out is the common case: a unit test or a build target rewriting a result recorded
+before it ran. The nightly's EST-06 restores the default branch (already reviewed) in the same job
+as the other nightly checks, so those trust the merged code.
+
+What code owner review covers. The block `repo-baseline init` writes in `.github/CODEOWNERS` needs
+a review from the dev lead or the security owner for:
+
+- `/.github/` (workflows, callers, Dependabot);
+- the files MSBuild, NuGet and the dotnet CLI pick up on their own, in any folder:
+  `Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`,
+  `Directory.Packages.props`, `global.json` and `NuGet.Config` (three casings, `NuGet.Config`,
+  `NuGet.config` and `nuget.config`, because CODEOWNERS is case-sensitive);
+- every `*.props` and `*.targets` file (`**/*.props`, `**/*.targets`);
+- the settings folder (`.harness/`), with the security owner on rollout, suppressions, alert
+  routes, owners, baseline and baselines.
+
+Project files (`*.csproj`) are not owned by default, because most pull requests touch one; the
+block carries a commented-out `**/*.csproj` line to switch that on. Without it, a csproj change gets
+the ordinary required approval, and the harness checks part of it: a new or changed
+`PackageReference` is restored and audited by PR-01 itself, and turning NuGet Audit down in a
+project (`NuGetAudit`, `NoWarn`, `TreatAsLocalProperty` and the like) fails HX-SUPPRESS, as does a
+`NuGetAuditSuppress` that is not an active suppressions.yml entry. A target, an
+`<Exec>` or an `<Import>` added in a csproj is not checked by the harness: it runs at restore or
+build like any other MSBuild code, so uncomment the csproj line if that matters to you.
 
 **Workspace mode and the test image.** The harness step uses the repo's own `harness/` folder
 only when the reusable workflow's repo (`job.workflow_repository`) is the calling repo, that is
@@ -662,18 +683,18 @@ public and neither step is needed.
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v3.1.1, the harness at `OWNER/dotnet-security-harness` and the product
+The examples use release v3.1.2, the harness at `OWNER/dotnet-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v3.1.1 -R OWNER/dotnet-security-harness        # the image digest is in the notes
-   git clone --branch v3.1.1 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.1.2 -R OWNER/dotnet-security-harness        # the image digest is in the notes
+   git clone --branch v3.1.2 https://github.com/OWNER/dotnet-security-harness
    git -C dotnet-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace `OWNER` and `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v3.1.1`. Dependabot then bumps both.
+   tag, for example `@<40-char sha> # v3.1.2`. Dependabot then bumps both.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
    (step 5) sets them from the repo, and HX-VERSIONS warns when a caller leaves the default
@@ -715,15 +736,15 @@ product repo, gated by its own `verdict`.
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
 
-The example releases 3.1.1.
+The example releases 3.1.2.
 
-1. Merge the change with `harness/VERSION` (`3.1.1`) and a `harness/CHANGELOG.md` entry.
-2. Run the `release` workflow on `main` with that version (`3.1.1`). It builds `harness/Dockerfile` (the
-   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.1`,
+1. Merge the change with `harness/VERSION` (`3.1.2`) and a `harness/CHANGELOG.md` entry.
+2. Run the `release` workflow on `main` with that version (`3.1.2`). It builds `harness/Dockerfile` (the
+   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.2`,
    checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/v3.1.1` cut from that `main` commit, set `HARNESS_IMAGE` in the four
+3. On a branch `release/v3.1.2` cut from that `main` commit, set `HARNESS_IMAGE` in the four
    reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
-   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.1@sha256:<digest>`
-   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.1` and create the GitHub release with the digest in its notes.
+   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.2@sha256:<digest>`
+   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.2` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.

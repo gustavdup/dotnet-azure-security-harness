@@ -7,6 +7,37 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.1.2 (15 Dec 2026)
+
+**Code owners for the build files.** Harness README section 11 (added in 3.1.1) says the build
+files are owner-reviewed, because restore and build run them before PR-01 and PR-01-CA are
+recorded, but the CODEOWNERS block `repo-baseline init` writes covered only `.github/` and the
+settings folder. No check result and no setting changes.
+
+### Settings and setup
+- **The CODEOWNERS block from `repo-baseline init` owns the build files.** Next to `/.github/`
+  and the settings folder it now lists, in any folder: `Directory.Build.props`,
+  `Directory.Build.targets`, `Directory.Build.rsp`, `Directory.Packages.props`, `global.json`,
+  `NuGet.Config`, `NuGet.config` and `nuget.config` (CODEOWNERS is case-sensitive), and every
+  `*.props` and `*.targets` (`**/*.props`, `**/*.targets`), owned by the dev lead and the
+  security owner (either one can approve). `**/*.csproj` is in the block as a commented-out line:
+  most pull requests touch a project file, so it is off by default. A csproj `PackageReference`
+  change is still audited by PR-01 and a NuGet Audit override in it fails HX-SUPPRESS; a target
+  or import added in a csproj gets only the ordinary review unless you uncomment that line.
+- The shipped `baseline.toml` and the `[codeowners] paths` that init writes list the same
+  patterns, so `repo-baseline generate` writes them too.
+- Nothing verifies the CODEOWNERS file's content (GH-BASELINE checks that code owner review is
+  required, not which paths are owned), so there is no expected block to update.
+
+### Upgrade
+Let Dependabot bump the callers to the v3.1.2 SHA, or set it by hand. Then re-run
+`repo-baseline init` from the v3.1.2 tree in each product repo, or paste the build-file lines
+from the new block into the existing one by hand, and commit the change in a pull request. init
+replaces only the marked block in `.github/CODEOWNERS`, but it writes `.harness/baseline.toml`
+again from the shipped file and your answers, so review that diff before committing. The block
+stays last and later lines win, so the build-file lines take over those files from any earlier
+line (for example a `/src/` owner).
+
 ## 3.1.1 (15 Dec 2026)
 
 **Re-review fixes.** A second independent review, of 3.1.0, found one more way for a pull

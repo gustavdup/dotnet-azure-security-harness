@@ -102,6 +102,79 @@ class OwnerCheckTests(unittest.TestCase):
         self.assertTrue(any("must belong to the org" in e for e in errors))
 
 
+def _owned(pattern: str, path: str) -> bool:
+    """CODEOWNERS match for the shapes the block uses (case-sensitive, like GitHub): `/dir/` owns
+    everything under it, `/file` is anchored at the root, `**/*.ext` and a bare name match the file
+    name at any depth."""
+    import fnmatch
+    if pattern.startswith("/"):
+        return path.startswith(pattern[1:]) if pattern.endswith("/") else path == pattern[1:]
+    name = path.rsplit("/", 1)[-1]
+    return fnmatch.fnmatchcase(name, pattern.removeprefix("**/"))
+
+
+def _block_rows(co: str) -> list[tuple[str, str]]:
+    block = co.split(I.BEGIN, 1)[1].split(I.END, 1)[0]
+    return [(ln.split()[0], " ".join(ln.split()[1:])) for ln in block.splitlines()
+            if ln.strip() and not ln.startswith("#")]
+
+
+class CodeownersBlockTests(unittest.TestCase):
+    """3.1.2: build files decide what PR-01 and PR-01-CA trust, so the block owns them."""
+
+    def setUp(self):
+        self.co = I.codeowners_block(answers(), ".harness")
+        self.rows = _block_rows(self.co)
+
+    def owner_of(self, path: str) -> str:
+        last = ""
+        for pat, who in self.rows:            # later lines win
+            if _owned(pat, path):
+                last = who
+        return last
+
+    def test_every_build_pattern_is_in_the_block_with_both_owners(self):
+        pats = dict(self.rows)
+        for p in ("Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp",
+                  "Directory.Packages.props", "global.json", "NuGet.Config", "NuGet.config",
+                  "nuget.config", "**/*.props", "**/*.targets"):
+            self.assertEqual(pats.get(p), "@acme/sec @lead", p)
+        self.assertEqual(pats["/.github/"], "@acme/sec @lead")
+
+    def test_build_files_at_any_depth_are_owned(self):
+        for path in ("Directory.Build.props", "src/A/Directory.Build.props", "src/Directory.Build.targets",
+                     "Directory.Build.rsp", "Directory.Packages.props", "global.json", "src/global.json",
+                     "NuGet.Config", "nuget.config", "src/NuGet.config", "build/x.targets",
+                     "eng/Versions.props", "src/A/obj/A.csproj.nuget.g.props"):
+            self.assertEqual(self.owner_of(path), "@acme/sec @lead", path)
+
+    def test_project_files_are_not_owned_but_the_line_is_there_commented(self):
+        self.assertEqual(self.owner_of("src/A/A.csproj"), "")
+        self.assertEqual(self.owner_of("src/A/Program.cs"), "")
+        commented = [ln for ln in self.co.splitlines() if "*.csproj" in ln]
+        self.assertEqual(len(commented), 1)
+        self.assertTrue(commented[0].startswith("# **/*.csproj "))
+        self.assertTrue(commented[0][2:].split()[1:] == ["@acme/sec", "@lead"])
+
+    def test_settings_rows_still_win_after_the_build_rows(self):
+        self.assertEqual(self.owner_of(".harness/app.yml"), "@lead")
+        self.assertEqual(self.owner_of(".harness/suppressions.yml"), "@acme/sec @lead")
+        self.assertEqual(self.owner_of(".github/workflows/pr-gate.yml"), "@acme/sec @lead")
+
+    def test_one_owner_for_both_roles(self):
+        rows = dict(_block_rows(I.codeowners_block(answers(dev_lead="@acme/sec"), ".harness")))
+        self.assertEqual(rows["Directory.Build.props"], "@acme/sec")
+        self.assertEqual(rows["/.github/"], "@acme/sec")
+
+    def test_rerun_on_an_old_block_gives_one_new_block(self):
+        old = "/src/ @someone\n\n" + I.BEGIN + "\n/.github/ @lead\n/.harness/ @lead\n" + I.END + "\n/docs/ @d\n"
+        merged = I.merge_codeowners(old, self.co)
+        self.assertEqual(merged.count(I.BEGIN), 1)
+        self.assertIn("**/*.targets", merged)
+        self.assertTrue(merged.startswith("/src/ @someone\n"))
+        self.assertIn("/docs/ @d", merged)
+
+
 class WriteTests(unittest.TestCase):
     def test_writes_baseline_owners_codeowners_and_roles(self):
         with tempfile.TemporaryDirectory() as d:
@@ -143,7 +216,8 @@ class WriteTests(unittest.TestCase):
         pats = tomllib.loads(text)["actions"]["patterns_allowed"]
         self.assertEqual(pats.count("o/h/.github/workflows/*@*"), 1)
         self.assertIn("azure/login@*", pats)
-        self.assertEqual(tomllib.loads(text)["codeowners"]["paths"], ["/.github/", "/.harness/"])
+        self.assertEqual(tomllib.loads(text)["codeowners"]["paths"],
+                         ["/.github/", *I.BUILD_FILE_PATTERNS, "/.harness/"])
         with self.assertRaises(I.InitError):
             I.harness_pattern("not a repo")
 

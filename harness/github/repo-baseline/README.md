@@ -80,7 +80,7 @@ default `.harness`):
 |---|---|
 | `.harness/baseline.toml` | the shipped baseline with these values (comments kept) |
 | `.harness/owners.yml` | role to owner: `[Dev lead]`, `[Security owner]`, `[Network owner]`; the harness shows these in the owner column of every check |
-| `.github/CODEOWNERS` | one marked block for `.github/` and `.harness/` (re-running replaces the block; other lines are kept) |
+| `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out) and `.harness/` (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
 | `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
 
 Then it prints the plan (a dry run with read-only lookups), or applies it with `--apply`.

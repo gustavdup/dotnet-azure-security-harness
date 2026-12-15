@@ -212,10 +212,22 @@ expect_default_subject_template = true
 # Owners for the protected paths. Replace before use. A team must have write
 # access to the repo for its review to count.
 owners = ["@CHANGE-ME-org/security-owners"]
-# The harness settings folder (.harness/ in a product repo) and the workflows. init writes these
-# (with the settings folder it was given); add your own infra folder if you want it owned too.
+# The workflows, the build files (restore and build run them before PR-01 and PR-01-CA are
+# recorded) and the harness settings folder (.harness/ in a product repo). init writes these (with
+# the settings folder it was given); add your own infra folder, or "**/*.csproj", if you want
+# them owned too. CODEOWNERS is case-sensitive, hence three NuGet.Config casings.
 paths = [
   "/.github/",
+  "Directory.Build.props",
+  "Directory.Build.targets",
+  "Directory.Build.rsp",
+  "Directory.Packages.props",
+  "global.json",
+  "NuGet.Config",
+  "NuGet.config",
+  "nuget.config",
+  "**/*.props",
+  "**/*.targets",
   "/.harness/",
 ]
 
