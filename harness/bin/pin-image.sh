@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set HARNESS_IMAGE (the line marked "# harness-image") in every reusable workflow to the released
-# image, pinned by digest. Run from the repo root on the release commit (harness/RELEASING.md). The
+# image, pinned by digest. Run from the repo root on the release commit (harness/README.md#releasing-the-harness). The
 # line becomes the plain pinned reference: a release ignores the harness-image input, so a product
 # repo cannot run another image through a released workflow.
 #   harness/bin/pin-image.sh ghcr.io/owner/dotnet-security-harness:3.0.0@sha256:<64 hex>
