@@ -99,6 +99,8 @@ def validate(a: Answers) -> Answers:
         raise InitError("required_approvals must be from 0 to 6")
     if a.required_approvals == 0 and not a.test_repo:
         raise InitError("required_approvals = 0 lets anyone merge unreviewed; only allowed with test_repo = true")
+    if not a.require_code_owner_review and not a.test_repo:
+        raise InitError("require_code_owner_review = false is below the baseline floor; only allowed with test_repo = true")
     if len(a.prod_reviewers) > C.MAX_ENV_REVIEWERS:
         raise InitError(f"at most {C.MAX_ENV_REVIEWERS} prod reviewers (GitHub limit)")
     if a.prevent_self_review and len(a.prod_reviewers) == 1 and not is_team(a.prod_reviewers[0]):
@@ -218,6 +220,13 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "branch_ruleset", "required_approvals", a.required_approvals, mark)
     t = set_key(t, "branch_ruleset", "require_last_push_approval", a.require_last_push_approval, mark)
     t = set_key(t, "branch_ruleset", "require_code_owner_review", a.require_code_owner_review, mark)
+    if a.test_repo and (a.required_approvals < 1 or not a.require_code_owner_review):
+        # The only escape from the approvals floor; verify reports it NOT_CONFIGURED, never PASS.
+        t = t.replace(f"require_code_owner_review = {_toml_value(a.require_code_owner_review)}  # {mark}",
+                      f"require_code_owner_review = {_toml_value(a.require_code_owner_review)}  # {mark}\n"
+                      "single_maintainer = true  # TEST REPO\n"
+                      'single_maintainer_reason = "test repo with one maintainer, who cannot approve their own '
+                      'pull requests"', 1)
     t = set_key(t, "environments.prod", "required_reviewers", users, mark)
     t = set_key(t, "environments.prod", "reviewer_teams", teams)
     t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
