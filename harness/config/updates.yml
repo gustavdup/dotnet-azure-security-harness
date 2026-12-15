@@ -23,8 +23,8 @@
 #   time, timezone                         when Dependabot looks
 #   cooldown_days                          a release must be this many days old (version updates)
 #   open_pull_requests_limit               open version update pull requests per harness job
-#   app_open_pull_requests_limit           the same for an app job with version updates on (default:
-#                                          open_pull_requests_limit; 3 from 3.2.0)
+#   app_open_pull_requests_limit           the same for an app job with version updates on (default 3;
+#                                          3.3.0 no longer falls back to open_pull_requests_limit)
 #   Dependabot only reads .github/dependabot.yml, so every entry there repeats these values. They
 #   are checked, not generated: WF-02 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
 #   differs and say which value to set. To change the schedule, edit it here AND in every entry
