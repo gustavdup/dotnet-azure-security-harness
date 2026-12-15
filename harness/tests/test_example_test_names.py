@@ -55,7 +55,7 @@ def test_new_hint_keys_do_not_catch_other_tests_of_the_same_class_name():
         assert not got.key or got.level != "test", (t, got)
     # Theory cases with arguments still match the example method.
     got = h.find("PR-06-SEC", "", test='ProductionExposureTests.swagger_is_not_mapped_in_production(path: "/swagger")')
-    assert got.fix.startswith("Map Swagger"), got
+    assert got.key == "ProductionExposureTests.swagger_is_not_mapped_in_production", got
 
 
 def test_every_example_method_has_a_hint():
