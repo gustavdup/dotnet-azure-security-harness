@@ -1,4 +1,4 @@
-"""Nightly collectors for the dashboards (3.3.1): GitHub data the checks do not produce.
+"""Nightly collectors for the dashboards (3.3.0): GitHub data the checks do not produce.
 
     python -m harnesslib.collect prs  --out harness-out/collect/prs.jsonl
     python -m harnesslib.collect runs --out harness-out/collect/runs.jsonl

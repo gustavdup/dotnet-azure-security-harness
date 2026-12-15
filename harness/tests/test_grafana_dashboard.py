@@ -218,7 +218,7 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
         for word in ("PASS", "INFRA", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
             assert word in glossary["panels"][0]["options"]["content"], word
-        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Results schema: 3.3.1 columns missing"]
+        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Results schema: 3.3.0 columns missing"]
         assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
         "What the words mean", "Advisories", "Identity (Azure alerts)"]
@@ -421,9 +421,9 @@ def test_access_entry_rows_cannot_fire_the_overdue_rules():
 
 
 def test_schema_tile_names_every_331_column_and_reads_only_the_table_definition():
-    """An install whose table predates 3.3.1 sees why the new panels are empty: the tile counts the
+    """An install whose table predates 3.3.0 sees why the new panels are empty: the tile counts the
     missing columns through getschema, never by naming a column that may not exist."""
-    assert set(B.SCHEMA_331) <= schema_columns()
-    q = by_title(HEALTH, "Results schema: 3.3.1 columns missing")["targets"][0]["azureLogAnalytics"]["query"]
-    assert "| getschema" in q and all(f'"{c}"' in q for c in B.SCHEMA_331)
-    assert f"Value = {len(B.SCHEMA_331)} - count()" in q
+    assert set(B.SCHEMA_330) <= schema_columns()
+    q = by_title(HEALTH, "Results schema: 3.3.0 columns missing")["targets"][0]["azureLogAnalytics"]["query"]
+    assert "| getschema" in q and all(f'"{c}"' in q for c in B.SCHEMA_330)
+    assert f"Value = {len(B.SCHEMA_330)} - count()" in q

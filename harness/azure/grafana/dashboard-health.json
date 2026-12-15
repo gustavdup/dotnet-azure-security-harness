@@ -1741,8 +1741,8 @@
   {
    "id": 12,
    "type": "stat",
-   "title": "Results schema: 3.3.1 columns missing",
-   "description": "Columns the collector panels need that the results table does not have yet. Not 0: redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.1; until then the pull request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
+   "title": "Results schema: 3.3.0 columns missing",
+   "description": "Columns the collector panels need that the results table does not have yet. Not 0: redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.0; until then the pull request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"

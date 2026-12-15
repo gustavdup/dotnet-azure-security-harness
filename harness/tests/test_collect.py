@@ -1,4 +1,4 @@
-"""3.3.1 nightly collectors (harnesslib/collect.py) and their jobs in nightly-estate.yml: row shapes
+"""3.3.0 nightly collectors (harnesslib/collect.py) and their jobs in nightly-estate.yml: row shapes
 from recorded API fixtures, the untrusted pull request run archive, the sender's RecordType and
 column allow-list, no alert rule able to fire on a collector row, batching, and least privilege
 per job."""

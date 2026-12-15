@@ -350,7 +350,7 @@ jobs:
           if [ "${VERDICT_EXIT:-3}" != "0" ]; then exit "${VERDICT_EXIT:-3}"; fi
           if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi
 
-  # ------------------------------------------------------------------ dashboard collectors (3.3.1)
+  # ------------------------------------------------------------------ dashboard collectors (3.3.0)
   # GitHub data the checks do not produce, for the three Azure dashboards (harnesslib/collect.py):
   # Dependabot pull requests (security_pr), Actions runs (workflow_run) and each pull request gate
   # run's archive (pr_run, pr_check). Least privilege, split so that no job holds both:

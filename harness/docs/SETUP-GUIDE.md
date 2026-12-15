@@ -1151,11 +1151,11 @@ Credentials" and "FTP Basic Auth Publishing Credentials" are **Off**.
 The dashboards are **Azure Monitor dashboards with Grafana**: the Grafana dashboards built into the
 Azure portal, at no cost and with nothing to set up. They are not Azure Managed Grafana (a paid
 service you do not need). Each dashboard is an Azure resource (`Microsoft.Dashboard/dashboards`)
-in your resource group; stage D (2.8) deploys three (3.3.1):
+in your resource group; stage D (2.8) deploys three (3.3.0):
 
 | Resource | Title | For |
 | --- | --- | --- |
-| `security-harness` | Action needed | What a person must act on now (same name as the single dashboard before 3.3.1, so bookmarks land here) |
+| `security-harness` | Action needed | What a person must act on now (same name as the single dashboard before 3.3.0, so bookmarks land here) |
 | `security-harness-health` | Harness health | Whether the harness itself runs and delivers |
 | `security-harness-activity` | Pull requests and Actions | Trends: gate outcomes, blocking checks, durations and minutes |
 
@@ -1179,11 +1179,11 @@ Action needed.
 | Pull requests and Actions | Charts and tables | Gate outcomes per day (PASS, PASS with warnings, BLOCKED, ERROR, DRAFT), checks that block most, warnings per check over time, minutes by gate mode (draft or full), run durations and estimated minutes per workflow, minutes per day, Dependabot pull requests opened and merged, recent gate runs, check results over time and main branch gate runs |
 
 The pull request, Actions run and Dependabot pull request panels read rows from the nightly
-collectors (three jobs of `nightly-estate`, 3.3.1; `harness/lib/harnesslib/collect.py`). They fill
-after the first nightly with the 3.3.1 schema deployed; until then those panels say "No data" (or a
-query error, on a table without the new columns). **Upgrading to 3.3.1:** redeploy the results
+collectors (three jobs of `nightly-estate`, 3.3.0; `harness/lib/harnesslib/collect.py`). They fill
+after the first nightly with the 3.3.0 schema deployed; until then those panels say "No data" (or a
+query error, on a table without the new columns). **Upgrading to 3.3.0:** redeploy the results
 (`setup.sh`, stage D) before or together with the caller bump. The Harness health tile "Results
-schema: 3.3.1 columns missing" shows 0 once the table has the new columns.
+schema: 3.3.0 columns missing" shows 0 once the table has the new columns.
 Estimated minutes round each job up to a whole minute, as GitHub bills private repositories.
 
 Click a row title to fold or unfold it. **Subscription** and **Workspace** open on the ones the

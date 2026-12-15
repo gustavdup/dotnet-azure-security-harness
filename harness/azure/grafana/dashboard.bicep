@@ -19,7 +19,7 @@ targetScope = 'resourceGroup'
 @description('Name of the existing Log Analytics workspace that holds HarnessResults_CL (same resource group).')
 param workspaceName string
 
-@description('"Action needed" dashboard resource name (the name of the single dashboard before 3.3.1, so bookmarks still land here): letters, digits and hyphens, 2 to 30 characters.')
+@description('"Action needed" dashboard resource name (the name of the single dashboard before 3.3.0, so bookmarks still land here): letters, digits and hyphens, 2 to 30 characters.')
 @minLength(2)
 @maxLength(30)
 param dashboardName string = 'security-harness'

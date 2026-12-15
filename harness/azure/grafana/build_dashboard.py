@@ -6,7 +6,7 @@ Azure Monitor dashboards with Grafana are the free Grafana dashboards built into
 (Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds the JSON), deployed by
 harness/azure/grafana/dashboard.bicep. The same files can be imported by hand (New > Import).
 
-This script is the only source: never edit the JSON files by hand. It writes (3.3.1):
+This script is the only source: never edit the JSON files by hand. It writes (3.3.0):
 
   dashboard-action.json    "Action needed" (resource security-harness, the name bookmarks know):
                            open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
@@ -165,11 +165,11 @@ STATUS_COLOURS = {
     "Sev0": "red", "Sev1": "orange", "Sev2": "yellow", "Sev3": "blue", "Sev4": "text",
     # delivery and escalation outcomes
     "sent": "green", "failed": "red", "pending": "orange", "skipped": "text", "cancelled": "text",
-    # pull request gate runs, Dependabot pull requests and Actions runs (3.3.1)
+    # pull request gate runs, Dependabot pull requests and Actions runs (3.3.0)
     "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
     "SKIPPED": "text", "NOT_RUN": "text", "OVERDUE": "red", "APPROVED": "green", "CHANGES_REQUESTED": "red",
     "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
-    # access entries (GH-ACCESS, 3.3.1): New is red (above, Azure alert state)
+    # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
 }
 # Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
@@ -467,7 +467,7 @@ PR_CHECKS = f"""{CHECK_NAMES}
 PR_URL = f'iff(isnotempty(repo) and isnotnull(pr_number), {GH}, "/pull/", tostring(pr_number)), "")'
 SETTINGS_DOC = doc_url("response-cards")
 
-# Access drift (GH-ACCESS, 3.3.1): access_entry rows of the newest nightly per repo whose GH-ACCESS
+# Access drift (GH-ACCESS, 3.3.0): access_entry rows of the newest nightly per repo whose GH-ACCESS
 # ran (an INFRA run sends no rows, so it is skipped, not read as "nothing open"). State: New (not
 # accepted yet), Pending, Accepted, Baseline (recorded on the first run).
 ACCESS = f"""let accessRun = {T}
@@ -653,8 +653,8 @@ prs
 
 # ---------------------------------------------------------------------------------------------- Harness health
 
-# Columns added to HarnessResults_CL in 3.3.1 (results/main.bicep).
-SCHEMA_331 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
+# Columns added to HarnessResults_CL in 3.3.0 (results/main.bicep).
+SCHEMA_330 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
 
 HEALTH_TILES = [
     stat("Checks in ERROR", f"""{LAST_ROW}
@@ -751,16 +751,16 @@ HEALTH = [
 | order by Status desc, Collector asc""", pos(0, 12, 20, 5),
           "One marker row per collector run: no rows from a collector that ran is not the same as a collector that did "
           "not run. Click Last for the run.", dashboard_time=False, links={"Last": RUN_LINK, "Status": RUN_LINK}),
-    # getschema reads the table definition, so this works on an install whose table predates 3.3.1
+    # getschema reads the table definition, so this works on an install whose table predates 3.3.0
     # (a panel that names a missing column fails with "Failed to resolve" instead of showing why).
-    stat("Results schema: 3.3.1 columns missing", f"""{LAST_ROW}
+    stat("Results schema: 3.3.0 columns missing", f"""{LAST_ROW}
 {T}
 | getschema
-| where ColumnName in ({", ".join(f'"{c}"' for c in SCHEMA_331)})
-| summarize Value = {len(SCHEMA_331)} - count()
+| where ColumnName in ({", ".join(f'"{c}"' for c in SCHEMA_330)})
+| summarize Value = {len(SCHEMA_330)} - count()
 | extend link_value = toscalar(newest | project {GH}, "/blob/HEAD/harness/docs/SETUP-GUIDE.md#31-the-grafana-dashboards"))""",
          pos(20, 12, 4, 5), "Columns the collector panels need that the results table does not have yet. Not 0: "
-         "redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.1; until then the pull "
+         "redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.0; until then the pull "
          "request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
          "Setup guide"),
     table("Checks in ERROR (latest run)", f"""{CHECK_NAMES}

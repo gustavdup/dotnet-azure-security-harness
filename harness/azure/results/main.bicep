@@ -55,7 +55,7 @@ param ruleNameStyle string = 'legacy'
 @description('Data collection rule name. Changing it on an existing install creates a new DCR with a new immutable id (AZURE_MONITOR_DCR_ID changes in every repo).')
 param dcrName string = 'dcr-harness-results'
 
-@description('"Action needed" Grafana dashboard resource name (the single dashboard before 3.3.1), 2 to 30 characters.')
+@description('"Action needed" Grafana dashboard resource name (the single dashboard before 3.3.0), 2 to 30 characters.')
 @minLength(2)
 @maxLength(30)
 param dashboardName string = 'security-harness'
@@ -94,7 +94,7 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 //
 // RecordTypes. Schema 1 (3.1.x): alert, result, check, warn_gate, suppression_expiring,
 // version_component, update_job, token_expiry, delivery. Schema 2 (3.2.0) adds:
-//   security_pr     Dependabot pull request, open or merged/closed in the last 2 days (3.3.1 nightly
+//   security_pr     Dependabot pull request, open or merged/closed in the last 2 days (3.3.0 nightly
 //                   collector): pr_number, update_group, package, age_days, opened_at, merged_at,
 //                   pr_status (open, merged, closed), conclusion (the verdict job on the head),
 //                   pr_state (review decision)
@@ -192,7 +192,7 @@ var columns = [
   { name: 'workflow_file', type: 'string' }
   { name: 'attempt', type: 'int' }
   { name: 'update_group', type: 'string' }
-  // 3.3.1: the nightly collectors (harnesslib/collect.py). Additive only; the schema level stays 2.
+  // 3.3.0: the nightly collectors (harnesslib/collect.py). Additive only; the schema level stays 2.
   // A row from a collector reaching an older stream loses only these columns.
   { name: 'started_at', type: 'datetime' }
   { name: 'opened_at', type: 'datetime' }

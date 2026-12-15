@@ -772,8 +772,8 @@ register_dashboard_provider() {  # Azure Monitor dashboards with Grafana are Mic
   az provider register $(S) --namespace Microsoft.Dashboard --wait -o none
 }
 
-# 3.3.1: three dashboards. DASHBOARD ("Action needed") keeps the name of the single dashboard
-# before 3.3.1; the other two are derived from it, as in dashboard.bicep.
+# 3.3.0: three dashboards. DASHBOARD ("Action needed") keeps the name of the single dashboard
+# before 3.3.0; the other two are derived from it, as in dashboard.bicep.
 dashboard_names() {
   DASH_HEALTH="${DASHBOARD:+$DASHBOARD-health}"; DASH_ACTIVITY="${DASHBOARD:+$DASHBOARD-activity}"
   if [ "${#DASH_ACTIVITY}" -gt 30 ]; then
