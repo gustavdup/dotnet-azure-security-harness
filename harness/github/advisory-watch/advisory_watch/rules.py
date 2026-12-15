@@ -1,5 +1,5 @@
 """Paging rules: the `advisory_watch` section of alert-routes.yml (load_rules). Until 3.2.x they
-were a separate paging-rules.yml; that file name is still read in 3.3.x, with a note.
+were a separate paging-rules.yml; from 3.3.0 that file is a configuration error.
 
 A rule is a mapping of conditions that must all hold. Supported conditions:
   kev: true|false
@@ -25,7 +25,7 @@ from .models import CONFIDENCES, SEVERITIES, Match
 _ALLOWED = {"name", "kev", "severity", "internet_facing", "confidence", "feeds"}
 _NOTIFY_ALLOWED = _ALLOWED | {"route", "escalate_if_open_hours", "item"}
 SECTION = "advisory_watch"          # the section of alert-routes.yml these rules live in
-LEGACY_NAME = "paging-rules.yml"    # read in 3.3.x only, with a note
+LEGACY_NAME = "paging-rules.yml"    # merged into alert-routes.yml in 3.3.0; refused
 
 
 @dataclass
@@ -120,30 +120,22 @@ def notify_rule(m: Match, rules: Rules) -> dict | None:
     return None
 
 
-def load_rules(path: Path, default: Path | None = None) -> tuple[Rules, list[str]]:
-    """The one loader for the paging rules. `path`: an alert-routes.yml (its advisory_watch
-    section), or a 3.2.x paging-rules.yml. `default`: the harness's own alert-routes.yml, used when
-    `path` is an alert-routes.yml from before 3.3.0 without the section. Returns the rules and the
-    notes to show (the old file name or a missing section; read for one release)."""
+def load_rules(path: Path) -> Rules:
+    """The one loader for the paging rules: the advisory_watch section of alert-routes.yml (`path`).
+    paging-rules.yml was merged into it in 3.3.0 and is not read: passing one, or finding one next
+    to `path`, is a configuration error that says what to move."""
     path = Path(path)
+    moved = (f"{LEGACY_NAME} was merged into alert-routes.yml in 3.3.0: move its entries under "
+             f"`{SECTION}:` in alert-routes.yml (see harness/templates/settings/alert-routes.yml) and delete it")
     data = load_yaml(path)
-    if SECTION in data:
-        section = data[SECTION]
-        if not isinstance(section, dict):
-            raise ConfigError(f"{path.name}: {SECTION} must be a mapping")
-        return parse_rules(section), []
-    if "page_when" in data:
-        return parse_rules(data), [
-            f"{path.name}: the paging rules moved into alert-routes.yml (section {SECTION}) in 3.3.0; "
-            f"{LEGACY_NAME} is read for 3.3.x only. Move its content under `{SECTION}:` and delete it"]
-    legacy = path.parent / LEGACY_NAME
-    if legacy.is_file():
-        return parse_rules(load_yaml(legacy)), [
-            f"{path.name} has no {SECTION} section, so {legacy.name} next to it was read (3.3.x only). "
-            f"Move its content under `{SECTION}:` in {path.name} and delete {legacy.name}"]
-    if default is not None and Path(default).resolve() != path.resolve():
-        rules, _ = load_rules(Path(default))
-        return rules, [
-            f"{path.name} has no {SECTION} section (an alert-routes.yml from before 3.3.0): the harness's "
-            f"paging rules were used. Copy the {SECTION} section from harness/templates/settings/alert-routes.yml"]
-    raise ConfigError(f"{path.name}: no {SECTION} section (the paging rules, merged from {LEGACY_NAME} in 3.3.0)")
+    if "page_when" in data and SECTION not in data:
+        raise ConfigError(f"{path.name}: {moved}")
+    if (path.parent / LEGACY_NAME).is_file():
+        raise ConfigError(f"{path.parent.name}/{LEGACY_NAME} is present: {moved}")
+    if SECTION not in data:
+        raise ConfigError(f"{path.name}: no {SECTION} section (the paging rules, merged from {LEGACY_NAME} in 3.3.0). "
+                          f"Copy the {SECTION} section from harness/templates/settings/alert-routes.yml")
+    section = data[SECTION]
+    if not isinstance(section, dict):
+        raise ConfigError(f"{path.name}: {SECTION} must be a mapping")
+    return parse_rules(section)

@@ -24,8 +24,7 @@ KEV_FEEDS = {"cisa_kev"}
 
 @pytest.mark.parametrize("path", ROUTES, ids=["config", "template"])
 def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path):
-    rules, notes = load_rules(path)
-    assert notes == []
+    rules = load_rules(path)
     routes = N.load_routes(path)
     assert "advisory-watch" in routes.page_allowed_checks
     for r in rules.page_when:
@@ -44,7 +43,7 @@ def test_escalation_is_recorded_once_in_advisory_watch(path):
     a copy kept in step by a test); its item is a not_wake_up entry."""
     raw = yaml.safe_load(path.read_text())
     assert "notify_escalation" not in raw["github"]
-    rules, _ = load_rules(path)
+    rules = load_rules(path)
     have = {r["name"]: (r.get("route", "teams"), r.get("escalate_if_open_hours"), r.get("item")) for r in rules.notify_when}
     assert have == {"critical-internet-facing": ("teams", 24, "N-9")}
     ids = {i["id"] for i in raw["not_wake_up"]}
@@ -69,3 +68,13 @@ def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
     assert N.route_for(p, routes, "advisory-watch", "schedule") == "teams"
     kev = {**p, "source": "cisa_kev"}
     assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+
+
+def test_notify_escalation_is_refused(tmp_path):
+    """3.3.0: github.notify_escalation (a copy of advisory_watch.notify_when) is a configuration error."""
+    raw = yaml.safe_load(ROUTES[0].read_text())
+    raw["github"]["notify_escalation"] = [{"name": "critical-internet-facing", "route": "teams", "escalate_if_open_hours": 24}]
+    f = tmp_path / "alert-routes.yml"
+    f.write_text(yaml.safe_dump(raw))
+    with pytest.raises(N.P.PolicyError, match="notify_escalation was merged into advisory_watch.notify_when"):
+        N.load_routes(f)

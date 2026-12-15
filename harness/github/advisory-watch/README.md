@@ -113,8 +113,8 @@ refused rather than guessed (the Fortinet adapter converts that one phrase).
 
 From the `advisory_watch` section of `alert-routes.yml` (`<settings>/alert-routes.yml`, else the harness's
 `harness/config/alert-routes.yml`; the workflow passes it with `--rules`). Until 3.2.x this was a separate
-`paging-rules.yml`; 3.3.x still reads that file name, with a note, and a 3.2.x `alert-routes.yml`
-without the section runs with the harness's rules, also with a note. Only KEV pages, enforced in
+`paging-rules.yml`; from 3.3.0 that file, or an `alert-routes.yml` without the section, is a
+configuration error that says what to move. Only KEV pages, enforced in
 code: a `page_when` rule without `kev: true` is a configuration error. A match **pages** when any
 `page_when` rule holds:
 

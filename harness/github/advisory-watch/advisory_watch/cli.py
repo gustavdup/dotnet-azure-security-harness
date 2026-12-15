@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -42,16 +41,10 @@ def main(argv=None) -> int:
         cfg = load_yaml(cfg_path)
         base = cfg_path.parent
         manifest = load_manifest(Path(args.manifest) if args.manifest else base / cfg.get("manifest", "stack-manifest.yml"))
-        # The harness's own alert-routes.yml (config 'alert_routes'); a 3.2.x config.yml names
-        # 'paging_rules' instead, read for 3.3.x only.
-        default = base / cfg.get("alert_routes", cfg.get("paging_rules", "../../config/alert-routes.yml"))
-        rules, notes = load_rules(Path(args.rules) if args.rules else default, default)
-        if "paging_rules" in cfg and "alert_routes" not in cfg:
-            notes.append("config.yml: paging_rules is read for 3.3.x only; name the harness's alert-routes.yml in alert_routes")
-        for n in notes:
-            print(f"advisory-watch: note: {n}", file=sys.stderr)
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                print(f"::warning title=alert routing::{n}")
+        if "paging_rules" in cfg:
+            raise ConfigError("config.yml: paging_rules was replaced by alert_routes in 3.3.0 (the paging rules are the "
+                              "advisory_watch section of alert-routes.yml). Write `alert_routes: ../../config/alert-routes.yml`")
+        rules = load_rules(Path(args.rules) if args.rules else base / cfg.get("alert_routes", "../../config/alert-routes.yml"))
         state_dir = Path(args.state_dir) if args.state_dir else base / cfg.get("state_dir", ".state")
         sink_cfgs = cfg.get("sinks") or []
         if args.sink:
