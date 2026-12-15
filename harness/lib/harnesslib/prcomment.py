@@ -41,18 +41,18 @@ GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
 # pr-gate job names (the `name:` of each job) per check id. A test keeps this in step with
 # .github/workflows/pr-gate.yml (the `job-status --check` arguments of each job).
 CHECK_JOB = {
-    "PR-04": "Secrets (Gitleaks, key files)", "PR-04-KEYS": "Secrets (Gitleaks, key files)",
-    "PR-02": "Semgrep CE and ABP guard", "PR-02-HX": "Semgrep CE and ABP guard", "PR-05": "Semgrep CE and ABP guard",
-    "PR-01": "Build, NuGet Audit, analysers and tests", "PR-01-CA": "Build, NuGet Audit, analysers and tests",
-    "PR-01-MED": "Build, NuGet Audit, analysers and tests", "PR-06": "Build, NuGet Audit, analysers and tests",
-    "PR-06-SEC": "Security tests (T01-T04 and yours)",
-    "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
-    "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
-    "WF-02": "SDK currency and workflow hardening", "HX-SUPPRESS": "SDK currency and workflow hardening",
-    "PR-03": "Dependency review (needs Code Security, skipped when off)",
-    "HX-SELFTEST": "Harness self-test",
-    "HX-ACTIONLINT": "Harness self-test",
-    "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
+    "PR-04": "Secrets and private keys in code", "PR-04-KEYS": "Secrets and private keys in code",
+    "PR-02": "Code security scan (injection, unsafe patterns)", "PR-02-HX": "Code security scan (injection, unsafe patterns)", "PR-05": "Code security scan (injection, unsafe patterns)",
+    "PR-01": "Build, vulnerable packages and unit tests", "PR-01-CA": "Build, vulnerable packages and unit tests",
+    "PR-01-MED": "Build, vulnerable packages and unit tests", "PR-06": "Build, vulnerable packages and unit tests",
+    "PR-06-SEC": "Security tests (access, tenants, secrets)",
+    "PR-07": "Azure infrastructure settings", "PR-07-BASICAUTH": "Azure infrastructure settings",
+    "PR-09": "Pipeline safety and .NET version", "WF-01": "Pipeline safety and .NET version",
+    "WF-02": "Pipeline safety and .NET version", "HX-SUPPRESS": "Pipeline safety and .NET version",
+    "PR-03": "New dependencies review (needs GitHub Code Security)",
+    "HX-SELFTEST": "Harness self-test (this repo only)",
+    "HX-ACTIONLINT": "Harness self-test (this repo only)",
+    "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
 TAMPER_REASON = "results_changed_after_seal"  # aggregate.RESULTS_TAMPERED

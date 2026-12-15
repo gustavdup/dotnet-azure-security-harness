@@ -62,7 +62,7 @@ def test_the_callers_pass_wf01_as_a_product_repo():
 def test_wf01_holds_the_callers_verdict_job_to_the_template():
     gate = ".github/workflows/pr-gate.yml"
     for old, new, why in (
-        ('[ "$RESULT" = "pass" ]', "true", "steps"),
+        ('pass) echo "harness verdict: pass"; exit 0 ;;', 'fail) exit 0 ;;', "steps"),
         ("    if: always()\n    needs: [harness]", "    needs: [harness]", "if: always()"),
         ("    needs: [harness]\n", "    needs: [harness]\n    continue-on-error: true\n", "continue-on-error"),
         ("    needs: [harness]\n", "    needs: []\n", "need the harness call"),
@@ -225,7 +225,10 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
     assert "jobs.verdict.outputs.result" in _on(doc)["workflow_call"]["outputs"]["verdict"]["value"]
     for f in (TPL / "caller" / "pr-gate.yml", ROOT / ".github" / "workflows" / "gate.yml"):
         v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
-        assert v["name"] == "verdict" and v["needs"] == ["harness"] and v["if"] == "always()"
+        # 3.3: "verdict" on a full run, "Draft: quick checks" on a draft (test_draft_check_name.py).
+        assert v["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && "
+                             "'Draft: quick checks' || 'verdict' }}")
+        assert v["needs"] == ["harness"] and v["if"] == "always()"
         assert "needs.harness.outputs.verdict" in str(v["steps"])
         assert "needs.harness.outputs.fixit-summary" in str(v["steps"]) and "GITHUB_STEP_SUMMARY" in str(v["steps"])
         assert "continue-on-error" not in v
@@ -236,8 +239,8 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
 
 def test_job_links_match_jobs_run_through_a_caller():
     from harnesslib import prcomment as PC
-    api = lambda m, path: (200, {"jobs": [{"name": "harness / Harness self-test", "html_url": "u"}]})  # noqa: E731
-    assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test"] == "u"
+    api = lambda m, path: (200, {"jobs": [{"name": "Security checks / Harness self-test (this repo only)", "html_url": "u"}]})  # noqa: E731
+    assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test (this repo only)"] == "u"
 
 
 def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):

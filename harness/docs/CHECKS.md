@@ -1,0 +1,367 @@
+# Security harness: checks reference
+
+Every check the harness runs, from `harness/config/checks.yml`. The plain title and what it protects
+against come first; the tool and the check id (used in settings, suppressions and alert queries)
+are in small text. Do not edit the tables here: change `checks.yml` and run
+`python -m harnesslib.checktable` (a unit test fails when they disagree).
+
+## Summary
+
+<!-- generated:check-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Check | Protects against | When | <sub>Tool and id</sub> |
+| --- | --- | --- | --- |
+| **Secrets** | | | |
+| Secrets in code | Passwords, keys and tokens committed to the repository | Pull requests | <sub>Gitleaks, `PR-04`</sub> |
+| Private key files | Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository | Pull requests | <sub>Harness file check, `PR-04-KEYS`</sub> |
+| **Dependencies** | | | |
+| Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
+| Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
+| New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
+| .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
+| Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
+| Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| **Code** | | | |
+| Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
+| Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
+| Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
+| ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| **Tests** | | | |
+| Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
+| Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| **Infrastructure** | | | |
+| Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
+| Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| **Pipeline and exceptions** | | | |
+| .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
+| Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
+| Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
+| Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
+| Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
+| Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
+| Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
+| Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+<!-- end generated:check-table -->
+
+## Each check
+
+<!-- generated:check-reference from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+### Secrets in code
+
+<sub>Gitleaks, `PR-04`, Secrets</sub>
+
+**Protects against:** Passwords, keys and tokens committed to the repository.
+
+- **When:** Pull requests
+- **Detail:** Gitleaks (commit range and tree)
+- **Owner:** [Security owner]; response card `secret-found`
+- **Job:** Secrets and private keys in code
+
+### Private key files
+
+<sub>Harness file check, `PR-04-KEYS`, Secrets</sub>
+
+**Protects against:** Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository.
+
+- **When:** Pull requests
+- **Detail:** Key container files in the tree
+- **Owner:** [Security owner]; response card `secret-found`
+- **Job:** Secrets and private keys in code
+
+### Vulnerable packages (High, Critical)
+
+<sub>NuGet Audit, `PR-01`, Dependencies</sub>
+
+**Protects against:** Shipping a NuGet package with a known High or Critical vulnerability.
+
+- **When:** Pull requests
+- **Detail:** NuGet Audit (High, Critical)
+- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Job:** Build, vulnerable packages and unit tests
+
+### Vulnerable packages (Moderate)
+
+<sub>NuGet Audit, `PR-01-MED`, Dependencies</sub>
+
+**Protects against:** Shipping a NuGet package with a known Moderate vulnerability.
+
+- **When:** Pull requests
+- **Detail:** NuGet Audit (Moderate)
+- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Job:** Build, vulnerable packages and unit tests
+
+### New dependencies review
+
+<sub>GitHub dependency review, `PR-03`, Dependencies</sub>
+
+**Protects against:** A pull request adding a dependency with a known vulnerability.
+
+- **When:** Pull requests (needs GitHub Code Security)
+- **Detail:** Dependency review
+- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+- **Job:** New dependencies review (needs GitHub Code Security)
+
+### Known exploited vulnerabilities
+
+<sub>CISA KEV, `EST-01`, Dependencies</sub>
+
+**Protects against:** Running software with a vulnerability attackers are exploiting now (CISA KEV).
+
+- **When:** Nightly
+- **Detail:** KEV full sweep
+- **Owner:** [Security owner]; response card `advisory-match`
+- **Pages** the on-call person when it fails
+
+### .NET runtime and SDK version
+
+<sub>.NET release feed, `EST-02`, Dependencies</sub>
+
+**Protects against:** Running or building on a .NET version that no longer gets security fixes.
+
+- **When:** Nightly
+- **Detail:** .NET runtime and SDK currency
+- **Owner:** [Dev lead]; response card `runtime-behind`
+
+### Vulnerable packages on main
+
+<sub>NuGet Audit, `EST-06`, Dependencies</sub>
+
+**Protects against:** New advisories for packages already merged to main.
+
+- **When:** Nightly
+- **Detail:** Default-branch dependency rescan
+- **Owner:** [Dev lead]; response card `vulnerable-dependency`
+
+### Open GitHub security alerts
+
+<sub>GitHub security alerts, `EST-07`, Dependencies</sub>
+
+**Protects against:** Dependabot, secret scanning and code scanning alerts left open past their due date.
+
+- **When:** Nightly
+- **Detail:** GitHub security alerts summary
+- **Owner:** [Security owner]; response card `secret-found`
+
+### New advisories for our stack
+
+<sub>Advisory feeds, `advisory-watch`, Dependencies</sub>
+
+**Protects against:** A new advisory for software we run going unnoticed for days.
+
+- **When:** Every 4 hours
+- **Detail:** Advisory watch (outside-world feeds)
+- **Owner:** [Security owner]; response card `advisory-match`
+
+### Build and .NET security analysers
+
+<sub>.NET analysers, `PR-01-CA`, Code</sub>
+
+**Protects against:** Code that does not build, and unsafe code the .NET security analysers find.
+
+- **When:** Pull requests
+- **Detail:** Build and .NET security analysers
+- **Owner:** [Dev lead]; response card `code-finding`
+- **Job:** Build, vulnerable packages and unit tests
+
+### Code security scan (community rules)
+
+<sub>Semgrep, `PR-02`, Code</sub>
+
+**Protects against:** Injection, unsafe APIs and hard-coded secrets in C# code.
+
+- **When:** Pull requests
+- **Detail:** Semgrep CE (p/csharp, p/secrets, custom)
+- **Owner:** [Security owner]; response card `code-finding`
+- **Job:** Code security scan (injection, unsafe patterns)
+
+### Code security scan (harness rules)
+
+<sub>Semgrep, `PR-02-HX`, Code</sub>
+
+**Protects against:** High-confidence unsafe patterns such as raw SQL built from strings in EF Core.
+
+- **When:** Pull requests
+- **Detail:** Harness Semgrep rules (high confidence, e.g. EF Core raw SQL)
+- **Owner:** [Security owner]; response card `code-finding`
+- **Job:** Code security scan (injection, unsafe patterns)
+
+### ABP framework rules
+
+<sub>Semgrep, `PR-05`, Code</sub>
+
+**Protects against:** ABP application services that anyone can call without an authorization check.
+
+- **When:** Pull requests
+- **Detail:** ABP guard rules
+- **Owner:** [Security owner]; response card `code-finding`
+- **Job:** Code security scan (injection, unsafe patterns)
+
+### Unit tests
+
+<sub>xUnit, `PR-06`, Tests</sub>
+
+**Protects against:** Merging code that breaks the unit tests.
+
+- **When:** Pull requests (optional)
+- **Detail:** xUnit unit tests (all test projects except the security tests)
+- **Owner:** [Dev lead]; response card `test-failure`
+- **Job:** Build, vulnerable packages and unit tests
+- **Turn it on:** Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead
+
+### Security tests
+
+<sub>xUnit, `PR-06-SEC`, Tests</sub>
+
+**Protects against:** Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings.
+
+- **When:** Pull requests
+- **Detail:** Security tests (T01-T04 and yours)
+- **Owner:** [Security owner]; response card `test-failure`
+- **Job:** Security tests (access, tenants, secrets)
+
+### Azure infrastructure settings
+
+<sub>Checkov, `PR-07`, Infrastructure</sub>
+
+**Protects against:** Insecure Azure settings in the Bicep files, such as open network access or missing encryption.
+
+- **When:** Pull requests (optional)
+- **Detail:** Checkov and Bicep checks on infra/
+- **Owner:** [Dev lead]; response card `iac-finding`
+- **Job:** Azure infrastructure settings
+- **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
+
+### Basic-auth publishing on web apps
+
+<sub>Bicep guard, `PR-07-BASICAUTH`, Infrastructure</sub>
+
+**Protects against:** Web apps that accept deployments with a username and password.
+
+- **When:** Pull requests (optional)
+- **Detail:** Basic-auth publishing disabled on web apps (infra/)
+- **Owner:** [Dev lead]; response card `iac-finding`
+- **Job:** Azure infrastructure settings
+- **Turn it on:** Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)
+
+### Firewall configuration changes
+
+<sub>FortiGate config diff, `EST-04`, Infrastructure</sub>
+
+**Protects against:** Unreviewed changes to the FortiGate configuration.
+
+- **When:** Nightly (optional)
+- **Detail:** FortiGate configuration diff
+- **Owner:** [Network owner]; response card `fortigate-change`
+- **Turn it on:** Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container
+
+### Deployed app runtime and package
+
+<sub>Azure App Service, `EST-05`, Infrastructure</sub>
+
+**Protects against:** A deployed app that differs from what the pipeline built.
+
+- **When:** Nightly (optional)
+- **Detail:** Deployed runtime and package hash
+- **Owner:** [Dev lead]; response card `unknown-deployment`
+- **Turn it on:** Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app
+
+### .NET SDK version
+
+<sub>global.json check, `PR-09`, Pipeline and exceptions</sub>
+
+**Protects against:** Building with a .NET SDK that no longer gets security fixes.
+
+- **When:** Pull requests
+- **Detail:** .NET SDK currency (global.json)
+- **Owner:** [Dev lead]; response card `runtime-behind`
+- **Job:** Pipeline safety and .NET version
+
+### Security gate wiring
+
+<sub>Workflow check, `WF-01`, Pipeline and exceptions</sub>
+
+**Protects against:** A workflow change that weakens or skips the security gate.
+
+- **When:** Pull requests
+- **Detail:** Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)
+- **Owner:** [Dev lead]; response card `gate-drift`
+- **Job:** Pipeline safety and .NET version
+
+### Workflow hygiene
+
+<sub>Workflow check, `WF-02`, Pipeline and exceptions</sub>
+
+**Protects against:** Unpinned actions, broad token permissions and other risky workflow settings.
+
+- **When:** Pull requests
+- **Detail:** Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)
+- **Owner:** [Dev lead]; response card `gate-drift`
+- **Job:** Pipeline safety and .NET version
+
+### Switched-off or ignored scanners
+
+<sub>Suppression audit, `HX-SUPPRESS`, Pipeline and exceptions</sub>
+
+**Protects against:** Scanner ignore files and NuGet Audit settings that hide findings.
+
+- **When:** Pull requests
+- **Detail:** Suppression audit (scanner ignore files, NuGet Audit switched off)
+- **Owner:** [Security owner]; response card `gate-drift`
+- **Job:** Pipeline safety and .NET version
+
+### Repository settings
+
+<sub>repo-baseline, `GH-BASELINE`, Pipeline and exceptions</sub>
+
+**Protects against:** Branch rules, required checks and security settings drifting from the baseline.
+
+- **When:** Nightly
+- **Detail:** Repo settings baseline (repo-baseline verify)
+- **Owner:** [Security owner]; response card `gate-drift`
+
+### Harness self-test
+
+<sub>pytest, `HX-SELFTEST`, Pipeline and exceptions</sub>
+
+**Protects against:** A harness change that breaks the harness's own tests.
+
+- **When:** Pull requests (harness repo only)
+- **Detail:** Harness self-test (the harness's own test suites)
+- **Owner:** [Dev lead]; response card `gate-drift`
+- **Job:** Harness self-test (this repo only)
+
+### Workflow file errors
+
+<sub>actionlint, `HX-ACTIONLINT`, Pipeline and exceptions</sub>
+
+**Protects against:** Broken workflow and caller template files in the harness.
+
+- **When:** Pull requests (harness repo only)
+- **Detail:** actionlint on the workflows and the caller templates
+- **Owner:** [Dev lead]; response card `gate-drift`
+- **Job:** Harness self-test (this repo only)
+
+### Advisory watch is running
+
+<sub>Heartbeat, `AW-HEARTBEAT`, Pipeline and exceptions</sub>
+
+**Protects against:** New advisories going unnoticed because the advisory watch stopped.
+
+- **When:** Nightly
+- **Detail:** Advisory watch ran in the last 10 hours
+- **Owner:** [Dev lead]; response card `watch-missed`
+
+### Tool versions and updates
+
+<sub>Versions check, `HX-VERSIONS`, Pipeline and exceptions</sub>
+
+**Protects against:** Scanners and actions falling behind, and dependency updates not running.
+
+- **When:** Nightly
+- **Detail:** Versions and updates (harness/versions.yml, Dependabot jobs)
+- **Owner:** [Dev lead]; response card `versions-behind`
+<!-- end generated:check-reference -->

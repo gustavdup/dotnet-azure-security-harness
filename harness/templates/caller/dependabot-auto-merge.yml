@@ -1,7 +1,9 @@
 # Security harness: optional Dependabot auto-merge (off until a job in .harness/updates.yml allows
 # it), run by the central harness at a pinned release. Copy to
 # .github/workflows/dependabot-auto-merge.yml.
-name: dependabot-auto-merge
+name: Dependabot auto-merge (optional)
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
+run-name: "Dependabot auto-merge: PR #${{ github.event.pull_request.number }}"
 
 on:
   pull_request:

@@ -2,10 +2,12 @@
 # Copy to .github/workflows/pr-gate.yml. Replace OWNER and the SHA with the release you install
 # (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
 # WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below is the only
-# required status check; the fix-it summary is on "harness / verdict".
+# required status check; the fix-it summary is on "Security checks / Results and fix-it summary".
 # `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
 # repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
-name: pr-gate
+name: Security gate (pull requests and main)
+# The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
+run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || 'full checks') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"
 
 on:
   pull_request:
@@ -20,6 +22,7 @@ permissions: {}
 
 jobs:
   harness:
+    name: Security checks
     # The most the harness jobs may ask for; each job asks for less.
     permissions:
       contents: read
@@ -36,8 +39,12 @@ jobs:
 
   verdict:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
-    # summary is on "harness / verdict".
-    name: verdict
+    # summary is on "Security checks / Results and fix-it summary". On a draft pull request
+    # (draft-quick-checks) the harness verdict is draft-pass or draft-fail and this job reports
+    # as "Draft: quick checks" instead (green or red), so the required `verdict` shows as expected
+    # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
+    # WF-01 accepts exactly this job (name expression included).
+    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
@@ -49,8 +56,15 @@ jobs:
           RESULT: ${{ needs.harness.outputs.verdict }}
           SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
           NOTES: ${{ needs.harness.outputs.fixit-notes }}
+          DRAFT_MESSAGE: ${{ needs.harness.outputs.draft-message }}
         run: |
+          case "$RESULT" in draft-*) printf '**%s**\n\n' "$DRAFT_MESSAGE" >> "$GITHUB_STEP_SUMMARY" ;; esac
           printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
-          echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
-          [ "$RESULT" = "pass" ]
+          case "$RESULT" in
+            pass) echo "harness verdict: pass"; exit 0 ;;
+            draft-pass) echo "::notice title=Draft: quick checks::$DRAFT_MESSAGE"; exit 0 ;;
+            draft-fail) echo "::error title=Draft: quick checks::$DRAFT_MESSAGE"; exit 1 ;;
+          esac
+          echo "harness verdict: ${RESULT:-did not finish} (full run: the Security checks / Results and fix-it summary check)"
+          exit 1

@@ -678,8 +678,9 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     date) and PR-05 (harness-abp-* guard rules).
 
     diff_aware: the scan used --baseline-commit, so every reported finding is new.
-    Otherwise findings whose fingerprint is in the dated baseline are backlog, except a locked
-    community rule's findings once enforced: the baseline never covers those.
+    Otherwise findings whose fingerprint is in the dated baseline are backlog, except PR-02-HX
+    findings (the harness's own rules and a locked community rule once enforced): the baseline
+    never covers those (3.3.0; an exception is a PR-02-HX fingerprint suppression only).
     suppressed: active PR-02-HX suppressions (finding_fingerprint -> suppression id). They apply to
     PR-02-HX findings and to a locked rule's findings before its date (in PR-02).
     """
@@ -727,8 +728,9 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         if check == "PR-05" and _allowed(cls, method, allow):
             continue
         item = f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')}"
-        # A locked rule's finding, once enforced, is never backlog: the dated baseline does not cover it.
-        kind = "backlog" if (not diff_aware and fp in baseline and state != "enforced") else "new"
+        # A PR-02-HX finding (a harness-* rule, or a locked rule once enforced) is never backlog: the
+        # dated baseline does not cover it (3.3.0). Its only exception is a fingerprint suppression.
+        kind = "backlog" if (not diff_aware and fp in baseline and check != "PR-02-HX") else "new"
         buckets[check][kind].append(item)
         # Rule id only, plus the rule message for PR-05 (ABP guard) and PR-02-HX (3.2.0: the PR-02-HX
         # cell showed only the rule id). Never the matched lines.
