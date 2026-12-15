@@ -47,7 +47,19 @@ INGEST_API_VERSION = "2023-01-01"
 # Azure custom tables reserve some column names ("Columns 'title;latest' are invalid or
 # reserved"). The payload contract and the run archive keep their own names; only the rows sent
 # to HarnessResults_CL use these. harness/azure/results/main.bicep declares the same names.
-AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version"}
+# 'group' and 'scope' (schema 2 rows) are renamed too: not known to be reserved, not worth a failed
+# deploy to find out.
+AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "group": "update_group",
+                        "scope": "dependency_scope"}
+
+
+def schema_level(env: dict | None = None) -> int:
+    """The HarnessResults_CL schema this install accepts, from the Actions variable
+    HARNESS_AZURE_SCHEMA (setup.sh sets it after deploying harness/azure/results). 1 when unset or
+    not a number: an install from before 3.2.0, whose stream drops columns it does not declare.
+    Rows with schema 2 RecordTypes or columns are sent only when this is 2 or more."""
+    raw = str((os.environ if env is None else env).get("HARNESS_AZURE_SCHEMA", "")).strip()
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else 1
 STATES = ("Open", "Acknowledged", "Resolved")
 
 

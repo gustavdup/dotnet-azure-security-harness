@@ -158,7 +158,8 @@ def test_azure_rows_have_no_none_values(routes, tmp_path):
 
 def test_azure_rows_use_table_column_names(routes, tmp_path):
     cols = _bicep_columns()
-    assert "title" not in cols and "latest" not in cols
+    assert "title" not in cols and "latest" not in cols and "group" not in cols and "scope" not in cols
+    assert set(N.AZURE_COLUMN_RENAMES.values()) <= set(cols)
     assert cols["alert_title"] == "string" and cols["latest_version"] == "string"
     rows = [{"RecordType": "version_component", "component_id": "c", "title": "C", "pinned": "1", "latest": "2",
              "days_behind": 3, "status": "BEHIND"}]
@@ -233,3 +234,18 @@ def test_est06_payload_carries_the_real_advisory_severity(config_dir, monkeypatc
     R.write_findings(tmp_path / "findings", "EST-06", [])
     assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "high"
     assert N.finding_severity([{"severity": "Moderate"}, {"severity": "low"}]) == "medium"
+
+
+def test_schema_level_defaults_to_1():
+    assert N.schema_level({}) == 1
+    assert N.schema_level({"HARNESS_AZURE_SCHEMA": ""}) == 1
+    assert N.schema_level({"HARNESS_AZURE_SCHEMA": "two"}) == 1
+    assert N.schema_level({"HARNESS_AZURE_SCHEMA": "0"}) == 1
+    assert N.schema_level({"HARNESS_AZURE_SCHEMA": " 2 "}) == 2
+    assert N.schema_level({"HARNESS_AZURE_SCHEMA": "3"}) == 3
+
+
+def test_schema_1_rows_are_unchanged_by_the_new_renames(routes, tmp_path):
+    rows = [{"RecordType": "check", "check_id": "EST-02", "title": "x", "outcome": "PASS"}]
+    body = _sent_rows(routes, tmp_path, [pay()], rows)
+    assert not any("update_group" in r or "dependency_scope" in r for r in body)
