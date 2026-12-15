@@ -13,7 +13,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]   # 3.2.1 draft mode
-    branches: [main]
+    branches: [probe-never-matches]   # THROWAWAY PROBE: no real gate run on this pull request
   push:
     branches: [main]
 

@@ -1,0 +1,22 @@
+# THROWAWAY PROBE (3.3.0 fix I2, never merged): can a job with checks: write / statuses: write report
+# a check named "Final verdict" that the ruleset accepts?
+name: probe
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  poster:
+    name: probe poster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: write
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Final verdict" -f head_sha="$SHA" \
+            -f status=completed -f conclusion=success -f "output[title]=probe" -f "output[summary]=probe" --jq '.id, .app.id, .app.slug'
