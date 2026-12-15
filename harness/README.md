@@ -112,6 +112,10 @@ Rules the verdict always applies:
 - A check that did not report at all fails the verdict.
 - A check that reports PASS with no tests run, or with skipped tests, fails the verdict.
 - PR-06-SEC fails when no test project matches the security test patterns (`no_security_tests_found`).
+- PR-06 is NOT_CONFIGURED (`no_unit_test_projects`, under "Not running in this repo") when the
+  solution has no test project besides the security tests. With `require_unit_tests: true` in
+  `.harness/app.yml` it fails instead (`no_unit_tests_found`); set it in a repo that has unit tests.
+- A failed build is PR-01-CA INFRA (`build_failed`); it blocks whatever PR-01-CA's rollout mode.
 - An expired suppression or baseline fails the verdict (row `HX-POLICY`).
 - The PR gate exit codes: 0 pass, 1 blocking failure, 2 INFRA, 3 configuration error.
 
@@ -379,7 +383,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.harness/suppressions.yml` | Time-limited exceptions |
 | `.harness/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `.harness/estate.yml` | Nightly settings and optional modules |
-| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), T01 allowlist path. Defaults to the repo root |
+| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), T01 allowlist path. Defaults to the repo root |
 | `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
 | `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id (harness only) |
