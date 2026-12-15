@@ -364,12 +364,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"INFRA\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"INFRA\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -382,6 +382,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -487,6 +488,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -592,6 +594,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -697,6 +700,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -784,12 +788,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"token_expiry\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, days_left, status) by repo, alert_title\n| where status != \"PASS\" or days_left <= 14\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/settings/secrets/actions\"))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"token_expiry\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, days_left, status) by repo, alert_title\n| where status != \"PASS\" or days_left <= 14\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/settings/secrets/actions\"))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -802,6 +806,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -889,12 +894,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status, days_behind) by component_id\n| where status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"version_component\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, status, days_behind) by component_id\n| where status in (\"BEHIND\", \"WARN\", \"FAIL\") and isnotnull(days_behind)\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -907,6 +912,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -1788,6 +1794,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [

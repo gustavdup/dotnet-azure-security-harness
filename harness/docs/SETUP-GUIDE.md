@@ -940,11 +940,16 @@ never fire.
    - `evaluationFrequencyMinutes`: `15` (cheaper) or `5` (2.1).
    - `useTeamsLogicApp`: `true` only together with a webhook URL. **An empty Teams URL silently
      skips the Teams Logic App and the Teams receiver**: no error, no Teams posts.
-2. Deploy. The Teams URL is passed on the command line so it never lands in a file:
+2. Deploy. The Teams URL is a secret: it goes into a second parameters file that only you can read
+   and that is deleted after the deploy, never onto the command line (the process list and shell
+   traces show command lines):
    ```sh
-   read -rs TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
+   read -rs TEAMS_URL && export TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
+   TEAMS_PARAMS=$(umask 077; mktemp)
+   python3 -c 'import json, os, sys; json.dump({"contentVersion": "1.0.0.0", "parameters": {"teamsWebhookUrl": {"value": os.environ["TEAMS_URL"]}}}, open(sys.argv[1], "w"))' "$TEAMS_PARAMS"
    az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f harness/azure/alerts/main.bicep \
-     -p @$HOME/harness-monitoring.parameters.json -p teamsWebhookUrl="$TEAMS_URL"
+     -p @$HOME/harness-monitoring.parameters.json -p @"$TEAMS_PARAMS"
+   rm -f "$TEAMS_PARAMS"; unset TEAMS_URL
    PAGE_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)
    NOTIFY_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)
    ```

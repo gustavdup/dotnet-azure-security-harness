@@ -271,7 +271,7 @@
    "id": 4,
    "type": "stat",
    "title": "Open page alerts",
-   "description": "Alerts that paged the on-duty person and are still open. Click: Azure Monitor alerts.",
+   "description": "Alerts that paged the on-duty person and are still open (last 90 days, whatever the time range). Click: Azure Monitor alerts.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -291,12 +291,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state) by dedup_key\n| where state == \"Open\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\"",
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state) by dedup_key\n| where state == \"Open\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\"",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -309,6 +309,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -376,7 +377,7 @@
    "id": 5,
    "type": "stat",
    "title": "Main blocked",
-   "description": "Repos whose latest gate run on the main branch did not pass: deploys are held. Click: that run.",
+   "description": "Repos whose latest gate run on the main branch did not pass: deploys are held. The latest run in the last 90 days, whatever the time range. Click: that run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -396,12 +397,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and workflow == \"pr-gate\" and isnotempty(overall)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, overall, run_id, run_url, workflow) by repo\n| where overall in (\"FAIL\", \"INFRA\", \"CONFIG_ERROR\")\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and workflow == \"pr-gate\" and isnotempty(overall)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, overall, run_id, run_url, workflow) by repo\n| where overall in (\"FAIL\", \"INFRA\", \"CONFIG_ERROR\")\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -414,6 +415,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -481,7 +483,7 @@
    "id": 6,
    "type": "stat",
    "title": "Overdue Dependabot alerts",
-   "description": "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). Click: Dependabot alerts.",
+   "description": "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). ERROR: the Dependabot alerts check (EST-07) of a repo is in ERROR or has not run for 3 days, so the count is not known. Click: Dependabot alerts (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -501,12 +503,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nvulns\n| where state == \"Open\" and Overdue\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/security/dependabot\"))",
+      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet est07Error = HarnessResults_CL\n| where TimeGenerated > ago(30d)\n| where RecordType == \"check\" and check_id == \"EST-07\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome != \"INFRA\") by repo\n| where not(outcome != \"INFRA\") or isnull(LastGood) or LastGood < ago(3d)\n| project repo, link_error = strcat(\"https://github.com/\", repo, \"/actions/workflows/nightly-estate.yml\");\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nvulns\n| where state == \"Open\" and Overdue\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/security/dependabot\"))\n| extend link_error = toscalar(est07Error | project link_error | take 1)\n| extend Value = iff(isnotempty(link_error), -1, Value), link_value = iff(isnotempty(link_error), link_error, link_value)\n| project Value, link_value",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -519,6 +521,18 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "-1": {
+         "text": "ERROR: no current data",
+         "color": "orange",
+         "index": 0
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -586,7 +600,7 @@
    "id": 7,
    "type": "stat",
    "title": "Critical and high alerts",
-   "description": "Open critical and high Dependabot alerts. Click: Dependabot alerts.",
+   "description": "Open critical and high Dependabot alerts. ERROR: EST-07 of a repo is in ERROR or has not run for 3 days. Click: Dependabot alerts (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -606,12 +620,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nvulns\n| where state == \"Open\" and severity in (\"critical\", \"high\")\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/security/dependabot\"))",
+      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet est07Error = HarnessResults_CL\n| where TimeGenerated > ago(30d)\n| where RecordType == \"check\" and check_id == \"EST-07\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome != \"INFRA\") by repo\n| where not(outcome != \"INFRA\") or isnull(LastGood) or LastGood < ago(3d)\n| project repo, link_error = strcat(\"https://github.com/\", repo, \"/actions/workflows/nightly-estate.yml\");\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nvulns\n| where state == \"Open\" and severity in (\"critical\", \"high\")\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/security/dependabot\"))\n| extend link_error = toscalar(est07Error | project link_error | take 1)\n| extend Value = iff(isnotempty(link_error), -1, Value), link_value = iff(isnotempty(link_error), link_error, link_value)\n| project Value, link_value",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -624,6 +638,18 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "-1": {
+         "text": "ERROR: no current data",
+         "color": "orange",
+         "index": 0
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -691,7 +717,7 @@
    "id": 8,
    "type": "stat",
    "title": "Security PRs waiting",
-   "description": "Dependabot security pull requests not approved yet. Click: open Dependabot pull requests.",
+   "description": "Dependabot security pull requests not approved yet. ERROR: the pull request collector's latest run, or EST-07 (which says which pull requests fix an alert), is in ERROR or 3 days old. Click: open Dependabot pull requests (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -711,12 +737,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet collected = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"inbox_snapshot\" and source == \"security_pr\" and outcome == \"PASS\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet fixes = vulns\n| where isnotnull(pr_number) and state == \"Open\"\n| summarize Fixes = count(), WorstRank = min(Rank), Kev = max(toint(kev)), Advisories = strcat_array(make_set(ghsa, 5), \", \") by repo, pr_number;\nlet prs = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"security_pr\"\n| join kind=inner (collected) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, pr_number\n| join kind=leftouter (fixes) on repo, pr_number\n| extend Security = update_group matches regex @\"-security(-prod|-dev)?$\" or coalesce(Fixes, 0) > 0;\nlet newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nprs\n| where pr_status == \"open\" and Security and pr_state != \"APPROVED\"\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))",
+      "query": "let nightly = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"check\" and check_id == \"EST-07\" and outcome != \"INFRA\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet vulns = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"vuln_alert\"\n| where $__contains(repo, $repository)\n| join kind=inner (nightly) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, dedup_key\n| extend Overdue = isnotnull(due) and due < now(), Rank = case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4);\nlet collected = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"inbox_snapshot\" and source == \"security_pr\" and outcome == \"PASS\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nlet fixes = vulns\n| where isnotnull(pr_number) and state == \"Open\"\n| summarize Fixes = count(), WorstRank = min(Rank), Kev = max(toint(kev)), Advisories = strcat_array(make_set(ghsa, 5), \", \") by repo, pr_number;\nlet prs = HarnessResults_CL\n| where TimeGenerated > ago(3d)\n| where RecordType == \"security_pr\"\n| join kind=inner (collected) on repo, run_id\n| summarize arg_max(TimeGenerated, *) by repo, pr_number\n| join kind=leftouter (fixes) on repo, pr_number\n| extend Security = update_group matches regex @\"-security(-prod|-dev)?$\" or coalesce(Fixes, 0) > 0;\nlet est07Error = HarnessResults_CL\n| where TimeGenerated > ago(30d)\n| where RecordType == \"check\" and check_id == \"EST-07\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome != \"INFRA\") by repo\n| where not(outcome != \"INFRA\") or isnull(LastGood) or LastGood < ago(3d)\n| project repo, link_error = strcat(\"https://github.com/\", repo, \"/actions/workflows/nightly-estate.yml\");\nlet prsError = HarnessResults_CL\n| where TimeGenerated > ago(30d)\n| where RecordType == \"inbox_snapshot\" and source == \"security_pr\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome == \"PASS\") by repo\n| where not(outcome == \"PASS\") or isnull(LastGood) or LastGood < ago(3d)\n| project repo, link_error = strcat(\"https://github.com/\", repo, \"/actions/workflows/nightly-estate.yml\");\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nprs\n| where pr_status == \"open\" and Security and pr_state != \"APPROVED\"\n| summarize Value = count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Fdependabot\"))\n| extend link_error = toscalar(union prsError, est07Error | project link_error | take 1)\n| extend Value = iff(isnotempty(link_error), -1, Value), link_value = iff(isnotempty(link_error), link_error, link_value)\n| project Value, link_value",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -729,6 +755,18 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "-1": {
+         "text": "ERROR: no current data",
+         "color": "orange",
+         "index": 0
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -816,12 +854,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, expires) by repo, suppression_id\n| where todatetime(expires) >= startofday(now())\n| summarize Value = count()\n| extend link_value = toscalar(newest | project iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/.harness/suppressions.yml\"), \"\"))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, expires) by repo, suppression_id\n| where todatetime(expires) >= startofday(now())\n| summarize Value = count()\n| extend link_value = toscalar(newest | project iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/.harness/suppressions.yml\"), \"\"))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -834,6 +872,7 @@
      "color": {
       "mode": "thresholds"
      },
+     "mappings": [],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -1325,7 +1364,7 @@
    "id": 11,
    "type": "table",
    "title": "Main branch: what blocks the latest gate run",
-   "description": "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), the harness's own checks included: a blocked main needs action whatever blocks it. Click Check for its response card, Status or Finished for the run, Commit for the commit.",
+   "description": "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), the harness's own checks included: a blocked main needs action whatever blocks it. The latest run in the last 90 days, whatever the time range. Click Check for its response card, Status or Finished for the run, Commit for the commit.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1345,12 +1384,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet latest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and workflow == \"pr-gate\" and isnotempty(overall)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| join kind=inner (latest) on repo, run_id\n| where outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,\n    Commit = substring(commit, 0, 7), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")\n| order by Repository asc, Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet latest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and workflow == \"pr-gate\" and isnotempty(overall)\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, run_id) by repo\n| project repo, run_id;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and workflow == \"pr-gate\"\n| join kind=inner (latest) on repo, run_id\n| where outcome in (\"BLOCK\", \"FAIL\", \"INFRA\")\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,\n    Commit = substring(commit, 0, 7), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")\n| order by Repository asc, Check asc",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -3207,12 +3246,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, suppression_id\n| where todatetime(expires) >= startofday(now())\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Id = suppression_id, Gate = CheckName, Check = check_id, Owner = owner, Expires = expires,\n    Days = datetime_diff('day', todatetime(expires), startofday(now())), Repository = repo,\n    link_file = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/.harness/suppressions.yml\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Days asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"suppression_expiring\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, suppression_id\n| where todatetime(expires) >= startofday(now())\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Id = suppression_id, Gate = CheckName, Check = check_id, Owner = owner, Expires = expires,\n    Days = datetime_diff('day', todatetime(expires), startofday(now())), Repository = repo,\n    link_file = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/.harness/suppressions.yml\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Days asc",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
