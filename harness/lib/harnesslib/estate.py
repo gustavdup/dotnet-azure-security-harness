@@ -94,7 +94,7 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str]) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on."""
-    problems, infra, checked = [], [], 0
+    problems, infra, checked, no_analysis = [], [], 0, False
     max_age = int(cfg.get("max_age_days_high", 7))
     code, body = gh_get(f"/repos/{repo}/dependabot/alerts?state=open&per_page=100")
     checked += 1
@@ -112,7 +112,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     if tiers.get("code_security"):
         checked += 1
         code, body = gh_get(f"/repos/{repo}/code-scanning/alerts?state=open&per_page=100")
-        if code != 200 or not isinstance(body, list):
+        if code == 404:
+            # GitHub answers 404 ("no analysis found") until CodeQL has analysed the default branch once.
+            no_analysis = True
+            infra.append(NO_CODEQL_ANALYSIS)
+        elif code != 200 or not isinstance(body, list):
             infra.append(f"code scanning alerts: HTTP {code}")
         else:
             for a in body:
@@ -132,8 +136,14 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         return Outcome("FAIL", "open_security_alerts", checked - 1, checked, new_findings=len(problems),
                        detail="; ".join(problems[:10]) + (f" (also INFRA: {'; '.join(infra)})" if infra else ""))
     if infra:
-        return Outcome("INFRA", "github_api_error", detail="; ".join(infra))
+        reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
+        return Outcome("INFRA", reason, detail="; ".join(infra))
     return Outcome("PASS", "ok", checked, checked)
+
+
+NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default branch yet (HTTP 404). It clears by "
+                      "itself after the codeql workflow has run once on the default branch (the first push or merge "
+                      "there, or run it by hand); until then code scanning alerts cannot be read")
 
 
 # --------------------------------------------------------------------------- AW-HEARTBEAT

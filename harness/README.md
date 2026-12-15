@@ -548,9 +548,11 @@ repo setting "Allow auto-merge" and `allow_auto_merge = true` in
 applies: with one required approval, someone must still approve each pull request.
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
-access token (or a GitHub App) on this repo with read-only **Administration**, **Variables**,
-**Secret scanning alerts**, **Dependabot alerts** and **Code scanning alerts**. Store it as the
-secret `BASELINE_TOKEN` (`gh secret set BASELINE_TOKEN`); `ESTATE_READER_TOKEN` is only needed if
+access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
+Administration, Metadata, Variables, Environments, Actions, Issues, Code scanning alerts, Secret
+scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
+the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
+secret works too); `ESTATE_READER_TOKEN` is only needed if
 the team wants a separate token for the alerts. Each reader takes the first one that is set:
 
 | Check | Token order |
@@ -564,6 +566,11 @@ GitHub still rejects a secret, the check reports INFRA with "`<NAME>` is set but
 copy it again and re-run `gh secret set <NAME>`", never an exception name. With the job token only,
 secret scanning alerts and some repo settings cannot be read, so EST-07 and GH-BASELINE show INFRA
 for those parts (expected, never PASS).
+
+Before CodeQL has analysed the default branch once, GitHub answers the code scanning alerts call
+with 404. EST-07 then shows INFRA with the reason `no_codeql_analysis_on_default_branch` ("no CodeQL
+analysis on the default branch yet"). It clears by itself on the first nightly after the `codeql`
+workflow has run on the default branch (the first push or merge there, or run it by hand).
 
 **Semgrep rule packs.** `semgrep_rules: live` (default) fetches `p/csharp` and `p/secrets` from the
 Semgrep registry on every run, so rules can change without a pull request. `vendored` (a snapshot
