@@ -50,7 +50,7 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 
 | # | Gap | Approach | When |
 |---|---|---|---|
-| 1 | 3.1.3 unfinished | Merge #66, docs PR, VERSION/CHANGELOG, tag, re-pin test app, re-drill `.snk`, PR-02-HX, tamper comment | Now (in progress) |
+| 1 | 3.1.3 unfinished | Done: 3.1.3 released (#66 merged, docs, tag, test app re-pinned) | Done |
 | 2 | Private mode never proven | Private harness + private product repo, no Code Security; test Actions access and GHCR package access for callers | Before hand-over |
 | 3 | TODO / TO-CONFIGURE / TO-TEST lists only in a temp folder | Done in 3.2.0: [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md), [TO-TEST.md](TO-TEST.md), with the corrections in section D | Done |
 | 4 | No npm/yarn gate | Low priority for the target team: front end is ASP.NET Zero MVC (yarn only installs browser libraries into `wwwroot/lib`, no SPA). Dependabot npm alerts and security updates cover it for now. If an Angular/React/Blazor app is added, build PR-01-JS (`yarn npm audit`, block High/Critical in runtime packages, warn on build-only, same suppression model) | Later |
@@ -62,6 +62,15 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 | 10 | Thin test examples, no local hook | Local pre-commit Gitleaks hook done in 3.2.0 (`harness/bin/install-hooks.sh`). Still open: low-privilege, lockout and destination-guard example tests; review checklist | Later |
 
 Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID P1), firewall diff with real config, Defender.
+
+### Gate restructure (only if needed)
+
+Not planned. Revisit only if the product repo's gate uses more than about 2,000 minutes a month after 3.2.1 draft mode, which removes most repeated full runs.
+
+- One "Quick checks" job for the static checks (secrets, key files, Semgrep, workflow and policy guards): fewer jobs, each rounded up to a whole minute.
+- Stages: build and test run only after Quick checks pass; a skipped stage reads "not run: fix Quick checks first" and never counts as PASS.
+- One build per gate run, shared by the analyser, unit test and security test jobs without weakening the result seals. Trade-off: a red build then hides the security test results.
+- The nightly skips its expensive parts when main is unchanged since its last success and there are no new advisories.
 
 ## C. Ideas from the reference harness worth taking
 
@@ -145,6 +154,8 @@ Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID
 
 ## F. Idea: coverage drift check (not built)
 
+This is item 2 of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); this section keeps the detailed design.
+
 A nightly check that inventories the repo and reports anything new that the harness does not cover. Warn only, never block; routed to the harness owner and the "Harness health" dashboard. Optionally also an information-only note on the PR that adds it.
 
 | New in the codebase | Why uncovered | Signal |
@@ -173,5 +184,7 @@ Design notes:
 - **Where it goes:** one GitHub issue per drift item (label `harness-coverage`, the markdown plan as the issue body; durable, searchable, closes when fixed) plus one Azure row with the issue link for the "Harness health" dashboard, and on "Action needed" when risky.
 
 ### Copilot for the fix, not the detection (optional, later)
+
+Tracked as item 7 of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 
 When a gap is found, the nightly opens one issue per gap (label `harness-coverage`, max about 3 a night) and assigns it to the Copilot coding agent, which drafts a PR: Dependabot entry, `app.yml` / `test_globs` fix, or, most valuable, the missing security test for a new endpoint. The PR goes through the normal gate and code-owner review and is never auto-merged. Needs a paid Copilot plan (Pro+, Business or Enterprise) and uses Actions minutes. Same pattern as Copilot fix PRs for nightly security findings.

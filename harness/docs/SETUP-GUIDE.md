@@ -358,8 +358,12 @@ to 1.6 do not need the ruleset.
 "Last checked" times. Security tab > Dependabot shows any open alerts. The next nightly's
 HX-VERSIONS row lists each update job with its last successful run.
 
-A harness upgrade is the Dependabot pull request that bumps the SHA in the callers. Read the
-harness `CHANGELOG.md` for that release, then let `verdict` gate it like any other change.
+A harness upgrade is the Dependabot pull request that bumps the SHA in the callers. The
+github-actions update job runs weekly with a 7-day cooldown, so it opens about a week or two after
+a release (bump the SHA and `# vX.Y.Z` by hand to go sooner). Read the harness `CHANGELOG.md`
+section "Upgrading" for that release: some releases need hand edits the bump does not make (a
+template comment, a new settings key, an Azure deploy first). Then let `verdict` gate it like any
+other change.
 
 ### 1.5 Tier switches
 

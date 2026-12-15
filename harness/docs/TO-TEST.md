@@ -34,7 +34,7 @@ Updated for 3.2.0 (December 2026).
 | 17 | **EST-04 FortiGate diff on a real backup** | Tested with sample files only | After the backup blob exists, change a setting and wait for the nightly |
 | 18 | **Local secret hook on Windows** (Git for Windows, and the MSBuild snippet in Visual Studio) | Tested on macOS and Linux, and the snippet with the .NET SDK on Linux | On a Windows clone: build once, check `git config core.hooksPath`, stage a fake key and commit |
 | 19 | **Full security scan on a real app** with a long history and many branches | Run on this repo only (about 75 commits) | Run it on the product repo; check the run time, the branch and tag columns and the counts against the first default-branch gate run |
-| 20 | **3.2.0 items marked "verify while building"** | Could not be tested read-only | See [ROADMAP-3.3.md](ROADMAP-3.3.md), section "Verify while building" |
+| 20 | **Items marked "verify while building"** | Could not be tested read-only | See [ROADMAP-3.3.md](ROADMAP-3.3.md), section "Verify while building" |
 
 ## Proven since the first list
 
