@@ -42,12 +42,16 @@ def test_fortinet_enriches_from_csaf(http, components):
     assert http2.calls == [RSS]
 
 
-def test_fortinet_baseline_skips_csaf_and_never_reports_those_items(http, components):
+def test_fortinet_baseline_reads_csaf_within_budget_and_skips_the_rest_until_revised(http, components):
+    # 3.3.0 (I5, I10): a baseline reads CSAF like any run (the runner absorbs and names the matches);
+    # items over the per-run budget are skipped until their RSS item changes.
     cache = {}
-    r = fetch("fortinet_psirt", http, components, cache, baseline=True)
-    assert r.advisories == [] and http.calls == [RSS]
+    r = fetch("fortinet_psirt", http, components, cache, baseline=True, options={"max_enrich_per_run": 1})
+    assert len(r.advisories) == 1
+    skipped = [k for k, v in cache["items"].items() if v.get("status") == "baselined"]
+    assert skipped and all(cache["items"][k].get("sig") for k in skipped)
     r2 = fetch("fortinet_psirt", FakeHttp(), components, cache)
-    assert r2.advisories == []
+    assert {a.advisory_id for a in r2.advisories} == {a.advisory_id for a in r.advisories}
 
 
 def test_fortinet_csaf_failure_is_infra_and_not_cached(components):
