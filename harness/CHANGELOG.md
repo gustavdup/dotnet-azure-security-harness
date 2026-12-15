@@ -7,6 +7,67 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+## 3.1.1 (15 Dec 2026)
+
+**Re-review fixes.** A second independent review, of 3.1.0, found one more way for a pull
+request to pass a check it should fail, two gaps in WF-01 and PR-06, and a setup trap for repos
+whose default branch is not `main`. Each was reproduced against 3.1.0 on a product-shaped repo
+and is fixed here. No setting has to change.
+
+### Changed checks
+- **A check recorded before the app's code ran in the same job cannot be rewritten by it.** In
+  3.1.0 the build job recorded PR-01, PR-01-CA and PR-01-MED, then ran the unit tests, then took
+  one digest of the job's results: a unit test (or a build target) could rewrite PR-01 as a pass.
+  The build job now records in three stages and seals each one before more app code runs:
+  PR-01 and PR-01-MED right after the restore, PR-01-CA after the build, PR-06 after the tests.
+  Each seal is a step output (later steps cannot change it), the job's digest output is its
+  seals, and the verdict refuses a result that does not match its seal or is under none
+  (HX-RESULTS). The restore and build exit codes are step outputs, not `$GITHUB_ENV` values. What
+  each check still trusts (the app code that ran before it in its job) is in harness README
+  section 11, "How the verdict trusts the results".
+- **The verdict takes one digest per job and checks its format.** Since 3.1.0 the job digests
+  reached the verdict as one comma-joined string in which a repeated `job=` entry won, so code
+  that changed one job's digest output (for example by patching the harness copy after the app
+  ran) could replace another job's digest. Each job's digest is now its own `--digest` argument;
+  a repeated job, a malformed value, a plain sha for the sealed build job or an unknown seal group
+  is an HX-RESULTS error.
+- **PR-01 is the restore and NuGet Audit; a failed build is PR-01-CA.** A restore that fails for
+  another reason is PR-01 `restore_failed`. A failed build is PR-01-CA INFRA `build_failed`,
+  which blocks whatever PR-01-CA's rollout mode. The check names say so.
+- **WF-01 refuses a job name that is an expression and could render as `verdict`**
+  (`${{ format('ver{0}','dict') }}`, a bare `${{ matrix.n }}`, `ver${{ x }}`), in a product repo
+  and in the harness repo. A name whose literal text cannot become `verdict`
+  (`Build ${{ matrix.os }}`) is fine.
+- **PR-06 without a unit test project is NOT_CONFIGURED, not a failure.** A solution whose only
+  test projects are security tests (or that has none) shows PR-06 under "Not running in this
+  repo" with reason `no_unit_test_projects`. Set `require_unit_tests: true` in `.harness/app.yml`
+  to keep failing it (`no_unit_tests_found`).
+- **HX-VERSIONS warns when a caller misses the default branch.** A product repo's pr-gate, codeql
+  or dependabot-auto-merge caller whose `pull_request` or `push` trigger leaves out the repo's
+  default branch is a WARN row (the gate would never run on that branch).
+
+### Settings and setup
+- The caller templates mark the trigger lines: `branches: [main]  # your default branch
+  (repo-baseline init sets it)`. `repo-baseline init` reads the default branch from GitHub and
+  rewrites the marked lines in the callers it finds, or says which to set.
+- `.harness/app.yml` has a new optional key, `require_unit_tests` (default false). A repo that
+  has unit tests should set it to true: otherwise a pull request that drops the last unit test
+  project from the solution turns PR-06 from a failure into NOT_CONFIGURED.
+
+### Known, not changed
+- WF-01 accepts any 40-character SHA for the harness call. It cannot tell offline whether that
+  SHA is a release tag commit: the image is built before the release commit that pins it exists,
+  so the image cannot carry the tag commit. The `# vX.Y.Z` comment and HX-VERSIONS (pinned
+  release against the latest release) are the visible signal; CODEOWNERS review of `.github/`
+  is the control.
+- Checks recorded after app code ran in the same job trust that code (see the README table):
+  PR-01 and PR-01-MED trust the restore, PR-01-CA the build, PR-06 and PR-06-SEC their test runs,
+  HX-SELFTEST (harness repo only) its tests, and the nightly the merged default branch.
+
+### Upgrade
+Let Dependabot bump the callers to the v3.1.1 SHA, or set it by hand. If your default branch is
+not `main`, check the callers' `branches:` lines (or run `repo-baseline init` again).
+
 ## 3.1.0 (15 Dec 2026)
 
 **Review fixes: no way around a check from the product repo.** An independent review of 3.0.0

@@ -220,3 +220,25 @@ def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):
         doc = yaml.safe_load((tmp_path / ".github" / "workflows" / f"{name}.yml").read_text())
         # A release pins the image itself: no harness-image input can replace it.
         assert doc["env"]["HARNESS_IMAGE"] == ref and "inputs.harness-image" not in str(doc["env"])
+
+
+
+def test_hx_versions_warns_when_the_callers_miss_the_default_branch(tmp_path):
+    """3.1.1: `branches: [main]` on a repo whose default branch is master: the gate would never run."""
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    for name, text in _callers().items():
+        (tmp_path / name).write_text(text)
+    assert V.caller_branch_problems(tmp_path, "main") == []
+    probs = V.caller_branch_problems(tmp_path, "master")
+    assert {f for f, _ in probs} == {".github/workflows/pr-gate.yml", ".github/workflows/codeql.yml",
+                                     ".github/workflows/dependabot-auto-merge.yml"}
+    assert any("pull_request runs on ['main'], not the default branch master" in m for _, m in probs)
+    lk = V.Lookups(lambda path: (200, {"default_branch": "master"}) if path == "/repos/o/app" else (404, None), None, None)
+    rows = V.caller_branch_rows(lk, tmp_path, "o/app")
+    assert rows and all(r["state"] == "WARN" for r in rows)
+    assert V.caller_branch_rows(V.Lookups(lambda path: (0, None), None, None), tmp_path, "o/app") == []
+    # A glob that covers the default branch, or no branch filter at all, is fine.
+    gate = tmp_path / ".github/workflows/pr-gate.yml"
+    gate.write_text(gate.read_text().replace("branches: [main]", "branches: [main, 'mas*']"))
+    assert ".github/workflows/pr-gate.yml" not in {f for f, _ in V.caller_branch_problems(tmp_path, "master")}

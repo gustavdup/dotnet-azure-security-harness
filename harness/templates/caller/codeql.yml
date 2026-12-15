@@ -4,9 +4,9 @@ name: codeql
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main]  # your default branch (repo-baseline init sets it)
   push:
-    branches: [main]
+    branches: [main]  # your default branch (repo-baseline init sets it)
   schedule:
     - cron: "41 1 * * 1"
 

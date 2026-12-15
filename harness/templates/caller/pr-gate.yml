@@ -3,13 +3,15 @@
 # (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
 # WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below is the only
 # required status check; the fix-it summary is on "harness / verdict".
+# `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
+# repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
 name: pr-gate
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main]  # your default branch (repo-baseline init sets it)
   push:
-    branches: [main]
+    branches: [main]  # your default branch (repo-baseline init sets it)
 
 permissions: {}
 
