@@ -19,7 +19,7 @@ repeats it and carries one of the agreed group shapes (expected_groups): harness
 `<job>-security`, `<job>-minor-patch`, `<job>-major`; app jobs from 3.2.0 split security updates
 (npm: production and development) and group version updates (NuGet: ABP, Microsoft, test tools,
 then the rest; majors one pull request each). The 3.1.x three-group shape is still accepted for
-app jobs in 3.2.x. WF-01 and HX-VERSIONS report the mismatches.
+app jobs in 3.2.x. WF-02 (workflow hygiene, pr-gate) and HX-VERSIONS report the mismatches.
 """
 from __future__ import annotations
 

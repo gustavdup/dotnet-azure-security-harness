@@ -26,7 +26,7 @@
 #   app_open_pull_requests_limit           the same for an app job with version updates on (default:
 #                                          open_pull_requests_limit; 3 from 3.2.0)
 #   Dependabot only reads .github/dependabot.yml, so every entry there repeats these values. They
-#   are checked, not generated: WF-01 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
+#   are checked, not generated: WF-02 (pr-gate) and HX-VERSIONS (nightly) FAIL when an entry
 #   differs and say which value to set. To change the schedule, edit it here AND in every entry
 #   of dependabot.yml in the same pull request.
 #   Security updates do not follow the schedule or the cooldown: Dependabot opens them as soon as

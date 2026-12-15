@@ -1,12 +1,12 @@
 # Dependabot for a product repo that uses the central harness. Follows .harness/updates.yml
-# (WF-01 checks they agree). The github-actions job bumps the harness release SHA in the callers.
+# (WF-02 checks they agree). The github-actions job bumps the harness release SHA in the callers.
 # App entries (nuget, npm): version updates off (open-pull-requests-limit: 0; 3 when turned on in
 # updates.yml). Security updates still come: npm split into production and development groups,
 # NuGet one group. When version updates are on, NuGet groups ABP, Microsoft and test tools, the
 # rest as minor-patch, and majors arrive one pull request each. The dependabot-auto-merge workflow
 # labels each grouped pull request security-update or routine-update from its group name.
 # 3.1.x files with three groups per app entry (<job>-security, -minor-patch, -major) still pass
-# WF-01 in 3.2.x.
+# WF-02 in 3.2.x.
 version: 2
 updates:
   - package-ecosystem: nuget

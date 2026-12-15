@@ -23,6 +23,9 @@ param dashboardName string = 'security-harness'
 @description('Region for the dashboard. Defaults to the resource group region.')
 param location string = resourceGroup().location
 
+@description('Tags on the dashboard (setup.sh: workload, harness-install, managed-by).')
+param tags object = {}
+
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: workspaceName
 }
@@ -41,9 +44,9 @@ var definition = replace(replace(string(loadJsonContent('dashboard.json')),
 resource dashboard 'Microsoft.Dashboard/dashboards@2026-09-01' = {
   name: dashboardName
   location: location
-  tags: {
+  tags: union(tags, {
     GrafanaDashboardTags: 'security-harness'
-  }
+  })
   properties: {}
 }
 

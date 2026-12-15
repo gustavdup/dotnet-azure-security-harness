@@ -336,7 +336,7 @@ to 1.6 do not need the ruleset.
    folder, npm for every `package.json` in the repo (`**/*` with exclude-paths, so there is no
    folder to set; a repo with no `package.json` needs no change), and GitHub Actions, which bumps
    the harness release SHA and its `# vX.Y.Z` comment in the callers. Each has a matching entry in
-   `.harness/updates.yml`; WF-01 fails when the two disagree. App version updates (NuGet, npm)
+   `.harness/updates.yml`; WF-02 fails when the two disagree. App version updates (NuGet, npm)
    are off by default; app security updates arrive at once, grouped. See
    `harness/README.md#versions-and-updates`, "Who updates what". The harness's own components
    (its Python packages, scanner images and actions) are updated in the harness repo and reach
@@ -545,7 +545,10 @@ two ways to do it, and both do the same stages in the same order:
   has the roles below. It is safe to run again.
 - **Path 2, by hand** (2.3 to 2.10): the same stages as portal or CLI steps, for when nobody may
   run a script with these rights, or you want to see each step. Every command names the
-  subscription with `--subscription`; do not rely on `az account set`.
+  subscription with `--subscription`; do not rely on `az account set`. Path 2 uses the Bicep
+  defaults, which are the names of installs from before 3.2.0 (`law-harness`,
+  `dcr-harness-results`, `ag-harness-page`, `harness-w1-priv-role-added`, ...); the script
+  derives names from the resource group instead (2.2).
 
 | Stage | What | Section |
 | --- | --- | --- |
@@ -618,10 +621,13 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   - The first install's W-4 watches the whole subscription's Activity Log. Deploying the second
     install writes diagnostic settings, alert rules and action groups, so the **first** install's
     on-call is paged. The plan warns when it finds another install's W-4. Tell that on-call person
-    first, or disable that install's `harness-w4-diagnostic-settings-changed` rule for the deploy
-    and turn it back on afterwards.
+    first, or disable that install's W-4 rule ("Security harness: monitoring or diagnostic settings
+    changed (W-4, page)", named `harness-w4-diagnostic-settings-changed` before 3.2.0) for the
+    deploy and turn it back on afterwards. With the recommended settings, the second install does
+    not export the Activity Log, so it has no W-3, W-4, N-5 or N-6 of its own (no double page).
   - With `ACTIVITY_LOG_EXPORT='no'` and no other export into the workspace, W-3, W-4, N-5 and N-6 are
-    not created (they read `AzureActivity` and could never fire). The plan says so.
+    not created (they read `AzureActivity` and could never fire), and a re-run removes existing
+    ones. The plan says so.
 - **One more product repo on an existing install** needs no Azure deploy: see 2.2, `--add-repo`.
 - Azure sends an SMS at most once every 5 minutes per number, and a voice call at most once every
   5 minutes per number. If the primary and the backup are the same number, the backup page can be
@@ -642,14 +648,60 @@ harness/azure/setup.sh --dry-run   # answer the questions, see the plan, change 
 harness/azure/setup.sh             # the same questions (your answers are the defaults), then apply
 ```
 
-It asks for: the subscription (from the list it prints), the region, the resource group (new) or
-an existing workspace (by resource id), the workspace name, retention, alert frequency (with the
-monthly cost of each choice), e-mail, SMS and voice contacts for the page and backup groups (all
-optional; phone numbers as `countrycode:number`, without `+` and the leading 0), whether to use
-Teams (the webhook URL is asked for hidden and never saved), the deploy pipeline identities for
-W-3, the GitHub repository and environment, the identity name, whether to export the Activity
-Log and Entra logs (and SignInLogs), and whether to deploy the escalation Logic App. It does not
-ask for things that must not vary (table name, columns, rule logic).
+With answers in a file, a dry run asks nothing (it only reads `setup.env` and prints the plan);
+the same happens whenever stdin is not a terminal. A required answer that is missing stops the run
+with the key to set.
+
+```sh
+harness/azure/setup.sh --config harness/azure/setup.env --dry-run   # no questions, change nothing
+harness/azure/setup.sh --config harness/azure/setup.env --yes       # no questions, apply
+```
+
+It asks for (3.2.0): the resource group, the region (only when the group does not exist yet),
+e-mail, SMS and voice contacts for the page and backup groups (all optional; phone numbers as
+`countrycode:number`, without `+` and the leading 0), the GitHub repository (detected with `gh`),
+and one question: "Use the recommended settings?". Yes means: rules every 15 minutes, Activity Log
+and Entra audit export (Activity Log export off when another harness install already watches this
+subscription), missed-run and security rules on, harness rows kept 365 days, no Teams, no
+escalation. No walks through each of them (frequency with its monthly cost, retention, Teams with
+the webhook URL asked for hidden and never saved, the deploy pipeline identities for W-3, the
+exports and SignInLogs, escalation). The subscription is the current `az` one unless `setup.env`
+names one; it is always shown in the plan. Everything else is an optional key in `setup.env`
+(see `setup.env.example`): an existing workspace elsewhere (`WORKSPACE_MODE`, `WORKSPACE_ID`),
+the GitHub environment (`harness-main`), and every resource name.
+
+**Names.** Every name is derived from the resource group. The stem is the group name in lower
+case without a leading `rg-`, other characters turned into `-`, with `harness-` in front when it
+does not contain `harness` (`rg-harness` gives `harness`). Names follow `<type>-<stem>-<purpose>`
+with the Cloud Adoption Framework abbreviations: workspace `log-<stem>`, data collection rule
+`dcr-<stem>-results`, identity `id-<stem>-github`, action groups `ag-<stem>-page`,
+`ag-<stem>-page-backup`, `ag-<stem>-notify` (short names `HarnessPage`, `HarnessBkup`,
+`HarnessInfo`), Logic Apps `logic-<stem>-teams` and `logic-<stem>-escalation`, rules
+`alert-<stem>-w1-privileged-role-added` and so on, exports `diag-<stem>-activity-log` and
+`diag-<stem>-entra-audit-<4 characters of the subscription id>`. A stem longer than 26
+characters is cut and gets 4 characters of a hash (the Logic App limit is 43). Every rule has a
+display name that starts with "Security harness:" and ends with its code, for example
+"Security harness: privileged directory role added (W-1, page)". Every resource gets the tags
+`workload=security-harness`, `harness-install=<stem>` and `managed-by=harness-setup`. The plan
+prints the full name table before anything is created.
+
+**Existing installs keep their names.** A name in `setup.env` is always used. A name `setup.env`
+does not have yet is taken from the resource group when an install from before 3.2.0 used it
+there (`law-harness`, `dcr-harness-results`, `id-harness-github`, `ag-harness-*`,
+`la-harness-*`, `harness-*` rules); the plan marks it "kept". Those resources are updated in
+place (display names, action group short names, tags); none is recreated, so the DCR id, the
+identity's client id and every repo variable stay the same. `setup.sh --adopt` does the same
+reading and writes the names to `setup.env` without deploying anything
+(`harness/azure/setup.sh --config harness/azure/setup.env --adopt --dry-run` shows them, then run
+it without `--dry-run`; `--teardown --dry-run` likewise only prints its plan).
+If the group holds more than one workspace or identity and `setup.env` names none, setup refuses
+and asks you to set the name.
+
+**Rules that can never fire are removed.** With no Activity Log reaching the workspace
+(`ACTIVITY_LOG_EXPORT='no'` and no other setting sending it there), W-3, W-4, N-5 and N-6 are not
+deployed, and a re-run deletes the ones an earlier run created (about USD 2 a month). The same for
+W-1, W-2, N-4 and N-8 when no AuditLogs reach it. The plan lists the deletes ("C3"); a dry run
+deletes nothing. When the diagnostic settings cannot be read, existing rules are kept.
 
 The answers are saved to `harness/azure/setup.env` (gitignored). A re-run offers them as
 defaults. Phone numbers and e-mail addresses are entered here, at setup, and are never
@@ -663,8 +715,18 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes
 
 `--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
 exports (only when they send to this install's workspace), the escalation identity's subscription
-role, then the workspace (permanently) and the resource group (with the identity in it). With an
-existing workspace it deletes only the harness resources. `--keep-github` leaves the five GitHub
+role, then the workspace (permanently) and the resource group (with the identity in it), but the
+group only when setup created it (tag `managed-by=harness-setup`, or `harness=setup` before
+3.2.0). In a group setup did not create, or with an existing workspace, it deletes only the
+harness resources: those tagged `harness-install=<stem>`, and for an install from before 3.2.0
+(no tags) the old `harness-*`, `ag-harness-*`, `la-harness-*`, `wt-harness-*` names of the
+harness resource types only. `--teardown --dry-run` prints the plan and deletes nothing.
+
+Retention is never lowered: setup reads the workspace and `HarnessResults_CL` retention and keeps
+the current value when `setup.env` asks for less (shrinking deletes older rows). Pass
+`--lower-retention` to shrink it on purpose. `--adopt` records the current retention in
+`setup.env`. Every name and id in `setup.env` is checked against a strict pattern when it is
+loaded; an invalid one stops the run with the key to fix. `--keep-github` leaves the five GitHub
 variables. `--only dashboard` deploys just the Grafana dashboard (3.1), for example after changing
 it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the two
 missed-run rules after 2.11 passes (2.1).

@@ -63,6 +63,10 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
                   f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]
         lines += [f"- {_cell(upcoming_text(u))}" for u in v.upcoming_blocks] + [""]
+    if v.rollout_notes:
+        lines += ["**Rollout settings forced by the lock table** (the gate runs with the forced mode; change "
+                  "rollout.yml, 3.3.0 refuses these values: harness/README.md#rollout-dates):", ""]
+        lines += [f"- {_cell(n)}" for n in v.rollout_notes] + [""]
     if v.errors:
         lines += ["**Configuration or result-file errors:**", ""] + [f"- {_cell(e)}" for e in v.errors] + [""]
     if v.rows:

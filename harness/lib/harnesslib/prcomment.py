@@ -46,7 +46,7 @@ CHECK_JOB = {
     "PR-06-SEC": "Security tests (T01-T04 and yours)",
     "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
     "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
-    "HX-SUPPRESS": "SDK currency and workflow hardening",
+    "WF-02": "SDK currency and workflow hardening", "HX-SUPPRESS": "SDK currency and workflow hardening",
     "PR-03": "Dependency review (needs Code Security, skipped when off)",
     "HX-SELFTEST": "Harness self-test",
     "HX-ACTIONLINT": "Harness self-test",
@@ -325,6 +325,11 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     if upcoming:
         lines += [f"**Blocks soon:** {esc(_upcoming_text(u), 300)}." for u in upcoming[:5]]
         lines += [f"Fix them before then, or move the date in rollout.yml with a reviewed change ([rollout dates]({ctx.rollout_url})).", ""]
+    notes = [str(n) for n in verdict.get("rollout_notes") or []]
+    if notes:
+        # Mode text for gates the lock table forced (3.2.0: shown, not an error).
+        lines += [f"**Mode forced:** {esc(n, 300)}." for n in notes[:5]]
+        lines += [f"Change rollout.yml; 3.3.0 refuses these values ([rollout dates]({ctx.rollout_url})).", ""]
     if overall == "CONFIG_ERROR":
         lines += [f"- {esc(e)}" for e in verdict.get("errors") or []] + [""]
     if tampered:
