@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import config as C
 from . import payloads as P
 from .payloads import Context
 
@@ -135,9 +136,9 @@ def compare_rule(expected: dict, actual: dict | None) -> list[str]:
                 diffs.append(f"status checks {sorted(have_set)} (want {sorted(want_set)})")
             have_src = {c.get("context"): c.get("integration_id") for c in have}
             for c in want:
-                if c.get("integration_id") and c["context"] in have_src and have_src[c["context"]] != c["integration_id"]:
+                if c["context"] in have_src and have_src[c["context"]] != c.get("integration_id"):
                     diffs.append(f"status check {c['context']} source {have_src[c['context']] or 'any app'} "
-                                 f"(want app {c['integration_id']}, GitHub Actions)")
+                                 f"(want app {c.get('integration_id') or 'any'})")
         elif key == "allowed_merge_methods":
             if set(have) != set(want):
                 diffs.append(f"allowed_merge_methods {sorted(have)} (want {sorted(want)})")
@@ -146,7 +147,21 @@ def compare_rule(expected: dict, actual: dict | None) -> list[str]:
     return diffs
 
 
-def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str, admin: bool) -> list[Row]:
+def _norm_conditions(c) -> dict:
+    """The whole conditions object, include and exclude sorted, so any key or pattern that changes
+    where the ruleset applies shows up as a difference (I7)."""
+    c = dict(c or {})
+    rn = c.pop("ref_name", None) or {}
+    return {**c, "ref_name": {"include": sorted(rn.get("include") or []),
+                              "exclude": sorted(rn.get("exclude") or [])}}
+
+
+def _actors(actors) -> list[tuple]:
+    return sorted((a.get("actor_type"), a.get("actor_id"), a.get("bypass_mode", "always")) for a in actors or [])
+
+
+def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str, admin: bool,
+                   live_out: dict | None = None) -> list[Row]:
     rule_ids = [f"{prefix}.{r['type']}" for r in expected["rules"]]
     all_ids = [f"{prefix}.exists", f"{prefix}.enforcement", f"{prefix}.conditions",
                f"{prefix}.bypass", *rule_ids]
@@ -162,20 +177,30 @@ def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str
         return [Row(f"{prefix}.exists", PASS, f"id {rid}"),
                 *_infra_rows(all_ids[1:], f"ruleset detail: {why}")]
     d = resp.data or {}
+    if live_out is not None:
+        live_out["ruleset"] = d
     rows = [Row(f"{prefix}.exists", PASS, f"id {rid}")]
     rows.append(Row(f"{prefix}.enforcement",
                     PASS if d.get("enforcement") == "active" else FAIL,
                     f"enforcement={d.get('enforcement')}"))
-    want_inc = sorted(expected["conditions"]["ref_name"]["include"])
-    have_inc = sorted(((d.get("conditions") or {}).get("ref_name") or {}).get("include", []))
-    rows.append(Row(f"{prefix}.conditions", PASS if want_inc == have_inc else FAIL,
-                    f"include={have_inc}" + ("" if want_inc == have_inc else f" (want {want_inc})")))
+    want_c = _norm_conditions(expected["conditions"])
+    have_c = _norm_conditions(d.get("conditions"))
+    rn = have_c["ref_name"]
+    detail = f"include={rn['include']} exclude={rn['exclude']}"
+    extra = sorted(k for k in have_c if k != "ref_name")
+    if extra:
+        detail += f" other conditions {extra}"
+    rows.append(Row(f"{prefix}.conditions", PASS if want_c == have_c else FAIL,
+                    detail + ("" if want_c == have_c else f" (want include={want_c['ref_name']['include']} "
+                                                          f"exclude={want_c['ref_name']['exclude']}, nothing else)")))
     if "bypass_actors" not in d:
         rows.append(Row(f"{prefix}.bypass", INFRA, "bypass_actors not returned: the token needs 'Administration: read' (repo admin)"))
     else:
-        n = len(d["bypass_actors"] or [])
-        rows.append(Row(f"{prefix}.bypass", PASS if n == 0 else FAIL,
-                        "no bypass actors" if n == 0 else f"{n} bypass actor(s); baseline has none"))
+        have_b, want_b = _actors(d["bypass_actors"]), _actors(expected["bypass_actors"])
+        ok = have_b == want_b
+        rows.append(Row(f"{prefix}.bypass", PASS if ok else FAIL,
+                        (("no bypass actors" if not have_b else f"bypass {have_b}") if ok else
+                         f"bypass {have_b} (want {want_b or 'none'})")))
     actual_by_type = {r.get("type"): r for r in d.get("rules", [])}
     for rule in expected["rules"]:
         diffs = compare_rule(rule, actual_by_type.get(rule["type"]))
@@ -186,17 +211,83 @@ def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str
 
 # ---------------------------------------------------------------- main check
 
-def auto_merge_via_graphql(runner, owner: str, repo: str):
-    """repository.autoMergeAllowed, or None when it cannot be read."""
+def repo_flag_via_graphql(runner, owner: str, repo: str, field: str):
+    """A boolean repository field read through GraphQL, or None when it cannot be read."""
     if not hasattr(runner, "graphql"):
         return None
-    if not all(c.isalnum() or c in "-_." for c in owner + repo):
+    if not all(c.isalnum() or c in "-_." for c in owner + repo) or not field.isalnum():
         return None
-    r = runner.graphql(f'{{ repository(owner: "{owner}", name: "{repo}") {{ autoMergeAllowed }} }}')
+    r = runner.graphql(f'{{ repository(owner: "{owner}", name: "{repo}") {{ {field} }} }}')
     if not r.ok or not isinstance(r.data, dict):
         return None
-    val = ((r.data.get("data") or {}).get("repository") or {}).get("autoMergeAllowed")
+    val = ((r.data.get("data") or {}).get("repository") or {}).get(field)
     return val if isinstance(val, bool) else None
+
+
+def auto_merge_via_graphql(runner, owner: str, repo: str):
+    """repository.autoMergeAllowed, or None when it cannot be read."""
+    return repo_flag_via_graphql(runner, owner, repo, "autoMergeAllowed")
+
+
+def floor_rows(d: dict | None, default_branch: str, cfg: dict) -> list[Row]:
+    """The baseline floor, checked on the live default-branch ruleset WITHOUT the config's ruleset
+    values (I8): a weakened baseline.toml that matches a weakened ruleset still fails here. The only
+    config value read is the single-maintainer escape, which can never make the approvals row PASS.
+
+    ruleset.branch.floor: active; applies to the default branch with no exclude and no other
+    condition; no bypass actor; "Final verdict" required from GitHub Actions (15368); a pull request
+    rule that dismisses stale approvals; force pushes and deletion blocked.
+    ruleset.branch.floor.approvals: at least one approval and code owner review."""
+    if d is None:
+        return [Row("ruleset.branch.floor", FAIL, "default-branch ruleset not readable or not found: no floor"),
+                Row("ruleset.branch.floor.approvals", FAIL, "default-branch ruleset not readable or not found")]
+    bad: list[str] = []
+    if d.get("enforcement") != "active":
+        bad.append(f"enforcement={d.get('enforcement')}")
+    c = _norm_conditions(d.get("conditions"))
+    inc, exc = c["ref_name"]["include"], c["ref_name"]["exclude"]
+    if not ({"~DEFAULT_BRANCH", "~ALL", f"refs/heads/{default_branch}"} & set(inc)):
+        bad.append(f"does not include the default branch (include={inc})")
+    if exc:
+        bad.append(f"exclude={exc}")
+    if len(c) > 1:
+        bad.append(f"other conditions {sorted(k for k in c if k != 'ref_name')}")
+    if "bypass_actors" not in d:
+        return [Row("ruleset.branch.floor", INFRA, "bypass_actors not returned: the token needs 'Administration: read'"),
+                Row("ruleset.branch.floor.approvals", INFRA, "ruleset not fully readable")]
+    if d.get("bypass_actors"):
+        bad.append(f"{len(d['bypass_actors'])} bypass actor(s)")
+    rules = {r.get("type"): (r.get("parameters") or {}) for r in d.get("rules") or []}
+    checks = rules.get("required_status_checks", {}).get("required_status_checks") or []
+    if not any(x.get("context") == C.FLOOR_CHECK and x.get("integration_id") == C.GITHUB_ACTIONS_APP_ID
+               for x in checks):
+        bad.append(f"\"{C.FLOOR_CHECK}\" is not required from GitHub Actions ({C.GITHUB_ACTIONS_APP_ID}); "
+                   f"required: {sorted((x.get('context'), x.get('integration_id')) for x in checks)}")
+    pr = rules.get("pull_request")
+    if pr is None:
+        bad.append("no pull_request rule")
+    elif pr.get("dismiss_stale_reviews_on_push") is not True:
+        bad.append("stale approvals are not dismissed")
+    for t, what in (("non_fast_forward", "force pushes"), ("deletion", "deletion")):
+        if t not in rules:
+            bad.append(f"{what} not blocked")
+    rows = [Row("ruleset.branch.floor", FAIL if bad else PASS,
+                "; ".join(bad) if bad else "active on the default branch, no bypass, Final verdict from GitHub Actions, "
+                                           "pull request rule, force push and deletion blocked")]
+    n = (pr or {}).get("required_approving_review_count", 0) or 0
+    cor = (pr or {}).get("require_code_owner_review") is True
+    if pr is not None and n >= 1 and cor:
+        rows.append(Row("ruleset.branch.floor.approvals", PASS, f"{n} approval(s), code owner review"))
+    else:
+        detail = f"required_approving_review_count={n}, require_code_owner_review={cor}"
+        br = cfg["branch_ruleset"]
+        if br.get("single_maintainer") and str(br.get("single_maintainer_reason") or "").strip():
+            rows.append(Row("ruleset.branch.floor.approvals", NOT_CONFIGURED,
+                            f"single maintainer: {br['single_maintainer_reason'].strip()} ({detail}; the floor is "
+                            "1 approval and code owner review)"))
+        else:
+            rows.append(Row("ruleset.branch.floor.approvals", FAIL, f"{detail} (the floor is 1 approval and code owner review)"))
+    return rows
 
 
 def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Context | None]:
@@ -230,6 +321,17 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     else:
         rows.append(Row("repo.allow_auto_merge", PASS if have_am is want_am else FAIL,
                         f"allow_auto_merge={have_am}" + ("" if have_am is want_am else f" (want {want_am})")))
+
+    want_dbm = cfg["repo"]["delete_branch_on_merge"]
+    have_dbm = m.get("delete_branch_on_merge")
+    if have_dbm is None:
+        have_dbm = repo_flag_via_graphql(runner, owner, repo, "deleteBranchOnMerge")
+    if have_dbm is None:
+        rows.append(Row("repo.delete_branch_on_merge", INFRA,
+                        "delete_branch_on_merge not returned: the token needs 'Administration: read' (or push access)"))
+    else:
+        rows.append(Row("repo.delete_branch_on_merge", PASS if have_dbm is want_dbm else FAIL,
+                        f"delete_branch_on_merge={have_dbm}" + ("" if have_dbm is want_dbm else f" (want {want_dbm})")))
 
     # Harness tier variables ----------------------------------------------------
     for name, want in P.harness_variables(cfg, ctx).items():
@@ -368,7 +470,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         r = runner.get(f"{base}/rulesets?includes_parents=false&per_page=100")
         k, w = classify(r, admin)
         if k == "ok" and isinstance(r.data, list):
-            rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin)
+            live: dict = {}
+            rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin, live)
+            rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg)
             if not cs_wanted:
                 rows.append(Row("ruleset.branch.code_scanning", SKIPPED, f"not required: {cs_reason}"))
             rows += _check_ruleset("ruleset.tag", tag_exp, r.data, runner, base, admin)
@@ -566,8 +670,9 @@ def _check_environment(name, env_cfg, env, ctx, runner, base, admin, rev_cap) ->
 
     if has_reviewers:
         if not rev_cap.available:
+            # Configured but not possible on this plan: never a pass, named in the result reason.
             for s in ("reviewers", "prevent_self_review", "wait_timer"):
-                rows.append(Row(f"{p}.{s}", SKIPPED, rev_cap.reason))
+                rows.append(Row(f"{p}.{s}", NOT_CONFIGURED, rev_cap.reason))
         else:
             rules = env.get("protection_rules") or []
             rr = next((x for x in rules if x.get("type") == "required_reviewers"), None)
