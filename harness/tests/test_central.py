@@ -205,9 +205,10 @@ def test_settings_templates_load_and_dependabot_follows_updates():
     assert set(guard) <= {"version", "harness_anonymous_allowlist", "key_file_allowlist"}
 
 
-def test_product_inventory_tracks_the_harness_release_and_the_sdk(tmp_path):
+def test_product_inventory_tracks_the_harness_release(tmp_path):
     comps = V.load_inventory(ROOT / "harness" / "config" / "versions.product.yml")
-    assert {c.id for c in comps} == {"@harness", "dotnet-sdk"}
+    # 3.2.0: no dotnet-sdk row; EST-02 (nightly) and PR-09 (pull requests) report the SDK once each.
+    assert {c.id for c in comps} == {"@harness"}
     harness = next(c for c in comps if c.id == "@harness")
     harness.id = SRC
     wf = tmp_path / ".github" / "workflows"

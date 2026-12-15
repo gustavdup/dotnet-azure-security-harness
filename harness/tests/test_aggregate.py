@@ -45,6 +45,19 @@ def test_missing_result_blocks(tmp_path, config_dir):
     assert next(r for r in v.rows if r.check_id == "PR-06").reason == "missing_result"
 
 
+def test_harness_repo_run_without_the_selftest_job_blocks(tmp_path, config_dir):
+    # 3.2.0: the selftest job runs only when gate.yml passes selftest: true. A change that drops it
+    # leaves HX-SELFTEST and HX-ACTIONLINT missing in the harness repo's run, which blocks.
+    _all_pass(tmp_path / "res", [i for i in PR_IDS if i not in ("HX-SELFTEST", "HX-ACTIONLINT")])
+    v = run(tmp_path, config_dir, tiers={"central": True})
+    assert v.exit_code == 1
+    assert {r.check_id: r.reason for r in v.rows if r.outcome == "BLOCK"} == {
+        "HX-SELFTEST": "missing_result", "HX-ACTIONLINT": "missing_result"}
+    # A product repo's run does not expect them.
+    v = run(tmp_path, config_dir, tiers={"central": False})
+    assert v.exit_code == 0, [r for r in v.rows if r.outcome != "PASS"]
+
+
 def test_infra_left_by_crashed_job_is_exit_2(tmp_path, config_dir):
     _all_pass(tmp_path / "res", PR_IDS)
     R.start(tmp_path / "res", "PR-02")  # job died after writing check_started

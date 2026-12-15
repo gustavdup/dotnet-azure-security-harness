@@ -35,6 +35,10 @@ on:
         description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
         type: string
         default: .harness
+      selftest:
+        description: Only for the harness repo (gate.yml sets it). Runs the harness's own test suites and actionlint. Product repos leave it unset, so the job is skipped there.
+        type: boolean
+        default: false
     secrets:
       TEAMS_WEBHOOK_URL:
         required: false
@@ -156,6 +160,10 @@ jobs:
           # and the key-file check cover the tree as it is now (PROOF-RUN finding 3).
           # Secrets are never excepted: `gitleaks:allow` comments are ignored, and the ignore file is
           # read from an empty folder, never the repo (a .gitleaksignore also fails HX-SUPPRESS).
+          # Gitleaks still reads <source>/.gitleaksignore next to --gitleaks-ignore-path (seen with
+          # 8.30.1), so every ignore file is removed from this throwaway checkout first (3.2.0).
+          # The policy job's own checkout still has it, so HX-SUPPRESS reports it.
+          find . -name .gitleaksignore -not -path './.git/*' -print -delete
           mkdir -p "$RUNNER_TEMP/gitleaks-noignore"
           noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/gitleaks":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
@@ -699,6 +707,10 @@ jobs:
   # harness turns the verdict red. No secrets, no network beyond the package index.
   selftest:
     name: Harness self-test
+    # Skipped in product repos (3.2.0): there it only started, pulled the image and did nothing
+    # (HX-SELFTEST is `requires: central`). In the harness repo gate.yml sets the input; if a change
+    # drops it, the verdict still expects HX-SELFTEST there and blocks on the missing result.
+    if: inputs.selftest
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

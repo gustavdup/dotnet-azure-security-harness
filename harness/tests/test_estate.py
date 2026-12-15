@@ -141,7 +141,8 @@ def test_github_alerts_before_first_codeql_analysis():
     assert E.github_alerts(other, "o/r", {"code_security": True}, NOW, {}, set()).reason == "github_api_error"
 
 
-def test_watch_heartbeat_ten_hours():
+def test_watch_heartbeat_ten_hours(monkeypatch):
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")  # a product repo
     def runs(hours):
         ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return lambda p: (200, {"workflow_runs": [{"updated_at": ts, "created_at": ts}]})
@@ -149,6 +150,19 @@ def test_watch_heartbeat_ten_hours():
     assert E.watch_heartbeat(runs(10.5), "o/r", NOW, {}).reason == "watch_missed_runs"
     assert E.watch_heartbeat(lambda p: (200, {"workflow_runs": []}), "o/r", NOW, {}).reason == "watch_never_succeeded"
     assert E.watch_heartbeat(lambda p: (500, None), "o/r", NOW, {}).status == "INFRA"
+
+
+def test_watch_heartbeat_harness_repo_allows_a_daily_watch(monkeypatch):
+    # The harness repo runs its own watch once a day (3.2.0): 30 hours there, 10 in a product repo.
+    def runs(hours):
+        ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return lambda p: (200, {"workflow_runs": [{"updated_at": ts, "created_at": ts}]})
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
+    assert E.watch_heartbeat(runs(25), "o/r", NOW, {}).status == "PASS"
+    assert E.watch_heartbeat(runs(31), "o/r", NOW, {}).reason == "watch_missed_runs"
+    assert E.watch_heartbeat(runs(31), "o/r", NOW, {"max_hours_since_success": 40}).status == "PASS"
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")
+    assert E.watch_heartbeat(runs(25), "o/r", NOW, {}).reason == "watch_missed_runs"
 
 
 # ---------------------------------------------------------------- optional modules: NOT_CONFIGURED vs INFRA
