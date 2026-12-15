@@ -221,7 +221,7 @@ class Rollout:
             # without a rollout change. With no baseline every finding is new and blocks.
             own = Gate("WF-02", "block-new", owner="[Dev lead]", note="Workflow hygiene")
         if own is None and check_id == "GH-ACCESS":
-            # New in 3.3.1, so no older rollout.yml lists it: block-new, so new high access entries
+            # New in 3.3.0, so no older rollout.yml lists it: block-new, so new high access entries
             # (NEW_FINDINGS) block and warn-level ones (BACKLOG_FINDINGS, a read collaborator) warn.
             own = Gate("GH-ACCESS", "block-new", owner="[Security owner]", note="Access drift")
         if own is None:

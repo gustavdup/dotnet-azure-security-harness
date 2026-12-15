@@ -272,7 +272,7 @@ jobs:
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
         run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json
-      # ---- GH-ACCESS access drift (3.3.1, harnesslib/access.py) -------------------------------
+      # ---- GH-ACCESS access drift (3.3.0, harnesslib/access.py) -------------------------------
       # Who and what can get into the repo, compared with the last run. The inventory state (hashes
       # only) lives in the actions cache: only runs on this branch write this scope, pull request
       # runs write their own scope, which this run never restores. The check treats the restored

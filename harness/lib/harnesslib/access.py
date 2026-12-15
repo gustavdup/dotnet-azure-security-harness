@@ -1,4 +1,4 @@
-"""GH-ACCESS: who and what can get into the repo, and what changed since the last run (3.3.1).
+"""GH-ACCESS: who and what can get into the repo, and what changed since the last run (3.3.0).
 
 Read-only. Inventories, per repo:
 

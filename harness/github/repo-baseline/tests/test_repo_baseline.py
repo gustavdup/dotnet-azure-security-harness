@@ -799,7 +799,7 @@ class VerifyTests(unittest.TestCase):
 
 
 class TwoFactorTests(unittest.TestCase):
-    """access.two_factor_required (3.3.1): org PASS/FAIL/INFRA; personal account NOT_CONFIGURED, never PASS."""
+    """access.two_factor_required (3.3.0): org PASS/FAIL/INFRA; personal account NOT_CONFIGURED, never PASS."""
 
     def cfg(self, **over):
         return base_cfg(tier="ghas", plan="enterprise", **over)

@@ -575,7 +575,7 @@ workflow, or put existing findings in older workflows in the dated baseline (sec
 
 <a id="gh-access-access-drift"></a>
 
-**access-change** (GH-ACCESS, nightly, 3.3.1). Who and what can get into the repo changed since the
+**access-change** (GH-ACCESS, nightly, 3.3.0). Who and what can get into the repo changed since the
 last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
 webhooks (URL host only), GitHub Apps on the organisation, and self-hosted runners. The first run
 records a baseline (`baseline_recorded`, shown as INFRA, never a pass). After that, access that was
