@@ -93,14 +93,33 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     # Only alerted matches count as recorded; a match a baseline absorbed (seen_baseline) does not.
     seen = set(feed.get("seen") or {})
     absorbed = set(feed.get("seen_baseline") or {})
-    matches = [m for m in match_all(res.advisories, comps, "high") if m.confidence == "high"]
+    pairs = {(m.advisory.advisory_id, m.component.id) for m in match_all(res.advisories, comps, "high") if m.confidence == "high"}
+    # The same CVE join as the watch (3.3.0 review I11): a KEV entry whose CVE the watch matched to a
+    # component through another feed is a KEV match for it, whatever CISA's product spelling.
+    index = aw_state.get("cve_index") if isinstance(aw_state.get("cve_index"), dict) else {}
+    by_id = {c.id for c in comps}
+    for adv in res.advisories:
+        for cid, idx in index.items():
+            if cid in by_id and isinstance(idx, dict) and any(str(c).upper() in idx for c in adv.cves):
+                pairs.add((adv.advisory_id, cid))
+    # A mis-spelt manifest matches nothing and looks like "all recorded": never a pass (M32, I11).
+    matched_cves = {(a, c) for a, c in pairs}
+    canary_missing = sorted(f"{cv} {c.id}" for c in comps for cv in c.kev_canary if (cv, c.id) not in matched_cves)
+    if canary_missing:
+        return Outcome("INFRA", "kev_canary_not_matched",
+                       detail="KEV canary entries the manifest must match did not match (spelling or manifest changed): "
+                              + "; ".join(canary_missing[:10]))
+    if not pairs:
+        return Outcome("INFRA", "kev_no_matches",
+                       detail="no KEV entry matches any manifest component, so nothing could be compared; a mis-spelt "
+                              "manifest looks the same. Add kev_canary (a historic KEV CVE) to a component")
     missed, by_baseline = set(), set()
-    for m in matches:
-        key = f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}"
+    for adv_id, cid in pairs:
+        key = f"advisory-watch:cisa_kev:{adv_id}:{cid}"
         if key in seen:
             continue
-        (by_baseline if key in absorbed else missed).add(f"{m.advisory.advisory_id} {m.component.id}")
-    total = len(matches) or 1
+        (by_baseline if key in absorbed else missed).add(f"{adv_id} {cid}")
+    total = len(pairs)
     if missed or by_baseline:
         bad = sorted(by_baseline) + sorted(missed)
         reason = "kev_match_absorbed_by_baseline" if by_baseline else "kev_match_not_recorded_by_watch"
@@ -109,7 +128,7 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
             detail = (f"{len(by_baseline)} KEV match(es) absorbed by a baseline run without an alert"
                       + (f", {len(missed)} never recorded" if missed else "") + f": {detail}")
         return Outcome("FAIL", reason, total - len(bad), total, new_findings=len(bad), detail=detail)
-    return Outcome("PASS", "ok", total, total, detail=f"{len(matches)} KEV matches, all alerted by the watch")
+    return Outcome("PASS", "ok", total, total, detail=f"{total} KEV matches, all alerted by the watch")
 
 
 # --------------------------------------------------------------------------- EST-07

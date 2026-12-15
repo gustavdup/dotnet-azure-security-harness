@@ -29,6 +29,8 @@ from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
 
 EXIT_OK, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+LEVEL_RANK = {"low": 0, "high": 1, "page": 2}   # an alerted match is re-sent when its level rises
+CVE_INDEX_MAX = 5000                            # CVEs remembered per component for the KEV join
 NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; the summary JSON lists all
 
 
@@ -160,6 +162,41 @@ def run(
     any_infra = False
 
     absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
+    alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
+    cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
+    kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
+
+    def consider(feed_id: str, m: Match, feed_baseline: bool) -> str | None:
+        """One match: "new" (alert queued), "seeded" (absorbed by a baseline) or None (nothing to do).
+        A match alerted before is sent again only when its level rose (low -> high -> page: 3.3.0
+        review I10); KEV and paging matches are never absorbed (I5)."""
+        key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
+        page, rule = should_page(m, rules)
+        level = "page" if page else ("high" if m.confidence == "high" else "low")
+        levels = state.feed(feed_id).setdefault("levels", {})
+        prev = levels.get(key, "page")   # a key without a level is never re-sent
+        upgrade = False
+        if state.is_seen(feed_id, key):
+            if LEVEL_RANK[level] <= LEVEL_RANK[prev]:
+                return None
+            upgrade = True
+        must_alert = bool(m.advisory.kev) or page
+        if not upgrade and not must_alert and state.is_baseline_seen(feed_id, key):
+            if feed_baseline or LEVEL_RANK[level] <= LEVEL_RANK[prev]:
+                return None
+            upgrade = True
+        if feed_baseline and not must_alert and not upgrade:
+            state.mark_baseline(feed_id, key)
+            levels[key] = level
+            absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
+            return "seeded"
+        p = _match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules))
+        if upgrade:
+            p["dedup_key"] = f"{key}:{level}"   # a new key, so notify does not fold it into the open alert
+            p["summary"] = (f"Now {level} (was {prev}). " + p["summary"])[:1500]
+        alert_meta[id(p)] = (key, level)
+        alerts.append((p, "page" if page else "teams", feed_id))
+        return "new"
 
     for feed_id, cfg in opts.feeds.items():
         if opts.only_feeds and feed_id not in opts.only_feeds:
@@ -217,23 +254,15 @@ def run(
         new = 0
         seeded = 0
         for m in matches:
-            key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
-            if state.is_seen(feed_id, key):
-                continue
-            page, rule = should_page(m, rules)
-            # KEV and paging matches are never absorbed, by any kind of baseline (and one absorbed
-            # earlier alerts once it becomes KEV).
-            must_alert = bool(m.advisory.kev) or page
-            if not must_alert and state.is_baseline_seen(feed_id, key):
-                continue
-            if feed_baseline and not must_alert:
-                state.mark_baseline(feed_id, key)
-                absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
-                seeded += 1
-                continue
-            alerts.append((_match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules)),
-                           "page" if page else "teams", feed_id))
-            new += 1
+            got = consider(feed_id, m, feed_baseline)
+            new += got == "new"
+            seeded += got == "seeded"
+            if m.confidence == "high" and not m.advisory.kev:
+                idx = cve_index.setdefault(m.component.id, {})
+                for cve in m.advisory.cves:
+                    idx.setdefault(str(cve).upper(), f"{feed_id} {m.advisory.advisory_id}")
+        if feed_id == "cisa_kev":
+            kev_run = (result.advisories, feed_baseline, {(m.advisory.advisory_id, m.component.id) for m in matches})
         fs["cache"] = cache
         if feed_baseline:
             fs["baselined_at"] = utcnow_iso()
@@ -259,6 +288,33 @@ def run(
                 run_url,
             )
         )
+
+    # KEV join on CVE (3.3.0 review I11): a KEV entry whose CVE already matched a component through
+    # another feed (this run or an earlier one) is a KEV match for that component, whatever CISA's
+    # product spelling. It alerts (and pages) like any KEV match.
+    for cid in list(cve_index):
+        idx = cve_index[cid]
+        if len(idx) > CVE_INDEX_MAX:
+            cve_index[cid] = dict(list(idx.items())[-CVE_INDEX_MAX:])
+    if kev_run is not None:
+        kev_advs, kev_baseline, direct = kev_run
+        joined = 0
+        by_id = {c.id: c for c in components}
+        for adv in kev_advs:
+            for cid, idx in cve_index.items():
+                comp = by_id.get(cid)
+                if comp is None or (adv.advisory_id, cid) in direct:
+                    continue
+                hit = next((c for c in adv.cves if str(c).upper() in idx), None)
+                if hit:
+                    m = Match(adv, comp, "high", f"CVE {hit} already matched through {idx[str(hit).upper()]}", "critical")
+                    joined += consider("cisa_kev", m, kev_baseline) == "new"
+        info = summary["feeds"].get("cisa_kev")
+        if info is not None:
+            info["cve_join_alerts"] = joined
+            info["new_alerts"] = info.get("new_alerts", 0) + joined
+            if joined and info.get("status") == "PASS":
+                info["status"] = "FAIL"
 
     # A baseline run names what it absorbed, and a lost state also says what it could not compare.
     infra_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "INFRA")
@@ -309,11 +365,14 @@ def run(
         outcome = _deliver(sinks, p, route)
         if not any(s.accepts(route) for s in sinks):
             _log(f"no sink takes route {route!r}; {p['dedup_key']} was not sent anywhere")
+            outcome = "failed"   # nothing took it: never "seen" (3.3.0 review, scope 1 note)
         if outcome == "failed":
             delivery_failed += 1
         if p["status"] == "FAIL":
             if outcome == "ok":
-                state.mark_seen(feed_id, p["dedup_key"])
+                key, level = alert_meta.get(id(p), (p["dedup_key"], "page"))
+                state.mark_seen(feed_id, key)
+                state.feed(feed_id).setdefault("levels", {})[key] = level
                 summary["alerts"] += 1
                 summary["pages"] += int(p["page"])
             elif outcome == "deferred":

@@ -24,7 +24,7 @@ def test_registry_has_all_feeds():
 
 def test_kev(http, components):
     r = fetch("cisa_kev", http, components)
-    assert r.items_fetched == 6 and all(a.kev and a.severity == "critical" for a in r.advisories)
+    assert r.items_fetched == 8 and all(a.kev and a.severity == "critical" for a in r.advisories)
 
 
 def test_fortinet_enriches_from_csaf(http, components):
