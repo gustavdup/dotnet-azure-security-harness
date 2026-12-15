@@ -1,9 +1,9 @@
 # Harness gaps
 
-Gap analysis of the security harness (`gustavdup/dotnet-security-harness`) against the original planning brief, the TODO / TO-CONFIGURE / TO-TEST lists, and a reference harness (a Go/Vue/Kubernetes app with a functional regression harness on a separate branch).
+Gap analysis of the security harness (this repo) against the original planning brief, the TODO / TO-CONFIGURE / TO-TEST lists, and a reference harness (a Go/Vue/Kubernetes app with a functional regression harness on a separate branch).
 
 - Date: 2026-12-15
-- Harness state checked: v3.1.2 plus merged 3.1.3 PRs #65, #67, #68 (#66 open). Product install: `gustavdup/harness-test-app` pinned to v3.1.2.
+- Harness state checked: v3.1.2 plus merged 3.1.3 PRs #65, #67, #68 (#66 open). Product install: a test product repo pinned to v3.1.2.
 - Decision: these gaps are **not** being built now. Pick them up after 3.1.3.
 - The reference repo is for ideas only. Never copy its code, names or fixtures.
 
