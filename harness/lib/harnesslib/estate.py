@@ -297,7 +297,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             reasons.append("open_security_alerts")
         if any(p.startswith("Dependabot could not fix") for p in problems):
             reasons.append("security_update_failed")
-        detail = "; ".join(problems[:8]) + (f". {head}" if head else "") + (f". {tail}" if tail else "") \
+        # The summary first: the result file keeps 400 characters of the detail.
+        detail = (f"{head}. " if head else "") + "; ".join(problems[:8]) + (f". {tail}" if tail else "") \
             + (f" (also INFRA: {'; '.join(infra)})" if infra else "")
         return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(problems), detail=detail,
                        findings=[{"file": None, "line": None, "message": p} for p in problems])

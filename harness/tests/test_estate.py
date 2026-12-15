@@ -331,4 +331,7 @@ def test_est07_alerts_out_file(fixtures, tmp_path, monkeypatch):
     assert cli.main(["estate", "EST-07", "--alerts-out", str(out)]) == 0
     data = json.loads(out.read_text())
     assert data["summary"]["open"] == 11 and len(data["dependabot_alerts"]) == 11
-    assert "STATUS=FAIL" in (tmp_path / "results" / "EST-07.result").read_text()
+    text = (tmp_path / "results" / "EST-07.result").read_text()
+    assert "STATUS=FAIL" in text and "REASON=security_update_failed" in text
+    # the summary survives the 400-character cut in the result file
+    assert "11 open Dependabot alerts" in text and "failed updates 4" in text and "nearest due 2027-01-14" in text
