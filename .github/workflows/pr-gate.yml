@@ -890,12 +890,22 @@ jobs:
       - name: Aggregate
         env:
           EVENT: ${{ github.event_name }}
-          DIGESTS: >-
-            secrets=${{ needs.secrets.outputs.results-digest }},semgrep=${{ needs.semgrep.outputs.results-digest }},build-test=${{ needs.build-test.outputs.results-digest }},security-tests=${{ needs.security-tests.outputs.results-digest }},iac=${{ needs.iac.outputs.results-digest }},policy=${{ needs.policy.outputs.results-digest }},selftest=${{ needs.selftest.outputs.results-digest }},dependency-review=${{ needs.dependency-review.outputs.results-digest }}
+          # One variable per job, passed as one --digest each: no job's output can add or replace
+          # another job's entry, and the verdict refuses a value that is not that job's format.
+          D_SECRETS: ${{ needs.secrets.outputs.results-digest }}
+          D_SEMGREP: ${{ needs.semgrep.outputs.results-digest }}
+          D_BUILD_TEST: ${{ needs.build-test.outputs.results-digest }}
+          D_SECURITY_TESTS: ${{ needs.security-tests.outputs.results-digest }}
+          D_IAC: ${{ needs.iac.outputs.results-digest }}
+          D_POLICY: ${{ needs.policy.outputs.results-digest }}
+          D_SELFTEST: ${{ needs.selftest.outputs.results-digest }}
+          D_DEPENDENCY_REVIEW: ${{ needs.dependency-review.outputs.results-digest }}
         run: |
           set +e
           python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings \
-            --digests "$DIGESTS" --no-step-summary
+            --digest "secrets=$D_SECRETS" --digest "semgrep=$D_SEMGREP" --digest "build-test=$D_BUILD_TEST" \
+            --digest "security-tests=$D_SECURITY_TESTS" --digest "iac=$D_IAC" --digest "policy=$D_POLICY" \
+            --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Fix-it summary on this check (what blocks, where, how to fix)
         # The same text as the sticky pull request comment, shown where the red X is: the job

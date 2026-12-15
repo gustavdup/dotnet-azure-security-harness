@@ -669,8 +669,13 @@ def cmd_verdict_output(a):
 def cmd_aggregate(a):
     tiers = policy.tiers_from_env(os.environ)
     digests = None
-    if a.digests is not None:
-        digests = dict(x.split("=", 1) for x in a.digests.split(",") if "=" in x)
+    if a.digest is not None:
+        # One --digest JOB=VALUE per job, each from its own job output: a value can never add or
+        # replace another job's entry. A repeated job is refused (result.DUPLICATE, an error).
+        digests = {}
+        for x in a.digest:
+            job, _, value = x.partition("=")
+            digests[job] = result.DUPLICATE if job in digests else value
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests)
     out = Path(a.out_dir)
@@ -882,7 +887,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("aggregate"); s.add_argument("--workflow", required=True); s.add_argument("--event", required=True)
     s.add_argument("--results", default=str(RESULTS)); s.add_argument("--out-dir", required=True); s.add_argument("--dashboard-note")
     s.add_argument("--findings", help="findings sidecar folder (display only)")
-    s.add_argument("--digests", help="job=sha256,... from the scan jobs' outputs: each job artifact must match its job's digest")
+    s.add_argument("--digest", action="append",
+                   help="JOB=VALUE, once per job, from that job's results-digest output: its artifact must match it")
     s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
                    "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
     s.set_defaults(fn=cmd_aggregate)

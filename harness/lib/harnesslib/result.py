@@ -227,12 +227,43 @@ def seal(results_dir: Path, checks: list[str]) -> str:
     return "+".join(sorted(set(checks))) + ":" + results_digest(results_dir, checks)
 
 
+# Jobs that run app code more than once and seal their checks in stages, with the exact groups.
+# Their digest must be these seals; every other job's digest is one plain sha256.
+SEALED_JOBS = {"build-test": {"PR-01+PR-01-MED", "PR-01-CA", "PR-06"}}
+DUPLICATE = "!duplicate"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SEAL = re.compile(r"(?P<checks>[A-Z0-9-]+(?:\+[A-Z0-9-]+)*):(?P<sha>[0-9a-f]{64})")
+
+
+def digest_format_problems(job: str, value: str) -> list[str]:
+    """A digest value must be exactly what its job writes: a sha256, or (SEALED_JOBS) seals for the
+    expected groups. Anything else (another job's entry, extra groups, a plain sha for a sealed job)
+    is refused, so code that changed a job's own output cannot regroup or re-key the seals."""
+    if value == DUPLICATE:
+        return [f"results of job {job}: more than one digest given for the job"]
+    if job not in SEALED_JOBS:
+        return [] if _SHA256.fullmatch(value) else [f"results of job {job}: digest {value[:40]!r} is not a sha256"]
+    out = []
+    for token in value.split(";"):
+        if token == "":
+            continue
+        m = _SEAL.fullmatch(token)
+        if not m:
+            out.append(f"results of job {job}: seal {token[:40]!r} is not CHECKS:sha256")
+        elif m.group("checks") not in SEALED_JOBS[job]:
+            out.append(f"results of job {job}: seal for {m.group('checks')} is not one of the job's seal groups")
+    return out
+
+
 def seal_problems(results_dir: Path, job: str, value: str) -> list[str]:
     """Check a job's artifact against its published digest: a plain sha256 over the whole folder, or
     seals (";"-joined "checks:sha256"), where every result file must be under exactly one seal that
     matches."""
     d = Path(results_dir)
-    if ":" not in value:
+    bad = digest_format_problems(job, value)
+    if bad:
+        return bad
+    if job not in SEALED_JOBS:
         got = results_digest(d)
         if value != got:
             return [f"results of job {job} do not match the digest that job published "
@@ -272,6 +303,9 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
     a folder whose content does not match its job's digest is an error too."""
     out: dict[str, Result] = {}
     errors: list[str] = []
+    if digests is not None:
+        for job in sorted(set(digests) - set(owners.values())):
+            errors.append(f"a digest for {job!r}, which is not a job that reports checks")
     for p in sorted(Path(results_dir).rglob("*.result")):
         rel = p.relative_to(results_dir)
         if len(rel.parts) != 2 or not rel.parts[0].startswith(RESULTS_ARTIFACT):

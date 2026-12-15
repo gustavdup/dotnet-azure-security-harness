@@ -158,7 +158,8 @@ def test_verdict_takes_each_check_only_from_its_own_job_and_reruns_find_the_arch
                 "${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }}")
         else:
             assert doc["jobs"][c.job]["outputs"]["results-digest"] == "${{ steps.digest.outputs.sha }}"
-        assert f"{c.job}=${{{{ needs.{c.job}.outputs.results-digest }}}}" in wf
+        var = "D_" + c.job.upper().replace("-", "_")
+        assert f"{var}: ${{{{ needs.{c.job}.outputs.results-digest }}}}" in wf and f'--digest "{c.job}=${var}"' in wf
     assert owners["PR-04"] == "secrets" and owners["PR-06-SEC"] == "security-tests"
     # The run archive has no attempt number: "Re-run failed jobs" keeps comment and notify working.
     assert "harness-run-pr-gate-${{ github.run_id }}-" not in wf and wf.count("name: harness-run-pr-gate-${{ github.run_id }}\n") == 3
