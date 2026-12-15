@@ -71,11 +71,14 @@ DEFAULT_GROUP = {
 }
 # The aggregator's own rows (not in checks.yml).
 DEFAULT_TITLE = {"HX-POLICY": "Harness settings valid", "HX-RESULTS": "Result files readable and unchanged"}
+DEFAULT_PROTECTS = {"HX-POLICY": "Expired or invalid suppressions, baselines and rollout settings",
+                    "HX-RESULTS": "Scan results lost or changed between the scan jobs and the verdict"}
 # Harness internals (checks.yml `internal`; this set when it is absent): collapsed unless one fails.
 DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "AW-HEARTBEAT", "HX-VERSIONS"})
 # Checks whose mode cannot be changed (policy.FORCE_BLOCK and the aggregator's own checks).
 ALWAYS_BLOCKS = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-POLICY", "HX-RESULTS"})
 WARN_LABEL = "harness: warnings"
+WARN_LABEL_COLOR = "fbca04"  # yellow, as repo-baseline's baseline.toml
 TAMPER_REASON = "results_changed_after_seal"  # aggregate.RESULTS_TAMPERED
 UNTRUSTED = ("results_not_trusted", "results_not_verified")  # aggregate.UNTRUSTED_REASON values
 TEST_FALLBACK = "See the test's message; fix the code or the test."
@@ -228,7 +231,7 @@ def _meta(r: dict, ctx: Context) -> dict:
         return v if v not in (None, "") else c.get(key)
     group = str(pick("group") or DEFAULT_GROUP.get(cid) or "Other")
     internal = pick("internal")
-    return {"title": str(pick("title") or DEFAULT_TITLE.get(cid) or r.get("name") or cid), "protects": str(pick("protects") or ""),
+    return {"title": str(pick("title") or DEFAULT_TITLE.get(cid) or r.get("name") or cid), "protects": str(pick("protects") or DEFAULT_PROTECTS.get(cid) or ""),
             "tool": str(pick("tool") or ""), "group": _group_label(group),
             "internal": bool(internal) if internal is not None else cid in DEFAULT_INTERNAL}
 
@@ -802,10 +805,9 @@ def _entry_full(st: dict, content: str) -> str:
     lines = content.strip("\n").splitlines()
     if lines and lines[0].startswith("### Security harness:"):
         lines = lines[1:]  # the summary line says the result
-    text = "\n".join(lines).replace("<details open>", "<details>").replace(FOOTER, "").strip("\n")
-    link = f" · [run]({st['url']})" if str(st.get("url") or "").startswith("https://") else ""
-    return (f"<details><summary>{summary_line(st)}</summary>\n\n{text}{chr(10) + chr(10) if text else ''}"
-            f"Run{link}\n\n</details>")
+    lines = [x for x in lines if not x.startswith("This comment is updated on every push")]
+    text = "\n".join(lines).replace("<details open>", "<details>").strip("\n")
+    return f"<details><summary>{summary_line(st)}</summary>\n\n{text}\n\n</details>"
 
 
 def _entry_short(st: dict) -> str:
@@ -1033,8 +1035,15 @@ def sync_label(api, repo: str, pr: int, want: bool) -> str:
             return f"label not read ({st})"
         has = any(isinstance(x, dict) and x.get("name") == WARN_LABEL for x in data)
         if want and not has:
+            made = ""
+            st, _ = api("GET", f"/repos/{repo}/labels/{urllib.parse.quote(WARN_LABEL, safe='')}")
+            if st == 404:
+                # Not in the repo (repo-baseline not applied yet): create it yellow, as baseline.toml does.
+                st, _ = api("POST", f"/repos/{repo}/labels", {"name": WARN_LABEL, "color": WARN_LABEL_COLOR,
+                                                                "description": "Harness verdict passed with warnings"})
+                made = "; label created in the repo" if st in (200, 201) else f"; label not created in the repo ({st})"
             st, _ = api("POST", f"/repos/{repo}/issues/{pr}/labels", {"labels": [WARN_LABEL]})
-            return "label added" if st in (200, 201) else f"label not added ({st})"
+            return ("label added" if st in (200, 201) else f"label not added ({st})") + made
         if not want and has:
             st, _ = api("DELETE", f"/repos/{repo}/issues/{pr}/labels/{urllib.parse.quote(WARN_LABEL, safe='')}")
             return "label removed" if st in (200, 204) else f"label not removed ({st})"
