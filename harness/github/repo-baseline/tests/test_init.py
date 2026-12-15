@@ -156,6 +156,12 @@ class CodeownersBlockTests(unittest.TestCase):
         self.assertTrue(commented[0].startswith("# **/*.csproj "))
         self.assertTrue(commented[0][2:].split()[1:] == ["@acme/sec", "@lead"])
 
+    def test_the_local_secret_hook_is_owned_by_both(self):
+        self.assertEqual(dict(self.rows).get("/.githooks/"), "@acme/sec @lead")
+        for path in (".githooks/pre-commit", ".githooks/gitleaks.toml", ".githooks/githooks.targets"):
+            self.assertEqual(self.owner_of(path), "@acme/sec @lead", path)
+        self.assertEqual(self.owner_of("src/.githooks/x"), "")  # anchored at the repo root
+
     def test_settings_rows_still_win_after_the_build_rows(self):
         self.assertEqual(self.owner_of(".harness/app.yml"), "@lead")
         self.assertEqual(self.owner_of(".harness/suppressions.yml"), "@acme/sec @lead")
@@ -217,7 +223,7 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(pats.count("o/h/.github/workflows/*@*"), 1)
         self.assertIn("azure/login@*", pats)
         self.assertEqual(tomllib.loads(text)["codeowners"]["paths"],
-                         ["/.github/", *I.BUILD_FILE_PATTERNS, "/.harness/"])
+                         ["/.github/", *I.BUILD_FILE_PATTERNS, *I.HOOK_PATTERNS, "/.harness/"])
         with self.assertRaises(I.InitError):
             I.harness_pattern("not a repo")
 

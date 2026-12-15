@@ -1,0 +1,284 @@
+"""The local secret hook (harness/templates/githooks): pre-commit, the MSBuild snippet that turns it on,
+and harness/bin/install-hooks.sh (harness/README.md#local-secret-hook).
+
+The hook runs against a stub `gitleaks` on PATH (finding, clean, tool error, too old, missing), so
+these tests need neither Gitleaks nor a network. With a real Gitleaks on PATH one more test runs the
+harness's PR-04 config on a staged secret. The MSBuild tests need `dotnet` (GitHub's ubuntu runners
+have it) and are skipped without it."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+TPL = ROOT / "harness" / "templates" / "githooks"
+HOOK = TPL / "pre-commit"
+TARGETS = TPL / "githooks.targets"
+INSTALL = ROOT / "harness" / "bin" / "install-hooks.sh"
+PR04_CONFIG = ROOT / "harness" / "github" / "pr-gate" / "PR-04-gitleaks" / "gitleaks.toml"
+SH = shutil.which("sh") or "/bin/sh"
+
+# A stub gitleaks: records its arguments, then behaves as STUB_MODE says. A finding is printed the
+# way `gitleaks --redact --verbose` prints one, and exits with the --exit-code it was given.
+STUB = r'''#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_LOG"
+if [ "$1" = "version" ]; then echo 8.30.1; exit 0; fi
+if [ "$1" = "git" ] && [ "$2" = "--help" ]; then [ "$STUB_MODE" = old ] && exit 1; exit 0; fi
+code=1
+while [ $# -gt 0 ]; do [ "$1" = "--exit-code" ] && code="$2"; shift; done
+case "$STUB_MODE" in
+  finding) printf 'Finding:     SecurityKey (value REDACTED)\nSecret:      REDACTED\nRuleID:      abp-jwt-security-key\nFile:        appsettings.json\nLine:        2\n'; exit "$code" ;;
+  error) echo "FTL unable to load config" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+'''
+
+
+def _clean_env(**extra) -> dict:
+    """No CI variables and no global or system git config: the test decides everything."""
+    env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "TF_BUILD", "HARNESS_GITLEAKS",
+                                                            "HARNESS_GITLEAKS_CONFIG", "HARNESS_SKIP_SECRET_HOOK")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    env.update(extra)
+    return env
+
+
+def _git(repo: Path, *args, env=None):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A git repo with the hook installed in .githooks/ and its own empty global git config."""
+    gcfg = tmp_path / "gitconfig"
+    gcfg.write_text("")
+    env = _clean_env(GIT_CONFIG_GLOBAL=str(gcfg))
+    r = tmp_path / "app"
+    r.mkdir()
+    _git(r, "init", "-q", env=env)
+    (r / ".githooks").mkdir()
+    shutil.copy(HOOK, r / ".githooks" / "pre-commit")
+    shutil.copy(PR04_CONFIG, r / ".githooks" / "gitleaks.toml")
+    return r, env
+
+
+def _stub(tmp_path: Path, mode: str) -> tuple[Path, Path]:
+    bindir = tmp_path / "stubbin"
+    bindir.mkdir(exist_ok=True)
+    stub = bindir / "gitleaks"
+    stub.write_text(STUB)
+    stub.chmod(0o755)
+    return bindir, tmp_path / f"stub-{mode}.log"
+
+
+def _run_hook(r: Path, env: dict, path_prefix: Path | None, **extra):
+    path = os.pathsep.join(([str(path_prefix)] if path_prefix else []) + ["/usr/bin", "/bin"])
+    return subprocess.run([SH, ".githooks/pre-commit"], cwd=r, capture_output=True, text=True, env={**env, "PATH": path, **extra})
+
+
+# --------------------------------------------------------------------------- the hook
+
+
+def test_finding_blocks_the_commit_with_file_line_and_rule(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "finding")
+    p = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log))
+    assert p.returncode == 1, p.stderr
+    out = p.stdout + p.stderr
+    assert "COMMIT BLOCKED" in out and "appsettings.json" in out and "abp-jwt-security-key" in out and "Line:" in out
+    assert "--no-verify" in out
+    scan = [ln for ln in log.read_text().splitlines() if ln.startswith("git --pre-commit")][0]
+    # Staged changes only, the PR-04 rules, redacted, and the gate's no-exception flags.
+    for flag in ("--pre-commit", "--staged", "--redact", "--ignore-gitleaks-allow", "--gitleaks-ignore-path",
+                 "--exit-code 42", f"--config {r / '.githooks' / 'gitleaks.toml'}"):
+        assert flag in scan, (flag, scan)
+
+
+def test_clean_staged_changes_pass_quietly(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "clean")
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0 and "BLOCKED" not in p.stderr
+
+
+def test_no_gitleaks_prints_how_to_install_and_lets_the_commit_through(repo):
+    r, env = repo
+    p = _run_hook(r, env, None)
+    assert p.returncode == 0
+    for hint in ("not installed", "brew install gitleaks", "winget install", "docker run", "pull request gate"):
+        assert hint in p.stderr, hint
+
+
+def test_old_gitleaks_or_a_tool_error_never_blocks(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "x")
+    old = _run_hook(r, env, bindir, STUB_MODE="old", STUB_LOG=str(log))
+    assert old.returncode == 0 and "too old" in old.stderr
+    err = _run_hook(r, env, bindir, STUB_MODE="error", STUB_LOG=str(log))
+    assert err.returncode == 0 and "could not run" in err.stderr
+
+
+def test_missing_config_or_skip_variable_never_blocks(repo, tmp_path):
+    r, env = repo
+    bindir, log = _stub(tmp_path, "finding")
+    (r / ".githooks" / "gitleaks.toml").unlink()
+    p = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log))
+    assert p.returncode == 0 and "install-hooks.sh" in p.stderr
+    p = _run_hook(r, env, bindir, STUB_MODE="finding", STUB_LOG=str(log), HARNESS_SKIP_SECRET_HOOK="1")
+    assert p.returncode == 0 and "skipped" in p.stderr
+
+
+def test_a_gitleaksignore_file_is_called_out(repo, tmp_path):
+    """Gitleaks 8 reads <repo>/.gitleaksignore even with --gitleaks-ignore-path elsewhere."""
+    r, env = repo
+    (r / ".gitleaksignore").write_text("x\n")
+    bindir, log = _stub(tmp_path, "clean")
+    p = _run_hook(r, env, bindir, STUB_MODE="clean", STUB_LOG=str(log))
+    assert p.returncode == 0 and ".gitleaksignore" in p.stderr and "HX-SUPPRESS" in p.stderr
+
+
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="real Gitleaks not installed (the stub tests above still run)")
+def test_real_gitleaks_blocks_a_staged_secret_and_redacts_it(repo):
+    r, env = repo
+    value = "abcDEF" + "1234567890" + "xyzSECRET"  # built at run time: this file holds no secret
+    (r / "appsettings.json").write_text('{\n "SecurityKey": "' + value + '"\n}\n')
+    _git(r, "add", "appsettings.json", env=env)
+    p = subprocess.run([SH, ".githooks/pre-commit"], cwd=r, capture_output=True, text=True, env=env)
+    assert p.returncode == 1, p.stdout + p.stderr
+    assert "abp-jwt-security-key" in p.stdout + p.stderr and value not in p.stdout + p.stderr
+
+
+def test_hook_files_are_lf_posix_sh_and_executable():
+    for f in (HOOK, INSTALL):
+        data = f.read_bytes()
+        assert b"\r\n" not in data, f
+        assert data.startswith(b"#!/bin/sh\n"), f
+        assert subprocess.run([SH, "-n", str(f)]).returncode == 0, f
+    # Committed executable (mode 100755), so a checkout on any platform can run it.
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "--", str(HOOK), str(INSTALL)],
+                         capture_output=True, text=True).stdout
+    if out.strip():  # a git checkout (a copied tree has no index)
+        assert all(ln.startswith("100755 ") for ln in out.splitlines()), out
+    assert "eol=lf" in (TPL / ".gitattributes").read_text()
+
+
+def test_hook_needs_no_bash_only_syntax():
+    code = "\n".join(ln for ln in HOOK.read_text().splitlines() if not ln.lstrip().startswith("#"))
+    for bashism in ("[[", "$(<", "local ", "function ", "<<<", "pipefail", "${PIPESTATUS"):
+        assert bashism not in code, bashism
+
+
+# --------------------------------------------------------------------------- install-hooks.sh
+
+
+def test_install_copies_the_gate_config_and_turns_the_hook_on(repo, tmp_path):
+    r, env = repo
+    shutil.rmtree(r / ".githooks")
+    p = subprocess.run([SH, str(INSTALL), "--target", str(r), "--msbuild"], capture_output=True, text=True, env=env)
+    assert p.returncode == 0, p.stderr
+    hooks = r / ".githooks"
+    assert (hooks / "pre-commit").read_bytes() == HOOK.read_bytes() and os.access(hooks / "pre-commit", os.X_OK)
+    assert (hooks / "githooks.targets").read_bytes() == TARGETS.read_bytes()
+    copied = (hooks / "gitleaks.toml").read_text()
+    assert copied.endswith(PR04_CONFIG.read_text()) and "install-hooks.sh" in copied.splitlines()[0] + copied.splitlines()[1]
+    assert _git(r, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".githooks"
+    assert "githooks/githooks.targets" in (r / "Directory.Build.targets").read_text()
+    again = subprocess.run([SH, str(INSTALL), "--target", str(r), "--msbuild"], capture_output=True, text=True, env=env)
+    assert again.returncode == 0 and "already" in again.stdout
+
+
+def test_install_leaves_another_hooks_path_and_an_existing_build_file_alone(repo):
+    r, env = repo
+    _git(r, "config", "core.hooksPath", ".husky", env=env)
+    (r / "Directory.Build.targets").write_text("<Project />\n")
+    p = subprocess.run([SH, str(INSTALL), "--target", str(r), "--msbuild"], capture_output=True, text=True, env=env)
+    assert p.returncode == 0, p.stderr
+    assert _git(r, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".husky"
+    assert (r / "Directory.Build.targets").read_text() == "<Project />\n" and "<Import Project=" in p.stdout
+
+
+# --------------------------------------------------------------------------- githooks.targets
+
+
+def test_targets_guard_conditions():
+    target = ET.parse(TARGETS).getroot().find("Target")
+    cond = target.get("Condition")
+    for must in ("'$(CI)' == ''", "'$(GITHUB_ACTIONS)' == ''", "'$(TF_BUILD)' == ''", "'$(DesignTimeBuild)' != 'true'",
+                 "'$(ContinuousIntegrationBuild)' != 'true'", "'$(HarnessGitHooks)' != 'false'",
+                 "Exists('$(MSBuildThisFileDirectory)pre-commit')"):
+        assert must in cond, must
+    execs = target.findall("Exec")
+    assert execs and all(e.get("ContinueOnError") == "true" and e.get("IgnoreExitCode") == "true" for e in execs)
+    sets = [e for e in execs if e.get("Command") == "git config core.hooksPath .githooks"]
+    assert len(sets) == 1 and "_HarnessEnableHooks" in sets[0].get("Condition")
+
+
+DOTNET = shutil.which("dotnet")
+
+
+def _msbuild_repo(tmp_path: Path, name: str, gcfg: Path) -> tuple[Path, dict]:
+    env = _clean_env(GIT_CONFIG_GLOBAL=str(gcfg), DOTNET_NOLOGO="1", DOTNET_CLI_TELEMETRY_OPTOUT="1",
+                     DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1", MSBUILDDISABLENODEREUSE="1")
+    r = tmp_path / name
+    (r / ".githooks").mkdir(parents=True)
+    (r / "src").mkdir()
+    shutil.copy(HOOK, r / ".githooks" / "pre-commit")
+    shutil.copy(TARGETS, r / ".githooks" / "githooks.targets")
+    (r / "Directory.Build.targets").write_text(
+        '<Project>\n  <Import Project="$(MSBuildThisFileDirectory).githooks/githooks.targets" />\n</Project>\n')
+    # No SDK, no restore: a plain project with a Build target, so the test is fast and offline.
+    (r / "src" / "p.proj").write_text('<Project>\n  <Import Project="../Directory.Build.targets" />\n  <Target Name="Build" />\n</Project>\n')
+    _git(r, "init", "-q", env=env)
+    return r, env
+
+
+def _build(r: Path, env: dict, *props):
+    return subprocess.run([DOTNET, "msbuild", "p.proj", "-nologo", "-v:m", "-t:Build", "-nodeReuse:false", *props],
+                          cwd=r / "src", capture_output=True, text=True, env=env, timeout=300)
+
+
+@pytest.mark.skipif(not DOTNET, reason="dotnet not installed (GitHub's ubuntu runners have it)")
+def test_targets_turn_the_hook_on_once_and_only_on_a_developer_build(tmp_path):
+    gcfg = tmp_path / "gitconfig"
+    gcfg.write_text("")
+    r, env = _msbuild_repo(tmp_path, "dev", gcfg)
+    b = _build(r, env)
+    assert b.returncode == 0, b.stdout + b.stderr
+    assert "turned on the local secret hook" in b.stdout
+    assert _git(r, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".githooks"
+    again = _build(r, env)
+    assert again.returncode == 0 and "turned on" not in again.stdout and "warning" not in again.stdout.lower()
+
+    ci, ci_env = _msbuild_repo(tmp_path, "ci", gcfg)
+    b = _build(ci, {**ci_env, "CI": "true"})
+    assert b.returncode == 0 and _git(ci, "config", "--get", "core.hooksPath", env=ci_env).returncode == 1
+
+
+@pytest.mark.skipif(not DOTNET, reason="dotnet not installed (GitHub's ubuntu runners have it)")
+def test_targets_leave_other_hook_setups_alone_and_never_break_the_build(tmp_path):
+    gcfg = tmp_path / "gitconfig"
+    gcfg.write_text("")
+    other, env = _msbuild_repo(tmp_path, "other", gcfg)
+    _git(other, "config", "core.hooksPath", ".husky", env=env)
+    assert _build(other, env).returncode == 0
+    assert _git(other, "config", "--get", "core.hooksPath", env=env).stdout.strip() == ".husky"
+
+    own, env = _msbuild_repo(tmp_path, "own", gcfg)
+    (own / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
+    assert _build(own, env).returncode == 0
+    assert _git(own, "config", "--get", "core.hooksPath", env=env).returncode == 1
+
+    off, env = _msbuild_repo(tmp_path, "off", gcfg)
+    assert _build(off, env, "-p:HarnessGitHooks=false").returncode == 0
+    assert _git(off, "config", "--get", "core.hooksPath", env=env).returncode == 1
+
+    nogit, env = _msbuild_repo(tmp_path, "nogit", gcfg)
+    shutil.rmtree(nogit / ".git")
+    b = _build(nogit, env)
+    assert b.returncode == 0 and "warning" not in b.stdout.lower(), b.stdout

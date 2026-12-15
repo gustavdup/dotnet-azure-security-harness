@@ -493,6 +493,33 @@ Exposure monitors (N-3, Teams only):
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
 
+### 1.12 Local secret hook (optional)
+
+**Where:** your machine, in the app repo. **Who:** any developer, reviewed by the dev lead and
+security owner (CODEOWNERS owns `/.githooks/`).
+
+A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
+caught before it is pushed (`harness/README.md#local-secret-hook`). The pull request gate stays
+the enforcement.
+
+1. From the app checkout, with the harness release tree cloned next to it (1.1):
+   ```sh
+   ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
+   ```
+   It writes `.githooks/` (the hook, a copy of the PR-04 Gitleaks config, the MSBuild snippet),
+   turns the hook on in this clone, and adds the import to `Directory.Build.targets` (or prints the
+   line to add when the file exists).
+2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
+   `Directory.Build.targets` in a pull request.
+3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
+   Gitleaks.Gitleaks`). Their next local build turns the hook on; without Gitleaks the hook prints
+   how to install it and lets the commit through.
+4. After each harness upgrade, run step 1 again so the copied rules match the gate.
+
+**Check:** stage a file with `"SecurityKey": "<any 8+ characters>"` and run `git commit`. The commit
+is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.
+Unstage it afterwards.
+
 ---
 
 ## 2. Azure
