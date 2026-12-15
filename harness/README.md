@@ -735,7 +735,9 @@ too, so this can hold back a security fix that needs a new major; EST-07 then re
 `open-pull-requests-limit` is 5 per harness job, 0 on an app job while its version updates are off
 and 3 when on (`app_open_pull_requests_limit`); GitHub caps open security update pull requests at
 10 per repo, whatever the file says. Any other group fails WF-01. The 3.1.x app shape (three
-groups, limit 5) is still accepted in 3.2.x.
+groups) was accepted in 3.2.x only: from 3.3.0 WF-01 refuses it, with no baseline, and names the
+groups to copy from `harness/templates/dependabot/dependabot.yml`. The 3.1.x limit (5) on an app
+job with version updates on is still accepted.
 
 **Labels.** The `labels` job in `dependabot-auto-merge.yml` adds `security-update` to a pull request
 from a security group and `routine-update` to one from any other group (an ungrouped one gets no

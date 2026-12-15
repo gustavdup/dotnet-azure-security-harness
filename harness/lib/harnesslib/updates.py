@@ -18,8 +18,10 @@ Dependabot only reads .github/dependabot.yml, so `schedule_drift` checks that ev
 repeats it and carries one of the agreed group shapes (expected_groups): harness jobs
 `<job>-security`, `<job>-minor-patch`, `<job>-major`; app jobs from 3.2.0 split security updates
 (npm: production and development) and group version updates (NuGet: ABP, Microsoft, test tools,
-then the rest; majors one pull request each). The 3.1.x three-group shape is still accepted for
-app jobs in 3.2.x. WF-02 (workflow hygiene, pr-gate) and HX-VERSIONS report the mismatches.
+then the rest; majors one pull request each). WF-02 (workflow hygiene, pr-gate) and HX-VERSIONS
+report the mismatches. An app entry still in the 3.1.x three-group shape (accepted in 3.2.x only)
+is refused from 3.3.0 with the groups to write (REMOVED_SHAPE in the message; WF-01 reports it, so
+a WF-02 baseline cannot hide it).
 """
 from __future__ import annotations
 
@@ -271,9 +273,14 @@ def config_drift(cfg: UpdatesConfig, entries: list[tuple[str, list[str]]]) -> li
     return problems
 
 
+# Marks the problem for an app entry still in the 3.1.x group shape (guards.with_dependabot_sync
+# reports it under WF-01, which has no baseline: a removed shape is a configuration error).
+REMOVED_SHAPE = "the 3.1.x group shape"
+
+
 def legacy_groups(job_id: str) -> dict[str, dict]:
     """The 3.1.x shape: one security, one minor-and-patch and one major group. Still the shape of
-    every harness job; accepted for app jobs in 3.2.x so an installed repo does not fail WF-01."""
+    every harness job; refused for app jobs from 3.3.0 (accepted in 3.2.x only)."""
     return {
         f"{job_id}-security": {"applies-to": "security-updates", "patterns": ["*"]},
         f"{job_id}-minor-patch": {"applies-to": "version-updates", "update-types": ["minor", "patch"], "patterns": ["*"]},
@@ -315,12 +322,6 @@ def expected_groups(job) -> dict[str, dict]:
     return out
 
 
-def accepted_group_shapes(job) -> list[dict[str, dict]]:
-    """The shapes WF-01 and HX-VERSIONS accept, the current one first. App jobs: the 3.1.x shape too,
-    for the 3.2.x releases."""
-    cur = expected_groups(job)
-    legacy = legacy_groups(job.id)
-    return [cur] if cur == legacy else [cur, legacy]
 
 
 def _norm_group(g) -> dict:
@@ -385,26 +386,28 @@ def schedule_drift(cfg: UpdatesConfig, dependabot_yml: Path) -> list[str]:
 
 
 def _group_problems(where: str, job: UpdateJob, groups: dict) -> list[str]:
-    """[] when the entry's groups are exactly one accepted shape (names and settings; order is not
-    checked here), else what differs from the current shape. Any other group is refused, so the
-    number of pull requests per job stays known."""
+    """[] when the entry's groups are exactly the expected shape (names and settings; order is not
+    checked here), else what differs. Any other group is refused, so the number of pull requests
+    per job stays known. An app entry in the 3.1.x shape gets one problem naming the groups to write."""
     have = {n: _norm_group(g) for n, g in groups.items()}
-    shapes = accepted_group_shapes(job)
-    if any(have == {n: _norm_group(g) for n, g in shape.items()} for shape in shapes):
+    want_groups = expected_groups(job)
+    if have == {n: _norm_group(g) for n, g in want_groups.items()}:
         return []
-    want_groups = shapes[0]
-    also = (" (the 3.1.x shape " + ", ".join(shapes[1]) + " is also accepted in 3.2.x)") if len(shapes) > 1 else ""
+    if job.kind == "app" and have == {n: _norm_group(g) for n, g in legacy_groups(job.id).items()}:
+        return [f"{where}: groups {', '.join(groups)} are {REMOVED_SHAPE} for app jobs, accepted in 3.2.x only and "
+                f"refused from 3.3.0. Replace them with {', '.join(want_groups)}: copy this entry's `groups` from "
+                f"harness/templates/dependabot/dependabot.yml (CHANGELOG 3.3.0)"]
     problems = []
     for name, want in want_groups.items():
         if name not in groups:
             problems.append(f"{where}: group {name} is missing. Add it as {json.dumps(want)} "
-                            f"(harness/README.md, \"Versions and updates\"){also}")
+                            f"(harness/README.md, \"Versions and updates\")")
         elif _norm_group(groups[name]) != _norm_group(want):
             problems.append(f"{where}: group {name} is {json.dumps(groups[name])}, expected {json.dumps(want)}")
     for name in groups:
         if name not in want_groups:
             problems.append(f"{where}: group {name} is not one of {', '.join(want_groups)}. Remove it: the groups per job "
-                            f"are an agreed shape, so the number of pull requests stays known{also}")
+                            f"are an agreed shape, so the number of pull requests stays known")
     return problems
 
 

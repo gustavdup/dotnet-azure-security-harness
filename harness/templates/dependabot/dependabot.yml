@@ -5,8 +5,8 @@
 # NuGet one group. When version updates are on, NuGet groups ABP, Microsoft and test tools, the
 # rest as minor-patch, and majors arrive one pull request each. The dependabot-auto-merge workflow
 # labels each grouped pull request security-update or routine-update from its group name.
-# 3.1.x files with three groups per app entry (<job>-security, -minor-patch, -major) still pass
-# WF-02 in 3.2.x.
+# A 3.1.x file with three groups per app entry (<job>-security, -minor-patch, -major) is refused
+# from 3.3.0 (WF-01 says which groups to write): copy the app entries' groups from this file.
 version: 2
 updates:
   - package-ecosystem: nuget

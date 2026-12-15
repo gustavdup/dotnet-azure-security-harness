@@ -375,23 +375,54 @@ def test_product_template_files_agree():
     assert cfg.schedule.interval == "weekly" and cfg.schedule.app_limit() == 3
 
 
-def test_313_shapes_still_pass_wf01_with_old_and_new_updates_yml(tmp_path):
-    """An installed product repo keeps its 3.1.3 dependabot.yml: WF-01 must not fail in 3.2.x,
-    whether it keeps its 3.1.3 updates.yml or takes the 3.2.0 one."""
+def test_313_app_group_shape_is_refused_with_the_groups_to_write(tmp_path):
+    """3.3.0: an app entry still in the 3.1.x three-group shape (accepted in 3.2.x only) is a
+    configuration error naming the groups to write, with old or new updates.yml. Harness jobs keep
+    that shape."""
     d = tmp_path / "dependabot.yml"
     d.write_text(yaml.safe_dump(_v313_dependabot()))
     old = tmp_path / "updates.yml"
     old.write_text(V313_UPDATES)
-    assert U.sync_problems(old, d) == []
-    assert U.sync_problems(TEMPLATE_UPDATES, d) == []
-    # version updates on in 3.1.x: limit 5 (the shared limit) is still accepted, and so is 3
+    for upd in (old, TEMPLATE_UPDATES):
+        problems = U.sync_problems(upd, d)
+        assert len(problems) == 2, problems                   # nuget and npm; github-actions is fine
+        nuget = next(x for x in problems if "(job nuget)" in x)
+        npm = next(x for x in problems if "(job npm)" in x)
+        for x in (nuget, npm):
+            assert U.REMOVED_SHAPE in x and "refused from 3.3.0" in x and "harness/templates/dependabot/dependabot.yml" in x
+        assert "nuget-security, nuget-abp, nuget-microsoft, nuget-test-tools, nuget-minor-patch" in nuget
+        assert "npm-security-prod, npm-security-dev, npm-minor-patch" in npm
+
+
+def test_313_app_group_shape_goes_to_wf01_so_no_baseline_hides_it(tmp_path):
+    from harnesslib import guards as G
+    from harnesslib.scanners import Outcome
+    d = tmp_path / "dependabot.yml"
+    d.write_text(yaml.safe_dump(_v313_dependabot()))
+    problems = U.sync_problems(TEMPLATE_UPDATES, d)
+    both = G.with_dependabot_sync(Outcome("PASS", "ok", 5, 5), problems)
+    keys = {G.wf_baseline_key(f) for f in both.findings}
+    out = G.split_workflow_outcome(both, baseline=keys)        # even with every finding in the WF-02 baseline
+    assert out["WF-01"].status == "FAIL" and out["WF-01"].new_findings == 2
+    assert out["WF-02"].status == "PASS"
+
+
+def test_app_open_pull_requests_limit_from_313_still_accepted(tmp_path):
+    """Not a group shape: a 3.1.x updates.yml (no app_open_pull_requests_limit) with version updates on
+    takes the shared limit (5) or 3. Unchanged in 3.3.0."""
     data = yaml.safe_load(V313_UPDATES)
     data["jobs"]["nuget"]["app_version_updates"] = "weekly"
+    old = tmp_path / "updates.yml"
     old.write_text(yaml.safe_dump(data))
+    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    nuget = next(u for u in dep["updates"] if u["package-ecosystem"] == "nuget")
+    d = tmp_path / "dependabot.yml"
     for lim in (5, 3):
-        d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=lim)))
-        assert U.sync_problems(old, d) == [], lim
-    d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=10)))
+        nuget["open-pull-requests-limit"] = lim
+        d.write_text(yaml.safe_dump(dep))
+        assert not any("open-pull-requests-limit" in x for x in U.sync_problems(old, d)), lim
+    nuget["open-pull-requests-limit"] = 10
+    d.write_text(yaml.safe_dump(dep))
     assert any("open-pull-requests-limit is 10, updates.yml says 5" in x for x in U.sync_problems(old, d))
 
 
@@ -405,7 +436,7 @@ def test_a_mixed_or_extra_group_is_refused(tmp_path):
     d.write_text(yaml.safe_dump(data))
     text = "\n".join(U.sync_problems(TEMPLATE_UPDATES, d))
     assert "group npm-major is not one of npm-security-prod, npm-security-dev, npm-minor-patch" in text
-    assert "3.1.x shape npm-security, npm-minor-patch, npm-major is also accepted" in text
+    assert "3.1.x" not in text            # a mixed shape is a plain mismatch, not the removed shape
     assert "group nuget-everything is not one of" in text
     # a wrong dependency-type is a mismatch, not a new shape
     npm["groups"].pop("npm-major")
