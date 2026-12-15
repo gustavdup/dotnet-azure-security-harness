@@ -940,10 +940,14 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
 
 def _dashboard_rows(v: dict) -> list[dict]:
     """Rows for the Azure dashboard tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
+    # 3.3: warnings (schema 2 column) on each check row of a passed verdict: the number of warned
+    # checks, so the dashboards can show "passed with warnings" as its own state. 0 on any other verdict.
+    warn = (sum(1 for r in v.get("rows") or [] if r.get("outcome") == "WARN") if v.get("overall") == "PASS" else 0)
+    extra = {"warnings": warn} if notify.schema_level() >= 2 else {}
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
              "backlog_findings": r["backlog_findings"], "overall": v["overall"],
-             "harness_version": _hv(v)} for r in v.get("rows") or []]
+             "harness_version": _hv(v), **extra} for r in v.get("rows") or []]
     rows += [{"RecordType": "warn_gate", "check_id": g["check_id"], "mode": g["mode"], "flip_date": g["flip_date"],
               "days_left": g["days_left"], "owner": g["owner"]} for g in v.get("warn_gates") or []]
     rows += [{"RecordType": "suppression_expiring", "check_id": s["check"], "suppression_id": s["id"], "finding": s["finding"],

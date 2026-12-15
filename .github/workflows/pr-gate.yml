@@ -1022,6 +1022,8 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the 3.2.1 draft nudge counts runs on it (env, never in run:)
           PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
+          # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
+          VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"
