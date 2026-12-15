@@ -143,8 +143,8 @@ def _runs_api(archive=None):
         f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs": jobs,
         f"/repos/{REPO}/actions/runs/1002/attempts/1/jobs": jobs,
         f"/repos/{REPO}/actions/runs/1003/attempts/1/jobs": jobs,
-        f"/repos/{REPO}/actions/runs/1001/artifacts": {"artifacts": [{"id": 5, "name": "harness-run-pr-gate-1001", "size_in_bytes": 1000}]},
-        f"/repos/{REPO}/actions/runs/1002/artifacts": {"artifacts": []},
+        f"/repos/{REPO}/actions/artifacts?": {"artifacts": [{"id": 5, "name": "harness-run-pr-gate-1001", "size_in_bytes": 1000,
+                                                          "workflow_run": {"id": 1001}, "created_at": "2026-12-14T10:07:00Z"}]},
     }, downloads={f"/repos/{REPO}/actions/artifacts/5/zip": archive if archive is not None else _zip({C.ARCHIVE_MEMBER: _verdict()})})
 
 
