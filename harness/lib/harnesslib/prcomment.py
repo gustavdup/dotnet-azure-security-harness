@@ -167,6 +167,9 @@ class Context:
     readme_url: str = "harness/README.md"
     rollout_url: str = "harness/README.md#rollout-dates"
     fork: bool = False
+    # GHSA id -> {package name (lower case): [first patched versions, '' for a range with none]},
+    # from the GitHub advisory database (fixed_versions). An advisory not here was not looked up.
+    fixed: dict = field(default_factory=dict)
 
 
 def _job_link(check: str, ctx: Context, text: str = "") -> str:
@@ -232,6 +235,79 @@ def _check_label(r: dict, ctx: Context) -> str:
     return f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 80)}"
 
 
+PACKAGE_CHECKS = ("PR-01", "PR-01-MED", "PR-03")
+MAX_ADVISORY_LOOKUPS = 20
+
+
+def _vt(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", str(v).split("-")[0])[:4])
+
+
+def fixed_versions(api, verdict: dict | None) -> dict:
+    """The fixed versions of the advisories PR-01 and PR-03 name, from the GitHub advisory database
+    (GET /advisories/{ghsa}, public data). A lookup that fails leaves the advisory out: its hint then
+    says to read the advisory, never that there is no fix."""
+    ids = []
+    for r in (verdict or {}).get("rows") or []:
+        if isinstance(r, dict) and r.get("check_id") in PACKAGE_CHECKS:
+            for f in r.get("findings") or []:
+                m = GHSA.search(str(normalise(dict(f)).get("advisory") or "")) if isinstance(f, dict) else None
+                if m and m.group(0) not in ids:
+                    ids.append(m.group(0))
+    out: dict = {}
+    for ghsa in ids[:MAX_ADVISORY_LOOKUPS]:
+        try:
+            st, data = api("GET", f"/advisories/{ghsa}")
+        except Exception:  # noqa: BLE001 - a hint lookup never breaks the comment
+            continue
+        if st != 200 or not isinstance(data, dict) or not isinstance(data.get("vulnerabilities"), list):
+            continue
+        pkgs: dict = {}
+        for v in data["vulnerabilities"]:
+            name = str(((v or {}).get("package") or {}).get("name") or "").lower()
+            if name:
+                fp = (v or {}).get("first_patched_version")
+                fp = fp.get("identifier") if isinstance(fp, dict) else fp
+                pkgs.setdefault(name, []).append(str(fp or ""))
+        out[ghsa] = pkgs
+    return out
+
+
+def fixed_in(f: dict, ctx: Context) -> str | None:
+    """The version that fixes this finding's advisory: a version string, '' when the advisory has
+    no fixed version for this package, None when unknown (not looked up, or no matching package)."""
+    m = GHSA.search(str(f.get("advisory") or ""))
+    pkgs = ctx.fixed.get(m.group(0)) if m else None
+    if pkgs is None:
+        return None
+    fixes = pkgs.get(str(f.get("package") or "").lower())
+    if fixes is None:
+        return None
+    cur = _vt(f.get("version") or "")
+    later = sorted((x for x in fixes if x and _vt(x) and (not cur or _vt(x) > cur)), key=_vt)
+    if later:
+        return later[0]
+    return "" if not any(fixes) else None
+
+
+def _package_fix(check: str, f: dict, ctx: Context, job_link: str) -> str:
+    """Fix text naming the fixed version (3.2.0); '' to use the fix-hints.yml text."""
+    fx = fixed_in(f, ctx)
+    if fx is None:
+        return ""
+    if fx == "":
+        tail = "or close this update" if ctx.dependabot else "or drop the change" if check == "PR-03" else "or remove the package"
+        return _fmt(f"{{advisory}} has no fixed version of {{package}} yet: add a dated {check} suppression with the GHSA id "
+                    f"(harness/README.md#suppressions), {tail}.", f, job_link)
+    v = esc(fx, 40)
+    if ctx.dependabot:
+        return _fmt(f"Fixed in {v}: update {{package}} to {v} or later instead ({{advisory}}), or close this update.", f, job_link)
+    if check == "PR-03":
+        return _fmt(f"Upgrade {{package}} to {v} or later (fixed in {v}, {{advisory}}), or drop the change.", f, job_link)
+    return _fmt(f"Upgrade {{package}} to {v} or later (fixed in {v}, {{advisory}}), regenerate packages.lock.json "
+                f"(dotnet restore --force-evaluate) and push.", f, job_link)
+
+
 def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
     """Table rows for one check: one per finding (at most MAX_PER_CHECK), else one for the check."""
     check, reason = r["check_id"], r.get("reason", "")
@@ -252,6 +328,8 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
     for i, f in enumerate(normalise(x) for x in findings[:MAX_PER_CHECK]):
         h = hints.find(check, reason, rule=str(f.get("rule") or ""), test=str(f.get("test") or ""), dependabot=ctx.dependabot)
         fix = _fmt(h.fix, f, job_link) if h.fix else (TEST_FALLBACK if check in TEST_CHECKS else f"Open the {job_link} log.")
+        if check in PACKAGE_CHECKS and f.get("package"):
+            fix = _package_fix(check, f, ctx, job_link) or fix
         shown = "as above" if fix == last_fix else fix
         last_fix = fix
         label = _check_label(r, ctx) if i == 0 else ""
@@ -485,6 +563,7 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
     _docs(ctx, verdict, server, repo)
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
+    ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx)
     if out:
         Path(out).write_text(body, encoding="utf-8")
@@ -529,6 +608,7 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
     _docs(ctx, verdict, server, repo)
     if repo and run_id and token and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
+    ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx).replace(MARKER, "", 1).lstrip("\n")
     body = body.replace("This comment is updated on every push.", "The same summary is the pull request comment.")
     full = ""

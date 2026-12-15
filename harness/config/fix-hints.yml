@@ -51,7 +51,7 @@ rules:
   HX_AZURE_1: "Set allowBlobPublicAccess: false on the storage account."
 
   # Dependency review (PR-03)
-  dependency-review: "Upgrade {package} to a version without the advisory ({advisory}), or drop the change. No fixed version yet: add a dated PR-03 suppression with the GHSA id (harness/README.md#suppressions)."
+  dependency-review: "Upgrade {package} to the fixed version named in {advisory}, or drop the change. If the advisory names no fixed version, add a dated PR-03 suppression with the GHSA id (harness/README.md#suppressions)."
   dependency-review-license: "Use a package with an allowed licence, or drop the change."
   dependency-review-denied: "This package is on the deny list; use another package."
 
@@ -81,8 +81,8 @@ rules:
   wf-dependabot-drift: "Copy the value from .harness/updates.yml into .github/dependabot.yml as the message says, or change updates.yml if the new value is the one the team wants."
 
   # NuGet Audit (PR-01, PR-01-MED)
-  NU1904: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md#suppressions)."
-  NU1903: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md#suppressions)."
+  NU1904: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. If the advisory names no fixed version, add a dated suppression (harness/README.md#suppressions)."
+  NU1903: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. If the advisory names no fixed version, add a dated suppression (harness/README.md#suppressions)."
   NU1902: "Upgrade {package} before the gate starts blocking, or add a dated suppression (harness/README.md#suppressions)."
 
 tests:
@@ -94,7 +94,7 @@ tests:
   T04_: "Map Swagger and the Hangfire dashboard only outside Production (env.IsDevelopment()), or protect them with authorisation."
 
 reasons:
-  "PR-01:nuget_audit_high_or_critical": "Upgrade the package to the fixed version in the advisory, regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md#suppressions)."
+  "PR-01:nuget_audit_high_or_critical": "Upgrade {package} to the fixed version named in {advisory}, regenerate packages.lock.json (dotnet restore --force-evaluate), and push. If the advisory names no fixed version, add a dated suppression (harness/README.md#suppressions)."
   "PR-01:build_failed": { what: "The build failed.", fix: "Open the {job} log, find the first error and fix it." }
   "PR-01:nuget_audit_source_NU1900": { what: "NuGet Audit could not read its vulnerability source.", fix: "Re-run the job. If it repeats, see harness/docs/SETUP-GUIDE.md section 7." }
   "PR-01-CA:build_failed_before_analysis": { what: "The build failed before the analysers ran.", fix: "Fix the build first (see PR-01), then the analysers run." }
@@ -144,7 +144,7 @@ dependabot:
   NU1902: { what: "This update brings in a package with a known Moderate vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version, or add a dated suppression before the gate starts blocking." }
   "PR-01:nuget_audit_high_or_critical": "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)."
   "PR-01-MED:nuget_audit_moderate": "Wait for a fixed version, or add a dated suppression before the gate starts blocking."
-  dependency-review: "Wait for a fixed version of {package} ({advisory}), or close this update. No fix yet: add a dated PR-03 suppression with the GHSA id."
+  dependency-review: "Update {package} to the fixed version named in {advisory} instead, or close this update. If the advisory names no fixed version, add a dated PR-03 suppression with the GHSA id."
   "PR-03:dependency_review_failed": { what: "Dependency review rejects this update (a known High or Critical vulnerability, or a licence).", fix: "Open the {job} log for the package and advisory. Wait for a fixed version or close this update." }
   "PR-06:no_trx_files": { what: "The build or tests did not produce results: this update probably breaks the build.", fix: "Open the {job} log and find the first compile error. Fix the code for the new version, or close this update." }
   PR-06: { what: "A unit test fails with this update.", fix: "See the test's message; adapt the code to the new version, or close this update." }
