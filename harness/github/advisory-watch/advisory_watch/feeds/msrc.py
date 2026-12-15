@@ -35,7 +35,11 @@ def _text(html: str) -> str:
     return re.sub(r"\s+", " ", _TAGS.sub(" ", html or "")).strip()
 
 
-def parse_cvrf(doc: dict, feed_id: str) -> list[Advisory]:
+MAX_UNRESOLVED_SHARE = 0.1   # product ids missing from the ProductTree above this share: INFRA
+
+
+def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advisory]:
+    """allow_empty: a document released less than a day ago may still have no vulnerabilities."""
     require(isinstance(doc, dict) and isinstance(doc.get("ProductTree"), dict), "MSRC CVRF: no ProductTree")
     names: dict[str, str] = {}
 
@@ -49,9 +53,12 @@ def parse_cvrf(doc: dict, feed_id: str) -> list[Advisory]:
                 collect(item)
 
     collect(doc["ProductTree"])
-    vulns = doc.get("Vulnerability") or []
-    require(isinstance(vulns, list), "MSRC CVRF: Vulnerability is not a list")
+    vulns = doc.get("Vulnerability")
+    # A missing key (renamed, or an error body with a ProductTree) is not "no vulnerabilities" (M17).
+    require(isinstance(vulns, list), "MSRC CVRF: Vulnerability is missing or not a list")
+    require(len(vulns) > 0 or allow_empty, "MSRC CVRF: document has no vulnerabilities")
     out = []
+    ids_all, ids_missing = 0, 0
     for v in vulns:
         cve = v.get("CVE")
         require(bool(cve), "MSRC CVRF: vulnerability without CVE")
@@ -70,6 +77,8 @@ def parse_cvrf(doc: dict, feed_id: str) -> list[Advisory]:
         for ps in v.get("ProductStatuses") or []:
             if ps.get("Type") == 3:
                 product_ids.update(str(p) for p in ps.get("ProductID") or [])
+        ids_all += len(product_ids)
+        ids_missing += sum(1 for p in product_ids if p not in names)
         affected = [Affected(kind="product", vendor="Microsoft", name=names[p]) for p in sorted(product_ids) if p in names]
         desc = ""
         for n in v.get("Notes") or []:
@@ -93,6 +102,8 @@ def parse_cvrf(doc: dict, feed_id: str) -> list[Advisory]:
                 affected=affected,
             )
         )
+    require(not ids_all or ids_missing / ids_all <= MAX_UNRESOLVED_SHARE,
+            f"MSRC CVRF: {ids_missing} of {ids_all} product ids are not in the ProductTree (shape changed?)")
     return out
 
 
@@ -116,8 +127,13 @@ class Msrc(FeedAdapter):
         require(len(docs) > 0, "MSRC updates: no document released within lookback_days")
         by_cve: dict[str, Advisory] = {}
         used = []
-        for d in docs[: int(ctx.options.get("max_documents", 4))]:
-            for adv in parse_cvrf(get_json(ctx, d["CvrfUrl"], headers=hdr), self.feed_id):
+        max_docs = int(ctx.options.get("max_documents", 4))
+        # Documents past the limit would be cut with no note (M17): raise, as github_advisories does.
+        require(len(docs) <= max_docs, f"MSRC updates: {len(docs)} documents in the lookback window, more than "
+                                       f"max_documents ({max_docs}); raise max_documents")
+        for d in docs:
+            fresh = ctx.now - initial(d) < timedelta(days=1)
+            for adv in parse_cvrf(get_json(ctx, d["CvrfUrl"], headers=hdr), self.feed_id, allow_empty=fresh):
                 by_cve.setdefault(adv.advisory_id, adv)  # newest document wins
             used.append(d.get("ID"))
         return FeedResult(list(by_cve.values()), len(by_cve), [f"documents {', '.join(map(str, used))}"])
