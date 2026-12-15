@@ -55,7 +55,7 @@ def la_queries(dash):
 KQL_WORDS = set("""
 where summarize by extend project order asc desc join kind leftouter inner on and or not in has startswith
 between take distinct count true false null real datetime let typeof string int bool dynamic matches regex top
-lookup union
+lookup union getschema ColumnName
 HarnessResults_CL PrimaryResult CheckNames check_title check_internal
 """.split())
 
@@ -218,7 +218,7 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
         for word in ("PASS", "INFRA", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
             assert word in glossary["panels"][0]["options"]["content"], word
-        stats = [p for p in top if p["type"] == "stat"]
+        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Results schema: 3.3.1 columns missing"]
         assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
         "What the words mean", "Advisories", "Identity (Azure alerts)"]
@@ -418,3 +418,12 @@ def test_open_access_findings_keep_new_and_pending_high_first_from_the_newest_go
 def test_access_entry_rows_cannot_fire_the_overdue_rules():
     """access_entry rows carry dedup_key and state but no due date: overdueBase needs isnotnull(due)."""
     assert all("due" not in r for r in ACCESS_ROWS)
+
+
+def test_schema_tile_names_every_331_column_and_reads_only_the_table_definition():
+    """An install whose table predates 3.3.1 sees why the new panels are empty: the tile counts the
+    missing columns through getschema, never by naming a column that may not exist."""
+    assert set(B.SCHEMA_331) <= schema_columns()
+    q = by_title(HEALTH, "Results schema: 3.3.1 columns missing")["targets"][0]["azureLogAnalytics"]["query"]
+    assert "| getschema" in q and all(f'"{c}"' in q for c in B.SCHEMA_331)
+    assert f"Value = {len(B.SCHEMA_331)} - count()" in q

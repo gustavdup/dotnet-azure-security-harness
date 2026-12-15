@@ -1384,7 +1384,7 @@
    "gridPos": {
     "x": 0,
     "y": 15,
-    "w": 24,
+    "w": 20,
     "h": 5
    },
    "targets": [
@@ -1740,6 +1740,111 @@
   },
   {
    "id": 12,
+   "type": "stat",
+   "title": "Results schema: 3.3.1 columns missing",
+   "description": "Columns the collector panels need that the results table does not have yet. Not 0: redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.1; until then the pull request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 15,
+    "w": 4,
+    "h": 5
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| getschema\n| where ColumnName in (\"started_at\", \"opened_at\", \"merged_at\", \"pr_status\", \"head_branch\", \"billable_minutes\", \"row_count\")\n| summarize Value = 7 - count()\n| extend link_value = toscalar(newest | project strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/docs/SETUP-GUIDE.md#31-the-grafana-dashboards\"))",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": true,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "decimals": 0,
+     "noValue": "0",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Setup guide",
+          "url": "${__data.fields.link_value}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/^Value$/",
+     "values": true,
+     "limit": 1
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "justifyMode": "center",
+    "textMode": "value",
+    "orientation": "auto"
+   }
+  },
+  {
+   "id": 13,
    "type": "table",
    "title": "Checks in ERROR (latest run)",
    "description": "ERROR (stored as INFRA): the check could not run. Never a pass. Click Check for its response card, Last run for the run.",
@@ -2105,7 +2210,7 @@
    "links": []
   },
   {
-   "id": 13,
+   "id": 14,
    "type": "table",
    "title": "Latest status per check",
    "description": "Every check, internal ones included. Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass. Click Check for its response card, Status or Last run for the run, Workflow for its run history.",
@@ -2507,7 +2612,7 @@
    "links": []
   },
   {
-   "id": 14,
+   "id": 15,
    "type": "table",
    "title": "Delivery failures (7 days)",
    "description": "Pending: retried on the next run. Failed: given up (the run's notify step is ERROR). Click Time for the run.",
@@ -2855,7 +2960,7 @@
    "links": []
   },
   {
-   "id": 15,
+   "id": 16,
    "type": "table",
    "title": "Harness version per repo",
    "description": "The harness release each workflow ran last. Click Harness version for the changelog, Last run for the run.",
@@ -3221,7 +3326,7 @@
    "links": []
   },
   {
-   "id": 16,
+   "id": 17,
    "type": "table",
    "title": "Settings drift (GH-BASELINE)",
    "description": "Repo settings compared with baseline.toml every night. Click Status or Last run for the run, Detail for the response card.",
@@ -3605,7 +3710,7 @@
    "links": []
   },
   {
-   "id": 17,
+   "id": 18,
    "type": "table",
    "title": "Access check (GH-ACCESS): latest run",
    "description": "Whether the nightly access check could read collaborators, deploy keys, webhooks, apps and runners (ERROR: it could not; never a pass), and baseline_recorded on its first run. Open findings are on Action needed. Click Status or Last run for the run, Detail for the response card.",
@@ -3989,7 +4094,7 @@
    "links": []
   },
   {
-   "id": 18,
+   "id": 19,
    "type": "table",
    "title": "Reader tokens (expiry)",
    "description": "HX-VERSIONS reads each reader token's expiry. Click Token for the repo's Actions secrets.",
@@ -4331,7 +4436,7 @@
    "links": []
   },
   {
-   "id": 19,
+   "id": 20,
    "type": "table",
    "title": "Gates in warn mode (each flips to blocking on its date)",
    "description": "Click Gate for its response card, Flips on for the rollout dates.",
@@ -4691,7 +4796,7 @@
    "links": []
   },
   {
-   "id": 20,
+   "id": 21,
    "type": "table",
    "title": "Harness alerts (the harness's own checks)",
    "description": "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and updates), last 7 days. State: the State variable (default Open).",
@@ -5111,7 +5216,7 @@
    ]
   },
   {
-   "id": 21,
+   "id": 22,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
@@ -5124,7 +5229,7 @@
    "panels": []
   },
   {
-   "id": 22,
+   "id": 23,
    "type": "text",
    "title": "About versions",
    "gridPos": {
@@ -5139,7 +5244,7 @@
    }
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "table",
    "title": "Harness version and update health",
    "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
@@ -5535,7 +5640,7 @@
    "links": []
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
    "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
@@ -5919,7 +6024,7 @@
    "links": []
   },
   {
-   "id": 25,
+   "id": 26,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
    "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",

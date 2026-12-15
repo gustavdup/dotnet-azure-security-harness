@@ -653,6 +653,9 @@ prs
 
 # ---------------------------------------------------------------------------------------------- Harness health
 
+# Columns added to HarnessResults_CL in 3.3.1 (results/main.bicep).
+SCHEMA_331 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
+
 HEALTH_TILES = [
     stat("Checks in ERROR", f"""{LAST_ROW}
 {LATEST_CHECKS}
@@ -745,9 +748,21 @@ HEALTH = [
 | extend Collector = case(source == "security_pr", "Dependabot pull requests", source == "workflow_run", "Actions runs and gate archives", source)
 | project Collector, Repository = repo, Status = outcome, Rows = row_count, Note = reason, Last = TimeGenerated,
     link_run = {GH}, "/actions/runs/", run_id)
-| order by Status desc, Collector asc""", pos(0, 12, 24, 5),
+| order by Status desc, Collector asc""", pos(0, 12, 20, 5),
           "One marker row per collector run: no rows from a collector that ran is not the same as a collector that did "
           "not run. Click Last for the run.", dashboard_time=False, links={"Last": RUN_LINK, "Status": RUN_LINK}),
+    # getschema reads the table definition, so this works on an install whose table predates 3.3.1
+    # (a panel that names a missing column fails with "Failed to resolve" instead of showing why).
+    stat("Results schema: 3.3.1 columns missing", f"""{LAST_ROW}
+{T}
+| getschema
+| where ColumnName in ({", ".join(f'"{c}"' for c in SCHEMA_331)})
+| summarize Value = {len(SCHEMA_331)} - count()
+| extend link_value = toscalar(newest | project {GH}, "/blob/HEAD/harness/docs/SETUP-GUIDE.md#31-the-grafana-dashboards"))""",
+         pos(20, 12, 4, 5), "Columns the collector panels need that the results table does not have yet. Not 0: "
+         "redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.1; until then the pull "
+         "request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
+         "Setup guide"),
     table("Checks in ERROR (latest run)", f"""{CHECK_NAMES}
 {LATEST_CHECKS}
 | where outcome == "INFRA"

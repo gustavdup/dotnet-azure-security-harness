@@ -1137,7 +1137,10 @@ Action needed.
 
 The pull request, Actions run and Dependabot pull request panels read rows from the nightly
 collectors (three jobs of `nightly-estate`, 3.3.1; `harness/lib/harnesslib/collect.py`). They fill
-after the first nightly with the 3.3.1 schema deployed; until then those panels say "No data".
+after the first nightly with the 3.3.1 schema deployed; until then those panels say "No data" (or a
+query error, on a table without the new columns). **Upgrading to 3.3.1:** redeploy the results
+(`setup.sh`, stage D) before or together with the caller bump. The Harness health tile "Results
+schema: 3.3.1 columns missing" shows 0 once the table has the new columns.
 Estimated minutes round each job up to a whole minute, as GitHub bills private repositories.
 
 Click a row title to fold or unfold it. **Subscription** and **Workspace** open on the ones the
