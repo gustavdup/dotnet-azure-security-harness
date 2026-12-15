@@ -14,8 +14,9 @@ on every push.
 
 - **Drafts run the quick checks only** (callers with `draft-quick-checks: true`): secrets and key
   files, Semgrep, and the workflow and policy guards. The build, NuGet Audit, analysers, unit and
-  security tests, Checkov, dependency review and the pull request comment are skipped and show
-  "not run: draft", never PASS. The draft flag is read from GitHub's event payload
+  security tests, Checkov and dependency review are skipped and show "not run: draft", never
+  PASS. The pull request comment is still updated in place (coding agents read it): the draft
+  headline, the quick-check results with their fixes, and the checks not run. The draft flag is read from GitHub's event payload
   (`github.event.pull_request.draft`), never from repo content.
 - **A draft verdict is never a pass.** Overall `DRAFT` (exit code 4), so the required `verdict`
   check stays red with "Draft: quick checks only. Full checks run when marked ready for review."

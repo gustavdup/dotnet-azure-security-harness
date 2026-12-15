@@ -540,10 +540,12 @@ Unstage it afterwards.
 A draft pull request runs the **quick checks** only: secrets and key files (PR-04, PR-04-KEYS),
 Semgrep (PR-02, PR-02-HX, PR-05), and the workflow and policy guards (PR-09, WF-01, WF-02,
 HX-SUPPRESS, HX-POLICY, HX-RESULTS). The build, NuGet Audit, analysers, unit and security tests,
-Checkov, dependency review, CodeQL and the pull request comment wait. Their rows read "not run:
+Checkov, dependency review and CodeQL wait. Their rows read "not run:
 draft", and the `verdict` check stays red on a draft on purpose: "Draft: quick checks only. Full
 checks run when marked ready for review." Marking the pull request ready (`gh pr ready`) runs the
-full gate on its head commit; every later push to it runs the full gate too.
+full gate on its head commit; every later push to it runs the full gate too. The one pull
+request comment is updated on drafts as well: the draft headline, the quick-check results with
+their fixes, and the checks not run, so a coding agent can read what to fix.
 
 1. Make sure the callers list `ready_for_review` (the 3.2.1 `pr-gate.yml` and `codeql.yml`
    templates do) and pass `draft-quick-checks: true` in `pr-gate.yml`.
