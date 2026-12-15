@@ -63,6 +63,15 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 
 Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID P1), firewall diff with real config, Defender.
 
+### Gate restructure (only if needed)
+
+Not planned. Revisit only if the product repo's gate uses more than about 2,000 minutes a month after 3.2.1 draft mode, which removes most repeated full runs.
+
+- One "Quick checks" job for the static checks (secrets, key files, Semgrep, workflow and policy guards): fewer jobs, each rounded up to a whole minute.
+- Stages: build and test run only after Quick checks pass; a skipped stage reads "not run: fix Quick checks first" and never counts as PASS.
+- One build per gate run, shared by the analyser, unit test and security test jobs without weakening the result seals. Trade-off: a red build then hides the security test results.
+- The nightly skips its expensive parts when main is unchanged since its last success and there are no new advisories.
+
 ## C. Ideas from the reference harness worth taking
 
 ### Checks and tests

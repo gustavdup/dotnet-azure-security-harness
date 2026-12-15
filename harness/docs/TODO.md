@@ -41,7 +41,8 @@ Copilot work are tracked in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), not here
 
 See [ROADMAP-3.3.md](ROADMAP-3.3.md) (visibility: plain names, the pull request comment rewrite,
 the collectors and issues per finding, the three dashboards) and
-[ROADMAP-3.4.md](ROADMAP-3.4.md) (gate restructure: Quick checks, stages and one build per gate run; id aliases for a major version only).
+[ROADMAP-3.4.md](ROADMAP-3.4.md) (id aliases for a major version only). The gate restructure is a
+GAPS.md item, only if gate minutes stay high after 3.2.1.
 Time-limited acceptance records are item 5 of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 
 ## Done since the first list
