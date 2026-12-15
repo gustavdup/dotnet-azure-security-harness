@@ -211,8 +211,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 exception. Gitleaks runs with `--ignore-gitleaks-allow` and never reads the repo's
 `.gitleaksignore`; Semgrep runs with `--disable-nosem`; a `checkov:skip` comment is a PR-07
 finding unless an active PR-07 entry covers it. The checks in the lock table (section 5) always
-block: rollout.yml cannot put them in warn mode, and the report shows `block (forced: ...)` if it
-tries.
+block: a rollout.yml that puts them in any other mode is a configuration error.
 
 HX-SUPPRESS (the suppression audit, in the policy job, always blocking) fails on each of these,
 anywhere in the repo, with the file and line:
@@ -276,24 +275,17 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 `default` must be `block`. EST-01, AW-HEARTBEAT and GH-BASELINE are locked because a warning is
 never sent: in warn mode the nightly's KEV page or a quiet advisory watch would go unnoticed.
 
-A value the table does not allow is **forced, not refused, in 3.2.0**, so a rollout.yml that
-worked on 3.1.x keeps working: the gate runs with the forced mode, the run summary, the pull
-request comment ("Mode forced: ...") and an annotation say what was asked and what runs, and 3.3.0
-will refuse the value. What is forced: any mode other than `block` on an always-blocks check;
-`warn` or `warn-until:D` on a new-findings check (runs as `block-new`, with `backlog_blocks_from: D`
-for a date); a `warn-until` date more than 90 days ahead (runs as today + 90 days); `warn` on a
-check outside the short list (runs as `warn-until` today + 90 days); a `default` other than
-`block` (unlisted checks block). The 90-day limits are counted from the day of the run, so until
-3.3.0 refuses such values they keep the gate warning; the forced note is the signal to fix
-rollout.yml. Mode `warn` on PR-04 or PR-04-KEYS, and `warn` without a note, stay configuration
-errors, as before.
+A value the table does not allow is a **configuration error** (3.3.0): the verdict is
+CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.
+Refused: any mode other than `block` on an always-blocks check; `warn` or `warn-until` on a
+new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until` date more than 90
+days ahead; `warn` on a check outside the short list; a `default` other than `block`. The 90 days
+are counted from the day of the run. 3.2.x ran these values as a "forced" mode with a note.
 
-Two 3.2.0 transitions: a rollout.yml that sets WF-01 to a warn mode and has no WF-02 entry
-applies that mode to WF-02 as `block-new` (forced): new hygiene findings block, and the window
-applies only to findings in the WF-02 baseline, since 3.1.x had one workflow check; and
-PR-02-HX set to `block-new` keeps the dated Semgrep baseline for the `harness-*` rules this
-release (forced note), so a repo that followed the 3.1.x advice below does not turn red. From
-3.3.0 a PR-02-HX exception is a fingerprint suppression only.
+Two 3.2.x transitions ended in 3.3.0. A warn mode on WF-01 no longer carries to WF-02: WF-01 is
+`block` only, and an unlisted WF-02 runs as `block-new` (existing hygiene findings go in its dated
+baseline, `python -m harnesslib wf-baseline`). And the dated Semgrep baseline no longer covers
+PR-02-HX: a PR-02-HX finding is never backlog, and its only exception is a fingerprint suppression.
 
 The flip is automatic: nobody needs to change anything on the day. The summary, the dashboard and
 the Azure dashboard show every gate still in warn mode with the days left. From 14 days before a
@@ -388,8 +380,8 @@ WF-01 (gate integrity) has no baseline.
    `--merge` keeps fingerprints already in the file. The command prints the count. The same
    `semgrep-full.json` sized per rule: `python3 -c "import json,collections; print(collections.Counter(r['check_id'].rsplit('.',1)[-1] for r in json.load(open('semgrep-full.json'))['results']))"`.
 
-The baseline covers PR-02, PR-02-HX (`harness-*` rules, this release) and PR-05 findings, but not a
-locked injection rule's findings once its date has come; a finding in it is backlog (warns under
+The baseline covers PR-02 and PR-05 findings, never PR-02-HX ones (the `harness-*` rules, and a
+locked injection rule's findings once its date has come); a finding in it is backlog (warns under
 `block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
 an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
 

@@ -89,7 +89,8 @@ class Verdict:
     # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
     # comment, the report and an annotation warn before a date turns every pull request red.
     upcoming_blocks: list[dict] = field(default_factory=list)
-    # Rollout values the lock table changed ("(forced: ...)"): shown, never an error in 3.2.0.
+    # 3.2.x: rollout values the lock table forced. Always empty from 3.3.0 (a refused value is a
+    # configuration error); kept so the verdict JSON keeps its shape.
     rollout_notes: list[str] = field(default_factory=list)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
@@ -159,7 +160,7 @@ def aggregate(
     v = Verdict(workflow=workflow, event=event, today="", exit_code=EXIT_CONFIG, overall="CONFIG_ERROR", tiers=tiers,
                 generated_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     try:
-        rollout = P.load_rollout(f("rollout.yml"))
+        rollout = P.load_rollout(f("rollout.yml"), now)   # refuses what the lock table does not allow
         registry = P.load_registry(central_dir / "checks.yml")
         today = rollout.today(now)
         v.today = today.isoformat()
@@ -236,7 +237,6 @@ def aggregate(
 
     v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
     v.upcoming_blocks += locked_announcements(pending_locked, today)
-    v.rollout_notes = rollout.notes([c.id for c in expected] + [POLICY_CHECK, RESULTS_CHECK], today)
 
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
