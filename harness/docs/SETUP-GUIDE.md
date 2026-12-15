@@ -1381,7 +1381,7 @@ developer.
 2. Run only that feed:
    ```sh
    (cd $AW && python3.12 -m advisory_watch --config /tmp/drill/config.yml --manifest "$PWD/stack-manifest.yml" \
-     --rules "$PWD/paging-rules.yml" --state-dir /tmp/drill/state --feed cisa_kev --sink stdout \
+     --rules "$PWD/../../config/alert-routes.yml" --state-dir /tmp/drill/state --feed cisa_kev --sink stdout \
      --result-file /tmp/drill/aw.result)
    cat /tmp/drill/aw.result
    ```

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .http import Http
 from .manifest import ConfigError, load_manifest, load_yaml
-from .rules import parse_rules
+from .rules import load_rules
 from .runner import EXIT_CONFIG, RunOptions, run
 from .sinks import build_sinks
 
@@ -19,7 +19,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(prog="advisory-watch", description=__doc__)
     ap.add_argument("--config", default=str(HERE / "config.yml"))
     ap.add_argument("--manifest", default=None, help="defaults to config 'manifest'")
-    ap.add_argument("--rules", default=None, help="defaults to config 'paging_rules'")
+    ap.add_argument("--rules", default=None, help="alert-routes.yml (its advisory_watch section); defaults to config 'alert_routes'")
     ap.add_argument("--state-dir", default=None, help="defaults to config 'state_dir'")
     ap.add_argument("--baseline", action="store_true", help="seed the state from current feeds without alerting")
     ap.add_argument(
@@ -41,7 +41,10 @@ def main(argv=None) -> int:
         cfg = load_yaml(cfg_path)
         base = cfg_path.parent
         manifest = load_manifest(Path(args.manifest) if args.manifest else base / cfg.get("manifest", "stack-manifest.yml"))
-        rules = parse_rules(load_yaml(Path(args.rules) if args.rules else base / cfg.get("paging_rules", "paging-rules.yml")))
+        if "paging_rules" in cfg:
+            raise ConfigError("config.yml: paging_rules was replaced by alert_routes in 3.3.0 (the paging rules are the "
+                              "advisory_watch section of alert-routes.yml). Write `alert_routes: ../../config/alert-routes.yml`")
+        rules = load_rules(Path(args.rules) if args.rules else base / cfg.get("alert_routes", "../../config/alert-routes.yml"))
         state_dir = Path(args.state_dir) if args.state_dir else base / cfg.get("state_dir", ".state")
         sink_cfgs = cfg.get("sinks") or []
         if args.sink:
