@@ -207,6 +207,14 @@ fork_pr_run_workflows = false
 # If fork workflows are ever allowed, they need approval first.
 fork_pr_require_approval = true
 
+[access]
+# verify only (plan and apply never change it). Organisation owner: the organisation must require
+# two-factor authentication (Organization settings > Authentication security); reading it needs an
+# organisation owner's token or the fine-grained organisation permission "Administration: read".
+# Personal-account owner: GitHub has no such setting, so the row is NOT_CONFIGURED with the
+# reason, never PASS. Who has access is the nightly GH-ACCESS check.
+require_two_factor = true
+
 [oidc]
 issuer = "https://token.actions.githubusercontent.com"
 audience = "api://AzureADTokenExchange"

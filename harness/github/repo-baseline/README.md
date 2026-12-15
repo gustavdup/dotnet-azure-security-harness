@@ -139,7 +139,7 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
 
 ### verify and the harness result format
 
-`verify` makes one row per setting: `PASS`, `FAIL`, `INFRA` or `SKIPPED`.
+`verify` makes one row per setting: `PASS`, `FAIL`, `INFRA`, `SKIPPED` or `NOT_CONFIGURED`.
 
 - **INFRA** means "could not read it", never "fine". A 401 or 403 is INFRA. A 404 is
   FAIL only when the token is repo admin, because GitHub also answers 404 for
@@ -150,6 +150,16 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   not-applicable by design, decided in the reviewed config, so they do not stop a
   PASS; the result file's `REASON` records how many there were (`skipped=N`). They
   are not the "skip" that the harness `skip-allowlist.yml` governs.
+- **NOT_CONFIGURED** rows are settings that cannot exist for this owner. Today that is
+  `access.two_factor_required` on a personal-account repo: GitHub has no setting that
+  makes collaborators use two-factor authentication there, and no token can read another
+  user's two-factor status. The row says so and is never a pass. It is left out of `TOTAL` and
+  named in the result file's `REASON` (`not_configured=N`). On an organisation repo the row
+  is PASS when the organisation requires two-factor authentication and FAIL when it does not. It is
+  INFRA when the token cannot read the setting, because only organisation owners see it (an owner's
+  token, or the fine-grained organisation permission "Administration: read"). Turn the row
+  off with `[access] require_two_factor = false`. Who has access to the repo is the nightly
+  GH-ACCESS check (harness/README.md).
 - A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
   **FAIL**, with a hint to check `plan` in the config: the state is known and the
   baseline cannot hold.
