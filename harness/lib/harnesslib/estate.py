@@ -98,9 +98,10 @@ SEVERITY_ORDER = ("kev", "critical", "high", "medium", "low")
 # Dependabot names medium "medium" in REST and "MODERATE" in GraphQL; NuGet says "Moderate".
 _SEV_ALIASES = {"moderate": "medium"}
 
-ALERTS_QUERY = """query($owner: String!, $name: String!) {
+ALERTS_QUERY = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    vulnerabilityAlerts(first: 100, states: OPEN) {
+    vulnerabilityAlerts(first: 100, states: OPEN, after: $after) {
+      pageInfo { hasNextPage endCursor }
       nodes { number dependabotUpdate { error { errorType body } pullRequest { number } } }
     }
   }
@@ -112,6 +113,19 @@ def norm_severity(s) -> str:
     return _SEV_ALIASES.get(s, s)
 
 
+class DeadlineError(ValueError):
+    """A deadline in estate.yml that is not a whole number of days from 1 to 365."""
+
+
+def _days(v, key: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 365:
+        raise DeadlineError(f"estate.yml github_alerts.{key} must be a whole number of days from 1 to 365, not {v!r}")
+    return v
+
+
+MAX_ALERTS = 2000   # pages of 100; more than this is reported as truncated, never silently cut
+
+
 def deadlines(cfg: dict) -> tuple[dict, list[str]]:
     """Days per class from estate.yml github_alerts.deadlines (defaults DEADLINE_DAYS). The 3.1.x key
     max_age_days_high (one limit for High and Critical) still works for this release, as the
@@ -119,14 +133,17 @@ def deadlines(cfg: dict) -> tuple[dict, list[str]]:
     days, notes = dict(DEADLINE_DAYS), []
     raw = cfg.get("deadlines")
     old = cfg.get("max_age_days_high")
+    if raw is not None and not isinstance(raw, dict):
+        raise DeadlineError("estate.yml github_alerts.deadlines must be a mapping (kev, critical, high, medium)")
     if isinstance(raw, dict):
         for k, v in raw.items():
-            if k in days:
-                days[k] = int(v)
+            if k not in days:
+                raise DeadlineError(f"estate.yml github_alerts.deadlines.{k} is not one of {', '.join(days)}")
+            days[k] = _days(v, f"deadlines.{k}")
         if old is not None:
             notes.append("estate.yml github_alerts.max_age_days_high is ignored because `deadlines` is set; remove it")
     elif old is not None:
-        days["critical"] = days["high"] = int(old)
+        days["critical"] = days["high"] = old = _days(old, "max_age_days_high")
         notes.append(f"estate.yml github_alerts.max_age_days_high ({int(old)}) is deprecated: it sets the critical and high "
                      "deadlines for this release only. Replace it with `deadlines: {kev: 2, critical: 7, high: 30, medium: 90}`")
     return days, notes
@@ -190,22 +207,46 @@ def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, dict] | None, str]:
     if gh_graphql is None:
         return None, "no GraphQL reader"
     owner, _, name = repo.partition("/")
-    try:
-        code, body = gh_graphql(ALERTS_QUERY, {"owner": owner, "name": name})
-    except Exception as exc:  # a reader problem must never hide overdue alerts
-        return None, type(exc).__name__
-    if code != 200 or not isinstance(body, dict) or body.get("errors") or not body.get("data"):
-        return None, f"GraphQL HTTP {code}" + (" (errors)" if isinstance(body, dict) and body.get("errors") else "")
-    nodes = ((((body["data"].get("repository") or {}).get("vulnerabilityAlerts")) or {}).get("nodes")) or []
-    out = {}
-    for n in nodes:
-        upd = (n or {}).get("dependabotUpdate") or {}
-        err = upd.get("error")
-        if err and not upd.get("pullRequest"):
-            out[int(n["number"])] = {
-                "error_type": re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown",
-                "parent": parent_from_error(err.get("body"))}
+    out: dict = {}
+    after = None
+    for _ in range(MAX_ALERTS // 100):
+        try:
+            code, body = gh_graphql(ALERTS_QUERY, {"owner": owner, "name": name, "after": after})
+        except Exception as exc:  # a reader problem must never hide overdue alerts
+            return None, type(exc).__name__
+        if code != 200 or not isinstance(body, dict) or body.get("errors") or not body.get("data"):
+            return None, f"GraphQL HTTP {code}" + (" (errors)" if isinstance(body, dict) and body.get("errors") else "")
+        va = ((body["data"].get("repository") or {}).get("vulnerabilityAlerts")) or {}
+        for n in va.get("nodes") or []:
+            upd = (n or {}).get("dependabotUpdate") or {}
+            err = upd.get("error")
+            if err and not upd.get("pullRequest"):
+                out[int(n["number"])] = {
+                    "error_type": re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown",
+                    "parent": parent_from_error(err.get("body"))}
+        info = va.get("pageInfo") or {}
+        if not info.get("hasNextPage") or not info.get("endCursor"):
+            break
+        after = info["endCursor"]
     return out, ""
+
+
+def all_alerts(gh_get, gh_pages, path: str) -> tuple[int, list | None, bool]:
+    """(status, every item, truncated) for a list endpoint. gh_pages(path) -> (status, items, next
+    path or None) follows the Link header; without it, one gh_get page. Stops at MAX_ALERTS."""
+    if gh_pages is None:
+        code, body = gh_get(path)
+        return code, body, False
+    items: list = []
+    nxt = path
+    while nxt:
+        code, body, nxt = gh_pages(nxt)
+        if code != 200 or not isinstance(body, list):
+            return code, None, False
+        items += body
+        if len(items) >= MAX_ALERTS:
+            return 200, items[:MAX_ALERTS], bool(nxt) or len(items) > MAX_ALERTS
+    return 200, items, False
 
 
 def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due: dict | None,
@@ -248,7 +289,7 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
 
 
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
-                  gh_graphql=None, kev_json=None, report: dict | None = None) -> Outcome:
+                  gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on.
 
@@ -260,7 +301,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     catalogue, to class alerts whose CVE is in KEV. Either missing only adds a note.
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
-    days, cfg_notes = deadlines(cfg)
+    try:
+        days, cfg_notes = deadlines(cfg)
+    except DeadlineError as exc:  # a bad deadline is a configuration error, never a pass
+        return Outcome("INFRA", "configuration_error", detail=str(exc)[:300])
     notes += cfg_notes
     kev_due = kev_due_dates(kev_json) if kev_json else None
     if kev_due is None:
@@ -268,7 +312,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     rows: list[dict] = []
     failed_rows: list[dict] = []
     summary: dict = {}
-    code, body = gh_get(f"/repos/{repo}/dependabot/alerts?state=open&per_page=100")
+    # Oldest first, every page: the oldest alerts are the ones most likely overdue.
+    code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/dependabot/alerts?state=open&sort=created&direction=asc&per_page=100")
+    if truncated:
+        notes.append(f"truncated: only the oldest {MAX_ALERTS} open Dependabot alerts were read")
     checked += 1
     if code != 200 or not isinstance(body, list):
         infra.append(f"dependabot alerts: HTTP {code}")

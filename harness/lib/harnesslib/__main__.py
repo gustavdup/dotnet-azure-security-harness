@@ -10,6 +10,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -91,6 +92,32 @@ def _with_start(check_id: str, fn) -> int:
     except Exception as exc:  # anything unexpected: the check stays INFRA, never PASS
         o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
     return _finish(check_id, o)
+
+
+_NEXT = re.compile(r'<https://api\.github\.com(/[^>]+)>;\s*rel="next"')
+
+
+def gh_get_page(path: str, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON, next path or None) for one page of a GitHub list, following the Link
+    header (cursor pagination). Same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    req = urllib.request.Request("https://api.github.com" + path, headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            m = _NEXT.search(r.headers.get("Link") or "")
+            return r.status, json.loads(r.read().decode("utf-8")), (m.group(1) if m else None)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None, None
+    except ValueError:
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None, None
 
 
 def gh_get(path: str, token_from: tuple[str, str] | None = None):
@@ -555,7 +582,7 @@ def cmd_estate(a):
             rep: dict = {}
             o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
                                      {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
-                                     kev_json=kev, report=rep)
+                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader))
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")

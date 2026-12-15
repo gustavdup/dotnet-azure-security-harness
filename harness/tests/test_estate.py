@@ -1,3 +1,4 @@
+import pytest
 import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -322,6 +323,7 @@ def test_est07_alerts_out_file(fixtures, tmp_path, monkeypatch):
     import harnesslib.__main__ as cli
     alerts, gq = _load(fixtures, "est07-dependabot-alerts.json"), _load(fixtures, "est07-graphql-alerts.json")
     monkeypatch.setattr(cli, "gh_get", lambda path, tok=None: (200, alerts) if "dependabot" in path else (200, []))
+    monkeypatch.setattr(cli, "gh_get_page", lambda path, tok=None: (200, alerts, None))
     monkeypatch.setattr(cli, "gh_graphql", lambda q, v, tok=None: (200, gq))
     monkeypatch.setattr(cli, "http_json", lambda url: {"vulnerabilities": []})
     monkeypatch.setattr(cli.estate, "now_utc", lambda: DETECTED + timedelta(hours=15))
@@ -379,3 +381,53 @@ def test_parent_token_is_strict():
     assert E.fix_hint({"package": "minimist", "update_parent": None, "manifest": "web/package-lock.json",
                        "ecosystem": "npm", "fixed_version": "1.2.6"}).endswith("add an npm `overrides` entry forcing "
                                                                                  "minimist@1.2.6; then Dependabot or a manual lock update can move it")
+
+
+def test_est07_reads_every_page_oldest_first_and_says_when_truncated(fixtures):
+    base = _load(fixtures, "est07-dependabot-alerts.json")[0]
+    old = (NOW - timedelta(days=400)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    seen = []
+
+    def pages(n_pages, per=100):
+        def get(path):
+            seen.append(path)
+            i = int(path.rsplit("after=", 1)[1]) if "after=" in path else 0
+            items = [{**base, "number": 10000 + i * per + k, "created_at": old if i == n_pages - 1 else base["created_at"]}
+                     for k in range(per)]
+            return 200, items, (f"/repos/o/r/dependabot/alerts?after={i + 1}" if i + 1 < n_pages else None)
+        return get
+    no_err = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"nodes": []}}}})  # noqa: E731
+    rep = {}
+    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []},
+                        report=rep, gh_pages=pages(3))
+    assert "sort=created&direction=asc" in seen[0] and len(seen) == 3
+    assert rep["summary"]["open"] == 300 and o.status == "FAIL" and o.new_findings == 100   # page 3 is overdue
+    seen.clear()
+    rep = {}
+    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []},
+                        report=rep, gh_pages=pages(25))
+    assert len(seen) == 20 and rep["summary"]["open"] == E.MAX_ALERTS
+    assert "truncated: only the oldest 2000 open Dependabot alerts were read" in o.detail
+
+
+def test_est07_graphql_follows_cursors(fixtures):
+    calls = []
+
+    def gql(q, v):
+        calls.append(v["after"])
+        first = v["after"] is None
+        node = {"number": 11 if first else 12, "dependabotUpdate": {"error": {"errorType": "security_update_not_possible"},
+                                                                    "pullRequest": None}}
+        return 200, {"data": {"repository": {"vulnerabilityAlerts": {
+            "pageInfo": {"hasNextPage": first, "endCursor": "c1" if first else None}, "nodes": [node]}}}}
+    failed, why = E.failed_updates(gql, "o/r")
+    assert calls == [None, "c1"] and set(failed) == {11, 12} and why == ""
+
+
+@pytest.mark.parametrize("cfg", [{"deadlines": {"high": 0}}, {"deadlines": {"high": 400}}, {"deadlines": {"high": "30"}},
+                                 {"deadlines": {"high": True}}, {"deadlines": {"urgent": 3}}, {"deadlines": [1]},
+                                 {"max_age_days_high": -1}])
+def test_est07_bad_deadline_is_a_config_error_not_a_pass(cfg):
+    o = E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, cfg, set())
+    assert (o.status, o.reason) == ("INFRA", "configuration_error")
+    assert any(w in o.detail for w in ("1 to 365", "not one of", "mapping"))
