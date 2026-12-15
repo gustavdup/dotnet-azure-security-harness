@@ -32,7 +32,7 @@
 #   Security updates do not follow the schedule or the cooldown: Dependabot opens them as soon as
 #   an alert has a fix, one grouped pull request per job (<job>-security).
 #   HX-VERSIONS derives its limits from the interval unless estate.yml sets them: a job with no
-#   successful run in 2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns
+#   successful run in 4 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns
 #   (daily / weekly / monthly).
 #
 # jobs: one entry per Dependabot update job in .github/dependabot.yml, matched on ecosystem and

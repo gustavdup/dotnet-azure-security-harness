@@ -50,7 +50,9 @@ SECURITY_KINDS = ("security-prod", "security-dev", "security")
 # open-pull-requests-limit for an app job with version updates on, from 3.2.0 (three people cannot
 # review more). updates.yml schedule.app_open_pull_requests_limit sets it.
 APP_PR_LIMIT = 3
-RUN_LIMIT_DAYS = {"daily": 2, "weekly": 8, "monthly": 32}
+# Daily: 4, because GitHub runs daily Dependabot jobs on weekdays only (Monday to Friday, options
+# reference): on a Monday night the last run is Friday's.
+RUN_LIMIT_DAYS = {"daily": 4, "weekly": 8, "monthly": 32}
 PR_OPEN_WARN_DAYS = {"daily": 7, "weekly": 14, "monthly": 35}
 
 

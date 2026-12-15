@@ -624,7 +624,7 @@ generated: WF-01 in the pr-gate and HX-VERSIONS in the nightly FAIL when an entr
 one of its groups or has an extra group, and the message says which value to set. To change
 the schedule, edit `updates.yml` and every entry in `dependabot.yml` in the same pull request.
 HX-VERSIONS takes its limits from the interval unless `estate.yml` sets them: no successful run in
-2 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
+4 / 8 / 32 days fails, an update pull request open 7 / 14 / 35 days warns (daily / weekly /
 monthly).
 
 In the harness repo every job runs daily at 06:00 SAST (from 3.2.0) with a 7-day cooldown: a

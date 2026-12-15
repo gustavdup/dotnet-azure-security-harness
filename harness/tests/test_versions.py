@@ -393,7 +393,7 @@ def test_old_group_pr_warns_with_its_group(monkeypatch):
 def test_run_limit_follows_the_schedule(tmp_path):
     from harnesslib import updates as U
     upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
-    assert upd.schedule.interval == "daily" and V._run_limit({}, upd) == 2 and V._pr_warn({}, upd) == 7
+    assert upd.schedule.interval == "daily" and V._run_limit({}, upd) == 4 and V._pr_warn({}, upd) == 7
     upd.schedule.interval = "weekly"
     assert V._run_limit({}, upd) == 8 and V._pr_warn({}, upd) == 14
     upd.schedule.interval = "monthly"
@@ -509,3 +509,15 @@ def test_new_group_branches_map_to_their_job():
         pr = {"head": {"ref": branch}}
         assert V.pr_group(pr) == branch.rsplit("/", 1)[1].rsplit("-", 1)[0]
         assert V.pr_job(pr, upd.jobs).id == job, branch
+
+
+def test_daily_jobs_do_not_miss_over_a_weekend():
+    """Daily Dependabot jobs run Monday to Friday only: Friday's run must still count on Monday night."""
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    monday = datetime(2026, 12, 14, 23, 0, tzinfo=timezone.utc)
+    friday = "2026-12-11T04:05:00Z"
+    runs = [{"display_title": "pip in /harness - Update #1", "conclusion": "success", "created_at": friday, "updated_at": friday}]
+    assert monday - timedelta(days=V._run_limit({}, upd)) <= datetime(2026, 12, 11, tzinfo=timezone.utc)
+    row = next(r for r in V._job_rows(upd, runs, "", [], "", monday, {}, {}) if r["id"] == "pip-harness")
+    assert row["state"] == "PASS", row
