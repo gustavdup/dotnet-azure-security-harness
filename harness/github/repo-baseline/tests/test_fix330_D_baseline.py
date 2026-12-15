@@ -394,6 +394,32 @@ class ApplyRefusalTests(unittest.TestCase):
         self.assertEqual(LiveGh.writes, [])
 
 
+class VerifyConfigBelowFloorTests(unittest.TestCase):
+    """A committed baseline below the floor makes GH-BASELINE FAIL, not INFRA check_started."""
+
+    def run_verify_cli(self, text):
+        with tempfile.TemporaryDirectory() as t:
+            conf, res = Path(t) / "b.toml", Path(t) / "GH-BASELINE.result"
+            conf.write_text(text)
+            res.write_text("CHECK_ID=GH-BASELINE\nSTATUS=INFRA\nREASON=check_started\n")
+            with mock.patch.object(cli, "GhRunner", LiveGh), redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()):
+                code = cli.main(["--config", str(conf), "verify", "--repo", "o/r", "--result-file", str(res)])
+            return code, res.read_text()
+
+    def test_floor_config_writes_fail(self):
+        code, body = self.run_verify_cli(CLEAN + '\n[branch_ruleset]\nstatus_checks_integration_id = 0\n')
+        self.assertEqual(code, 3)
+        self.assertIn("STATUS=FAIL", body)
+        self.assertIn("REASON=config_below_floor", body)
+        self.assertIn("15368", body)
+
+    def test_other_config_errors_stay_infra(self):
+        code, body = self.run_verify_cli(CLEAN.replace('tier = "ghas"', 'tier = "gold"'))
+        self.assertEqual(code, 3)
+        self.assertIn("STATUS=INFRA", body)
+
+
 class InitFloorTests(unittest.TestCase):
     def test_code_owner_review_off_needs_test_repo(self):
         base = {"dev_lead": "lead", "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"], "plan": "enterprise"}

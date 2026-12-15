@@ -340,4 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         return {"plan": cmd_plan, "verify": cmd_verify, "generate": cmd_generate,
                 "oidc": cmd_oidc}[args.cmd](args, cfg)
     except C.ConfigError as exc:
+        if args.cmd == "verify":
+            floor = [ln.strip()[2:] for ln in str(exc).splitlines() if ln.strip().startswith("- floor:")]
+            if floor:
+                # A committed baseline below the floor is drift, not "could not read": the result
+                # is FAIL (never the INFRA check_started left on disk), and the exit stays non-zero.
+                check_id = args.check_id or C.DEFAULTS["check_id"]
+                path = Path(args.result_file) if args.result_file else DEFAULT_OUT / "results" / f"{check_id}.result"
+                V.write_result(path, check_id, V.FAIL, "config_below_floor", 0, len(floor), len(floor),
+                               detail="; ".join(floor))
+                print(f"STATUS=FAIL: baseline.toml is below the floor\nresult file: {path}")
         return _err(str(exc), 3)
