@@ -261,7 +261,7 @@
      },
      "options": {
       "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required `verdict` check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read, or a pull request whose gate run has no verdict job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
      }
     }
    ]
@@ -306,7 +306,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Value = count(), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=event%3Apull_request\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Value = count(), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=event%3Apull_request\"))",
       "resources": [
        "$workspace"
       ],
@@ -411,7 +411,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\" and Gate != \"DRAFT\"\n| summarize Value = round(100.0 * countif(Gate == \"BLOCKED\") / count(), 0), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=is%3Afailure\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\" and Gate !in (\"DRAFT\", \"OLD_CALLER\")\n| summarize Value = round(100.0 * countif(Gate == \"BLOCKED\") / count(), 0), link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml?query=is%3Afailure\"))",
       "resources": [
        "$workspace"
       ],
@@ -621,7 +621,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| summarize Value = round(100.0 * sumif(billable_minutes, mode == \"draft\") / sum(billable_minutes), 0),\n    link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml\"))",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| summarize Value = round(100.0 * sumif(billable_minutes, mode == \"draft\") / sum(billable_minutes), 0),\n    link_value = take_any(strcat(\"https://github.com/\", repo, \"/actions/workflows/pr-gate.yml\"))",
       "resources": [
        "$workspace"
       ],
@@ -726,7 +726,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where overall in (\"MISSING\", \"UNKNOWN\")\n| summarize Value = count(), link_value = take_any(run_url)",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where overall in (\"MISSING\", \"UNKNOWN\")\n| summarize Value = count(), link_value = take_any(run_url)",
       "resources": [
        "$workspace"
       ],
@@ -936,7 +936,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate\n| order by TimeGenerated asc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate\n| order by TimeGenerated asc",
       "resources": [
        "$workspace"
       ],
@@ -1046,6 +1046,21 @@
         "value": {
          "mode": "fixed",
          "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "OLD_CALLER"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
         }
        }
       ]
@@ -1238,61 +1253,65 @@
          "color": "blue",
          "index": 32
         },
-        "RUNNING": {
+        "OLD_CALLER": {
          "color": "text",
          "index": 33
         },
-        "NONE": {
+        "RUNNING": {
          "color": "text",
          "index": 34
         },
-        "CANCELLED": {
+        "NONE": {
          "color": "text",
          "index": 35
         },
-        "SKIPPED": {
+        "CANCELLED": {
          "color": "text",
          "index": 36
         },
-        "NOT_RUN": {
+        "SKIPPED": {
          "color": "text",
          "index": 37
         },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 38
+        },
         "OVERDUE": {
          "color": "red",
-         "index": 38
+         "index": 39
         },
         "APPROVED": {
          "color": "green",
-         "index": 39
+         "index": 40
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 40
+         "index": 41
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 41
+         "index": 42
         },
         "success": {
          "color": "green",
-         "index": 42
+         "index": 43
         },
         "failure": {
          "color": "red",
-         "index": 43
+         "index": 44
         },
         "Pending": {
          "color": "orange",
-         "index": 44
+         "index": 45
         },
         "Accepted": {
          "color": "green",
-         "index": 45
+         "index": 46
         },
         "Baseline": {
          "color": "text",
-         "index": 46
+         "index": 47
         }
        }
       }
@@ -1514,7 +1533,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc",
       "resources": [
        "$workspace"
       ],
@@ -1663,61 +1682,65 @@
          "color": "blue",
          "index": 32
         },
-        "RUNNING": {
+        "OLD_CALLER": {
          "color": "text",
          "index": 33
         },
-        "NONE": {
+        "RUNNING": {
          "color": "text",
          "index": 34
         },
-        "CANCELLED": {
+        "NONE": {
          "color": "text",
          "index": 35
         },
-        "SKIPPED": {
+        "CANCELLED": {
          "color": "text",
          "index": 36
         },
-        "NOT_RUN": {
+        "SKIPPED": {
          "color": "text",
          "index": 37
         },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 38
+        },
         "OVERDUE": {
          "color": "red",
-         "index": 38
+         "index": 39
         },
         "APPROVED": {
          "color": "green",
-         "index": 39
+         "index": 40
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 40
+         "index": 41
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 41
+         "index": 42
         },
         "success": {
          "color": "green",
-         "index": 42
+         "index": 43
         },
         "failure": {
          "color": "red",
-         "index": 43
+         "index": 44
         },
         "Pending": {
          "color": "orange",
-         "index": 44
+         "index": 45
         },
         "Accepted": {
          "color": "green",
-         "index": 45
+         "index": 46
         },
         "Baseline": {
          "color": "text",
-         "index": 46
+         "index": 47
         }
        }
       }
@@ -1987,61 +2010,65 @@
          "color": "blue",
          "index": 32
         },
-        "RUNNING": {
+        "OLD_CALLER": {
          "color": "text",
          "index": 33
         },
-        "NONE": {
+        "RUNNING": {
          "color": "text",
          "index": 34
         },
-        "CANCELLED": {
+        "NONE": {
          "color": "text",
          "index": 35
         },
-        "SKIPPED": {
+        "CANCELLED": {
          "color": "text",
          "index": 36
         },
-        "NOT_RUN": {
+        "SKIPPED": {
          "color": "text",
          "index": 37
         },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 38
+        },
         "OVERDUE": {
          "color": "red",
-         "index": 38
+         "index": 39
         },
         "APPROVED": {
          "color": "green",
-         "index": 39
+         "index": 40
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 40
+         "index": 41
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 41
+         "index": 42
         },
         "success": {
          "color": "green",
-         "index": 42
+         "index": 43
         },
         "failure": {
          "color": "red",
-         "index": 43
+         "index": 44
         },
         "Pending": {
          "color": "orange",
-         "index": 44
+         "index": 45
         },
         "Accepted": {
          "color": "green",
-         "index": 45
+         "index": 46
         },
         "Baseline": {
          "color": "text",
-         "index": 46
+         "index": 47
         }
        }
       }
@@ -2340,7 +2367,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and conclusion != \"success\", \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| order by started_at desc\n| take 200\n| project Started = started_at, PR = pr_number, Repository = repo, Gate, Mode = mode, Warnings = warnings,\n    [\"Duration (min)\"] = round(duration_s / 60.0, 1), [\"Estimated minutes\"] = billable_minutes, Event = event,\n    Commit = substring(commit, 0, 7), link_run = run_url, link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"OLD_CALLER\", \"OLD_CALLER\",\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| order by started_at desc\n| take 200\n| project Started = started_at, PR = pr_number, Repository = repo, Gate, Mode = mode, Warnings = warnings,\n    [\"Duration (min)\"] = round(duration_s / 60.0, 1), [\"Estimated minutes\"] = billable_minutes, Event = event,\n    Commit = substring(commit, 0, 7), link_run = run_url, link_pr = iff(isnotempty(repo) and isnotnull(pr_number), strcat(\"https://github.com/\", repo, \"/pull/\", tostring(pr_number)), \"\"), link_commit = iff(isnotempty(repo) and isnotempty(commit), strcat(\"https://github.com/\", repo, \"/commit/\", commit), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -2489,61 +2516,65 @@
          "color": "blue",
          "index": 32
         },
-        "RUNNING": {
+        "OLD_CALLER": {
          "color": "text",
          "index": 33
         },
-        "NONE": {
+        "RUNNING": {
          "color": "text",
          "index": 34
         },
-        "CANCELLED": {
+        "NONE": {
          "color": "text",
          "index": 35
         },
-        "SKIPPED": {
+        "CANCELLED": {
          "color": "text",
          "index": 36
         },
-        "NOT_RUN": {
+        "SKIPPED": {
          "color": "text",
          "index": 37
         },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 38
+        },
         "OVERDUE": {
          "color": "red",
-         "index": 38
+         "index": 39
         },
         "APPROVED": {
          "color": "green",
-         "index": 39
+         "index": 40
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 40
+         "index": 41
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 41
+         "index": 42
         },
         "success": {
          "color": "green",
-         "index": 42
+         "index": 43
         },
         "failure": {
          "color": "red",
-         "index": 43
+         "index": 44
         },
         "Pending": {
          "color": "orange",
-         "index": 44
+         "index": 45
         },
         "Accepted": {
          "color": "green",
-         "index": 45
+         "index": 46
         },
         "Baseline": {
          "color": "text",
-         "index": 46
+         "index": 47
         }
        }
       }
@@ -3059,61 +3090,65 @@
          "color": "blue",
          "index": 32
         },
-        "RUNNING": {
+        "OLD_CALLER": {
          "color": "text",
          "index": 33
         },
-        "NONE": {
+        "RUNNING": {
          "color": "text",
          "index": 34
         },
-        "CANCELLED": {
+        "NONE": {
          "color": "text",
          "index": 35
         },
-        "SKIPPED": {
+        "CANCELLED": {
          "color": "text",
          "index": 36
         },
-        "NOT_RUN": {
+        "SKIPPED": {
          "color": "text",
          "index": 37
         },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 38
+        },
         "OVERDUE": {
          "color": "red",
-         "index": 38
+         "index": 39
         },
         "APPROVED": {
          "color": "green",
-         "index": 39
+         "index": 40
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 40
+         "index": 41
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 41
+         "index": 42
         },
         "success": {
          "color": "green",
-         "index": 42
+         "index": 43
         },
         "failure": {
          "color": "red",
-         "index": 43
+         "index": 44
         },
         "Pending": {
          "color": "orange",
-         "index": 44
+         "index": 45
         },
         "Accepted": {
          "color": "green",
-         "index": 45
+         "index": 46
         },
         "Baseline": {
          "color": "text",
-         "index": 46
+         "index": 47
         }
        }
       }

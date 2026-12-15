@@ -98,7 +98,7 @@ def _pr_api():
         f"/repos/{REPO}/actions/runs?head_sha={'c' * 40}": {"workflow_runs": []},
         f"/repos/{REPO}/actions/runs/900/attempts/1/jobs": {"jobs": [
             _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z"),
-            _job("verdict", "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", "failure")]},
+            _job("Final verdict", "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", "failure")]},
     }, graphql={"data": {"repository": {"pullRequests": {"nodes": [
         {"number": 51, "reviewDecision": "REVIEW_REQUIRED"}, {"number": 52, "reviewDecision": None}]}}}})
 
@@ -136,7 +136,8 @@ def _runs_api(archive=None):
     other = _run(1003, ".github/workflows/codeql.yml", "schedule")
     jobs = {"jobs": [_job("a", "2026-12-14T10:00:00Z", "2026-12-14T10:01:01Z"),     # 2 minutes
                      _job("b", "2026-12-14T10:00:00Z", "2026-12-14T10:00:20Z"),     # 1 minute
-                     _job("c", "2026-12-14T10:00:00Z", "2026-12-14T10:00:00Z", "skipped")]}
+                     _job("c", "2026-12-14T10:00:00Z", "2026-12-14T10:00:00Z", "skipped"),
+                     _job("Final verdict", "2026-12-14T10:07:00Z", "2026-12-14T10:07:00Z")]}     # 0 minutes
     return FakeApi({
         f"/repos/{REPO}/actions/runs?status=completed": {"workflow_runs": [other, gate, push]},
         f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs": jobs,
@@ -161,7 +162,7 @@ def test_run_rows_shape():
     assert set(runs) == {"1001", "1002"}                 # codeql is not a gate run
     assert runs["1001"]["overall"] == "PASS" and runs["1001"]["mode"] == "full" and runs["1001"]["warnings"] == 1
     assert runs["1001"]["harness_version"] == "3.3.1" and runs["1001"]["pr_number"] == 51
-    assert runs["1002"]["overall"] == "MISSING" and runs["1002"]["mode"] is None   # no archive: never a pass
+    assert runs["1002"]["overall"] == "MISSING" and runs["1002"]["mode"] == "full"   # no archive: never a pass
     checks = [r for r in by["pr_check"] if r["run_id"] == "1001"]
     assert [(c["check_id"], c["outcome"], c["mode"]) for c in checks] == [
         ("PR-04", "PASS", "full"), ("PR-02", "WARN", "full"), ("PR-01", "BLOCK", "full")]
@@ -423,15 +424,15 @@ def test_pr_run_conclusion_is_the_verdict_job_not_the_archive():
     api = _runs_api(_zip({C.ARCHIVE_MEMBER: _verdict("PASS", [{"check_id": "PR-04", "outcome": "PASS"}])}))
     api.routes[f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs"] = {"jobs": [
         _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z", "failure"),
-        _job("verdict", "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", "failure")]}
+        _job("Final verdict", "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", "failure")]}
     rows, _ = C.run_rows(api, REPO, NOW)
     run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
     assert run["overall"] == "PASS" and run["conclusion"] == "failure"
     spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
-    assert 'overall == "PASS" and conclusion != "success", "ERROR"' in bd.PR_RUNS
-    assert bd.PR_RUNS.index('conclusion != "success", "ERROR"') < bd.PR_RUNS.index('overall == "PASS", "PASS"')
+    rule = 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"'
+    assert rule in bd.PR_RUNS and bd.PR_RUNS.index(rule) < bd.PR_RUNS.index('overall == "PASS", "PASS"')
 
 
 def test_missing_verdict_job_never_takes_the_run_conclusion():
@@ -450,4 +451,86 @@ def test_missing_verdict_job_never_takes_the_run_conclusion():
         _job("harness / Secrets", "2026-12-14T10:00:00Z", "2026-12-14T10:01:00Z")]}
     rows, _ = C.run_rows(api, REPO, NOW)
     run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
-    assert run["overall"] == "PASS" and run["conclusion"] is None   # the dashboard shows ERROR
+    assert run["overall"] == "MISSING" and run["conclusion"] is None and run["mode"] is None
+
+
+# ----------------------------------------------------------------------------------- gate job names (3.3.0)
+
+def _gate_case(job_names, archive_overall="PASS", archive_rows=None, conclusion="success"):
+    rows_in = archive_rows or [{"check_id": "PR-04", "outcome": "PASS"}]
+    api = _runs_api(_zip({C.ARCHIVE_MEMBER: _verdict(archive_overall, rows_in)}))
+    api.routes[f"/repos/{REPO}/actions/runs/1001/attempts/1/jobs"] = {"jobs": [
+        _job(n, "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", conclusion) for n in job_names]}
+    rows, _ = C.run_rows(api, REPO, NOW)
+    run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
+    checks = [r for r in rows if r["RecordType"] == "pr_check" and r["run_id"] == "1001"]
+    return run, checks
+
+
+def _shown(run) -> str:
+    """The dashboard's Gate rule (PR_RUNS) for one row, in Python."""
+    o, c, m, w = run["overall"], run.get("conclusion"), run.get("mode"), run.get("warnings") or 0
+    if o == "OLD_CALLER":
+        return "OLD_CALLER"
+    if o == "PASS" and (c != "success" or m != "full"):
+        return "ERROR"
+    if o in ("FAIL", "DRAFT") and c == "success":
+        return "ERROR"
+    return {"PASS": "PASS with warnings" if w else "PASS", "FAIL": "BLOCKED", "DRAFT": "DRAFT"}.get(o, "ERROR")
+
+
+def test_only_a_successful_final_verdict_with_a_pass_archive_is_pass():
+    run, checks = _gate_case(["Final verdict"])
+    assert (run["mode"], run["conclusion"], _shown(run)) == ("full", "success", "PASS") and checks
+    run, _ = _gate_case(["Final verdict"], conclusion="failure")
+    assert _shown(run) == "ERROR"
+
+
+def test_old_verdict_job_is_old_caller_never_pass_and_not_a_failure():
+    run, checks = _gate_case(["verdict"])
+    assert run["overall"] == "OLD_CALLER" and run["mode"] is None and run["conclusion"] is None
+    assert _shown(run) == "OLD_CALLER" and checks == []
+    assert C._gate_job([{"name": "verdict"}]) == ("old", {"name": "verdict"})
+
+
+def test_draft_verdict_job_is_never_pass_and_the_api_decides_the_mode():
+    run, _ = _gate_case(["Draft verdict"])                                  # archive says full PASS
+    assert run["mode"] == "draft" and run["overall"] == "MISSING" and _shown(run) != "PASS"
+    draft_rows = [{"check_id": "PR-04", "outcome": "PASS"}, {"check_id": "PR-06", "outcome": "NOT_RUN", "reason": "draft"}]
+    run, checks = _gate_case(["Draft verdict"], archive_overall="DRAFT", archive_rows=draft_rows)
+    assert (run["mode"], run["overall"], run["conclusion"], _shown(run)) == ("draft", "DRAFT", "draft", "DRAFT")
+    assert {c["mode"] for c in checks} == {"draft"}
+    run, checks = _gate_case(["Final verdict"], archive_overall="DRAFT", archive_rows=draft_rows)  # archive says draft
+    assert run["overall"] == "MISSING" and checks == []
+
+
+@pytest.mark.parametrize("names", [[], ["Final verdict", "Draft verdict"], ["Final verdict", "Final verdict"],
+                                   ["Final verdict", "verdict"], ["Verdict"]])
+def test_no_single_known_gate_job_is_missing(names):
+    run, checks = _gate_case(names)
+    assert run["overall"] == "MISSING" and run["mode"] is None and run["conclusion"] is None and checks == []
+    assert _shown(run) == "ERROR"
+
+
+def test_verdict_on_head_from_the_gate_job():
+    for names, want in (([("Final verdict", "success")], "PASS"), ([("Final verdict", "failure")], "FAIL"),
+                        ([("Draft verdict", "success")], "DRAFT"), ([("verdict", "success")], "OLD_CALLER"),
+                        ([("harness / Secrets", "success")], "MISSING")):
+        api = _pr_api()
+        api.routes[f"/repos/{REPO}/actions/runs/900/attempts/1/jobs"] = {"jobs": [
+            _job(n, "2026-12-14T10:06:00Z", "2026-12-14T10:06:10Z", c) for n, c in names]}
+        rows = {r["pr_number"]: r for r in C.security_pr_rows(api, REPO, NOW)}
+        assert rows[51]["conclusion"] == want, names
+
+
+def test_dashboard_gate_rule_matches_the_python_mirror():
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    bd = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    q = bd.PR_RUNS
+    order = ['overall == "OLD_CALLER", "OLD_CALLER"', 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"',
+             'overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR"', 'overall == "PASS", "PASS"']
+    assert [q.index(x) for x in order] == sorted(q.index(x) for x in order)
+    assert ("OLD_CALLER", "text") in bd.GATE_SERIES and bd.STATUS_COLOURS["OLD_CALLER"] == "text"
+    assert 'Gate !in ("DRAFT", "OLD_CALLER")' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
+                                                            for p in bd.ACTIVITY_TILES if p["title"] == "Blocked runs %")

@@ -224,6 +224,23 @@ def pages(api, path: str, key: str | None = None, max_pages: int = 10):
 
 # ------------------------------------------------------------------------------ security_pr
 
+# The caller's outer gate job (3.3.0): its name says the mode, from the Actions API, never from the
+# archive. "Final verdict" is the required check; "Draft verdict" a draft run's; "verdict" a caller
+# from before 3.3.0 (shown as OLD_CALLER: grey, never a pass, not a failure).
+FINAL_CHECK, DRAFT_CHECK, OLD_CHECK = "Final verdict", "Draft verdict", "verdict"
+
+
+def _gate_job(jobs) -> tuple[str | None, dict | None]:
+    """(mode, job): "full", "draft" or "old" from exactly one recognised outer job; else (None, None)
+    (none ran, or several: never trusted)."""
+    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK, OLD_CHECK)}
+    found = [(n, js) for n, js in named.items() if js]
+    if len(found) != 1 or len(found[0][1]) != 1:
+        return None, None
+    name, (job,) = found[0]
+    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft", OLD_CHECK: "old"}[name], job
+
+
 def _verdict_on_head(api, repo: str, sha: str) -> str:
     """The `verdict` job's conclusion on the newest pr-gate run for this commit (the required
     check), from the Actions API (actions: read; checks: read is not granted to the nightly).
@@ -242,7 +259,11 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
                           "jobs", max_pages=2))
     except CollectError:
         jobs = []
-    job = next((j for j in jobs if j.get("name") == "verdict"), None)
+    mode, job = _gate_job(jobs)
+    if mode == "draft":
+        return "DRAFT"
+    if mode == "old":
+        return "OLD_CALLER"
     if job is None:
         return "MISSING"   # never the run's conclusion: a run can succeed without the required job
     return CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
@@ -431,19 +452,25 @@ def run_rows(api, repo: str, now: datetime) -> tuple[list[dict], list[str]]:
             notes.append(f"pr_run rows: archives read for the newest {MAX_ARCHIVES} pr-gate runs only")
         base = {"repo": repo, "workflow": PR_GATE, "run_id": w["run_id"], "attempt": attempt, "pr_number": w["pr_number"],
                 "event": w["event"], "started_at": w["started_at"], "commit": w["commit"], "run_url": w["run_url"]}
-        # The required `verdict` job's conclusion, from the Actions API (not from the archive, which
-        # the pull request could have written): the dashboard counts a run as PASS only when this
-        # is success and the archive agrees. No such job: no conclusion (shown as ERROR), never the
-        # run's own conclusion.
-        vjob = next((j for j in jobs or [] if j.get("name") == "verdict"), None)
-        rows.append({"RecordType": PR_RUN, **base, "conclusion": vjob.get("conclusion") if vjob else None, "duration_s": w["duration_s"],
-                     "billable_minutes": w["billable_minutes"],
-                     # No readable archive: MISSING, never a pass.
-                     "overall": a["overall"] if a else "MISSING", "mode": a["mode"] if a else None,
+        # Mode and conclusion from the Actions API (the caller's outer job), never from the archive,
+        # which the pull request could have written. The dashboard shows PASS only for a "Final
+        # verdict" job that succeeded and an archive that says PASS in full mode.
+        api_mode, vjob = _gate_job(jobs)
+        overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
+        mode = api_mode if api_mode in ("full", "draft") else None
+        if api_mode == "old":
+            overall = "OLD_CALLER"
+        elif api_mode is None or (a and a["mode"] != api_mode):
+            overall = "MISSING"                            # no outer job we know, or the archive disagrees
+        conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
+        rows.append({"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
+                     "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
                      "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None})
+        if overall in ("MISSING", "OLD_CALLER"):
+            continue                                       # check rows only from an archive the API agrees with
         for c in (a or {}).get("checks", []):
             rows.append({"RecordType": PR_CHECK, **base, "check_id": c["check_id"], "outcome": c["outcome"],
-                         "reason": c["reason"], "mode": a["mode"]})
+                         "reason": c["reason"], "mode": mode})
     return rows, notes
 
 
