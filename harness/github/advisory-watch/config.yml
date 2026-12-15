@@ -39,6 +39,8 @@ feeds:
       max_pages: 10
   nvd:
     enabled: false           # optional; polled at most every 2 hours when on
+    # Shown in the run summary (feeds.nvd: NOT_CONFIGURED) while the feed is off.
+    turn_on: "set feeds.nvd.enabled: true in harness/github/advisory-watch/config.yml (the harness repo; a product repo uses the harness's copy), give the stack-manifest components a cpe, and optionally pass NVD_API_KEY for a higher rate limit"
     options:
       lookback_days: 7
       request_delay_seconds: 6

@@ -203,3 +203,15 @@ def test_verdict_payloads_keep_infra_without_results_dir(config_dir, monkeypatch
     ]}
     out = {p["check_id"]: p["status"] for p in cli._verdict_payloads(v, "nightly-estate")}
     assert out == {"AW-HEARTBEAT": "INFRA", "EST-06": "FAIL"}
+
+
+def test_summary_line_counts_azure_rows(routes, tmp_path):
+    """3.1.2 printed "sent 0" when every row reached Azure Monitor (204): sent counted Teams only."""
+    run, _ = _run(routes, tmp_path, [pay()], env=AZURE_ENV, azure_poster=lambda u, b, h=None: 204)
+    line = run.summary(1)
+    assert run.azure_rows > 0 and f"azure_monitor sent {run.azure_rows} rows (HTTP 204)" in line
+    assert "teams sent 0 (not_configured)" in line
+    failed, _ = _run(routes, tmp_path / "f", [pay()], env=AZURE_ENV, azure_poster=lambda u, b, h=None: 500)
+    assert "azure_monitor FAILED (HTTP 500)" in failed.summary(1) and failed.azure_rows == 0
+    off, _ = _run(routes, tmp_path / "o", [pay()], env={})
+    assert "azure_monitor not sent (" in off.summary(1)
