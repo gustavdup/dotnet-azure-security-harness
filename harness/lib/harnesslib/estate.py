@@ -201,7 +201,7 @@ def fix_hint(row: dict) -> str:
 
 def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, dict] | None, str]:
     """{alert number: {"error_type", "parent"}} for open alerts whose security update failed (an error
-    and no pull request), from GraphQL RepositoryVulnerabilityAlert.dependabotUpdate. Kept: the error
+    and no pull request), and {alert number: {"pr_number"}} for those with a Dependabot pull request, from GraphQL RepositoryVulnerabilityAlert.dependabotUpdate. Kept: the error
     code, and the parent package@version when the body names one (parent_from_error, strict
     pattern). Never the error's title or other body text. (None, why) when it cannot be read."""
     if gh_graphql is None:
@@ -220,10 +220,13 @@ def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, dict] | None, str]:
         for n in va.get("nodes") or []:
             upd = (n or {}).get("dependabotUpdate") or {}
             err = upd.get("error")
-            if err and not upd.get("pullRequest"):
+            pr = (upd.get("pullRequest") or {}).get("number")
+            if err and not pr:
                 out[int(n["number"])] = {
                     "error_type": re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown",
                     "parent": parent_from_error(err.get("body"))}
+            elif isinstance(pr, int):
+                out[int(n["number"])] = {"pr_number": pr}
         info = va.get("pageInfo") or {}
         if not info.get("hasNextPage") or not info.get("endCursor"):
             break
@@ -283,8 +286,9 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
             "suppressed": ghsa in suppressed, "url": a.get("html_url") or None,
         })
         f = (failed or {}).get(int(num)) if isinstance(num, int) else None
-        rows[-1].update(update_error=(f or {}).get("error_type"), update_parent=(f or {}).get("parent"))
-        rows[-1]["fix"] = fix_hint(rows[-1]) if f else None
+        rows[-1].update(update_error=(f or {}).get("error_type"), update_parent=(f or {}).get("parent"),
+                        pr_number=(f or {}).get("pr_number"))
+        rows[-1]["fix"] = fix_hint(rows[-1]) if rows[-1]["update_error"] else None
     return rows
 
 

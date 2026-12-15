@@ -15,6 +15,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import aggregate as A
@@ -860,6 +861,54 @@ def _versions_rows(ver: dict) -> list[dict]:
     return rows
 
 
+MAX_VULN_ROWS = 1000  # one Logs Ingestion call takes 1 MB; a vuln_alert row is about 500 bytes
+
+
+def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict], str]:
+    """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
+    Sent only when notify.schema_level() >= 2 (see cmd_notify).
+
+    dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
+    harness/azure/results/main.bicep (overdueBase) see one item per alert. due is the end of the
+    due day as a datetime: EST-07 calls an alert overdue when today is after its due date, so the
+    row carries <due date + 1 day>T00:00:00Z and `due < TimeGenerated` turns true on the first run
+    after the due day, the same night EST-07 fails. Suppressed alerts are state Acknowledged (the
+    overdue rules only look at Open). Above MAX_VULN_ROWS the most urgent are kept (overdue, KEV,
+    nearest due, oldest) and the second value says how many were left out."""
+    now = now or datetime.now(timezone.utc)
+    repo = str(rep.get("repository") or "") or None
+    rows = []
+    for r in rep.get("dependabot_alerts") or []:
+        num = r.get("number")
+        if not isinstance(num, int):
+            continue
+        due = None
+        if r.get("due"):
+            due = (datetime.fromisoformat(str(r["due"])[:10]) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            first = datetime.strptime(str(r.get("first_detected")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            age = max(0, (now - first).days)
+        except ValueError:
+            age = None
+        rows.append({"RecordType": "vuln_alert", "check_id": "EST-07", "repo": repo,
+                     "dedup_key": f"EST-07:dependabot:{num}",
+                     "state": "Acknowledged" if r.get("suppressed") else "Open",
+                     "severity": r.get("severity"), "kev": bool(r.get("kev")), "due": due,
+                     "package": r.get("package"), "ecosystem": r.get("ecosystem") or None,
+                     "ghsa": r.get("ghsa") or None, "cve": (r.get("cves") or [None])[0],
+                     "scope": r.get("scope") or None, "fix_version": r.get("fixed_version"),
+                     "age_days": age, "update_error": r.get("update_error"),
+                     "pr_number": r.get("pr_number") if isinstance(r.get("pr_number"), int) else None,
+                     "url": r.get("url")})
+    rows.sort(key=lambda x: (x["state"] != "Open", not (x["due"] and x["due"] <= now.strftime("%Y-%m-%dT%H:%M:%SZ")),
+                             not x["kev"], x["due"] or "9999", -(x["age_days"] or 0)))
+    note = ""
+    if len(rows) > MAX_VULN_ROWS:
+        note = f"vuln_alert rows: sent the {MAX_VULN_ROWS} most urgent of {len(rows)} open Dependabot alerts"
+        rows = rows[:MAX_VULN_ROWS]
+    return rows, note
+
+
 def cmd_notify(a):
     routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
@@ -877,6 +926,14 @@ def cmd_notify(a):
     ver = Path(a.archive) / "versions.json"
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
+    # Schema 2 rows only when the workspace declares their columns (HARNESS_AZURE_SCHEMA >= 2);
+    # a 3.1.3 install's stream would drop them.
+    alerts = Path(a.archive) / "dependabot-alerts.json"
+    if notify.schema_level() >= 2 and alerts.exists():
+        vrows, note = _vuln_alert_rows(json.loads(alerts.read_text(encoding="utf-8")))
+        rows += vrows
+        if note:
+            print(f"::notice::{note}")
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
     return run.exit_code
