@@ -186,7 +186,7 @@ def job_markdown(js: JobStatus, job: str) -> str:
                          f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(js.rows)
-    lines.append(f"The `verdict` job applies the same rules to every check and is the only required check. Harness {harness_version()}.")
+    lines.append(f"The \"Final verdict\" check applies the same rules to every check and is the only required check. Harness {harness_version()}.")
     return "\n".join(lines) + "\n"
 
 

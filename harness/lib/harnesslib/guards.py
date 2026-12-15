@@ -140,29 +140,40 @@ def _is_harness_call(ref: str, job: dict, source: str) -> bool:
 _EXPR = re.compile(r"\$\{\{.*?\}\}", re.S)
 
 
+# The required check is the caller's `verdict` job, shown as "Final verdict" (3.3). Both names are
+# reserved: "Final verdict" is what the ruleset requires, and the old `verdict` must not come back.
+REQUIRED_CHECK = "Final verdict"
+RESERVED_NAMES = ("verdict", "final verdict")
+
+
+def _norm_name(name) -> str:
+    return " ".join(str(name).split()).lower()
+
+
 def _is_verdict(jname, job: dict) -> bool:
-    return str(jname).lower() == "verdict" or str(job.get("name", "")).strip().lower() == "verdict"
+    return str(jname).lower() == "verdict" or _norm_name(job.get("name", "")) in RESERVED_NAMES
 
 
 def _name_could_be_verdict(job: dict) -> bool:
-    """A job `name:` with an expression (`${{ format('ver{0}','dict') }}`, `${{ matrix.n }}`) that
-    could render as `verdict`: its literal text, in order, fits into "verdict" with the expressions
-    filling the gaps (they can render to anything). `Build ${{ matrix.os }}` cannot; `ver${{ x }}`
-    and a bare `${{ matrix.n }}` can. Such a job could report the required check, so WF-01 refuses it."""
-    name = str(job.get("name", "")).strip()
+    """A job `name:` with an expression (`${{ format('Final {0}','verdict') }}`, `${{ matrix.n }}`)
+    that could render as a reserved name ("Final verdict" or `verdict`): its literal text, in order,
+    fits into the name with the expressions filling the gaps (they can render to anything).
+    `Build ${{ matrix.os }}` cannot; `Final ${{ x }}`, `ver${{ x }}` and a bare `${{ matrix.n }}`
+    can. Such a job could report the required check, so WF-01 refuses it."""
+    name = " ".join(str(job.get("name", "")).split())
     if "${{" not in name:
         return False
     parts = _EXPR.split(name)
     if len(parts) == 1:          # "${{" without a closing "}}": not an expression GitHub renders; refuse
         return True
-    pattern = ".*".join(re.escape(x) for x in parts)
-    return re.fullmatch(pattern, "verdict", re.I) is not None
+    pattern = r".*".join(r"\s*".join(re.escape(w) for w in x.split(" ")) for x in parts)
+    return any(re.fullmatch(pattern, n, re.I) is not None for n in RESERVED_NAMES)
 
 
 def _expression_verdict_problem(path: str, jname, job: dict) -> list[str]:
     if _name_could_be_verdict(job):
         return [_P("wf-verdict-name-expression", path, f"{path}:{jname}: job name {str(job.get('name')).strip()!r} is an "
-                   f"expression that could render as `verdict` (the required check); give it a literal name")]
+                   f"expression that could render as 'Final verdict' (the required check); give it a literal name")]
     return []
 
 
@@ -181,11 +192,11 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
     request gate must be one of them. A branch, a tag or another repo is refused: it would run
     harness code nobody released or reviewed.
 
-    The required `verdict` check: exactly one job may be named `verdict` (job id or name) in the
-    workflows that run on events, and it must be the caller's verdict job, shaped like the template
-    (needs the gate call, if: always(), reads its verdict output, fails unless it is pass, no
-    continue-on-error). A pull request can still edit its own caller; CODEOWNERS on .github/ is what
-    keeps such an edit reviewed. WF-01 makes the drift visible and blocks it."""
+    The required check "Final verdict": exactly one job may have job id `verdict` or the name
+    "Final verdict" (or the old name `verdict`) in the workflows that run on events, and it must
+    be the caller's verdict job, shaped like the template (needs the gate call, if: always(), reads
+    its verdict output, fails unless it is pass, no continue-on-error). A pull request can still
+    edit its own caller; CODEOWNERS on .github/ is what keeps such an edit reviewed. WF-01 makes the drift visible and blocks it."""
     problems: list[str] = []
     gate_calls: list[tuple[str, str]] = []
     verdicts: list[tuple[str, str, dict]] = []
@@ -236,14 +247,14 @@ def harness_source_problems(files: dict[str, str], source: str, verdict_template
 
 def verdict_problems(gate_calls: list[tuple[str, str]], verdicts: list[tuple[str, str, dict]],
                      template: dict | None) -> list[str]:
-    """The one required check `verdict`: one job, in the gate caller's workflow, shaped like the template."""
+    """The one required check "Final verdict" (job id `verdict`): one job, in the gate caller's workflow, shaped like the template."""
     out = []
     if not verdicts:
-        return [_P("wf-verdict-duplicate", ".github/workflows", ".github/workflows: no `verdict` job; copy it from "
+        return [_P("wf-verdict-duplicate", ".github/workflows", ".github/workflows: no `verdict` job (the \"Final verdict\" check); copy it from "
                    "harness/templates/caller/pr-gate.yml (it is the required check)")]
     if len(verdicts) > 1:
         names = ", ".join(f"{p}:{j}" for p, j, _ in verdicts)
-        out.append(_P("wf-verdict-duplicate", ".github/workflows", f".github/workflows: {len(verdicts)} jobs are named verdict "
+        out.append(_P("wf-verdict-duplicate", ".github/workflows", f".github/workflows: {len(verdicts)} jobs are named verdict or Final verdict "
                       f"({names}); only the gate caller's may be, or another workflow can satisfy the required check"))
     gate_files = {p: j for p, j in gate_calls}
     for path, jname, job in verdicts:
@@ -286,7 +297,7 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
             if not isinstance(job, dict):
                 continue
             if _is_verdict(jname, job) and (path.rsplit("/", 1)[-1], str(jname)) not in allowed:
-                out.append(_P("wf-verdict-duplicate", path, f"{path}:{jname}: a job named verdict; only the gate's may be (the required check)"))
+                out.append(_P("wf-verdict-duplicate", path, f"{path}:{jname}: a job named verdict or Final verdict; only the gate's may be (the required check)"))
             elif not _is_verdict(jname, job):
                 out += _expression_verdict_problem(path, jname, job)
     return out

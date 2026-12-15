@@ -15,7 +15,7 @@ The security tests run in their own PR gate job, **"Security tests (access, tena
 - The job runs every test project in the solution whose name (the `.csproj` file name) matches a pattern in `security_test_projects` in the settings folder's `app.yml` (`.harness/app.yml`). The defaults are `*.SecurityTests` and `*.ProductionExposureTests`. Matching ignores case.
 - Every xUnit test in those projects counts. There is no list to register a test in.
 - All other test projects run in the build job as **PR-06** (unit tests).
-- Any failed test fails PR-06-SEC. The job turns red and PR-06-SEC fails the `verdict`.
+- Any failed test fails PR-06-SEC. The job turns red and PR-06-SEC fails the "Final verdict".
 - A skipped test is not a pass. Any skipped or not-run test fails PR-06-SEC, so delete or fix a test rather than skipping it.
 - If no project matches the patterns, PR-06-SEC fails with `no_security_tests_found`. It never passes with no security tests.
 - The job builds the security test projects itself, with NuGet Audit off. So a vulnerable package (PR-01) or a red build job never stops the security tests.

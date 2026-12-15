@@ -1,4 +1,4 @@
-"""updates.yml: auto-merge decisions (never major, never docker, never without verdict) and the Semgrep rule source."""
+"""updates.yml: auto-merge decisions (never major, never docker, never without the required "Final verdict") and the Semgrep rule source."""
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHIPPED = REPO / "harness" / "config" / "updates.yml"
 BOT = "dependabot[bot]"
 PATCH, MINOR, MAJOR = "version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"
-GATED = {"verdict"}
+GATED = {"Final verdict"}
 
 
 # The NuGet directory as shipped (the app root, harness/config/app.yml).
@@ -105,6 +105,19 @@ def test_never_without_verdict_as_a_required_check(tmp_path):
     assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, None).allow
 
 
+def test_only_final_verdict_counts_as_the_gate(tmp_path):
+    """3.3: the required check is "Final verdict" (exact name). A base branch whose ruleset still
+    requires the old `verdict`, or only the draft check, or a look-alike, is not gated: refuse."""
+    cfg = _cfg(tmp_path, nuget="patch-and-minor")
+    assert U.REQUIRED_CHECK == "Final verdict"
+    for checks in ({"verdict"}, {"Draft verdict"}, {"Draft: quick checks"}, {"Verdict"}, {"final verdict"},
+                   {"Final verdict "}, {"Final Verdict"}, {"Security checks / Results and fix-it summary"},
+                   {"verdict", "Draft verdict", "CodeQL"}):
+        d = U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, checks)
+        assert not d.allow and "'Final verdict' is not a required status check" in d.reason, (checks, d)
+    assert U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {"Final verdict", "CodeQL"}).allow
+
+
 def test_job_matching_by_directory(tmp_path):
     cfg = _cfg(tmp_path, pip_tools="patch")
     assert U.decide(cfg, BOT, "pip", "/harness/github/advisory-watch", PATCH, GATED).allow
@@ -118,15 +131,15 @@ def test_required_checks_from_rulesets_and_protection():
     def gh(path):
         if "/rules/branches/" in path:
             return 200, [{"type": "pull_request"}, {"type": "required_status_checks", "parameters": {
-                "required_status_checks": [{"context": "verdict"}]}}]
+                "required_status_checks": [{"context": "Final verdict"}]}}]
         return 404, None
-    assert U.required_checks(gh, "o/r", "main") == {"verdict"}
+    assert U.required_checks(gh, "o/r", "main") == {"Final verdict"}
 
     def gh2(path):
         if "/branches/main" in path and "/rules/" not in path:
-            return 200, {"protection": {"required_status_checks": {"contexts": ["verdict"]}}}
+            return 200, {"protection": {"required_status_checks": {"contexts": ["Final verdict"]}}}
         return 200, []
-    assert U.required_checks(gh2, "o/r", "main") == {"verdict"}
+    assert U.required_checks(gh2, "o/r", "main") == {"Final verdict"}
     assert U.required_checks(lambda p: (403, None), "o/r", "main") is None
 
 

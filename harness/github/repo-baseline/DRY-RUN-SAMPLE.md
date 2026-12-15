@@ -84,7 +84,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "verdict"
+            "context": "Final verdict"
           }
         ]
       }
@@ -412,7 +412,7 @@ gh api --method POST repos/example-owner/example-repo/rulesets --input - <<'JSON
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "verdict"
+            "context": "Final verdict"
           }
         ]
       }

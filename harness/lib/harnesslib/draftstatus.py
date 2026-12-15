@@ -1,10 +1,10 @@
 """Draft mode (3.3): the plain status of a draft pull request's quick checks.
 
 A draft run is never a pass. The inner verdict job reports `draft-pass` or `draft-fail` instead of
-`pass` or `fail`, and the caller's required job then reports under the name "Draft: quick checks"
-(its `name:` reads the same output). The required check `verdict` is not reported for a draft head,
+`pass` or `fail`, and the caller's required job then reports under the name "Draft verdict" (its
+`name:` reads the same output). The required check "Final verdict" is not reported for a draft head,
 so GitHub shows it as expected, never as passed. Marking the pull request ready for review runs the
-full gate, which reports `verdict`.
+full gate, which reports "Final verdict".
 
 `draft-pass` needs all three: the aggregator's draft exit code, an overall DRAFT and no quick check
 that blocks or could not finish (INFRA). Anything else, a missing or unreadable verdict included,
@@ -23,7 +23,8 @@ from pathlib import Path
 
 EXIT_DRAFT = 4  # aggregate.EXIT_DRAFT: quick checks found nothing that blocks
 PROBLEM_OUTCOMES = ("BLOCK", "INFRA")
-DRAFT_CHECK_NAME = "Draft: quick checks"
+DRAFT_CHECK_NAME = "Draft verdict"
+FINAL_CHECK_NAME = "Final verdict"  # the required check
 NEXT_STEP = ("The full security checks run when you mark this pull request ready for review (gh pr ready). "
              "Merging needs the full checks.")
 
