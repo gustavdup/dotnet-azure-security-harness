@@ -143,9 +143,27 @@ def test_a_gitleaksignore_file_is_called_out(repo, tmp_path):
     assert p.returncode == 0 and ".gitleaksignore" in p.stderr and "HX-SUPPRESS" in p.stderr
 
 
-@pytest.mark.skipif(not shutil.which("gitleaks"), reason="real Gitleaks not installed (the stub tests above still run)")
-def test_real_gitleaks_blocks_a_staged_secret_and_redacts_it(repo):
+def _real_gitleaks(tmp_path: Path) -> Path | None:
+    """A real Gitleaks: the one on PATH, else the image the gate pins, run through Docker with the
+    test's folders mounted at the same paths (GitHub's ubuntu runners have Docker)."""
+    if shutil.which("gitleaks"):
+        return Path(shutil.which("gitleaks"))
+    if not shutil.which("docker"):
+        return None
+    image = (ROOT / "harness" / "images" / "gitleaks" / "Dockerfile").read_text().split("FROM", 1)[1].split()[0]
+    shim = tmp_path / "realbin" / "gitleaks"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\n"
+                    'd=$(pwd -P); t="${TMPDIR:-/tmp}"; tr=$(cd "$t" && pwd -P)\n'
+                    f'exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$d:$d" -v "$t:$t" -v "$tr:$tr" -w "$d" {image} "$@"\n')
+    shim.chmod(0o755)
+    return shim
+
+
+@pytest.mark.skipif(not (shutil.which("gitleaks") or shutil.which("docker")), reason="neither Gitleaks nor Docker")
+def test_real_gitleaks_blocks_a_staged_secret_and_redacts_it(repo, tmp_path):
     r, env = repo
+    env = {**env, "HARNESS_GITLEAKS": str(_real_gitleaks(tmp_path)), "TMPDIR": str(tmp_path)}
     value = "abcDEF" + "1234567890" + "xyzSECRET"  # built at run time: this file holds no secret
     (r / "appsettings.json").write_text('{\n "SecurityKey": "' + value + '"\n}\n')
     _git(r, "add", "appsettings.json", env=env)
