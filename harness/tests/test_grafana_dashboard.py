@@ -1,5 +1,6 @@
-"""The Grafana dashboard (harness/azure/grafana): generated file current, valid, portable, and every
-HarnessResults_CL query uses only columns that harness/azure/results/main.bicep declares."""
+"""The Grafana dashboards (harness/azure/grafana): three generated files current, valid, portable;
+every query passes the offline syntax check and uses only columns that
+harness/azure/results/main.bicep declares; panel ids unique; header links on each."""
 import importlib.util
 import json
 import re
@@ -13,7 +14,9 @@ spec = importlib.util.spec_from_file_location("build_dashboard", GRAFANA / "buil
 B = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(B)
 
-DASH = json.loads((GRAFANA / "dashboard.json").read_text(encoding="utf-8"))
+FILES = {k: GRAFANA / d["file"] for k, d in B.DASHBOARDS.items()}
+DASHES = {k: json.loads(f.read_text(encoding="utf-8")) for k, f in FILES.items()}
+ACTION, HEALTH, ACTIVITY = DASHES["action"], DASHES["health"], DASHES["activity"]
 
 
 def schema_columns() -> set[str]:
@@ -28,12 +31,20 @@ def all_panels(panels):
         yield from all_panels(p.get("panels", []))
 
 
-def la_queries():
-    for v in DASH["templating"]["list"]:
+def panels_of(dash):
+    return list(all_panels(dash["panels"]))
+
+
+def by_title(dash, title):
+    return next(p for p in panels_of(dash) if p["title"] == title)
+
+
+def la_queries(dash):
+    for v in dash["templating"]["list"]:
         q = v.get("query")
         if isinstance(q, dict) and "azureLogAnalytics" in q:
             yield f"variable {v['name']}", q["azureLogAnalytics"]["query"]
-    for p in all_panels(DASH["panels"]):
+    for p in all_panels(dash["panels"]):
         for t in p.get("targets", []):
             if "azureLogAnalytics" in t:
                 yield p["title"], t["azureLogAnalytics"]["query"]
@@ -42,14 +53,16 @@ def la_queries():
 # Words in a query that are not column references: KQL operators and keywords, macros, the result
 # column names the queries make (aliases, collected per query below) and table names.
 KQL_WORDS = set("""
-where summarize by extend project order asc desc join kind leftouter on and or not in has startswith
+where summarize by extend project order asc desc join kind leftouter inner on and or not in has startswith
 between take distinct count true false null real datetime let typeof string int bool dynamic matches regex top
-HarnessResults_CL PrimaryResult
+lookup union
+HarnessResults_CL PrimaryResult CheckNames check_title check_internal
 """.split())
 
 
 def column_refs(kql: str) -> set[str]:
-    q = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', kql)          # string literals
+    q = re.sub(r"let CheckNames = datatable\(.*?\];", "", kql, flags=re.S)  # the check-name table
+    q = re.sub(r'@?"(?:[^"\\]|\\.)*"', '""', q)          # string literals
     q = re.sub(r"'(?:[^'\\]|\\.)*'", "''", q)
     q = re.sub(r'\[""\]', "", q)                           # ["Display name"] (now empty)
     q = re.sub(r"\$__\w+|\$\w+", "", q)                     # Grafana macros and variables
@@ -63,24 +76,73 @@ def column_refs(kql: str) -> set[str]:
     return refs
 
 
-def test_generated_file_is_current():
-    assert B.build() == DASH, "run python3 harness/azure/grafana/build_dashboard.py"
+def test_generated_files_are_current():
+    for k, dash in B.build_all().items():
+        assert dash == DASHES[k], f"{k}: run python3 harness/azure/grafana/build_dashboard.py"
+    assert not (GRAFANA / "dashboard.json").exists(), "the single dashboard.json of 3.3.0 and earlier is replaced"
+
+
+def test_three_dashboards_keep_the_resource_names_and_uids():
+    assert {k: d["uid"] for k, d in DASHES.items()} == {
+        "action": "security-harness", "health": "security-harness-health", "activity": "security-harness-activity"}
+    for d in DASHES.values():
+        assert len(d["uid"]) <= 30 and d["title"].startswith("Security harness: ")
 
 
 def test_fits_bicep_load_json_content():
-    assert len((GRAFANA / "dashboard.json").read_text(encoding="utf-8")) < 1_000_000
+    total = 0
+    for f in FILES.values():
+        n = len(f.read_text(encoding="utf-8"))
+        assert n < 1_000_000, f
+        total += n
+    assert total < 3_000_000  # the ARM template limit is 4 MB
+
+
+@pytest.mark.parametrize("key", list(B.DASHBOARDS))
+def test_panel_ids_are_unique(key):
+    ids = [p["id"] for p in panels_of(DASHES[key])]
+    assert len(ids) == len(set(ids)) and all(isinstance(i, int) and i > 0 for i in ids)
+
+
+@pytest.mark.parametrize("key", list(B.DASHBOARDS))
+def test_header_links_to_the_other_two(key):
+    links = DASHES[key]["links"]
+    assert [l["url"] for l in links] == [B.link_marker(k) for k in B.DASHBOARDS if k != key]
+    nav = DASHES[key]["panels"][1]
+    assert nav["type"] == "text" and all(B.link_marker(k) in nav["options"]["content"] for k in B.DASHBOARDS if k != key)
+    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    for k in B.DASHBOARDS:
+        assert f"'{B.link_marker(k)}'" in bicep, k
+
+
+def test_every_query_passes_the_offline_syntax_check():
+    out = list(B.queries())
+    assert len(out) >= 50
+    assert {k for k, *_ in out} == set(B.DASHBOARDS)
+    bad = {(k, t): B.lint(q) for k, t, _, q in out if B.lint(q)}
+    assert not bad, bad
+
+
+def test_lint_catches_broken_queries():
+    assert B.lint('T | where x == "a"') == []
+    assert B.lint('T | where strcat("a", repo') != []          # the GH helper used wrongly
+    assert B.lint('T | where x == "a') != []                    # string not closed
+    assert B.lint("T | wher x == 1") != []                     # unknown operator
+    assert B.lint("let a = T | where x == 1\na") != []          # let without ;
+    assert B.lint("T | where $__timeFilter(TimeGenerated)") != []
 
 
 def test_harness_queries_use_declared_columns():
     cols = schema_columns()
     assert {"alert_title", "latest_version"} <= cols and not {"title", "latest"} & cols
     bad = {}
-    for title, kql in la_queries():
-        if "HarnessResults_CL" not in kql:
-            continue
-        missing = column_refs(kql) - cols - {"TimeGenerated"}
-        if missing:
-            bad[title] = sorted(missing)
+    for key, dash in DASHES.items():
+        for title, kql in la_queries(dash):
+            if "HarnessResults_CL" not in kql:
+                continue
+            missing = column_refs(kql) - cols - {"TimeGenerated"}
+            if missing:
+                bad[(key, title)] = sorted(missing)
     assert not bad, f"columns not in main.bicep: {bad}"
 
 
@@ -88,81 +150,142 @@ def test_column_check_catches_reserved_names():
     assert "title" in column_refs('HarnessResults_CL | project Alert = title')
     assert "alert_title" in column_refs('HarnessResults_CL | project Alert = alert_title')
     assert "latest" not in column_refs('HarnessResults_CL | where x == "latest"')
+    assert "check_title" not in column_refs(B.CHECK_NAMES + "\nHarnessResults_CL\n" + B.NAMED)
+
+
+def test_checks_show_plain_titles_with_the_id_beside_them():
+    assert B.NAMES["PR-04"] == ("Secrets in code", False)
+    assert B.NAMES["HX-POLICY"] == ("Harness settings valid", False)
+    assert B.NAMES["HX-RESULTS"] == ("Result files readable and unchanged", False)
+    for internal in ("HX-SELFTEST", "HX-VERSIONS", "AW-HEARTBEAT"):
+        assert B.NAMES[internal][1] is True, internal
+    assert '"PR-04", "Secrets in code", false' in B.CHECK_NAMES
+    q = by_title(HEALTH, "Latest status per check")["targets"][0]["azureLogAnalytics"]["query"]
+    assert "Check = CheckName, Id = check_id" in q
+
+
+def test_internal_checks_are_on_health_not_action_needed():
+    a = by_title(ACTION, "Open alerts (pages first)")["targets"][0]["azureLogAnalytics"]["query"]
+    h = by_title(HEALTH, "Harness alerts (the harness's own checks)")["targets"][0]["azureLogAnalytics"]["query"]
+    assert "| where Internal == false" in a and "| where Internal == true" in h
 
 
 @pytest.mark.parametrize("name", ["ds", "sub", "workspace", "repository", "workflow", "status", "state"])
 def test_variables_present(name):
-    assert name in {v["name"] for v in DASH["templating"]["list"]}
+    assert any(name in {v["name"] for v in d["templating"]["list"]} for d in DASHES.values())
+
+
+def test_variables_are_only_those_a_dashboard_uses():
+    assert "state" not in {v["name"] for v in ACTIVITY["templating"]["list"]}
+    for d in DASHES.values():
+        names = {v["name"] for v in d["templating"]["list"]}
+        assert {"ds", "sub", "workspace", "repository"} <= names
 
 
 def test_state_defaults_to_open_and_time_range_is_set():
-    state = next(v for v in DASH["templating"]["list"] if v["name"] == "state")
+    state = next(v for v in ACTION["templating"]["list"] if v["name"] == "state")
     assert state["current"]["value"] == "Open"
-    assert DASH["time"]["from"].startswith("now-")
+    for d in DASHES.values():
+        assert d["time"]["from"].startswith("now-")
 
 
 def test_no_hard_coded_workspace_or_subscription():
-    text = (GRAFANA / "dashboard.json").read_text(encoding="utf-8")
-    assert not re.search(r"/subscriptions/[0-9a-f]{8}", text, re.I)
-    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text, re.I)
-    assert B.DEFAULT_SUBSCRIPTION in text and B.DEFAULT_WORKSPACE in text
     bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
     assert B.DEFAULT_SUBSCRIPTION in bicep and B.DEFAULT_WORKSPACE in bicep
+    for f in FILES.values():
+        text = f.read_text(encoding="utf-8")
+        assert not re.search(r"/subscriptions/[0-9a-f]{8}", text, re.I)
+        assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text, re.I)
+        assert B.DEFAULT_SUBSCRIPTION in text and B.DEFAULT_WORKSPACE in text
+        assert f"loadJsonContent('{f.name}')" in bicep
 
 
 def test_every_query_goes_through_the_variables():
-    for p in all_panels(DASH["panels"]):
-        for t in p.get("targets", []):
-            assert t["datasource"] == {"type": "grafana-azure-monitor-datasource", "uid": "${ds}"}
-            if "azureLogAnalytics" in t:
-                assert t["azureLogAnalytics"]["resources"] == ["$workspace"]
-            else:
-                assert t["subscriptions"] == ["$sub"]
+    for d in DASHES.values():
+        for p in all_panels(d["panels"]):
+            for t in p.get("targets", []):
+                assert t["datasource"] == {"type": "grafana-azure-monitor-datasource", "uid": "${ds}"}
+                if "azureLogAnalytics" in t:
+                    assert t["azureLogAnalytics"]["resources"] == ["$workspace"]
+                else:
+                    assert t["subscriptions"] == ["$sub"]
 
 
-def test_layout_glossary_tiles_then_alerts_then_rows():
-    top = DASH["panels"]
-    glossary = top[0]
-    assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
-    for word in ("PASS", "INFRA", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
-        assert word in glossary["panels"][0]["options"]["content"], word
-    stats = [p for p in top if p["type"] == "stat"]
-    assert len(stats) >= 5 and len({p["gridPos"]["y"] for p in stats}) == 1
-    alerts = next(p for p in top if p["title"] == "Recent important alerts")
-    assert alerts["gridPos"]["y"] == stats[0]["gridPos"]["y"] + stats[0]["gridPos"]["h"]
-    assert "Sent to" in alerts["targets"][0]["azureLogAnalytics"]["query"]
-    rows = [p["title"] for p in top if p["type"] == "row"]
-    assert rows == ["What the words mean", "PR gates", "Advisories", "Identity (Azure alerts)", "Versions and updates"]
+def test_layout_glossary_nav_tiles_then_panels_then_rows():
+    for key, d in DASHES.items():
+        top = d["panels"]
+        glossary = top[0]
+        assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
+        for word in ("PASS", "INFRA", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
+            assert word in glossary["panels"][0]["options"]["content"], word
+        stats = [p for p in top if p["type"] == "stat"]
+        assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
+    assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
+        "What the words mean", "Advisories", "Identity (Azure alerts)"]
+    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["What the words mean", "Versions and updates"]
+    assert [p["title"] for p in ACTIVITY["panels"] if p["type"] == "row"] == ["What the words mean"]
+
+
+def test_roadmap_panels_are_where_the_roadmap_puts_them():
+    titles = {k: {p["title"] for p in panels_of(d)} for k, d in DASHES.items()}
+    assert {"Open page alerts", "Main blocked", "Overdue Dependabot alerts", "Open critical and high Dependabot alerts",
+            "Failed security updates (Dependabot could not open a fix)",
+            "Dependabot security pull requests waiting for approval", "Suppressions expiring in 14 days"} <= titles["action"]
+    assert {"Heartbeat: latest run and last success per workflow and repo", "Checks in ERROR (latest run)",
+            "Delivery failures (7 days)", "Harness version per repo", "Update jobs (Dependabot must run every week)",
+            "Reader tokens (expiry)", "Settings drift (GH-BASELINE)",
+            "Gates in warn mode (each flips to blocking on its date)",
+            "Nightly collectors (rows for the dashboards)"} <= titles["health"]
+    assert {"Pull request gate outcomes per day", "Checks that block most (pull requests)",
+            "Warnings per check over time (pull requests)", "Run durations and estimated minutes per workflow",
+            "Minutes by gate mode (pull requests)", "Dependabot pull requests opened and merged",
+            "Gate minutes, last 30 days"} <= titles["activity"]
+
+
+def test_snapshot_panels_read_the_newest_complete_collection():
+    """Dependabot alerts: the newest nightly whose EST-07 ran (not INFRA). Pull requests: the newest
+    collector run whose marker says PASS. Runs: one row per run and attempt (the window overlaps)."""
+    assert 'check_id == "EST-07" and outcome != "INFRA"' in B.VULNS
+    assert 'source == "security_pr" and outcome == "PASS"' in B.PRS
+    assert "by repo, run_id, attempt" in B.RUNS and "by repo, run_id, attempt" in B.PR_RUNS
+    assert "by repo, run_id, attempt, check_id" in B.PR_CHECKS
+
+
+def test_missing_archive_is_error_never_pass():
+    assert '"DRAFT", "ERROR")' in B.PR_RUNS     # anything not PASS, FAIL or DRAFT (MISSING, UNKNOWN) is ERROR
+    assert 'overall == "PASS" and warnings > 0, "PASS with warnings"' in B.PR_RUNS
 
 
 def test_every_column_link_is_a_real_data_link_opening_a_new_tab():
     """No data source link (Logs query blade) survives; each data link points at a link_* column the query makes."""
     n = 0
-    for p in all_panels(DASH["panels"]):
-        fc = p.get("fieldConfig")
-        if not fc:
-            continue
-        overrides = fc["overrides"]
-        assert overrides[0] == {"matcher": {"id": "byRegexp", "options": "/.*/"},
-                                "properties": [{"id": "links", "value": []}]}, p["title"]
-        q = json.dumps(p["targets"])
-        for o in overrides[1:]:
-            for prop in o["properties"]:
-                if prop["id"] == "links":
-                    for link in prop["value"]:
-                        n += 1
-                        assert link["targetBlank"] is True
-                        field = re.fullmatch(r"\$\{__data\.fields\.(link_\w+)\}", link["url"]).group(1)
-                        assert field in q, (p["title"], field)
-        for link in p.get("links", []):
-            assert link["targetBlank"] is True and link["url"].startswith("https://")
-    assert n >= 30
+    for d in DASHES.values():
+        for p in all_panels(d["panels"]):
+            fc = p.get("fieldConfig")
+            if not fc:
+                continue
+            overrides = fc["overrides"]
+            assert overrides[0] == {"matcher": {"id": "byRegexp", "options": "/.*/"},
+                                    "properties": [{"id": "links", "value": []}]}, p["title"]
+            q = json.dumps(p["targets"])
+            for o in overrides[1:]:
+                for prop in o["properties"]:
+                    if prop["id"] == "links":
+                        for link in prop["value"]:
+                            n += 1
+                            assert link["targetBlank"] is True
+                            field = re.fullmatch(r"\$\{__data\.fields\.(link_\w+)\}", link["url"]).group(1)
+                            assert field in q, (p["title"], field)
+            for link in p.get("links", []):
+                assert link["targetBlank"] is True and link["url"].startswith("https://")
+    assert n >= 60
 
 
 def test_multi_value_variables_send_all_for_contains():
-    for v in DASH["templating"]["list"]:
-        if v.get("multi"):
-            assert v["includeAll"] and v["allValue"] == "all", v["name"]
+    for d in DASHES.values():
+        for v in d["templating"]["list"]:
+            if v.get("multi"):
+                assert v["includeAll"] and v["allValue"] == "all", v["name"]
 
 
 def test_colours_are_value_mappings_never_green_by_default():
@@ -170,58 +293,57 @@ def test_colours_are_value_mappings_never_green_by_default():
     assert words["Sev0"] == "red" and words["Sev1"] == "orange" and words["Sev2"] == "yellow"
     assert words["Sev3"] == "blue" and words["New"] == "red" and words["Acknowledged"] == "orange"
     assert words["Closed"] == "green" and words["INFRA"] == "orange" and words["FAIL"] == "red"
-    for p in all_panels(DASH["panels"]):
-        if p["type"] == "table":
-            assert p["fieldConfig"]["defaults"]["color"] == {"mode": "fixed", "fixedColor": "transparent"}, p["title"]
+    assert words["MISSING"] == "orange" and words["OVERDUE"] == "red"
+    for d in DASHES.values():
+        for p in all_panels(d["panels"]):
+            if p["type"] == "table":
+                assert p["fieldConfig"]["defaults"]["color"] == {"mode": "fixed", "fixedColor": "transparent"}, p["title"]
 
 
 def test_tabs_layout_has_the_same_panels():
-    v2 = B.build("tabs")
-    tabs = [t["spec"]["title"] for t in v2["layout"]["spec"]["tabs"]]
-    assert tabs == ["Overview", "PR gates", "Advisories", "Identity (Azure alerts)", "Versions and updates", "What the words mean"]
-    v1_panels = [p for p in all_panels(DASH["panels"]) if p["type"] != "row"]
-    assert len(v2["elements"]) == len(v1_panels)
-    assert {v["spec"]["name"] for v in v2["variables"]} == {v["name"] for v in DASH["templating"]["list"]}
+    for key in B.DASHBOARDS:
+        v1 = DASHES[key]
+        v2 = B.build(key, "tabs")
+        tabs = [t["spec"]["title"] for t in v2["layout"]["spec"]["tabs"]]
+        assert tabs[0] == "Overview" and tabs[-1] == "What the words mean"
+        v1_panels = [p for p in all_panels(v1["panels"]) if p["type"] != "row"]
+        assert len(v2["elements"]) == len(v1_panels)
+        assert {v["spec"]["name"] for v in v2["variables"]} == {v["name"] for v in v1["templating"]["list"]}
+        assert v2["links"] == v1["links"]
 
 
 def test_tables_sort_newest_first_page_and_colour_statuses():
-    tables = [p for p in all_panels(DASH["panels"]) if p["type"] == "table"]
+    tables = [p for d in DASHES.values() for p in all_panels(d["panels"]) if p["type"] == "table"]
     assert tables
     for p in tables:
         assert p["options"]["footer"]["enablePagination"] is True
         words = p["fieldConfig"]["defaults"]["mappings"][0]["options"]
         assert {"PASS", "FAIL", "INFRA", "WARN", "NOT_CONFIGURED"} <= set(words)
-    by_title = {p["title"]: p for p in tables}
-    assert by_title["Pages sent (alerts that paged the on-duty person)"]["options"]["sortBy"] == [
+    assert by_title(ACTION, "Pages sent (alerts that paged the on-duty person)")["options"]["sortBy"] == [
         {"displayName": "Time", "desc": True}]
 
 
-def test_queries_mode_fills_every_macro():
-    out = list(B.queries())
-    assert len(out) >= 20
-    for title, kind, q in out:
-        assert not re.search(r"\$[A-Za-z_]", q), (title, q)
-
-
 def test_outcome_chart_series_have_fixed_colours_and_error_label():
-    p = next(p for p in all_panels(DASH["panels"]) if p["title"] == "Check results over time")
+    p = by_title(ACTIVITY, "Check results over time (main branch and nightly)")
     assert p["fieldConfig"]["defaults"]["displayName"] == "${__field.labels.outcome}"
     colours = {o["matcher"]["options"]: o["properties"][0]["value"]["fixedColor"]
                for o in p["fieldConfig"]["overrides"][1:]}
     assert colours == {"PASS": "green", "FAIL": "red", "BLOCK": "red", "ERROR": "orange", "WARN": "yellow",
                        "NOT_CONFIGURED": "text"}
     assert '"INFRA", "ERROR"' in p["targets"][0]["azureLogAnalytics"]["query"]
+    g = by_title(ACTIVITY, "Pull request gate outcomes per day")
+    colours = {o["matcher"]["options"]: o["properties"][0]["value"]["fixedColor"] for o in g["fieldConfig"]["overrides"][1:]}
+    assert colours == dict(B.GATE_SERIES)
 
 
 def test_infra_is_shown_as_error():
     assert B.STATUS_MAPPINGS[0]["options"]["INFRA"]["text"] == "ERROR"
-    status = next(v for v in DASH["templating"]["list"] if v["name"] == "status")
+    status = next(v for v in HEALTH["templating"]["list"] if v["name"] == "status")
     assert {"text": "ERROR", "value": "INFRA", "selected": False} in status["options"]
     assert "ERROR** (stored as INFRA)" in B.GLOSSARY
 
 
-def test_heartbeat_takes_result_from_the_latest_run():
-    p = next(p for p in all_panels(DASH["panels"]) if p["title"].startswith("Heartbeat"))
-    q = p["targets"][0]["azureLogAnalytics"]["query"]
-    assert "by workflow, run_id" in q and "arg_max(TimeGenerated, run_id, Overall" in q
+def test_heartbeat_takes_result_from_the_latest_run_per_repo():
+    q = by_title(HEALTH, "Heartbeat: latest run and last success per workflow and repo")["targets"][0]["azureLogAnalytics"]["query"]
+    assert "by repo, workflow, run_id" in q and "arg_max(TimeGenerated, run_id, Overall" in q
     assert 'LastSuccess = maxif(TimeGenerated, Overall == "PASS")' in q
