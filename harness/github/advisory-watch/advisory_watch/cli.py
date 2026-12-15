@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from .http import Http
 from .manifest import ConfigError, load_manifest, load_yaml
-from .rules import parse_rules
+from .rules import load_rules
 from .runner import EXIT_CONFIG, RunOptions, run
 from .sinks import build_sinks
 
@@ -19,7 +20,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser(prog="advisory-watch", description=__doc__)
     ap.add_argument("--config", default=str(HERE / "config.yml"))
     ap.add_argument("--manifest", default=None, help="defaults to config 'manifest'")
-    ap.add_argument("--rules", default=None, help="defaults to config 'paging_rules'")
+    ap.add_argument("--rules", default=None, help="alert-routes.yml (its advisory_watch section); defaults to config 'alert_routes'")
     ap.add_argument("--state-dir", default=None, help="defaults to config 'state_dir'")
     ap.add_argument("--baseline", action="store_true", help="seed the state from current feeds without alerting")
     ap.add_argument(
@@ -41,7 +42,16 @@ def main(argv=None) -> int:
         cfg = load_yaml(cfg_path)
         base = cfg_path.parent
         manifest = load_manifest(Path(args.manifest) if args.manifest else base / cfg.get("manifest", "stack-manifest.yml"))
-        rules = parse_rules(load_yaml(Path(args.rules) if args.rules else base / cfg.get("paging_rules", "paging-rules.yml")))
+        # The harness's own alert-routes.yml (config 'alert_routes'); a 3.2.x config.yml names
+        # 'paging_rules' instead, read for 3.3.x only.
+        default = base / cfg.get("alert_routes", cfg.get("paging_rules", "../../config/alert-routes.yml"))
+        rules, notes = load_rules(Path(args.rules) if args.rules else default, default)
+        if "paging_rules" in cfg and "alert_routes" not in cfg:
+            notes.append("config.yml: paging_rules is read for 3.3.x only; name the harness's alert-routes.yml in alert_routes")
+        for n in notes:
+            print(f"advisory-watch: note: {n}", file=sys.stderr)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(f"::warning title=alert routing::{n}")
         state_dir = Path(args.state_dir) if args.state_dir else base / cfg.get("state_dir", ".state")
         sink_cfgs = cfg.get("sinks") or []
         if args.sink:

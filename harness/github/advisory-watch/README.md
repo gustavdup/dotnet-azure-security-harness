@@ -12,7 +12,7 @@ Each run:
 1. reads every enabled public feed;
 2. matches each advisory against `stack-manifest.yml`;
 3. drops anything already alerted (dedup state);
-4. decides per match whether it pages, using `paging-rules.yml`;
+4. decides per match whether it pages, using the `advisory_watch` section of `alert-routes.yml`;
 5. sends alerts to the configured sinks as the shared harness payload;
 6. saves state and writes a harness result file.
 
@@ -24,7 +24,6 @@ the other feeds still run.
 | Path | What it is |
 |---|---|
 | `stack-manifest.yml` | The components the team runs (example values) |
-| `paging-rules.yml` | When a match pages. Rules live here, not in code |
 | `config.yml` | Feeds on or off, feed options, sinks, state directory |
 | `alert-payload.schema.json` | JSON Schema for the shared alert payload |
 | `advisory_watch/feeds/` | One module per feed, all `FeedAdapter` subclasses |
@@ -89,7 +88,7 @@ For each advisory and each component:
      and overlap: **high** confidence.
    - If they are known and do not overlap: **no match**, and no keyword fallback.
    - If either is unknown: confidence comes from `unknown_version_confidence`
-     in `paging-rules.yml` (default **high**). This is deliberate. The FortiOS
+     in `alert-routes.yml` `advisory_watch` (default **high**). This is deliberate. The FortiOS
      version is unknown today, and with `low` a KEV entry for FortiOS could
      never page.
 2. **Keyword match** on title and summary, word-bounded: always **low**.
@@ -112,7 +111,12 @@ refused rather than guessed (the Fortinet adapter converts that one phrase).
 
 ## Paging rules
 
-From `paging-rules.yml`. Only KEV pages. A match **pages** when any `page_when` rule holds:
+From the `advisory_watch` section of `alert-routes.yml` (`<settings>/alert-routes.yml`, else the harness's
+`harness/config/alert-routes.yml`; the workflow passes it with `--rules`). Until 3.2.x this was a separate
+`paging-rules.yml`; 3.3.x still reads that file name, with a note, and a 3.2.x `alert-routes.yml`
+without the section runs with the harness's rules, also with a note. Only KEV pages, enforced in
+code: a `page_when` rule without `kev: true` is a configuration error. A match **pages** when any
+`page_when` rule holds:
 
 | Rule | Condition |
 |---|---|
@@ -125,8 +129,8 @@ From `paging-rules.yml`. Only KEV pages. A match **pages** when any `page_when` 
 |---|---|---|
 | `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours |
 
-`alert-routes.yml` (`github.page_allowed_sources`, `github.notify_escalation`) must say the same;
-a test fails when the two files disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
+`github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
+page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
 the rules file says; this is enforced in the code and in the payload schema
 (`page: true` requires `confidence: high` and `status: FAIL`).
 

@@ -1,4 +1,5 @@
-"""Paging rules, loaded from paging-rules.yml.
+"""Paging rules: the `advisory_watch` section of alert-routes.yml (load_rules). Until 3.2.x they
+were a separate paging-rules.yml; that file name is still read in 3.3.x, with a note.
 
 A rule is a mapping of conditions that must all hold. Supported conditions:
   kev: true|false
@@ -6,23 +7,25 @@ A rule is a mapping of conditions that must all hold. Supported conditions:
   internet_facing: true|false
   confidence: high|low
   feeds: [cisa_kev, ...]
-A match pages when any rule holds. Low-confidence matches never page, whatever
-the rules say (this is enforced in code as well as stated in the file).
+A match pages when any rule holds. Enforced in code whatever the file says: a page_when rule must
+say `kev: true` (only KEV pages), and low-confidence matches never page.
 
 notify_when: rules with the same conditions that never page. A match that holds one goes to the
 teams route (ag-harness-notify on the Azure side) and is escalated when still open after
-`escalate_if_open_hours` (an Azure rule). <settings>/alert-routes.yml `notify_escalation` says
-the same; a test keeps the two files in step.
+`escalate_if_open_hours` (an Azure rule). `item` names its not_wake_up entry in alert-routes.yml.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from .manifest import ConfigError
+from .manifest import ConfigError, load_yaml
 from .models import CONFIDENCES, SEVERITIES, Match
 
 _ALLOWED = {"name", "kev", "severity", "internet_facing", "confidence", "feeds"}
-_NOTIFY_ALLOWED = _ALLOWED | {"route", "escalate_if_open_hours"}
+_NOTIFY_ALLOWED = _ALLOWED | {"route", "escalate_if_open_hours", "item"}
+SECTION = "advisory_watch"          # the section of alert-routes.yml these rules live in
+LEGACY_NAME = "paging-rules.yml"    # read in 3.3.x only, with a note
 
 
 @dataclass
@@ -52,6 +55,9 @@ def parse_rules(data: dict) -> Rules:
         bad = set(r) - _ALLOWED
         if bad:
             raise ConfigError(f"unknown paging rule keys: {sorted(bad)}")
+        if r.get("kev") is not True:
+            raise ConfigError(f"page_when {r.get('name', 'unnamed rule')}: only KEV pages; a page_when rule needs "
+                              "`kev: true` (a non-KEV match goes to the teams route: use notify_when)")
         _check_conditions(r)
     notify = data.get("notify_when") or []
     if not isinstance(notify, list):
@@ -112,3 +118,32 @@ def notify_rule(m: Match, rules: Rules) -> dict | None:
         if _rule_holds(rule, m):
             return rule
     return None
+
+
+def load_rules(path: Path, default: Path | None = None) -> tuple[Rules, list[str]]:
+    """The one loader for the paging rules. `path`: an alert-routes.yml (its advisory_watch
+    section), or a 3.2.x paging-rules.yml. `default`: the harness's own alert-routes.yml, used when
+    `path` is an alert-routes.yml from before 3.3.0 without the section. Returns the rules and the
+    notes to show (the old file name or a missing section; read for one release)."""
+    path = Path(path)
+    data = load_yaml(path)
+    if SECTION in data:
+        section = data[SECTION]
+        if not isinstance(section, dict):
+            raise ConfigError(f"{path.name}: {SECTION} must be a mapping")
+        return parse_rules(section), []
+    if "page_when" in data:
+        return parse_rules(data), [
+            f"{path.name}: the paging rules moved into alert-routes.yml (section {SECTION}) in 3.3.0; "
+            f"{LEGACY_NAME} is read for 3.3.x only. Move its content under `{SECTION}:` and delete it"]
+    legacy = path.parent / LEGACY_NAME
+    if legacy.is_file():
+        return parse_rules(load_yaml(legacy)), [
+            f"{path.name} has no {SECTION} section, so {legacy.name} next to it was read (3.3.x only). "
+            f"Move its content under `{SECTION}:` in {path.name} and delete {legacy.name}"]
+    if default is not None and Path(default).resolve() != path.resolve():
+        rules, _ = load_rules(Path(default))
+        return rules, [
+            f"{path.name} has no {SECTION} section (an alert-routes.yml from before 3.3.0): the harness's "
+            f"paging rules were used. Copy the {SECTION} section from harness/templates/settings/alert-routes.yml"]
+    raise ConfigError(f"{path.name}: no {SECTION} section (the paging rules, merged from {LEGACY_NAME} in 3.3.0)")

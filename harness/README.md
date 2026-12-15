@@ -481,7 +481,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | N-6 | Key Vault access policy or RBAC change (Sev 1, daytime) | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | N-7 | Advisory match that is not in KEV | [Security owner]; [Network owner] for Fortinet | Read the advisory. Record affected or not affected. |
 | N-8 | Role assignment at subscription scope, new app registration or consent grant | [Entra admin] | Confirm with the actor the same working day. |
-| N-9 | Critical advisory on an internet-facing component, not in KEV (`paging-rules.yml` `notify_when`) | [Security owner]; [Network owner] for Fortinet | Record affected or not the same working day. Escalated if still open after 24 hours. |
+| N-9 | Critical advisory on an internet-facing component, not in KEV (`alert-routes.yml` `advisory_watch.notify_when`) | [Security owner]; [Network owner] for Fortinet | Record affected or not the same working day. Escalated if still open after 24 hours. |
 | N-10 | Dependabot alert overdue (EST-07: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update | [Security owner] | Apply the fix or a suppression (capped by severity), or change the parent package Dependabot could not move. |
 
 ### How the GitHub side routes
@@ -491,7 +491,7 @@ The notify step (`harnesslib notify`) sends each alert to one route:
 - `page`: only for `advisory-watch` and `EST-01`, only for KEV sources (`cisa_kev`, `EST-01`,
   `dependabot-kev`), only with `page=true`. A critical advisory on an internet-facing component
   that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
-  hours (`notify_when` in `paging-rules.yml`, `notify_escalation` in `alert-routes.yml`).
+  hours (`advisory_watch.notify_when` in `alert-routes.yml`, the one place since 3.3.0).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule `harness-w6-kev-page`
   turns that row into an SMS and voice page through `ag-harness-page` (with escalation).
 - `teams`: Teams post plus a `HarnessResults_CL` row.
