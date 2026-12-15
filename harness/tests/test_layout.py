@@ -129,7 +129,7 @@ case "$*" in
   "account show"*) echo 00000000-0000-0000-0000-000000000000 ;;
   "monitor diagnostic-settings subscription list"*) [ -n "${FAKE_SUB_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_SUB_EXPORTS:-}" ;;
   "rest --method get"*) [ -n "${FAKE_ENTRA_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
-  "resource list"*" -g "*) printf '%b' "${FAKE_RG_RESOURCES:-}" ;;
+  "resource list"*" -g "*) [ -n "${FAKE_RG_LIST_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_RG_RESOURCES:-}" ;;
   "resource list"*scheduledQueryRules*) printf '%b' "${FAKE_OTHER_W4:-}" ;;
   "group show"*) [ -n "${FAKE_RG_EXISTS:-}" ] && echo "$FAKE_RG_EXISTS" ;;
   "identity show"*clientId*) echo cid-123 ;;
@@ -533,3 +533,39 @@ def test_setup_only_and_add_repo_keep_an_existing_install_s_names(tmp_path):
     two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
     p, calls, _ = _setup(tmp_path, "--add-repo", "owner/second", extra=_NEW, env={**env, "FAKE_RG_RESOURCES": two})
     assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stderr and "variable set" not in calls
+def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
+    """Before 3.2.0 RETENTION_DAYS set HarnessResults_CL's retention; shrinking it would delete rows."""
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="RETENTION_DAYS='730'\n")
+    assert "kept 730 days" in p.stdout
+    p, _, _ = _setup(tmp_path, "--only", "missed-run-rules", extra="RETENTION_DAYS='500'\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 500
+
+
+
+def test_setup_unclear_names_are_never_saved_as_a_choice(tmp_path):
+    """A refused run must not leave a derived name in setup.env that the next run takes as chosen."""
+    two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
+    env = {"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"}
+    p, calls, cfg = _setup(tmp_path, extra=_NEW, env=env)
+    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and "log-harness-app" not in cfg
+    (tmp_path / "saved.env").write_text(cfg)
+    # Run again on what the first run left behind.
+    import os
+    bin_ = tmp_path / "bin"
+    e = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SHIM_LOG": str(tmp_path / "calls2.log"), **env}
+    p = subprocess.run(["bash", str(ROOT / "harness" / "azure" / "setup.sh"), "--config", str(tmp_path / "saved.env"), "--yes"],
+                       capture_output=True, text=True, env=e, timeout=120)
+    calls2 = (tmp_path / "calls2.log").read_text()
+    assert p.returncode != 0 and "deployment" not in calls2 and "log-harness-app" not in calls2
+
+
+def test_setup_refuses_when_an_existing_group_cannot_be_listed(tmp_path):
+    p, calls, cfg = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
+    assert p.returncode != 0 and "Could not list the resources in" in p.stdout
+    assert "deployment" not in calls and "dcr-harness-app-results" not in calls + cfg + p.stdout
+    p, calls, _ = _setup(tmp_path, "--only", "missed-run-rules", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
+    assert p.returncode != 0 and "deployment group create" not in calls
+    # A group that does not exist yet cannot be listed either: that is a new install.
+    p, calls, _ = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1"})
+    assert p.returncode == 0 and "dcr-harness-app-results" in p.stdout

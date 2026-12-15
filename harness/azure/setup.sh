@@ -105,6 +105,12 @@ ask() {  # ask KEY "question" default [validator-regex] [help]
   done
 }
 yesno='^(yes|no)$'
+# Harness rows: 365 days, or longer when RETENTION_DAYS (which set the table's retention before
+# 3.2.0) asks for more. Shrinking retention deletes rows, so an upgrade never lowers it.
+table_days_default() {
+  local r; r="$(get RETENTION_DAYS)"
+  case "$r" in ''|*[!0-9]*) echo 365 ;; *) [ "$r" -gt 365 ] && echo "$r" || echo 365 ;; esac
+}
 days30_730='^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$'
 mask() { printf '%s' "$1" | sed -E 's/[0-9]{4}(,|$)/****\1/g; s/[^ ,@]+@/***@/g'; }
 
@@ -134,7 +140,7 @@ collect() {
     ask FREQUENCY_MINUTES "Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)" "15" '^(5|10|15)$' \
         "15 means an alert can arrive up to 15 minutes later."
     ask RETENTION_DAYS "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)" "30" "$days30_730"
-    ask HARNESS_TABLE_RETENTION_DAYS "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)" "365" "$days30_730" \
+    ask HARNESS_TABLE_RETENTION_DAYS "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)" "$(table_days_default)" "$days30_730" \
         "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history."
     ask USE_TEAMS "Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)" "no" "$yesno"
     ask PIPELINE_CALLER_IDS "Deploy pipeline identities for W-3 (object or app ids, comma separated)" "" '^$|^[-0-9a-fA-F,]+$' \
@@ -151,7 +157,7 @@ collect() {
     ask SECURITY_ALERT_RULES "Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)" "yes" "$yesno"
   else
     # Recommended: an answer already in setup.env is kept; only empty settings get the default.
-    put_default FREQUENCY_MINUTES 15; put_default RETENTION_DAYS 30; put_default HARNESS_TABLE_RETENTION_DAYS 365
+    put_default FREQUENCY_MINUTES 15; put_default RETENTION_DAYS 30; put_default HARNESS_TABLE_RETENTION_DAYS "$(table_days_default)"
     put_default USE_TEAMS no; put_default ACTIVITY_LOG_EXPORT "$act_default"; put_default ENTRA_EXPORT yes
     put_default ENTRA_SIGNIN_LOGS no; put_default ESCALATION no; put_default MISSED_RUN_RULES yes; put_default SECURITY_ALERT_RULES yes
   fi
@@ -233,8 +239,8 @@ T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/us
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
 
-rg_resources() {  # "name<TAB>type<TAB>id" per resource in $RG; empty when the group does not exist
-  az resource list $(S) -g "$RG" --query "[].[name, type, id]" -o tsv 2>/dev/null || true
+rg_resources() {  # "name<TAB>type<TAB>id" per resource in $RG; fails when it cannot be read (or no group)
+  az resource list $(S) -g "$RG" --query "[].[name, type, id]" -o tsv 2>/dev/null
 }
 rg_has() {  # rg_has NAME TYPE
   printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "$1")" -v t="$(lc "$2")" 'tolower($1) == n && tolower($2) == t {f = 1} END {exit !f}'
@@ -255,8 +261,10 @@ pick_name() {  # pick_name KEY TYPE DERIVED LEGACY: setup.env, else the old name
   if [ -n "$OLD_INSTALL" ] && [ "$(rg_count "$type")" -ge 1 ]; then
     local one; one="$(rg_only "$type")"
     if [ -z "$one" ]; then
+      # Leave the key empty: a derived name saved now would be taken as a choice on the next run.
       NAME_PROBLEMS="$NAME_PROBLEMS
    $RG holds an install from before 3.2.0 and more than one $type: set $key in $CONFIG to the one it uses."
+      return
     else put "$key" "$one"; NAME_SRC="$NAME_SRC $key=kept"; ADOPTED="$ADOPTED $one"; return; fi
   fi
   put "$key" "$derived"; NAME_SRC="$NAME_SRC $key=new"
@@ -264,8 +272,22 @@ pick_name() {  # pick_name KEY TYPE DERIVED LEGACY: setup.env, else the old name
 
 resolve_names() {  # sets the name keys that setup.env does not have; never changes one it has
   STEM="$(install_stem "$SUB" "$RG")"
-  RG_RESOURCES="$(rg_resources)"
   ADOPTED=""; NAME_SRC=""; NAME_PROBLEMS=""; OLD_INSTALL=""
+  RG_EXISTS="$(az group show $(S) -n "$RG" --query name -o tsv 2>/dev/null || true)"
+  if ! RG_RESOURCES="$(rg_resources)"; then
+    RG_RESOURCES=""
+    # Fail closed: an existing group whose resources cannot be listed might hold an older install,
+    # and derived names would create a second DCR, action groups and rules next to it.
+    if [ -n "$RG_EXISTS" ]; then
+      NAME_PROBLEMS="$NAME_PROBLEMS
+   Could not list the resources in $RG (az resource list failed), so it is unknown whether an install
+   from before 3.2.0 is there. Needs Reader on the group (Owner, which the deploy needs, includes it)."
+      WS="$(get WORKSPACE_NAME)"; ID_NAME="$(get IDENTITY_NAME)"; DCR_NAME="$(get DCR_NAME)"; DASHBOARD="$(get DASHBOARD_NAME)"
+      WS_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$WS"
+      LA_ESC="$(get LOGIC_ESCALATION_NAME)"; TAGS_CLI="workload=security-harness harness-install=$STEM managed-by=harness-setup"
+      return
+    fi
+  fi
   local r
   for r in dcr-harness-results ag-harness-page ag-harness-notify $LEGACY_RULES; do
     if rg_has "$r" "$T_DCR" || rg_has "$r" "$T_AG" || rg_has "$r" "$T_RULE"; then OLD_INSTALL=yes; break; fi
@@ -326,7 +348,6 @@ derive() {
   resolve_names
   # The full run and --adopt show unclear names in their plan and stop there; every other path stops now.
   [ -z "$NAME_PROBLEMS" ] || [ "${NAMES_IN_PLAN:-0}" = 1 ] || die "names of the existing install are not clear:$NAME_PROBLEMS"
-  RG_EXISTS="$(az group show $(S) -n "$RG" --query name -o tsv 2>/dev/null || true)"
   # Export names from setup.env; without one (teardown, answers from before 3.1.3) the old fixed
   # names. resolve_exports picks the per-install default for a new install.
   ACT_NAME="$(get ACTIVITY_LOG_SETTING)"; ACT_NAME="${ACT_NAME:-harness-activity-log}"
@@ -454,7 +475,7 @@ resolve_exports() {
   nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 2 || echo 0 )
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
   nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
-  TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-365}"
+  TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
   case "$(get FREQUENCY_MINUTES)" in 5) per=1.50 ;; 10) per=1.00 ;; *) per=0.50 ;; esac
   stale_rules
 }
@@ -701,14 +722,14 @@ stage_d() {
 
 deploy_results() {  # harness/azure/results/main.bicep, alerts to the action groups of harness-monitoring
   local pf; pf="$(mktemp)"; TMPFILES="$TMPFILES $pf"
-  P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" \
+  P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" P_RET_DEFAULT="$(table_days_default)" \
   P_ACT_RET="$(get HARNESS_ACTIVITY_RETENTION_DAYS)" P_SEC="$(get SECURITY_ALERT_RULES)" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_MISSED="$(get MISSED_RUN_RULES)" P_STEM="$STEM" P_STYLE="$(get RULE_NAMES)" \
   P_DCR="$DCR_NAME" P_DASH="$DASHBOARD" python3 - "$pf" <<'PY'
 import json, os, sys
 E = os.environ
 p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "",
-     "pageActionGroupId": E["P_PAGE"], "notifyActionGroupId": E["P_NOTIFY"], "retentionDays": int(E["P_RET"] or 365),
+     "pageActionGroupId": E["P_PAGE"], "notifyActionGroupId": E["P_NOTIFY"], "retentionDays": int(E["P_RET"] or E["P_RET_DEFAULT"]),
      "activityRetentionDays": int(E["P_ACT_RET"] or 0), "securityRulesEnabled": E["P_SEC"] != "no",
      "evaluationFrequencyMinutes": int(E["P_FREQ"]), "missedRunRulesEnabled": E["P_MISSED"] == "yes",
      "installStem": E["P_STEM"], "ruleNameStyle": E["P_STYLE"], "dcrName": E["P_DCR"], "dashboardName": E["P_DASH"],
@@ -951,7 +972,8 @@ if [ "$ONLY" = dashboard ]; then
   exit 0
 fi
 resolve_exports
-[ "$DRY" = 1 ] || save_config
+# Unclear names: nothing is saved, so the next run does not take a guess for a choice.
+[ "$DRY" = 1 ] || [ -n "$NAME_PROBLEMS" ] || save_config
 plan
 if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing changed."; exit 0; fi
 [ -z "$EXPORT_PROBLEMS" ] || die "refused: an existing export would be redirected (see above); nothing changed"
