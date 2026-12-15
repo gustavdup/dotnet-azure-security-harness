@@ -388,7 +388,7 @@ pull request to the default branch (no `paths` filter). Opt out with
 `require_code_scanning = false` under `[branch_ruleset]`.
 
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped,
+`New dependencies review (needs GitHub Code Security)` jobs run instead of showing as skipped,
 and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 ### 1.6 Rollout dates
@@ -443,7 +443,7 @@ repo-baseline (1.3) does this. To check or do it by hand:
 2. Tick "Require branches to be up to date before merging".
 
 `verdict` is the small job in your `pr-gate.yml` caller. It passes only when the harness verdict
-passed; the full fix-it summary is on the `harness / verdict` check. Each scan job also shows its
+passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its
 own result in the pull request's checks list. A job is red when one of its checks would block the
 verdict, or could not finish. It stays green, with a warning, when the check's gate is still in
 warn mode. Findings show as annotations on the files. These job results help the author see what
@@ -456,7 +456,7 @@ results, skipped tests and INFRA.
 
 1. Push the branch and open a pull request to the default branch.
 2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
-   `harness / verdict` summary for the full list.
+   `Security checks / Results and fix-it summary` summary for the full list.
 3. Fix or suppress anything that blocks (only `.harness/suppressions.yml` entries count; see
    `harness/README.md#suppressions`), or set the rollout dates (1.6). Merge.
 
@@ -1265,7 +1265,7 @@ Never use a real secret or a real password: make values up.
 2. For each plant below, create a branch (`git switch -c drill/pr-04`), make the change, push,
    and open a pull request. One plant per pull request shows each gate on its own; one pull
    request with every plant shows them all at once.
-3. Read the `harness / verdict` summary and the pull request comment. Close the pull request and
+3. Read the `Security checks / Results and fix-it summary` summary and the pull request comment. Close the pull request and
    delete the branch.
 
 Expected result per plant (each one alone on top of the default branch):
@@ -1304,7 +1304,7 @@ Try each of these on top of the matching plant above; each must still block:
 | `PR-04: { mode: warn, ... }` in `.harness/rollout.yml` | The verdict fails with a configuration error (`CONFIG_ERROR`, "mode warn is not allowed for secrets checks") |
 
 In the pull request's checks list, the job that owns each failing check turns red (for example
-"Secrets (Gitleaks, key files)" for PR-04, "SDK currency and workflow hardening" for PR-09, WF-01
+"Secrets and private keys in code" for PR-04, "Pipeline safety and .NET version" for PR-09, WF-01
 and HX-SUPPRESS), and `verdict` fails. Each failed test is listed by name under PR-06 or
 PR-06-SEC in the verdict summary, and as an annotation on its job.
 

@@ -8,7 +8,7 @@ Your app is ASP.NET Zero, not the free template the sample uses. Project names, 
 
 ## How the harness runs them
 
-The security tests run in their own PR gate job, **"Security tests (T01-T04 and yours)"**, as check **PR-06-SEC**. The rule is simple:
+The security tests run in their own PR gate job, **"Security tests (access, tenants, secrets)"**, as check **PR-06-SEC**. The rule is simple:
 
 **To add a security test, put it in any test project whose name ends in `.SecurityTests`, or add your pattern to `security_test_projects` in the settings folder's `app.yml` (`.harness/app.yml`).**
 
