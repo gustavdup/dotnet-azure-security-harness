@@ -7,3 +7,4 @@ public static class OrderRules
 
     public static bool IsValidQuantity(int quantity) => quantity is > 0 and <= MaxQuantity;
 }
+// lane 3: second push supersedes the first
