@@ -1,0 +1,13 @@
+# Throwaway (lane 6 live check, never merged): a green job named with the old required name.
+name: tmp old verdict name
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  verdict:
+    name: verdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "old name, always green"
