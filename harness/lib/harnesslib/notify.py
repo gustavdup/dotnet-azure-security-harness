@@ -39,6 +39,7 @@ if str(AW) not in sys.path:
 from advisory_watch import payload as AWP  # noqa: E402  (vendored contract and validator)
 from advisory_watch.sinks.teams import ALLOWED_HOST_SUFFIXES, build_card  # noqa: E402
 
+from . import paths  # noqa: E402
 from . import policy as P  # noqa: E402
 from .result import Result  # noqa: E402
 
@@ -105,7 +106,9 @@ def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
     """page | teams | summary. Paging is only honoured for allow-listed checks and sources,
     and the payload validator already refuses page=true unless FAIL and high confidence."""
     if p["page"] and p["check_id"] in routes.page_allowed_checks and p["source"] in routes.page_allowed_sources:
-        return "page"
+        # The harness repo's own runs never page (3.2.0): its watch reads the same feeds as the
+        # product repos, so a KEV match there would page twice. It still reaches Teams.
+        return "teams" if paths.is_central() else "page"
     if ":status:" in p["dedup_key"]:
         return "summary"  # advisory-watch per-feed status records: too chatty for Teams
     wf = routes.workflow_route.get(workflow) or {}
