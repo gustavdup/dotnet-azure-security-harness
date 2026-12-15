@@ -1,0 +1,22 @@
+# Security harness: the Full security scan, run by hand (harness README "Full security scan").
+# Copy to .github/workflows/full-scan.yml. Replace OWNER and the SHA with the release you install,
+# like the other callers; Dependabot then bumps the SHA and the comment.
+# Run it from Actions > full-scan > Run workflow: once at install, to size the backlog before you
+# set the dates in .harness/rollout.yml, and whenever you want a whole-repo picture. It scans every
+# commit of every branch and tag for secrets and the whole current tree with the gate's checks.
+# Informational: it blocks nothing, is never a required check and never runs on a schedule.
+name: full-scan
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  harness:
+    permissions:
+      contents: read
+      packages: read           # pull the harness image when the package is private
+    uses: OWNER/dotnet-security-harness/.github/workflows/full-scan.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness

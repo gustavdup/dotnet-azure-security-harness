@@ -391,12 +391,20 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 **Where:** `.harness/rollout.yml`. **Who:** dev lead and security owner agree.
 
-1. Open the pull request (1.9) and read the counts per gate in the verdict summary. The first
-   run on an existing app usually finds a backlog. Semgrep (PR-02, PR-02-HX, PR-05) scans only
-   the files a pull request changes, so the setup pull request does not show the Semgrep backlog
-   in existing code: the first push to the default branch scans everything and can turn
-   `verdict` red there. Size that backlog before you merge, with the full-scan command in
-   `harness/README.md#sizing-the-backlog`, and set the dates (or a baseline) from it.
+1. Run the Full security scan once and use its results to set the dates. The setup pull request
+   does not show the backlog: Semgrep (PR-02, PR-02-HX, PR-05) scans only the files a pull request
+   changes, so the first push to the default branch scans everything and can turn `verdict` red
+   there on day one. The Full security scan sizes every gate over the whole tree first, and finds
+   secrets in old commits that need rotating (`harness/README.md#full-security-scan`):
+   - copy `harness/templates/caller/full-scan.yml` with the other callers (1.1 copies every file
+     in `caller/`) and merge it to the default branch (a manual workflow can only be run from
+     there; you can merge it in its own small pull request first);
+   - Actions > **full-scan** > **Run workflow** on the default branch (about 10 to 20 minutes);
+   - read the `Full security scan report` summary: rotate any secret marked "still in current
+     code" now, then use the "By area" counts to pick each gate's mode and date. The
+     `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline
+     (`harness/README.md#sizing-the-backlog`).
+   Then open the pull request (1.9) and check that its counts match.
 2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
@@ -493,6 +501,33 @@ Exposure monitors (N-3, Teams only):
 
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
+
+### 1.12 Local secret hook (optional)
+
+**Where:** your machine, in the app repo. **Who:** any developer, reviewed by the dev lead and
+security owner (CODEOWNERS owns `/.githooks/`).
+
+A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
+caught before it is pushed (`harness/README.md#local-secret-hook`). The pull request gate stays
+the enforcement.
+
+1. From the app checkout, with the harness release tree cloned next to it (1.1):
+   ```sh
+   ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
+   ```
+   It writes `.githooks/` (the hook, a copy of the PR-04 Gitleaks config, the MSBuild snippet),
+   turns the hook on in this clone, and adds the import to `Directory.Build.targets` (or prints the
+   line to add when the file exists).
+2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
+   `Directory.Build.targets` in a pull request.
+3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
+   Gitleaks.Gitleaks`). Their next local build turns the hook on; without Gitleaks the hook prints
+   how to install it and lets the commit through.
+4. After each harness upgrade, run step 1 again so the copied rules match the gate.
+
+**Check:** stage a file with `"SecurityKey": "<any 8+ characters>"` and run `git commit`. The commit
+is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.
+Unstage it afterwards.
 
 ---
 
