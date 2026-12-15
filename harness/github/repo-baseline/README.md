@@ -35,6 +35,15 @@ Actions with OIDC.
   against the same floor without reading those config values (`ruleset.branch.floor`,
   `ruleset.branch.floor.approvals`), so a weakened config that matches a weakened ruleset still
   FAILs.
+- **The floor also covers** the Actions settings (read-only default token that cannot approve pull
+  requests, `allowed_actions` selected or local_only, no fork pull request runs, approval for fork
+  runs), Dependabot alerts and security updates, secret scanning and push protection (where the
+  tier or visibility makes them available), and `[environments.harness-main]` (default branch only).
+  `verify` checks the live `harness-main` environment whatever the config lists
+  (`env.harness-main.floor`), and fails when `AZURE_CLIENT_ID` is set but the environment does not
+  exist (the first workflow that names it would create it with no branch limit). When the plan
+  cannot have rulesets (a private repo on the free plan), the ruleset rows are INFRA ("no required
+  check can exist"), or NOT_CONFIGURED with `branch_ruleset.rulesets_unavailable_reason` set.
 - **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
   approve their own pull request): `single_maintainer = true` with a non-empty
   `single_maintainer_reason` in `[branch_ruleset]` allows 0 approvals and no code owner review.
@@ -106,6 +115,11 @@ default `.harness`):
 | `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out) and `.harness/` (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
 | `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
 
+In the block the security owner alone owns the files that decide what the gate accepts (`rollout.yml`,
+`suppressions.yml`, `alert-routes.yml`, `owners.yml`, `baseline.toml`, `baselines/`), so their review is
+required; make the security owner a team of two or more, or they cannot merge their own change to
+them. `init` warns when owner lines follow the block (later lines win in CODEOWNERS).
+
 Then it prints the plan (a dry run with read-only lookups), or applies it with `--apply`.
 Review and commit the files in a pull request.
 
@@ -139,6 +153,7 @@ cd harness/github/repo-baseline
 # Print the Entra federated-credential subjects (exact prefix read from GitHub)
 ./repo-baseline oidc --repo owner/name
 ./repo-baseline oidc --repo owner/name --environment harness-main --subject-only   # for scripts
+# (exit 2 when the prefix cannot be read from GitHub; --allow-assumed prints the classic form anyway)
 
 # Unit tests (no network)
 python3.12 -m unittest discover -s tests -v
@@ -188,6 +203,9 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   GH-ACCESS check (harness/README.md). Also NOT_CONFIGURED: `ruleset.branch.floor.approvals`
   under `single_maintainer` (above), and an environment's reviewer rows when it lists required
   reviewers but the plan cannot enforce them (a private repo without Enterprise).
+- **CodeQL** (`security.code_scanning`, advanced): `.github/workflows/codeql.yml` must exist and be
+  active (not disabled in the Actions UI), and `security.code_scanning_recent` needs a CodeQL
+  analysis of the default branch from the last 8 days.
 - **Rulesets** are compared in full: enforcement, the whole `conditions` object (include and
   exclude; a ruleset that excludes the default branch, or has any other condition, is FAIL), the
   exact bypass list, and every rule the config sends, with required checks compared by name and
