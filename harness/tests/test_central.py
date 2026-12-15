@@ -88,6 +88,33 @@ def test_wf01_refuses_a_second_job_named_verdict():
     assert "only the gate's may be" in G.workflow_hardening(central).detail
 
 
+
+def test_wf01_refuses_a_job_name_expression_that_could_render_as_verdict():
+    """3.1.1: `name: ${{ format('ver{0}','dict') }}` or a matrix value in the name is a second
+    `verdict` check that a literal compare misses."""
+    def fake(name, extra=""):
+        return ("name: fake\non: { pull_request: {} }\npermissions: {}\njobs:\n  check:\n"
+                f"    name: {name}\n{extra}    runs-on: ubuntu-24.04\n    timeout-minutes: 1\n"
+                "    steps:\n      - run: \"true\"\n")
+    central = {f".github/workflows/{n}.yml": (ROOT / ".github" / "workflows" / f"{n}.yml").read_text() for n in REUSABLE + ("gate",)}
+    for name, extra in (
+        ("\"${{ format('ver{0}','dict') }}\"", ""),
+        ("\"${{ matrix.n }}\"", "    strategy:\n      matrix:\n        n: [verdict]\n"),
+        ("\"ver${{ matrix.n }}\"", "    strategy:\n      matrix:\n        n: [dict]\n"),
+    ):
+        files = _callers()
+        files[".github/workflows/fake.yml"] = fake(name, extra)
+        o = _wf01(files)
+        assert o.status == "FAIL" and "could render as `verdict`" in o.detail, (name, o.detail)
+        both = dict(central)
+        both[".github/workflows/fake.yml"] = fake(name, extra)
+        assert "could render as `verdict`" in G.workflow_hardening(both).detail, name
+    # A name whose literal text cannot become "verdict" is fine.
+    files = _callers()
+    files[".github/workflows/fake.yml"] = fake("\"Build ${{ matrix.os }}\"", "    strategy:\n      matrix:\n        os: [a, b]\n")
+    assert _wf01(files).status == "PASS", _wf01(files).detail
+
+
 def test_wf01_lets_a_product_call_its_own_reusable_workflows():
     files = _callers()
     files[".github/workflows/lib.yml"] = ("name: lib\non: { workflow_call: {} }\npermissions: {}\njobs:\n  b:\n"
@@ -125,7 +152,12 @@ def test_verdict_takes_each_check_only_from_its_own_job_and_reruns_find_the_arch
     for c in reg.workflows["pr-gate"]:
         assert c.job in doc["jobs"], c.id
         assert f"harness-results-{c.job}" in wf
-        assert doc["jobs"][c.job]["outputs"]["results-digest"] == "${{ steps.digest.outputs.sha }}"
+        if c.job == "build-test":
+            # Sealed in stages (restore, build, tests): the job output is the seals, joined by the runner.
+            assert doc["jobs"][c.job]["outputs"]["results-digest"] == (
+                "${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }}")
+        else:
+            assert doc["jobs"][c.job]["outputs"]["results-digest"] == "${{ steps.digest.outputs.sha }}"
         assert f"{c.job}=${{{{ needs.{c.job}.outputs.results-digest }}}}" in wf
     assert owners["PR-04"] == "secrets" and owners["PR-06-SEC"] == "security-tests"
     # The run archive has no attempt number: "Re-run failed jobs" keeps comment and notify working.

@@ -282,7 +282,9 @@ jobs:
       DOTNET_NOLOGO: "true"
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
     outputs:
-      results-digest: ${{ steps.digest.outputs.sha }}
+      # The seals of the Record steps, joined by the runner (no step of this job writes it). An empty
+      # seal (its step did not run) leaves its checks unsealed, which the verdict refuses.
+      results-digest: ${{ steps.seal-restore.outputs.seal }};${{ steps.seal-build.outputs.seal }};${{ steps.seal-tests.outputs.seal }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,7 +311,15 @@ jobs:
           global-json-file: ${{ steps.sdk.outputs.file }}
       - name: NuGet Audit settings from suppressions.yml
         run: python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
+      # Recording in stages, each sealed before the next app code runs. Restore, build and the unit
+      # tests all run the app's own code (MSBuild targets, tests). Each Record step writes its checks
+      # and publishes a seal (checks:sha256) as a step output, which no later step can change; the
+      # job's results-digest output joins the seals and the verdict checks every result file against
+      # its seal. So a test or a build target cannot rewrite a check recorded before it ran. What a
+      # check cannot be protected from is the app code that ran before it was recorded: PR-01 and
+      # PR-01-MED trust the restore, PR-01-CA the build, PR-06 the tests (harness/README.md#trust-boundaries).
       - name: Restore with NuGet Audit (all mode, NU1903/NU1904 as errors)
+        id: restore
         run: |
           set +e
           out="$GITHUB_WORKSPACE/harness-out"
@@ -319,12 +329,34 @@ jobs:
           dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
             -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors= \
             2>&1 | tee "$out/restore.log"
-          echo "RESTORE_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
+          code=${PIPESTATUS[0]}
           # A second, independent listing: it ignores NoWarn and NuGetAuditSuppress in project files
           # (PR-01 applies only suppressions.yml entries to it).
           dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json > "$out/vulnerable.json" 2> "$out/vulnerable.err"
           echo "dotnet list package --vulnerable: exit $?"
+          # A step output, not $GITHUB_ENV: the build's own code could append to that.
+          echo "exit=$code" >> "$GITHUB_OUTPUT"
+      - name: Record and seal PR-01, PR-01-MED (before the build runs any app code)
+        id: seal-restore
+        if: always()
+        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
+        run: |
+          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
+          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
+          # and exported functions). The harness paths come from the harness step's outputs, Python
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
+          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
+            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
+            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
+          py="${{ steps.python.outputs.python-path }}"
+          code=1; [ "${{ steps.restore.outputs.exit == '0' && 'ok' || 'failed' }}" = ok ] && code=0
+          "$py" -m harnesslib parse-dotnet --phase restore --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
+          echo "seal=$("$py" -m harnesslib results-digest --seal PR-01,PR-01-MED harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Build with the security analysers
+        id: build
         run: |
           # Audit already ran in the restore step. It is off here so that a vulnerable package
           # (PR-01) does not stop the build and hide unit test failures (PR-06) behind it. The
@@ -334,28 +366,28 @@ jobs:
           cd "$APP_ROOT"
           dotnet build "$APP_SOLUTION" -c Release -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
             -p:NuGetAudit=false 2>&1 | tee "$out/build.log"
-          echo "BUILD_EXIT=${PIPESTATUS[0]}" >> "$GITHUB_ENV"
-      - name: Record PR-01, PR-01-CA, PR-01-MED
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Record and seal PR-01-CA (before the unit tests run)
+        id: seal-build
         if: always()
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
             HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
-          cat harness-out/restore.log harness-out/build.log > harness-out/dotnet.log 2>/dev/null || true
-          code=0
-          if [ "${RESTORE_EXIT:-1}" != "0" ] || [ "${BUILD_EXIT:-1}" != "0" ]; then code=1; fi
-          "$py" -m harnesslib parse-dotnet --log harness-out/dotnet.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
+          code=1; [ "${{ steps.build.outputs.exit == '0' && 'ok' || 'failed' }}" = ok ] && code=0
+          "$py" -m harnesslib parse-dotnet --phase build --log harness-out/build.log --exit-code "$code"
+          echo "seal=$("$py" -m harnesslib results-digest --seal PR-01-CA harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Unit tests (every test project except the security tests)
-        if: env.BUILD_EXIT == '0'
+        if: steps.build.outputs.exit == '0'
         run: |
           set +e
           out="$GITHUB_WORKSPACE/harness-out"
@@ -368,15 +400,16 @@ jobs:
               --results-directory "$out/trx" < /dev/null
           done
           true   # the job-status step decides; PR-06 reads the TRX files
-      - name: Record PR-06
+      - name: Record and seal PR-06 (from this run's own test results)
+        id: seal-tests
         if: always()
         shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
         run: |
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
@@ -384,23 +417,7 @@ jobs:
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
-      - name: Results digest (the verdict checks the artifact against it)
-        id: digest
-        if: always()
-        shell: /usr/bin/env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash --noprofile --norc -p -e {0}
-        run: |
-          # The app's own code ran in this job (restore, build, tests): take nothing it could have set
-          # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
-          # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
-          export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
-            HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
-            HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
-          unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
-          py="${{ steps.python.outputs.python-path }}"
-          echo "sha=$("$py" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+          echo "seal=$("$py" -m harnesslib results-digest --seal PR-06 harness-out/results)" >> "$GITHUB_OUTPUT"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -425,8 +442,8 @@ jobs:
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
@@ -484,8 +501,8 @@ jobs:
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
@@ -501,8 +518,8 @@ jobs:
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
@@ -534,8 +551,8 @@ jobs:
           # The app's own code ran in this job (restore, build, tests): take nothing it could have set
           # through $GITHUB_ENV or $GITHUB_PATH (an absolute bash in privileged mode ignores BASH_ENV
           # and exported functions). The harness paths come from the harness step's outputs, Python
-          # from setup-python's. Code with root on the runner can still change this job's own
-          # results; only this job's checks are affected (the verdict takes each check from its job).
+          # from setup-python's. App code that ran earlier in this job (with root on the runner)
+          # can still change what this step records; only this job's checks (harness/README.md#trust-boundaries).
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \

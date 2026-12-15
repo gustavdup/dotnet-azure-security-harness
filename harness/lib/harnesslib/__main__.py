@@ -193,12 +193,16 @@ def cmd_parse_dotnet(a):
             missing = f"dotnet list package --vulnerable gave no report: {str(exc)[:150]}"
     urls = {s.nuget_advisory_url for s in policy.load_suppressions(S("suppressions.yml"), _today()).active if s.nuget_advisory_url}
     outs = scanners.parse_dotnet_log(text, a.exit_code, guard["ca_security_rule_pattern"], vulnerable, urls)
+    if a.phase:
+        # The build job records in stages, each sealed before the next app code runs:
+        # restore -> PR-01, PR-01-MED; build -> PR-01-CA (scanners.split_dotnet_phase).
+        outs = scanners.split_dotnet_phase(outs, a.phase, a.exit_code)
     if not text:
         outs = {k: scanners.Outcome("INFRA", "no_build_log") for k in outs}
     elif missing:
         # The independent package listing did not run: PR-01 and PR-01-MED cannot be a pass.
         for k in ("PR-01", "PR-01-MED"):
-            if outs[k].status == "PASS":
+            if k in outs and outs[k].status == "PASS":
                 outs[k] = scanners.Outcome("INFRA", "vulnerable_package_list_missing", detail=missing)
     ids = a.only or list(outs)
     for cid in ids:
@@ -298,8 +302,22 @@ def cmd_parse_trx(a):
             if not projects:
                 return scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
                                         detail=("no test project name matches app.yml security_test_projects"
-                                                if a.projects == "security" else "the solution has no other test projects"))
+                                                if a.projects == "security" else
+                                                "the solution has no test project other than the security tests "
+                                                "(app.yml require_unit_tests: true)"))
             return scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
+        if a.projects == "unit":
+            try:
+                none = not _test_projects()[1] and not _app().require_unit_tests
+            except Exception:  # noqa: BLE001 - run() reports it as INFRA
+                none = False
+            if none:
+                # Only security test projects, or none: PR-06 has nothing to run. Not a pass and not a
+                # failure: NOT_CONFIGURED with the reason in the report. app.yml require_unit_tests: true
+                # makes it a failure (no_unit_tests_found).
+                result.not_configured(RESULTS, a.check, "no_unit_test_projects: the solution has no test project other "
+                                      "than the security tests (app.yml security_test_projects)", reason="no_unit_test_projects")
+                return 0
         return _with_start(a.check, run)
     return _finish(a.check, scanners.parse_trx(paths, expect))
 
@@ -422,7 +440,10 @@ def cmd_suppression_audit(a):
 
 def cmd_results_digest(a):
     """sha256 of one job's result files, for the job output the verdict checks (result.results_digest)."""
-    print(result.results_digest(Path(a.dir)))
+    if a.seal:
+        print(result.seal(Path(a.dir), [c.strip() for c in a.seal.split(",") if c.strip()]))
+    else:
+        print(result.results_digest(Path(a.dir)))
     return 0
 
 
@@ -794,6 +815,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("parse-dotnet"); s.add_argument("--log", required=True); s.add_argument("--exit-code", type=int, required=True)
     s.add_argument("--vulnerable", help="dotnet list package --vulnerable --include-transitive --format json output")
     s.add_argument("--only", action="append"); s.add_argument("--rename", type=lambda x: dict(p.split("=") for p in x.split(",")))
+    s.add_argument("--phase", choices=("restore", "build"),
+                   help="restore: PR-01 and PR-01-MED from the restore log; build: PR-01-CA from the build log")
     s.set_defaults(fn=cmd_parse_dotnet)
     s = sub.add_parser("parse-trx"); s.add_argument("--check", default="PR-06"); s.add_argument("--glob", action="append", required=True)
     s.add_argument("--expect", action="append")
@@ -827,7 +850,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
     s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")
-    s.add_argument("dir"); s.set_defaults(fn=cmd_results_digest)
+    s.add_argument("dir")
+    s.add_argument("--seal", help="comma-separated checks: print a seal (checks:sha256) over just their files")
+    s.set_defaults(fn=cmd_results_digest)
     s = sub.add_parser("semgrep-excludes", help="extra semgrep exclude arguments (the harness tree, in the harness repo only)")
     s.set_defaults(fn=cmd_semgrep_excludes)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
