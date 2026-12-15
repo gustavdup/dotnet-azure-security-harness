@@ -51,18 +51,18 @@ def test_change_detection_counts_new_and_fixed_findings():
     k1, r1 = P.fingerprints(_v(block={"PR-02-HX": [SQLI]}))
     k2, r2 = P.fingerprints(_v(block={"PR-04": [SECRET]}))
     prev = {"keys": k1, "ran": r1}
-    assert P.changes(prev, k2, r2) == (1, 1)
+    assert P.changes(prev, k2, r2) == (1, 1, 0)
     assert P.changes(None, k2, r2) is None                     # first run: nothing to compare with
-    assert P.changes(prev, k1, r1) == (0, 0)
+    assert P.changes(prev, k1, r1) == (0, 0, 0)
 
 
 def test_a_moved_line_is_not_new_and_repeats_count():
     moved = {**SQLI, "line": 40}
     k1, r1 = P.fingerprints(_v(block={"PR-02-HX": [SQLI]}))
     k2, r2 = P.fingerprints(_v(block={"PR-02-HX": [moved]}))
-    assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (0, 0)
+    assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (0, 0, 0)
     k3, r3 = P.fingerprints(_v(block={"PR-02-HX": [SQLI, {**SQLI, "line": 50}]}))
-    assert P.changes({"keys": k1, "ran": r1}, k3, r3) == (1, 0)  # the same rule twice in a file: one new
+    assert P.changes({"keys": k1, "ran": r1}, k3, r3) == (1, 0, 0)  # the same rule twice in a file: one new
 
 
 def test_draft_and_full_runs_compare_only_checks_that_ran_in_both():
@@ -71,8 +71,8 @@ def test_draft_and_full_runs_compare_only_checks_that_ran_in_both():
     kf, rf = P.fingerprints(full)
     kd, rd = P.fingerprints(draft)
     assert "PR-01" not in rd
-    assert P.changes({"keys": kf, "ran": rf}, kd, rd) == (0, 0)   # back to draft: PR-01 is not "fixed"
-    assert P.changes({"keys": kd, "ran": rd}, kf, rf) == (0, 0)   # ready: PR-01 is not "new"
+    assert P.changes({"keys": kf, "ran": rf}, kd, rd) == (0, 0, 0)   # back to draft: PR-01 is not "fixed"
+    assert P.changes({"keys": kd, "ran": rd}, kf, rf) == (0, 0, 0)   # ready: PR-01 is not "new"
 
 
 def test_fingerprints_hold_no_finding_text():
@@ -318,7 +318,10 @@ def test_a_check_seen_without_findings_on_one_side_is_not_compared():
     """A row that lost its findings sidecar (detail only) vs the same check with findings: no new or fixed."""
     k1, r1 = P.fingerprints(_v(block={"PR-04": []}))
     k2, r2 = P.fingerprints(_v(block={"PR-04": [SECRET], "PR-06": [{"test": "T.A", "message": "test failed: T.A"}]}))
-    assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (1, 0)
+    assert P.changes({"keys": k1, "ran": r1}, k2, r2) == (1, 0, 1)
+    st = {"new": 1, "fixed": 0, "nc": 1, "mode": "full", "result": "blocked (2 checks)"}
+    assert P.summary_line(st).endswith("1 new, 0 fixed; 1 check not compared (findings unavailable)")
+    assert "1 check not compared (findings unavailable)." in P.since_line(st)
 
 
 def test_a_run_after_a_crashed_run_is_not_called_the_first_run():
@@ -343,3 +346,22 @@ def test_the_comment_job_is_skipped_on_a_cancelled_run():
     job = wf["jobs"]["comment"]
     assert "!cancelled()" in job["if"] and "always()" not in job["if"]
     assert job["steps"][-1]["env"]["VERDICT_JOB_RESULT"] == "${{ needs.verdict.result }}"
+
+
+def test_results_for_an_older_commit_say_so(tmp_path):
+    api = FakeAPI()
+    newer = "f" * 40
+    orig = api.__call__
+
+    def call(method, path, body=None):
+        if path == "/repos/o/r/pulls/5":
+            return 200, {"head": {"sha": newer}}
+        return orig(method, path, body)
+    vp = tmp_path / "v.json"
+    vp.write_text(json.dumps(_v()))
+    env = {**ENV, "GITHUB_RUN_ID": "9", "HEAD_SHA": "e" * 40}
+    _, body, _ = P.run(vp, HINTS, 5, "dev", "o/r", env=env, api=call)
+    assert "These results are for an older commit (eeeeeee); a newer run is in progress or was cancelled." in body
+    assert "Commit `eeeeeee`" in body
+    _, body, _ = P.run(vp, HINTS, 5, "dev", "o/r", env={**env, "GITHUB_RUN_ID": "10", "HEAD_SHA": newer}, api=call)
+    assert "older commit" not in body.split(P.HISTORY_TAG)[0]
