@@ -72,6 +72,10 @@ components:
       updated_by: docker-scanners, latest_from: { github_release: Azure/azure-cli, tag_prefix: "azure-cli-" },
       advisories: { ecosystem: pip, package: azure-cli },
       reason: "Used by hand for Bicep build and lint (harness/docs/BUILD-NOTES.md); no workflow runs it" }
+  - { id: syft, name: Syft (release SBOM), type: scanner-image, pinned_in: harness/images/syft/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: anchore/syft },
+      advisories: { ecosystem: go, package: github.com/anchore/syft },
+      reason: "Run by the release workflow only: the CycloneDX SBOM of the harness image (harness/README.md#releasing-the-harness)" }
 
   # ---------------------------------------------------------------- Python
   - { id: harness-requirements, name: Harness engine (harness/requirements.txt), type: python-requirements,
