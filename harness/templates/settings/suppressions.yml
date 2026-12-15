@@ -5,8 +5,9 @@
 # nuget_advisory_url.
 #
 # - An expired or invalid entry fails HX-POLICY, so the verdict fails. Renew with a new reviewed change.
-# - A critical exception may last 7 days and a high one 30 days (created to expires).
-# - approved_by must not be the owner.
+# - An exception may last at most 7 days (critical), 30 (high), 90 (medium) or 180 (low), created to expires.
+# - approved_by must not be the owner. This compares the text: two role names count as different
+#   even when owners.yml maps both to the same person (see harness/README.md#suppressions).
 # - Only these checks take suppressions, because only for these does the harness apply them:
 #     PR-01, PR-01-MED  needs nuget_advisory_url: generated into NuGetAuditSuppress (harnesslib
 #                       nuget-props), so an expired entry stops suppressing the advisory.
