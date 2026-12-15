@@ -14,6 +14,7 @@
     "evaluationFrequencyMinutes": { "value": 15 },
     "pipelineCallerIds": { "value": [ "CHANGE-ME-pipeline-identity-object-or-app-id" ] },
     "enableEntraRules": { "value": true },
+    "enableActivityRules": { "value": true },
     "appInsightsId": { "value": "" },
     "productionUrls": { "value": [ { "name": "prod-home", "url": "https://CHANGE-ME.example.invalid/" } ] },
     "exposureUrls": { "value": [

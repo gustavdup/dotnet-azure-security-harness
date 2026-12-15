@@ -527,6 +527,11 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
 | Alert rules, every 5 minutes | about USD 16 a month (10 rules at USD 1.50, the two hourly missed-run rules at USD 0.50) |
 | Escalation rule (optional) | one more rule at the same frequency |
+| Without the Activity Log export | 4 rules fewer (W-3, W-4, N-5, N-6 are not created) |
+| Without the Entra export | 4 rules fewer (W-1, W-2, N-4, N-8 are not created) |
+| Missed-run rules off | 2 hourly rules fewer (created disabled; turn them on later, 2.2) |
+
+The script's plan prints the cost of exactly the rules it is about to create.
 | Log Analytics retention | 30 days included in the ingestion price; longer costs extra |
 | Log Analytics ingestion | small for the harness rows; AuditLogs and AzureActivity depend on the tenant |
 | SMS and voice | a few cents per message; Logic App runs a few cents a month |
@@ -540,7 +545,28 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   operations, so a re-deploy after W-4 exists pages once. Tell the on-call person first.
 - The missed-run rules fire once on a new install, because no workflow has sent a row yet. They
   resolve themselves when the first nightly and watch rows arrive. To avoid that, set
-  `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes.
+  `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes,
+  then turn them on with `harness/azure/setup.sh --config harness/azure/setup.env --yes --only missed-run-rules`
+  (it redeploys `harness/azure/results` only and saves `MISSED_RUN_RULES='yes'`; by hand: set
+  `missedRunRulesEnabled` to `true` in your copy of the results parameters and re-run the 2.8 deploy).
+  It writes alert rules, so W-4 pages once.
+- **A second install in the same subscription or tenant** (another workspace, for example a test
+  install next to production):
+  - Each install has its own Activity Log and Entra export, named after its resource group and workspace
+    (`harness-activity-log-<resource group>-<workspace>`, `harness-entra-<resource group>-<workspace>`; setup.env keys
+    `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING`). Up to 3.1.2 the names were fixed, so a second install
+    redirected the first one's export to its own workspace. The script now refuses to change an
+    export that sends to another workspace, and also refuses when it cannot read the existing
+    settings (Reader on the subscription; Security Administrator for Entra). An install from before
+    3.1.3 keeps its old name.
+  - The first install's W-4 watches the whole subscription's Activity Log. Deploying the second
+    install writes diagnostic settings, alert rules and action groups, so the **first** install's
+    on-call is paged. The plan warns when it finds another install's W-4. Tell that on-call person
+    first, or disable that install's `harness-w4-diagnostic-settings-changed` rule for the deploy
+    and turn it back on afterwards.
+  - With `ACTIVITY_LOG_EXPORT='no'` and no other export into the workspace, W-3, W-4, N-5 and N-6 are
+    not created (they read `AzureActivity` and could never fire). The plan says so.
+- **One more product repo on an existing install** needs no Azure deploy: see 2.2, `--add-repo`.
 - Azure sends an SMS at most once every 5 minutes per number, and a voice call at most once every
   5 minutes per number. If the primary and the backup are the same number, the backup page can be
   swallowed.
@@ -580,11 +606,28 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes
 ```
 
 `--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
-exports, the escalation identity's subscription role, then the workspace (permanently) and the
-resource group (with the identity in it). With an existing workspace it deletes only the harness
-resources. `--keep-github` leaves the five GitHub variables. `--only dashboard` deploys just
-the Grafana dashboard (3.1), for example after changing it; it touches no rule, action group or
-GitHub setting.
+exports (only when they send to this install's workspace), the escalation identity's subscription
+role, then the workspace (permanently) and the resource group (with the identity in it). With an
+existing workspace it deletes only the harness resources. `--keep-github` leaves the five GitHub
+variables. `--only dashboard` deploys just the Grafana dashboard (3.1), for example after changing
+it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the two
+missed-run rules after 2.11 passes (2.1).
+
+**Add a second repo to an existing install.** Several product repos can send their rows to one
+workspace. For each extra repo, from a clone holding the first install's answers:
+
+```sh
+harness/azure/setup.sh --config harness/azure/setup.env --add-repo your-org/second-repo --dry-run   # the plan
+harness/azure/setup.sh --config harness/azure/setup.env --add-repo your-org/second-repo             # apply
+```
+
+It adds a federated credential for that repo's `harness-main` environment on the existing identity
+(`github-<owner>-<repo>-<environment>`), creates the environment limited to the default branch if
+it is missing, and sets the five variables (2.10) to the same values as the first repo. Nothing in
+Azure is redeployed, so no rule pages and no action group sends its "you were added" message.
+`setup.env` is not changed. The missed-run rules watch the workspace, not each repo: while one repo
+still sends rows, another that stops is not reported by them. Run 2.11 for the new repo with
+`| where repo == "your-org/second-repo"`.
 
 **Check:** the script ends with "Done" and prints the dashboard link. Then do 2.11.
 
@@ -609,9 +652,14 @@ Portal: Log Analytics workspaces > Create, same name, region and resource group.
 Export Activity Logs > Add diagnostic setting > all categories > Send to `law-harness`.
 
 ```sh
-az deployment sub create --subscription $SUB -n harness-activity-log -l $LOC \
-  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID
+az deployment sub create --subscription $SUB -n harness-activity-log-$RG-$WS -l $LOC \
+  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID settingName=harness-activity-log-$RG-$WS
 ```
+
+Name the setting after your workspace. First list the existing ones
+(`az monitor diagnostic-settings subscription list --subscription $SUB -o table`): if a setting of
+that name already sends to another workspace, it belongs to another install, and deploying would
+redirect it. A subscription can hold at most 5 diagnostic settings.
 
 Repeat for every subscription that hosts your apps.
 
@@ -623,7 +671,7 @@ Repeat for every subscription that hosts your apps.
 AuditLogs (2.1).
 
 Portal (simplest): Entra admin centre > Identity > Monitoring and health > **Diagnostic settings**
-> **Add diagnostic setting** > name `harness-entra` > tick **AuditLogs** > **Send to Log
+> **Add diagnostic setting** > name `harness-entra-<resource group>-<workspace>` (not one another install already uses) > tick **AuditLogs** > **Send to Log
 Analytics workspace** > `law-harness` > Save.
 
 CLI: a direct PUT. It needs only the Entra role above:
@@ -634,7 +682,7 @@ cat > /tmp/harness-entra.json <<EOF
   {"category": "AuditLogs", "enabled": true}, {"category": "SignInLogs", "enabled": false}]}}
 EOF
 az rest --method put --body @/tmp/harness-entra.json \
-  --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01"
+  --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-$RG-$WS?api-version=2017-04-01"
 ```
 
 `harness/azure/alerts/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
@@ -643,7 +691,9 @@ elevating a Global Administrator. Without that it fails with `AuthorizationFaile
 PUT. `az rest` has no `--subscription`: this setting belongs to the tenant, not a subscription.
 
 **Check:** after 15 minutes: `AuditLogs | where TimeGenerated > ago(1h) | take 10`. No rows: skip
-the Entra rules with `enableEntraRules=false` in 2.6.
+the Entra rules with `enableEntraRules=false` in 2.6. Likewise, without 2.4 (no Activity Log in the
+workspace) set `enableActivityRules=false`: W-3, W-4, N-5 and N-6 read `AzureActivity` and could
+never fire.
 
 ### 2.6 Stage C: action groups and identity alert rules
 
@@ -663,6 +713,8 @@ the Entra rules with `enableEntraRules=false` in 2.6.
      (see `harness/azure/alerts/README.md`, "Pipeline identities"), or `[]` (then every App Service
      deploy pages).
    - `enableEntraRules`: `false` if 2.5 is not done.
+   - `enableActivityRules`: `false` if no Activity Log reaches this workspace (2.4 not done and no
+     other export sends it here).
    - `enableEscalation`: `false` for now (2.9).
    - `evaluationFrequencyMinutes`: `15` (cheaper) or `5` (2.1).
    - `useTeamsLogicApp`: `true` only together with a webhook URL. **An empty Teams URL silently

@@ -222,3 +222,16 @@ def test_teams_cap_defers_without_infra(tmp_path, components, rules, monkeypatch
     teams2 = TeamsSink({"routes": ["page", "teams"], "max_posts_per_run": 1000}, poster=lambda u, b: 202)
     _, summary2 = run(components, rules, tmp_path / "state.json", [teams2], FakeHttp(), RunOptions(feeds=feeds), now=NOW)
     assert summary2["alerts"] == summary["deferred"]
+
+
+def test_disabled_feed_is_listed_as_not_configured(tmp_path, components, rules):
+    """3.1.2 left a feed that is off out of the summary: NVD (off by default) was invisible."""
+    shipped = load_yaml(ROOT / "config.yml")["feeds"]["nvd"]
+    assert shipped["enabled"] is False and "enabled: true" in shipped["turn_on"]
+    feeds = default_feeds()
+    feeds["nvd"] = {**shipped}
+    rf = tmp_path / "result.env"
+    code, summary, _ = go(tmp_path, components, rules, feeds=feeds, result_file=rf)
+    assert summary["feeds"]["nvd"] == {"status": "NOT_CONFIGURED", "turn_on": shipped["turn_on"]}
+    on = [k for k, v in feeds.items() if v.get("enabled")]
+    assert f"TOTAL={len(on)}" in rf.read_text()  # not counted as a feed that ran

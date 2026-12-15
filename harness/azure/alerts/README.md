@@ -23,6 +23,8 @@ Why it is in Azure and not in GitHub:
 > `entra-diagnostics.bicep` deploys at tenant scope, which also needs rights at the tenant root
 > ("/") and otherwise fails with `AuthorizationFailed`. Without the export, deploy `main.bicep`
 > with `enableEntraRules=false`; the Activity Log rules (W-3, W-4, N-5, N-6) work without it.
+> Without the Activity Log export (no `AzureActivity` in the workspace), deploy with
+> `enableActivityRules=false`: W-3, W-4, N-5 and N-6 could never fire there.
 >
 > **W-4 gap:** a change to the Entra diagnostic setting itself is a tenant-level operation and is
 > not written to any subscription's Activity Log, so W-4 cannot see it. Keep the Security

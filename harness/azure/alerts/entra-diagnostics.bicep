@@ -4,7 +4,7 @@
 // Needs Security Administrator or Global Administrator.
 //
 // Prefer the direct PUT in harness/docs/SETUP-GUIDE.md 2.5 (harness/azure/setup.sh uses it):
-//   az rest --method put --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra?api-version=2017-04-01" --body @body.json
+//   az rest --method put --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-<resource group>-<workspace>?api-version=2017-04-01" --body @body.json
 // This tenant-scope template does the same, but a tenant deployment also needs rights at the
 // tenant root ("/"), normally an elevated Global Administrator; without them it fails with
 // AuthorizationFailed:
@@ -17,8 +17,11 @@ param workspaceId string
 @description('SignInLogs need P1/P2 and add ingestion cost. Off by default.')
 param includeSignInLogs bool = false
 
+@description('Name of the Entra diagnostic setting, one per install (setup.sh: ENTRA_SETTING). Reusing another install\'s name would redirect its export.')
+param settingName string = 'harness-entra'
+
 resource entra 'microsoft.aadiam/diagnosticSettings@2017-04-01' = {
-  name: 'harness-entra'
+  name: settingName
   properties: {
     workspaceId: workspaceId
     logs: [

@@ -810,8 +810,7 @@ def cmd_notify(a):
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
-    print(f"notify: {len(payloads)} payloads, sent {run.sent}, pending retry {run.pending}, final failures {run.failed_final}; "
-          f"teams {run.teams}; azure {run.azure}")
+    print(run.summary(len(payloads)))
     return run.exit_code
 
 
