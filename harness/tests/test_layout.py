@@ -129,7 +129,12 @@ case "$*" in
   "account show"*) echo 00000000-0000-0000-0000-000000000000 ;;
   "monitor diagnostic-settings subscription list"*) [ -n "${FAKE_SUB_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_SUB_EXPORTS:-}" ;;
   "rest --method get"*) [ -n "${FAKE_ENTRA_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
+  "resource list"*" -g "*) [ -n "${FAKE_RG_LIST_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_RG_RESOURCES:-}" ;;
   "resource list"*scheduledQueryRules*) printf '%b' "${FAKE_OTHER_W4:-}" ;;
+  "group show"*tags*) printf '%b' "${FAKE_RG_TAG:-}" ;;
+  "group show"*) [ -n "${FAKE_RG_EXISTS:-}" ] && echo "$FAKE_RG_EXISTS" ;;
+  "monitor log-analytics workspace show"*retentionInDays*) echo "${FAKE_WS_RET:-}" ;;
+  "monitor log-analytics workspace table show"*) echo "${FAKE_TABLE_RET:-}" ;;
   "identity show"*clientId*) echo cid-123 ;;
   "identity federated-credential list"*) printf '%b' "${FAKE_FICS:-}" ;;
   "deployment group show"*schemaVersion*) echo "${FAKE_SCHEMA-2}" ;;
@@ -165,9 +170,11 @@ ENTRA_SIGNIN_LOGS='no'
 ESCALATION='no'
 MISSED_RUN_RULES='yes'
 """
-# Default export names for this resource group and law-two, built from parts for test_no_hardcoded_repo.
-_ACT = "harness-activity-log-" + "rg-harness" + "-law-two"
-_ENTRA = "harness-entra-" + "rg-harness" + "-law-two"
+# Default export names for this resource group (stem harness), 3.2.0: diag-<stem>-activity-log and
+# diag-<stem>-entra-audit-<4 characters of the subscription id>.
+_ACT = "diag-harness-activity-log"
+_ENTRA = "diag-harness-entra-audit-0000"
+_ACT_313 = "harness-activity-log-" + "rg-harness" + "-law-two"  # the 3.1.3 default for this install
 _WS = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/law-two"
 
 
@@ -213,9 +220,15 @@ def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     assert f"another harness install in this subscription (resource group: {other_rg}" in p.stdout
     assert "deployment" not in calls and "group create" not in calls  # nothing changed
     assert f"ACTIVITY_LOG_SETTING='{_ACT}'" in cfg
-    # An install from before 3.1.3 whose old fixed-name export points at this workspace keeps it.
+    # An install from before 3.1.3 whose old fixed-name export points at this workspace keeps it,
+    # and so does a 3.1.3 install whose setup.env lost its name.
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"harness-activity-log\\t{_WS.upper()}\\n"})
     assert "(subscription diagnostic setting harness-activity-log): yes" in p.stdout
+    p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"{_ACT_313}\\t{_WS}\\n"})
+    assert f"(subscription diagnostic setting {_ACT_313}): yes" in p.stdout
+    # A setting someone else made that sends here is not taken over (it is only a source of rows).
+    p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"theirs\\t{_WS}\\n"})
+    assert f"(subscription diagnostic setting {_ACT}): yes" in p.stdout
 
 
 def test_setup_add_repo_touches_only_the_credential_and_github(tmp_path):
@@ -241,9 +254,8 @@ def test_setup_default_export_names_differ_per_resource_group(tmp_path):
     a, _, _ = _setup(tmp_path, "--dry-run", extra="WORKSPACE_NAME='law-harness'\n")
     other_rg = "rg-harness" + "-test.(1)"  # a literal other rg- name trips test_no_hardcoded_repo
     b, _, _ = _setup(tmp_path, "--dry-run", extra=f"WORKSPACE_NAME='law-harness'\nRESOURCE_GROUP='{other_rg}'\n")
-    assert "setting harness-activity-log-" + "rg-harness" + "-law-harness)" in a.stdout
-    sanitised = "rg-harness" + "-test--1--law-harness"
-    assert f"setting harness-activity-log-{sanitised})" in b.stdout and f"harness-entra-{sanitised}" in b.stdout
+    assert "setting diag-harness-activity-log)" in a.stdout
+    assert "setting diag-harness-test-1-activity-log)" in b.stdout and "diag-harness-test-1-entra-audit-0000" in b.stdout
 
 
 def test_setup_refuses_when_exports_cannot_be_read(tmp_path):
@@ -324,16 +336,211 @@ def test_results_template_declares_schema_2():
     assert "output schemaVersion int = 2" in text
     # The main-branch verdict rule reads push check rows only; missed-run rules read check rows only.
     import re
-    verdict = re.search(r"name: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)
+    verdict = re.search(r"legacy: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'RecordType == "check"' in verdict and '(isempty(event) or event == "push")' in verdict
     for name in ("harness-watch-missed", "harness-nightly-missed"):
-        q = re.search(rf"name: '{name}'.*?query: '(.*?)'\n", text, re.S).group(1)
+        q = re.search(rf"legacy: '{name}'.*?query: '(.*?)'\n", text, re.S).group(1)
         assert 'RecordType == "check"' in q
-    alert_open = re.search(r"name: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
+    alert_open = re.search(r"legacy: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'route == "teams"' in alert_open and 'severity in ("critical", "high")' in alert_open
     assert "totalRetentionInDays: retentionDays" in text and "param retentionDays int = 365" in text
 
 
+
+# --------------------------------------------------------------------------- 3.2.0 names
+_APP_RG = "rg-harness" + "-app"  # built from parts: a literal other rg- name trips test_no_hardcoded_repo
+_NEW = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME=''\nIDENTITY_NAME=''\n"
+_SUBP = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/" + _APP_RG + "/providers/"
+
+
+def _res(*items) -> str:
+    """FAKE_RG_RESOURCES lines: name, type, id."""
+    return "".join(f"{n}\\t{t}\\t{_SUBP}{t}/{n}\\n" for n, t in items)
+
+
+_OLD_INSTALL = _res(("law-harness", "Microsoft.OperationalInsights/workspaces"),
+                    ("id-harness-github", "Microsoft.ManagedIdentity/userAssignedIdentities"),
+                    ("dcr-harness-results", "Microsoft.Insights/dataCollectionRules"),
+                    ("ag-harness-page", "Microsoft.Insights/actionGroups"), ("ag-harness-page-backup", "Microsoft.Insights/actionGroups"),
+                    ("ag-harness-notify", "Microsoft.Insights/actionGroups"), ("la-harness-teams", "Microsoft.Logic/workflows"),
+                    ("harness-w1-priv-role-added", "Microsoft.Insights/scheduledQueryRules"),
+                    ("harness-w3-app-change-outside-pipeline", "Microsoft.Insights/scheduledQueryRules"),
+                    ("harness-w4-diagnostic-settings-changed", "Microsoft.Insights/scheduledQueryRules"),
+                    ("harness-w6-kev-page", "Microsoft.Insights/scheduledQueryRules"))
+
+
+def test_install_stem_from_the_resource_group():
+    text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
+    fn = re.search(r"^install_stem\(\) \{.*?^\}", text, re.M | re.S).group(0)
+
+    def stem(rg):
+        return subprocess.run(["bash", "-c", fn + f'\ninstall_stem 00000000-0000-0000-0000-000000000000 "{rg}"'],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    assert stem("rg-harness") == "harness"
+    assert stem("RG-Harness" + "-App") == "harness-app"
+    assert stem("rg-" + "security-prod") == "harness-security-prod"
+    assert stem("rg-" + "x.(1)") == "harness-x-1"
+    long = stem("rg-" + "a-very-long-resource-group-name-for-security")
+    assert len(long) == 26 and long.startswith("harness-a-very-long-r") and re.fullmatch(r".*-[0-9a-f]{4}", long)
+    assert len("logic-" + long + "-escalation") <= 43
+
+
+def test_setup_new_install_gets_derived_names_and_tags(tmp_path):
+    p, calls, cfg = _setup(tmp_path, extra=_NEW)
+    assert p.returncode == 0, p.stdout + p.stderr
+    for name in ("log-harness-app", "id-harness-app-github", "dcr-harness-app-results", "ag-harness-app-page",
+                 "ag-harness-app-page-backup", "ag-harness-app-notify", "logic-harness-app-teams", "alert-harness-app-w1-privileged-role-added"):
+        assert name in p.stdout, name
+    assert "harness-install=harness-app" in calls and "managed-by=harness-setup" in calls
+    assert f"group create --subscription 00000000-0000-0000-0000-000000000000 -n {_APP_RG}" in calls
+    assert "identity create" in calls and "-n id-harness-app-github" in calls and "--tags workload=security-harness" in calls
+    mon = _params(tmp_path, "pageActionGroupName")[-1]
+    assert mon["ruleNameStyle"] == "caf" and mon["installStem"] == "harness-app" and mon["pageActionGroupName"] == "ag-harness-app-page"
+    assert mon["tags"] == {"workload": "security-harness", "harness-install": "harness-app", "managed-by": "harness-setup"}
+    res = _params(tmp_path, "missedRunRulesEnabled")[-1]
+    assert res["dcrName"] == "dcr-harness-app-results" and res["ruleNameStyle"] == "caf"
+    for k, v in (("WORKSPACE_NAME", "log-harness-app"), ("DCR_NAME", "dcr-harness-app-results"), ("RULE_NAMES", "caf"),
+                 ("ACTIVITY_LOG_SETTING", "diag-harness-app-activity-log")):
+        assert f"{k}='{v}'" in cfg, k
+    # Diagnostic settings: per install.
+    assert "diag-harness-app-entra-audit-0000" in cfg
+
+
+def test_setup_existing_install_keeps_its_names(tmp_path):
+    """A 3.1.x install (setup.env without the new keys, old literal names in the group): nothing recreated."""
+    old_env = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME='law-harness'\nIDENTITY_NAME='id-harness-github'\n"
+    p, calls, cfg = _setup(tmp_path, extra=old_env, env={"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "southafricanorth"})
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Existing install: names kept" in p.stdout
+    for new in ("log-harness-app", "dcr-harness-app-results", "ag-harness-app-page", "id-harness-app-github",
+                "logic-harness-app-teams", "alert-harness-app-"):
+        assert new not in calls and new not in cfg, new
+    mon = _params(tmp_path, "pageActionGroupName")[-1]
+    assert mon["ruleNameStyle"] == "legacy" and mon["pageActionGroupName"] == "ag-harness-page"
+    assert mon["teamsLogicAppName"] == "la-harness-teams" and mon["notifyActionGroupName"] == "ag-harness-notify"
+    res = _params(tmp_path, "missedRunRulesEnabled")[-1]
+    assert res["dcrName"] == "dcr-harness-results" and res["ruleNameStyle"] == "legacy"
+    assert "az group create" not in calls  # the group exists: its tags are left alone
+    for k, v in (("DCR_NAME", "dcr-harness-results"), ("AG_PAGE_NAME", "ag-harness-page"), ("RULE_NAMES", "legacy"),
+                 ("LOGIC_TEAMS_NAME", "la-harness-teams")):
+        assert f"{k}='{v}'" in cfg, k
+    # setup.env lost: the workspace and identity are found in the group too.
+    p, calls, cfg = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"})
+    assert "law-harness" in p.stdout and "log-harness-app" not in p.stdout and "id-harness-github" in p.stdout
+    # A custom workspace name from 3.1.x (asked then): the only workspace in the group is kept.
+    custom = _OLD_INSTALL.replace("law-harness", "law-custom")
+    p, _, _ = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_RESOURCES": custom, "FAKE_RG_EXISTS": "x"})
+    assert "law-custom" in p.stdout and "log-harness-app" not in p.stdout
+    # Two workspaces and no name: refused, nothing deployed.
+    two = custom + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
+    p, calls, _ = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"})
+    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and "deployment" not in calls
+
+
+def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
+    ws = _SUBP + "Microsoft.OperationalInsights/workspaces/law-harness"
+    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x", "FAKE_SUB_EXPORTS": f"my-own-export\\t{ws}\\n"}
+    p, calls, cfg = _setup(tmp_path, "--adopt", "--dry-run", extra=_NEW, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Dry run" in p.stdout and "DCR_NAME" not in cfg
+    p, calls, cfg = _setup(tmp_path, "--adopt", extra=_NEW, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    for k, v in (("WORKSPACE_NAME", "law-harness"), ("IDENTITY_NAME", "id-harness-github"), ("DCR_NAME", "dcr-harness-results"),
+                 ("AG_PAGE_NAME", "ag-harness-page"), ("AG_NOTIFY_NAME", "ag-harness-notify"), ("LOGIC_TEAMS_NAME", "la-harness-teams"),
+                 ("RULE_NAMES", "legacy"), ("ACTIVITY_LOG_SETTING", "my-own-export")):
+        assert f"{k}='{v}'" in cfg, k
+    assert not [c for c in calls.splitlines() if " create" in c or " delete" in c or "variable set" in c]
+
+
+def _c3(out: str) -> str:
+    lines = out.splitlines()
+    i = next(i for i, x in enumerate(lines) if x.startswith(" C3 DELETE"))
+    return lines[i] + lines[i + 1]
+
+
+def test_setup_removes_rules_that_can_never_fire(tmp_path):
+    off = _NEW + "ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n"
+    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"}
+    p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    line = _c3(p.stdout)
+    for r in ("harness-w3-app-change-outside-pipeline", "harness-w4-diagnostic-settings-changed", "harness-w1-priv-role-added"):
+        assert r in line
+    assert "harness-w6-kev-page" not in line
+    assert "resource delete" not in calls
+    p, calls, _ = _setup(tmp_path, extra=off, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    lines = calls.splitlines()
+    delete = [i for i, c in enumerate(lines) if c.startswith("az resource delete")]
+    monitoring = [i for i, c in enumerate(lines) if "-n harness-monitoring" in c and "create" in c]
+    assert len(delete) == 1 and delete[0] > monitoring[0]
+    assert "scheduledQueryRules/harness-w4-diagnostic-settings-changed" in lines[delete[0]]
+    assert "harness-w6-kev-page" not in lines[delete[0]]
+    mon = _params(tmp_path, "pageActionGroupName")[-1]
+    assert mon["enableActivityRules"] is False and mon["enableEntraRules"] is False
+    # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
+    p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
+    assert p.returncode == 0 and "W-1 W-2 N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
+    line = _c3(p.stdout)
+    assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
+    # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
+    ws = _SUBP + "Microsoft.OperationalInsights/workspaces/law-harness"
+    p, _, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_EXPORTS": f"by-hand\\t{ws}\\n"})
+    assert "Entra (W-1, W-2, N-4, N-8): yes (the workspace already receives AuditLogs from setting by-hand)" in p.stdout
+    assert "harness-w1-priv-role-added" not in _c3(p.stdout)
+
+
+def test_setup_asks_few_questions_with_recommended_settings():
+    text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
+    collect = re.search(r"^collect\(\) \{.*?^\}", text, re.M | re.S).group(0)
+    place = re.search(r"^collect_place\(\) \{.*?^\}", text, re.M | re.S).group(0)
+    recommended = collect.split('if [ "$NOASK" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then')[0]
+    asked = re.findall(r"\bask ([A-Z_]+)", recommended + place)
+    assert set(asked) == {"SUBSCRIPTION_ID", "WORKSPACE_ID", "RESOURCE_GROUP", "LOCATION", "EMAILS", "PAGE_SMS", "PAGE_VOICE",
+                          "BACKUP_SMS", "BACKUP_VOICE", "GITHUB_REPO", "RECOMMENDED"}, asked
+    for gone in ("WORKSPACE_NAME", "IDENTITY_NAME", "GITHUB_ENVIRONMENT", "WORKSPACE_MODE"):
+        assert f"ask {gone} " not in text, gone
+
+
+def test_setup_teardown_selects_by_tag_and_old_names(tmp_path):
+    ws_id = _SUBP + "Microsoft.OperationalInsights/workspaces/shared"
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
+                         env={"FAKE_RG_EXISTS": "x"})
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert any(c.startswith("az resource list") and "harness-install" in c for c in calls.splitlines())
+    assert "group delete" not in calls
+
+
+def test_bicep_names_default_to_the_old_literals():
+    """A deploy by hand without the new parameters must not recreate an existing install."""
+    alerts = (ROOT / "harness" / "azure" / "alerts" / "main.bicep").read_text()
+    results = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    for p in ("param ruleNameStyle string = 'legacy'", "param pageActionGroupName string = 'ag-harness-page'",
+              "param teamsLogicAppName string = 'la-harness-teams'", "param escalationLogicAppName string = 'la-harness-escalation'"):
+        assert p in alerts, p
+    assert "param dcrName string = 'dcr-harness-results'" in results and "param ruleNameStyle string = 'legacy'" in results
+    # Every scheduled query rule has a readable display name with the code at the end.
+    for text in (alerts, results):
+        for d in re.findall(r"display(?:Name)?: '([^']+)'", text):
+            assert d.startswith("Security harness: "), d
+    for short in re.findall(r"param \w+ShortName string = '([^']+)'", alerts):
+        assert len(short) <= 12
+    assert "tags: tags" in alerts and "tags: tags" in results
+
+
+def test_setup_only_and_add_repo_keep_an_existing_install_s_names(tmp_path):
+    """--only missed-run-rules redeploys the results template: it must reuse the old DCR and rule names."""
+    old_env = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME='law-harness'\nIDENTITY_NAME='id-harness-github'\n"
+    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"}
+    p, calls, cfg = _setup(tmp_path, "--only", "missed-run-rules", extra=old_env, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    res = _params(tmp_path, "missedRunRulesEnabled")[-1]
+    assert res["dcrName"] == "dcr-harness-results" and res["ruleNameStyle"] == "legacy" and res["workspaceName"] == "law-harness"
+    assert "DCR_NAME='dcr-harness-results'" in cfg
+    # Unclear names stop every path that does not show a plan first.
+    two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
+    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/second", extra=_NEW, env={**env, "FAKE_RG_RESOURCES": two})
+    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stderr and "variable set" not in calls
 def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
     """Before 3.2.0 RETENTION_DAYS set HarnessResults_CL's retention; shrinking it would delete rows."""
     p, _, _ = _setup(tmp_path, "--dry-run", extra="RETENTION_DAYS='730'\n")
@@ -341,3 +548,122 @@ def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
     p, _, _ = _setup(tmp_path, "--only", "missed-run-rules", extra="RETENTION_DAYS='500'\n")
     assert p.returncode == 0, p.stdout + p.stderr
     assert _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 500
+
+
+
+def test_setup_unclear_names_are_never_saved_as_a_choice(tmp_path):
+    """A refused run must not leave a derived name in setup.env that the next run takes as chosen."""
+    two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
+    env = {"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"}
+    p, calls, cfg = _setup(tmp_path, extra=_NEW, env=env)
+    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and "log-harness-app" not in cfg
+    (tmp_path / "saved.env").write_text(cfg)
+    # Run again on what the first run left behind.
+    import os
+    bin_ = tmp_path / "bin"
+    e = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "SHIM_LOG": str(tmp_path / "calls2.log"), **env}
+    p = subprocess.run(["bash", str(ROOT / "harness" / "azure" / "setup.sh"), "--config", str(tmp_path / "saved.env"), "--yes"],
+                       capture_output=True, text=True, env=e, timeout=120)
+    calls2 = (tmp_path / "calls2.log").read_text()
+    assert p.returncode != 0 and "deployment" not in calls2 and "log-harness-app" not in calls2
+
+
+def test_setup_refuses_when_an_existing_group_cannot_be_listed(tmp_path):
+    p, calls, cfg = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
+    assert p.returncode != 0 and "Could not list the resources in" in p.stdout
+    assert "deployment" not in calls and "dcr-harness-app-results" not in calls + cfg + p.stdout
+    p, calls, _ = _setup(tmp_path, "--only", "missed-run-rules", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
+    assert p.returncode != 0 and "deployment group create" not in calls
+    # A group that does not exist yet cannot be listed either: that is a new install.
+    p, calls, _ = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1"})
+    assert p.returncode == 0 and "dcr-harness-app-results" in p.stdout
+
+
+def _setup_no_yes(tmp_path, *args, extra="", env=None):
+    """setup.sh without --yes, stdin from /dev/null (no terminal to answer on)."""
+    import os
+    _setup(tmp_path, "--dry-run")  # writes the shims
+    cfg = tmp_path / "setup.env"
+    cfg.write_text(_SETUP_ENV + extra)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    e = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "SHIM_LOG": str(log), **(env or {})}
+    with open(os.devnull) as devnull:
+        p = subprocess.run(["bash", str(ROOT / "harness" / "azure" / "setup.sh"), "--config", str(cfg), *args],
+                           stdin=devnull, capture_output=True, text=True, env=e, timeout=120, start_new_session=True)
+    return p, log.read_text()
+
+
+def test_setup_dry_run_from_a_config_never_prompts(tmp_path):
+    """The owner ran `setup.sh --config F --dry-run` without --yes and it waited for a terminal."""
+    p, calls = _setup_no_yes(tmp_path, "--dry-run")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Dry run: nothing changed." in p.stdout and "deployment" not in calls and "variable set" not in calls
+    # Teams on: a dry run needs no webhook URL.
+    p, _ = _setup_no_yes(tmp_path, "--dry-run", extra="USE_TEAMS='yes'\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    # A required answer missing: a clear message naming the key, not a hang.
+    p, _ = _setup_no_yes(tmp_path, "--dry-run", extra="GITHUB_REPO=''\n")
+    assert p.returncode != 0 and "GITHUB_REPO is missing or not valid in" in p.stderr
+    # Teardown and --adopt dry runs ask nothing and delete or write nothing.
+    p, calls = _setup_no_yes(tmp_path, "--teardown", "--dry-run")
+    assert p.returncode == 0 and "Dry run: nothing deleted." in p.stdout and "delete" not in calls
+    p, _ = _setup_no_yes(tmp_path, "--adopt", "--dry-run", env={"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _OLD_INSTALL})
+    assert p.returncode == 0 and "Dry run" in p.stdout
+    # Without --dry-run and without --yes nothing is applied when nobody can confirm.
+    p, calls = _setup_no_yes(tmp_path)
+    assert p.returncode != 0 and "deployment" not in calls
+
+
+
+_MIXED = _res(("harness-w1-priv-role-added", "Microsoft.Insights/scheduledQueryRules"),
+              ("harness-notes", "Microsoft.Storage/storageAccounts"),
+              ("ag-harness-page", "microsoft.insights/actiongroups"),
+              ("law-harness", "Microsoft.OperationalInsights/workspaces"),
+              ("someone-elses-vm", "Microsoft.Compute/virtualMachines"))
+
+
+def _teardown_fake(tmp_path, tagged=""):
+    """The fake az lists resources with a 4th column (the harness-install tag) for teardown."""
+    lines = _MIXED.splitlines()
+    return "".join(l + "\\t" + (tagged if "law-harness" in l else "") + "\\n" for l in lines)
+
+
+def test_setup_teardown_deletes_the_group_only_when_setup_created_it(tmp_path):
+    env = {"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _teardown_fake(tmp_path)}
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "az group delete" not in calls and "setup did not create the group" in p.stdout
+    delete = next(c for c in calls.splitlines() if c.startswith("az resource delete"))
+    assert "harness-w1-priv-role-added" in delete and "actiongroups/ag-harness-page" in delete
+    # A storage account that happens to start with harness-, an untagged workspace, another VM: kept.
+    assert "harness-notes" not in delete and "law-harness" not in delete and "someone-elses-vm" not in delete
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    assert "az group delete" in calls
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "\\tsetup\\n"})
+    assert "az group delete" in calls  # created by setup before 3.2.0 (harness=setup)
+
+
+def test_setup_refuses_names_that_could_change_a_query(tmp_path):
+    for key, bad in (("DCR_NAME", "x' || name!='"), ("IDENTITY_NAME", "id x"), ("DASHBOARD_NAME", "a'b"),
+                     ("SUBSCRIPTION_ID", "0000 --help"), ("AG_PAGE_NAME", "ag x"), ("RULE_NAMES", "other")):
+        for args in (("--dry-run",), ("--add-repo", "owner/x"), ("--only", "missed-run-rules"), ("--adopt",), ("--teardown",)):
+            # load_config strips one pair of outer quotes: a quote inside the value stays.
+            p, calls, _ = _setup(tmp_path, *args, extra=f"{key}='{bad}'\n")
+            assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (key, args, p.stderr)
+            assert "deployment" not in calls and "delete" not in calls
+
+
+def test_setup_never_lowers_current_retention(tmp_path):
+    old_env = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME='law-harness'\nIDENTITY_NAME='id-harness-github'\n"
+    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x", "FAKE_WS_RET": "90", "FAKE_TABLE_RET": "400"}
+    p, calls, cfg = _setup(tmp_path, extra=old_env + "RETENTION_DAYS='30'\nHARNESS_TABLE_RETENTION_DAYS='365'\n", env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Workspace retention stays 90 days" in p.stdout and "HarnessResults_CL retention stays 400 days" in p.stdout
+    assert "--retention-time 90" in calls and _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 400
+    p, calls, _ = _setup(tmp_path, "--lower-retention", extra=old_env + "RETENTION_DAYS='30'\nHARNESS_TABLE_RETENTION_DAYS='365'\n", env=env)
+    assert "--retention-time 30" in calls
+    # --adopt records the current retention.
+    p, _, cfg = _setup(tmp_path, "--adopt", extra=_NEW + "RETENTION_DAYS=''\nHARNESS_TABLE_RETENTION_DAYS=''\n", env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "RETENTION_DAYS='90'" in cfg and "HARNESS_TABLE_RETENTION_DAYS='400'" in cfg
