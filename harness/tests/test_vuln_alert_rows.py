@@ -167,3 +167,20 @@ def test_overdue_rule_fires_once_per_alert_over_nightly_snapshots():
     # the same row was not overdue when the 2027-01-14 nightly sent it
     assert all(r["due"] >= r["TimeGenerated"] for r in table
                if r["dedup_key"] == "EST-07:dependabot:11" and r["TimeGenerated"].date().isoformat() <= "2027-01-14")
+
+
+def test_full_batch_stays_under_the_ingestion_limit():
+    """notify sends every Azure row in one Logs Ingestion call (1 MB limit). Worst case vuln_alert
+    rows at the cap plus a generous allowance for the other nightly rows stay under 900 KB."""
+    now = DETECTED + timedelta(days=40)
+    worst = {"number": 123456, "ghsa": "GHSA-xxxx-xxxx-xxxx", "cves": ["CVE-2026-1234567"], "package": "@scope/" + "p" * 200,
+             "ecosystem": "npm", "scope": "development", "severity": "critical", "kev": True, "due": "2027-01-01",
+             "first_detected": "2026-01-01T00:00:00Z", "fixed_version": "1" * 40, "suppressed": False,
+             "url": "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/security/dependabot/123456",
+             "update_error": "security_update_not_possible_" + "x" * 31, "pr_number": 123456}
+    rows, _ = cli._vuln_alert_rows({"repository": "o" * 39 + "/" + "r" * 100,
+                                    "dependabot_alerts": [dict(worst, number=i) for i in range(cli.MAX_VULN_ROWS + 5)]}, now)
+    envelope = {"workflow": "nightly-estate", "run_id": "12345678901", "repo": "o" * 39 + "/" + "r" * 100, "commit": "f" * 40}
+    body = [notify.azure_row({"TimeGenerated": "2027-01-01T00:00:00Z", **envelope, **r}) for r in rows]
+    size = len(json.dumps(body).encode()) + 150_000  # check, versions, delivery and alert rows of a large run
+    assert size < 900_000, size

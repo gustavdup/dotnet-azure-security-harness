@@ -861,7 +861,9 @@ def _versions_rows(ver: dict) -> list[dict]:
     return rows
 
 
-MAX_VULN_ROWS = 1000  # one Logs Ingestion call takes 1 MB; a vuln_alert row is about 500 bytes
+# notify sends all Azure rows in one Logs Ingestion call (1 MB). A worst-case vuln_alert row is about
+# 1.2 KB (test_full_batch_stays_under_the_ingestion_limit), so 500 leaves room for the other rows.
+MAX_VULN_ROWS = 500
 
 
 def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict], str]:
@@ -890,7 +892,7 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
             age = max(0, (now - first).days)
         except ValueError:
             age = None
-        rows.append({"RecordType": "vuln_alert", "check_id": "EST-07", "repo": repo,
+        rows.append({"RecordType": "vuln_alert", "check_id": "EST-07", **({"repo": repo} if repo else {}),
                      "dedup_key": f"EST-07:dependabot:{num}",
                      "state": "Acknowledged" if r.get("suppressed") else "Open",
                      "severity": r.get("severity"), "kev": bool(r.get("kev")), "due": due,
