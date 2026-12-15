@@ -347,3 +347,37 @@ def test_heartbeat_takes_result_from_the_latest_run_per_repo():
     q = by_title(HEALTH, "Heartbeat: latest run and last success per workflow and repo")["targets"][0]["azureLogAnalytics"]["query"]
     assert "by repo, workflow, run_id" in q and "arg_max(TimeGenerated, run_id, Overall" in q
     assert 'LastSuccess = maxif(TimeGenerated, Overall == "PASS")' in q
+
+
+# ---------------------------------------------------------------------------------------------- setup.sh
+
+def test_setup_dry_run_plans_three_dashboards(tmp_path):
+    from test_layout import _setup
+    p, calls, _ = _setup(tmp_path, "--dry-run")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert '"security-harness", "security-harness-health", "security-harness-activity"' in p.stdout
+    assert "deployment" not in calls
+    p, calls, _ = _setup(tmp_path, "--only", "dashboard", "--dry-run")
+    assert p.returncode == 0 and "security-harness-health and security-harness-activity" in p.stdout
+    assert "deployment" not in calls
+
+
+def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
+    from test_layout import _setup
+    p, calls, _ = _setup(tmp_path, "--only", "dashboard")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert ("dashboardName=security-harness healthDashboardName=security-harness-health "
+            "activityDashboardName=security-harness-activity") in calls
+    for name in ("security-harness", "security-harness-health", "security-harness-activity"):
+        assert f"/providers/Microsoft.Dashboard/dashboards/{name}\n" in p.stdout, name
+
+
+def test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names(tmp_path):
+    from test_layout import _setup
+    p, calls, _ = _setup(tmp_path, "--dry-run", extra="DASHBOARD_NAME='a-dashboard-name-of-25-ch'\n")
+    assert p.returncode != 0 and "over 30 characters" in p.stderr and "deployment" not in calls
+
+
+def test_setup_teardown_selects_all_three_dashboards():
+    text = (AZURE / "setup.sh").read_text(encoding="utf-8")
+    assert '(n == dash || n == dash_h || n == dash_a) && t == "microsoft.dashboard/dashboards"' in text

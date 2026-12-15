@@ -313,23 +313,23 @@ def row(title: str, y: int, collapsed: bool = False) -> dict:
 
 # ---------------------------------------------------------------------------------------------- check names
 
-# Plain check names (3.3) from harness/config/checks.yml: title, and internal for the harness's own
-# health checks (they go on "Harness health", not "Action needed"). Read with a pattern, not a YAML
-# library, so this script needs nothing beyond Python. The id stays in its own column ("Id").
+# Plain check names (3.3) from harness/config/checks.yml through the policy registry: title, and
+# internal for the harness's own health checks (they go on "Harness health", not "Action needed").
+# The id stays in its own column ("Id").
 CHECKS_YML = Path(__file__).resolve().parents[2] / "config" / "checks.yml"
 # Checks the verdict adds itself (not in checks.yml).
 EXTRA_NAMES = {"HX-POLICY": ("Harness settings valid", False), "HX-RESULTS": ("Result files readable and unchanged", False)}
 
 
 def check_names(path: Path = CHECKS_YML) -> dict[str, tuple[str, bool]]:
-    text = path.read_text(encoding="utf-8")
+    from harnesslib import policy
+    reg = policy.load_registry(path)
     out: dict[str, tuple[str, bool]] = {}
-    for m in re.finditer(r"-\s*\{\s*id:\s*([A-Z][A-Z0-9-]*)\s*,(.*?)\}\s*$", text, re.S | re.M):
-        body = m.group(2)
-        title = re.search(r'\btitle:\s*"([^"]*)"', body)
-        internal = re.search(r"\binternal:\s*(true|false)", body)
-        if m.group(1) not in out and title:
-            out[m.group(1)] = (title.group(1), bool(internal and internal.group(1) == "true"))
+    for checks in reg.workflows.values():
+        for c in checks:
+            found = reg.find(c.id)
+            if found and c.id not in out:
+                out[c.id] = (found.title or found.id, bool(found.internal))
     for k, v in EXTRA_NAMES.items():
         out.setdefault(k, v)
     return out

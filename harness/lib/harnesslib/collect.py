@@ -467,7 +467,8 @@ def clean_row(row) -> dict | None:
     return out
 
 
-def batches(rows: list[dict], limit: int = MAX_BATCH_BYTES) -> list[list[dict]]:
+def batches(rows: list[dict], limit: int | None = None) -> list[list[dict]]:
+    limit = limit or MAX_BATCH_BYTES
     out, cur, size = [], [], 2
     for r in rows:
         n = len(json.dumps(r)) + 1
