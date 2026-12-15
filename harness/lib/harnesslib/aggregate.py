@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import harness_version
 from . import policy as P
-from .result import FINDINGS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
@@ -181,9 +181,20 @@ def aggregate(
     if owned:
         # The verdict job's layout: one folder per job artifact, each check only from its own job.
         results, read_errors = read_owned(results_dir, owners, digests, rejected)
+    elif digests is not None and owners:
+        # The verdict job passed the job seals, but the results are not one folder per job (a
+        # download that put a single artifact flat, say): ownership and seals cannot be checked, so
+        # nothing is read and HX-RESULTS blocks. Never fall back to reading files by name.
+        results, read_errors = {}, [f"result files are not in one folder per job ({RESULTS_ARTIFACT}<job>/) in {Path(results_dir).name}/: "
+                                    "ownership and seals cannot be checked, so no result is read (the verdict job's download "
+                                    "steps must put each job's artifact in its own folder)"]
     else:
         results, read_errors = read_dir(results_dir)
     v.errors.extend(read_errors)
+    if owned and findings_dir:
+        # Findings are display only, but each is attributed through its job's artifact folder name
+        # alone. A file anywhere else cannot be attributed: an error, never dropped or guessed.
+        v.errors.extend(stray_findings(Path(findings_dir), set(owners.values())))
 
     def findings_for(cid: str):
         if owned and findings_dir and owners.get(cid):
@@ -281,6 +292,20 @@ def aggregate(
         for g in v.warn_gates:
             g["owner"] = P.apply_owners(str(g.get("owner", "")), owners)
     return v
+
+
+def stray_findings(findings_dir: Path, jobs: set[str]) -> list[str]:
+    """Findings files the verdict cannot attribute to a job: anything outside a
+    harness-findings-<job>/ folder of a job that reports checks. [] when the layout is per job."""
+    if not findings_dir.is_dir():
+        return []
+    known = {f"{FINDINGS_ARTIFACT}{j}" for j in jobs}
+    bad = sorted(p.relative_to(findings_dir).as_posix() for p in findings_dir.rglob("*")
+                 if p.is_file() and p.relative_to(findings_dir).parts[0] not in known)
+    if not bad:
+        return []
+    return [f"findings files outside a job's folder ({FINDINGS_ARTIFACT}<job>/) cannot be attributed to a job: "
+            f"{', '.join(bad[:5])}{' and more' if len(bad) > 5 else ''}"]
 
 
 def _findings_count(r: Row | None) -> int:
