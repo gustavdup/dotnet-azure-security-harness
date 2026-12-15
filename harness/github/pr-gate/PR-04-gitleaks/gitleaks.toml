@@ -86,5 +86,7 @@ keywords = ["accountkey"]
 # pipeline also runs `harnesslib keyfiles` over the tree (check PR-04-KEYS).
 [[rules]]
 id = "abp-key-container-file"
-description = "ABP-08: key container or publish profile committed (.pfx, .p12, .key, .publishsettings)"
-path = '''(?i)\.(pfx|p12|key|publishsettings)$'''
+# Must list exactly harness/config/guard.yml key_file_extensions (a harness test checks it). .pem and
+# .snk are not here: they are key material only with a private key inside, which PR-04-KEYS reads.
+description = "ABP-08: key container, keystore or publish profile committed (.pfx, .p12, .jks, .keystore, .key, .publishsettings)"
+path = '''(?i)\.(pfx|p12|jks|keystore|key|publishsettings)$'''

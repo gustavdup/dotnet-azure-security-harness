@@ -363,7 +363,7 @@ def read_owned(results_dir: Path, owners: dict[str, str], digests: dict[str, str
 
 MAX_FINDINGS = 200
 # Optional finding keys kept in the sidecar, for the pull request comment (prcomment.py).
-EXTRA_KEYS = ("rule", "test", "assertion", "package", "version", "advisory", "severity", "via")
+EXTRA_KEYS = ("rule", "test", "assertion", "package", "version", "advisory", "severity", "via", "fingerprint")
 
 # Secret-looking values in free text (a test's assertion message). Shouldly quotes the value it
 # compared, so a failing "no default pass phrase" test prints the pass phrase itself.
