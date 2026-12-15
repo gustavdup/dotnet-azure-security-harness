@@ -1020,6 +1020,7 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the 3.2.1 draft nudge counts runs on it (env, never in run:)
+          PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"

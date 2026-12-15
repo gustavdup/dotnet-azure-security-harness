@@ -503,17 +503,29 @@ NUDGE_TEXT = ("Tip: {n} gate runs on this pull request in the last hour. While y
               "(`gh pr ready --undo`): drafts run the quick checks only. Mark it ready (`gh pr ready`) for the full gate.")
 
 
-def recent_runs(api, repo: str, run_id: str, branch: str, now: datetime | None = None) -> int | None:
-    """Pull request runs of this run's workflow on this branch in the last hour, this run included
-    (3.2.1 nudge). None when it cannot be read: then no nudge, never an error."""
-    if not (repo and run_id and branch):
+def recent_runs(api, repo: str, run_id: str, branch: str, now: datetime | None = None, pr: int | None = None,
+                action: str = "") -> int | None:
+    """Full gate runs of this run's workflow on this branch in the last hour, this run included
+    (3.2.1 nudge). Runs from before the pull request was last marked ready (its draft runs) do not
+    count, and the ready_for_review run itself never nudges. None when it cannot be read: then no
+    nudge, never an error."""
+    if not (repo and run_id and branch and pr) or action == "ready_for_review":
         return None
     try:
+        now = now or datetime.now(timezone.utc)
+        since_dt = now - timedelta(hours=1)
+        st, events = api("GET", f"/repos/{repo}/issues/{int(pr)}/events?per_page=100")
+        if st != 200 or not isinstance(events, list):
+            return None
+        ready = [str(e.get("created_at") or "") for e in events if isinstance(e, dict) and e.get("event") == "ready_for_review"]
+        if ready:
+            last = datetime.strptime(max(ready), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            since_dt = max(since_dt, last)
         st, run = api("GET", f"/repos/{repo}/actions/runs/{run_id}")
         wid = (run or {}).get("workflow_id") if st == 200 and isinstance(run, dict) else None
         if not isinstance(wid, int):
             return None
-        since = ((now or datetime.now(timezone.utc)) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         st, data = api("GET", f"/repos/{repo}/actions/workflows/{wid}/runs?event=pull_request&per_page=1"
                               f"&branch={urllib.parse.quote(branch, safe='')}&created=%3E%3D{since}")
         n = (data or {}).get("total_count") if st == 200 and isinstance(data, dict) else None
@@ -605,7 +617,7 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
     _docs(ctx, verdict, server, repo)
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
-        ctx.recent_runs = recent_runs(api, repo, run_id, env.get("HEAD_REF", ""))
+        ctx.recent_runs = recent_runs(api, repo, run_id, env.get("HEAD_REF", ""), pr=pr, action=env.get("PR_ACTION", ""))
     ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx)
     if out:

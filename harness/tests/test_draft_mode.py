@@ -112,17 +112,27 @@ def test_nudge_after_three_runs_in_an_hour_and_never_on_a_draft():
     assert "convert it to a draft" in PC.render(v, PC.Hints(), ctx)
     assert "convert it to a draft" not in PC.render(v, PC.Hints(), PC.Context(recent_runs=2))
     assert "convert it to a draft" not in PC.render(_verdict("DRAFT", []), PC.Hints(), ctx)
-    calls = []
+    calls, events = [], []
 
     def api(method, path, body=None):
         calls.append(path)
+        if path == "/repos/o/r/issues/5/events?per_page=100":
+            return 200, events
         if path == "/repos/o/r/actions/runs/9":
             return 200, {"workflow_id": 77}
         if path.startswith("/repos/o/r/actions/workflows/77/runs?"):
             return 200, {"total_count": 4}
         return 404, None
     now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
-    assert PC.recent_runs(api, "o/r", "9", "feat/x y", now) == 4
-    assert "branch=feat%2Fx%20y" in calls[1] and "created=%3E%3D2026-12-15T11:00:00Z" in calls[1]
-    assert PC.recent_runs(lambda *a: (500, None), "o/r", "9", "b") is None
-    assert PC.recent_runs(api, "o/r", "9", "") is None
+    assert PC.recent_runs(api, "o/r", "9", "feat/x y", now, pr=5) == 4
+    q = next(c for c in calls if "/workflows/77/runs?" in c)
+    assert "branch=feat%2Fx%20y" in q and "created=%3E%3D2026-12-15T11:00:00Z" in q
+    # Draft runs before the pull request was marked ready do not count.
+    calls.clear()
+    events.append({"event": "ready_for_review", "created_at": "2026-12-15T11:40:00Z"})
+    PC.recent_runs(api, "o/r", "9", "b", now, pr=5)
+    assert "created=%3E%3D2026-12-15T11:40:00Z" in next(c for c in calls if "/workflows/77/runs?" in c)
+    # The ready_for_review run itself never nudges; unreadable events: no nudge.
+    assert PC.recent_runs(api, "o/r", "9", "b", now, pr=5, action="ready_for_review") is None
+    assert PC.recent_runs(lambda *a: (500, None), "o/r", "9", "b", pr=5) is None
+    assert PC.recent_runs(api, "o/r", "9", "", pr=5) is None
