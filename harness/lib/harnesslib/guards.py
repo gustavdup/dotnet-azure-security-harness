@@ -73,6 +73,23 @@ def _blocks(text: str):
                     break
 
 
+_SITE_DECL = re.compile(r"'microsoft\.web/sites@", re.I)
+_SITE_MODULE = re.compile(r"^\s*module\s+\w+\s+'[^']*web/site[^'/]*(?::|@|')", re.I | re.M)
+
+
+def _sites_not_understood(files: dict[str, str], sites: dict[str, tuple[str, int]]) -> list[str]:
+    """Files that declare more web apps than the guard parsed, or use a web site module."""
+    out = []
+    for path, text in sorted(files.items()):
+        parsed = sum(1 for p, _ in sites.values() if p == path)
+        declared = len(_SITE_DECL.findall(text))
+        if declared > parsed:
+            out.append(f"{path}: {declared} Microsoft.Web/sites declarations, {parsed} read (a loop or condition the guard does not follow)")
+        for m in _SITE_MODULE.finditer(text):
+            out.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1}: a web site module ({m.group(0).strip()[:80]}); the guard cannot see its settings")
+    return out
+
+
 def bicep_basic_auth(files: dict[str, str]) -> Outcome:
     sites: dict[str, tuple[str, int]] = {}
     policies: dict[tuple[str, str], bool] = {}
@@ -101,6 +118,13 @@ def bicep_basic_auth(files: dict[str, str]) -> Outcome:
             elif state is False and not any(p.endswith(f"{sym}: basic publishing is not disabled (allow must be false)") for p in problems):
                 problems.append(f"{path}:{line} {sym}: '{nm}' basic publishing is allowed")
     total = max(1, 2 * len(sites))
+    unclear = _sites_not_understood(files, sites)
+    if unclear and not problems:
+        # A web app this guard cannot read (a loop, a nested condition, a registry module) is not
+        # "no web sites" (3.3.0 fix M32).
+        return Outcome("INFRA", "sites_not_understood", 0, total, detail="; ".join(unclear[:6]))
+    if unclear:
+        problems += [f"{u} (not understood: declare the site as a plain resource with its two policies)" for u in unclear]
     if problems:
         return Outcome("FAIL", "basic_auth_publishing_enabled", max(0, total - len(problems)), total,
                        new_findings=len(problems), detail="; ".join(problems[:6]), findings=_findings(problems))

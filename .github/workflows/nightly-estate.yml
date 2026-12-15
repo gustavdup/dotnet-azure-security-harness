@@ -81,7 +81,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # ------------------------------------------------------------------ EST-06 (3.3.0 fix M31)
+  # The default branch's dependency restore runs the app's MSBuild code, so it runs here, in a job
+  # with a read-only token and no secret, no cloud identity and no environment. The estate job
+  # takes its one result file only when it matches this job's digest output.
+  rescan:
+    name: EST-06 dependency rescan of the default branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      DOTNET_NOLOGO: "true"
+    outputs:
+      results-digest: ${{ steps.digest.outputs.sha }}
+    steps:
+      - *estate-checkout
+      - *estate-python
+      - *estate-harness
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: The app's global.json SDK (when it has one)
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - # The pinned SDK; an out-of-date pin is EST-02's finding and must not stop the rescan.
+        if: steps.sdk.outputs.file != ''
+        continue-on-error: true
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
+      - name: EST-06 dependency rescan of main
+        if: always()
+        run: |
+          python -m harnesslib start EST-06
+          python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
+          set +e
+          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors=) 2>&1 | tee harness-out/restore.log
+          code=${PIPESTATUS[0]}
+          (cd "$APP_ROOT" && dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json) > harness-out/vulnerable.json 2>/dev/null
+          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json \
+            --only PR-01 --rename PR-01=EST-06
+      - name: Results digest (the estate job checks the artifact against it)
+        id: digest
+        if: always()
+        run: echo "sha=$(python -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
+      - name: Upload the EST-06 result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-out/results/
+          retention-days: 7
+          overwrite: true
+
   estate:
+    needs: [rescan]
+    if: always()                 # the estate checks run whatever the rescan did; a missing EST-06 is INFRA
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: harness-main
@@ -106,13 +164,16 @@ jobs:
       # The schedule always runs main. A manual run checks out the ref it was started on, so a
       # harness change can be tried on its branch before merge. The workflow file itself comes
       # from that ref anyway, so pinning the checkout to main added no protection.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &estate-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - &estate-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
+      - &estate-harness
+        # The harness tree: from the pinned harness image (HARNESS_IMAGE, set by the release), or
         # this repo's own harness/ folder when the image pin is empty (the harness repo itself; a
         # product repo always calls a release, WF-01). Then the job setup from that tree.
         name: Harness (pinned image, or this repo's harness/)
@@ -206,32 +267,27 @@ jobs:
       - name: EST-02 .NET currency
         if: always()
         run: python -m harnesslib currency --check EST-02
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - name: EST-06 result from the rescan job
         if: always()
+        continue-on-error: true          # no artifact: the next step records EST-06 INFRA
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          dotnet-version: "10.0.x"
-      - name: The app's global.json SDK (when it has one)
+          name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/est06
+      - name: EST-06 (taken only when it matches the rescan job's digest)
         if: always()
-        id: sdk
-        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
-      - # The pinned SDK; an out-of-date pin is EST-02's finding and must not stop the rescan.
-        if: always() && steps.sdk.outputs.file != ''
-        continue-on-error: true
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: ${{ steps.sdk.outputs.file }}
-      - name: EST-06 dependency rescan of main
-        if: always()
+        env:
+          DIGEST: ${{ needs.rescan.outputs.results-digest }}
+          RESCAN: ${{ needs.rescan.result }}
         run: |
-          python -m harnesslib start EST-06
-          python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
-          set +e
-          (cd "$APP_ROOT" && dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
-            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors=) 2>&1 | tee harness-out/restore.log
-          code=${PIPESTATUS[0]}
-          (cd "$APP_ROOT" && dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json) > harness-out/vulnerable.json 2>/dev/null
-          python -m harnesslib parse-dotnet --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json \
-            --only PR-01 --rename PR-01=EST-06
+          got=""
+          if [ -f "$RUNNER_TEMP/est06/EST-06.result" ]; then got=$(python -m harnesslib results-digest "$RUNNER_TEMP/est06"); fi
+          if [ -n "$DIGEST" ] && [ "$got" = "$DIGEST" ] && [ "$(ls "$RUNNER_TEMP/est06")" = "EST-06.result" ]; then
+            cp "$RUNNER_TEMP/est06/EST-06.result" "$HARNESS_RESULTS_DIR/EST-06.result"
+          else
+            python -m harnesslib finish EST-06 INFRA rescan_result_missing --total 1 \
+              --detail "the rescan job ($RESCAN) left no result matching its digest"
+          fi
       - name: EST-07 GitHub security alerts
         if: always()
         env:

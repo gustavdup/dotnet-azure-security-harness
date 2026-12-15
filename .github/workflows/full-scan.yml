@@ -164,22 +164,22 @@ jobs:
         run: for c in PR-02 PR-02-HX PR-05; do python -m harnesslib start "$c"; done
       - name: Semgrep (the gate's rules and flags, no baseline commit)
         run: |
-          mkdir -p harness-out/semgrep harness-out/raw
+          mkdir -p "$RUNNER_TEMP/semgrep" harness-out/raw   # the report outside the checkout (3.3.0 fix I3)
           extra=()
           python -m harnesslib semgrep-rules || exit 3
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
           excl=$(python -m harnesslib semgrep-excludes) || exit 3
           if [ -n "$excl" ]; then extra+=("$excl"); fi
-          docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$PWD/harness-out/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
+          docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
-             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --disable-nosem "$@"' \
-            semgrep "${extra[@]}"
+             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \
+            semgrep "${extra[@]}" || { tail -n 40 "$RUNNER_TEMP/semgrep/semgrep.log"; exit 3; }
       - name: Record PR-02, PR-02-HX and PR-05 (every finding, the dated baseline marked)
         if: always()
         run: |
-          python -m harnesslib.fullscan cmd parse-semgrep --report harness-out/semgrep/semgrep.json --baseline "$(python -m harnesslib path baseline:semgrep)"
+          python -m harnesslib.fullscan cmd parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --baseline "$(python -m harnesslib path baseline:semgrep)"
           # The artefact keeps rule, file, line and severity only: never the matched text (3.3.0 fix M7).
-          python -m harnesslib.fullscan raw --kind semgrep --report harness-out/semgrep/semgrep.json --out harness-out/raw/semgrep.json
+          python -m harnesslib.fullscan raw --kind semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" --out harness-out/raw/semgrep.json
       - *upload
 
   # ------------------------------------------------------------------ b. NuGet Audit, analysers, security tests (PR-01, PR-01-MED, PR-01-CA, PR-06-SEC)
@@ -292,16 +292,16 @@ jobs:
           CUSTOM: /harness/github/pr-gate/PR-07-checkov/custom-checks
           CANARY: /harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep
         run: |
-          mkdir -p harness-out/checkov harness-out/raw
+          mkdir -p "$RUNNER_TEMP/checkov" harness-out/raw   # the report outside the checkout (3.3.0 fix I3)
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov-canary.json"
           python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
-            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
-          python -m harnesslib.fullscan raw --kind checkov --report harness-out/checkov/checkov.json --out harness-out/raw/checkov.json
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov/checkov.json"
+          python -m harnesslib.fullscan raw --kind checkov --report "$RUNNER_TEMP/checkov/checkov.json" --out harness-out/raw/checkov.json
       - name: Record PR-07
         if: always() && steps.scope.outputs.dir != 'none'
-        run: python -m harnesslib.fullscan cmd parse-checkov --report harness-out/checkov/checkov.json --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
+        run: python -m harnesslib.fullscan cmd parse-checkov --report "$RUNNER_TEMP/checkov/checkov.json" --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib.fullscan cmd bicep-guard

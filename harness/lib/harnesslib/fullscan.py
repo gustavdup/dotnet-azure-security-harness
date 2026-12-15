@@ -79,7 +79,10 @@ def _load_gitleaks(path: Path | None) -> list[dict]:
     if not path:
         return []
     text = Path(path).read_text(encoding="utf-8")
-    data = json.loads(text or "[]")
+    if not text.strip():
+        # Gitleaks writes [] when it finds nothing; an empty file means it did not finish (3.3.0 fix M32).
+        raise ValueError(f"{path}: the report is empty")
+    data = json.loads(text)
     if not isinstance(data, list):
         raise ValueError(f"{path}: not a Gitleaks JSON report")
     return [f for f in data if isinstance(f, dict)]
@@ -140,6 +143,10 @@ def group_secrets(history: list[dict], head: list[dict], repo: Path | None = Non
 
     def key(f: dict) -> str:
         secret = str(f.get("Secret") or f.get("Match") or "")
+        if not secret:
+            # No value to group by (a Gitleaks version without the field): each finding is its own
+            # group, so one baselined finding can never hide the others (3.3.0 fix M21).
+            secret = "\0no-value\0" + "|".join(str(f.get(k) or "") for k in ("Fingerprint", "File", "RuleID", "StartLine", "Commit"))
         return hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest()
 
     for f in history:
@@ -407,15 +414,27 @@ def _severity(check: str, f: dict, raw: dict[str, str]) -> str:
 
 def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints: Hints, names: dict, modes: dict):
     """(rows, statuses): one row per finding of the code checks, and each check's result."""
-    found, _problems = result.read_dir(results_dir) if results_dir.is_dir() else ({}, [])
+    found, problems = result.read_dir(results_dir) if results_dir.is_dir() else ({}, [])
     raw = _raw_severities(raw_dir)
     rows, statuses = [], {}
+    if problems:
+        # A result file the scan could not read is a scan that could not run, not a silent gap (3.3.0 fix M20).
+        statuses["result files"] = {"status": "INFRA", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
     for cid in EXPECTED:
         r = found.get(cid)
         if r is None:
             statuses[cid] = {"status": "INFRA", "reason": "no_result", "detail": "the scan job did not record this check"}
             continue
-        statuses[cid] = {"status": r.status, "reason": r.reason, "detail": r.detail, "new": r.new_findings, "backlog": r.backlog_findings}
+        # The report knows three states besides a result: not configured (NOT_RUN not_configured),
+        # and could not run (any other status that is not PASS, FAIL or WARN: INFRA, NOT_RUN, SKIPPED).
+        # Neither may read as zero findings (3.3.0 fix M20).
+        status = r.status
+        if r.not_configured:
+            status = "NOT_CONFIGURED"
+        elif status not in ("PASS", "FAIL", "WARN"):
+            status = "INFRA"
+        statuses[cid] = {"status": status, "reason": r.reason if status == r.status or status == "NOT_CONFIGURED" else f"{r.status.lower()}: {r.reason}",
+                         "detail": r.detail, "new": r.new_findings, "backlog": r.backlog_findings}
         if r.status not in ("FAIL", "WARN"):
             continue
         items = result.read_findings(findings_dir, cid)
