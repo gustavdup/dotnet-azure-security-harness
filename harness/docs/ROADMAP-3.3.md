@@ -2,7 +2,7 @@
 
 3.3 adds no new checks or features. The three dashboards and their collectors follow in 3.3.1 (section at the end). It finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); deferred ideas in [GAPS.md](GAPS.md).
 
-3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 and rg-harness-app on Azure schema 2 with the 3.2 rules deployed.
+3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to rg-harness-app. rg-harness-app is upgraded once, after 3.3.1 (see that section); until then the 3.3 Azure checks run in the fresh-install resource group.
 
 The numbers in brackets are the 3.2.0 scope items (design review, December 2026).
 
@@ -30,7 +30,7 @@ Every item is tested before release on real pull requests in the test app (harne
 - The check tables in `harness/README.md`, SETUP-GUIDE and the checks reference are rewritten from `checks.yml`: plain title and what it protects against first, the tool (NuGet Audit, Semgrep, Gitleaks, Checkov) and the id in a smaller column. A unit test keeps the README table in step with `checks.yml`.
 - The example security tests drop the T01 to T04 prefixes. fix-hints.yml keeps the old keys for one release (removed in 3.4).
 
-**Test plan:** every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure: a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
+**Test plan:** every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
 
 ### Pull request comment (6, 8)
 
@@ -48,7 +48,7 @@ Check in a real alert e-mail and in the portal that each rule's display name and
 ## C. Prove it works
 
 - **Fresh install with Azure on.** After A and B: a clean agent installs the release candidate into a new, temporary product repo using only SETUP-GUIDE, runs `setup.sh` into a new resource group with exports on, and confirms rows, the existing dashboard and every alert rule. Doc findings are fixed before release.
-- **Upgrade test.** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the Azure steps and the baseline apply on both repos.
+- **Upgrade test (GitHub side).** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the baseline apply on both repos. The Azure side of the upgrade is tested once, after 3.3.1.
 - **Teardown test.** The fresh-install resource group is removed by tag; nothing is left behind (rules, exports, federated credentials, role assignments).
 - **Open checks closed.** Activity Log rows arrive in the workspace (export created in 3.1.3, not yet seen); the "Verify while building" list below.
 
@@ -76,6 +76,7 @@ A follow-up release after 3.3, so 3.3 stays a cleanup release. Collectors are ni
 
 **Test plan:** every panel query parses, panel ids are unique, Bicep builds, a least-privilege test per new job. Azure: each panel shows test-app data (no "no data" panel where rows exist), header links open the other dashboards, "Action needed" lists an overdue fixture, no rule fires on `pr_run` rows.
 - **Fresh install check for 3.3.1:** the 3.3 fresh-install steps rerun for the dashboards only (setup.sh, three dashboards with data, header links).
+- **Azure upgrade of rg-harness-app (after the 3.3.1 tag).** One upgrade from the 3.1.3 install straight to 3.3.1 using only the CHANGELOG: `setup.sh --adopt`, the full setup (schema 2 and the 3.3.1 additions, alert rules, three dashboards), `--add-repo` for each repo, then the test app's `HARNESS_AZURE_SCHEMA` set to 2. Check: `vuln_alert` and collector rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
 
 ## Verify while building
 
