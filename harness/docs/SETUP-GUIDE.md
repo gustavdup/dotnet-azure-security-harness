@@ -1153,36 +1153,54 @@ Credentials" and "FTP Basic Auth Publishing Credentials" are **Off**.
 
 ## 3. The dashboard
 
-### 3.1 The Grafana dashboard
+### 3.1 The Grafana dashboards
 
-The dashboard is an **Azure Monitor dashboard with Grafana**: the Grafana dashboards built into the
-Azure portal, at no cost and with nothing to set up. It is not Azure Managed Grafana (a paid
+The dashboards are **Azure Monitor dashboards with Grafana**: the Grafana dashboards built into the
+Azure portal, at no cost and with nothing to set up. They are not Azure Managed Grafana (a paid
 service you do not need). Each dashboard is an Azure resource (`Microsoft.Dashboard/dashboards`)
-in your resource group; stage D (2.8) deploys it as `security-harness`.
+in your resource group; stage D (2.8) deploys three (3.3.0):
 
-Open it: portal > Monitor > **Dashboards with Grafana** > `security-harness` (or the link that
-`setup.sh` prints at the end). Layout, as in `harness/docs/dashboard-mockup.html`:
+| Resource | Title | For |
+| --- | --- | --- |
+| `security-harness` | Action needed | What a person must act on now (same name as the single dashboard before 3.3.0, so bookmarks land here) |
+| `security-harness-health` | Harness health | Whether the harness itself runs and delivers |
+| `security-harness-activity` | Pull requests and Actions | Trends: gate outcomes, blocking checks, durations and minutes |
 
-| Where | Shows |
-| --- | --- |
-| Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, Workflow, Status, State (default Open), Show |
-| Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, new findings and backlog, KEV, GHSA, the check id prefixes |
-| Tiles | Open page alerts, checks failing, checks in ERROR, warn gates due in 14 days, components behind, security update waiting |
-| Recent important alerts | Last 7 days, most urgent first, filtered by State. **Sent to**: one entry per channel |
-| Latest status per check | Every check with its colour; then check results over time and the heartbeat per workflow |
-| Row: PR gates | Gates in warn mode, suppressions expiring in 14 days, pr-gate verdicts (newest first) |
-| Row: Advisories | Matches by severity and by component, pages sent |
-| Row: Identity (Azure alerts) | Alerts fired by the `harness-*` rules (30 days, from Azure Resource Graph), Entra and control-plane changes, escalation steps |
-| Row: Versions and updates | Harness version and update health, Dependabot update jobs, pinned components |
+Open them: portal > Monitor > **Dashboards with Grafana** (or the links that `setup.sh` prints at
+the end). Each has links to the other two in its top bar and in a line of text at the top. Checks
+are shown by their plain title (`title` in `harness/config/checks.yml`) with the id in its own
+**Id** column. The harness's own health checks (`internal: true`) are on Harness health, not on
+Action needed.
+
+| Dashboard | Where | Shows |
+| --- | --- | --- |
+| All | Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, and the Workflow, Status, State (default Open) and Show filters where a panel uses them |
+| All | Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, KEV, GHSA, due dates, draft and full gate runs, estimated minutes, the check id prefixes |
+| Action needed | Tiles | Open page alerts, main blocked, overdue Dependabot alerts, critical and high alerts, security pull requests waiting, suppressions expiring |
+| Action needed | Tables | Open alerts (pages first), what blocks the latest gate run on main, open critical and high Dependabot alerts (severity, KEV, due date, overdue), failed security updates, Dependabot security pull requests waiting for approval (verdict on the head commit, review decision), suppressions expiring in 14 days |
+| Action needed | Rows | Advisories (matches by severity and component, pages sent); Identity (Azure alerts): alerts fired by the harness rules, Entra and control-plane changes, escalation steps |
+| Harness health | Tiles | Checks in ERROR, late workflows, collectors failing, delivery failures, tokens expiring, components behind |
+| Harness health | Tables | Heartbeat per workflow and repo, nightly collectors, checks in ERROR, latest status per check, delivery failures, harness version per repo, settings drift (GH-BASELINE), reader tokens, gates in warn mode, the harness's own alerts |
+| Harness health | Row: Versions and updates | Harness version and update health, Dependabot update jobs, pinned components |
+| Pull requests and Actions | Tiles | Pull request gate runs, blocked runs %, gate minutes in the last 30 days (compare with the gate restructure note in `harness/docs/GAPS.md`), draft share of gate minutes, runs without archive, Dependabot pull requests merged |
+| Pull requests and Actions | Charts and tables | Gate outcomes per day (PASS, PASS with warnings, BLOCKED, ERROR, DRAFT), checks that block most, warnings per check over time, minutes by gate mode (draft or full), run durations and estimated minutes per workflow, minutes per day, Dependabot pull requests opened and merged, recent gate runs, check results over time and main branch gate runs |
+
+The pull request, Actions run and Dependabot pull request panels read rows from the nightly
+collectors (three jobs of `nightly-estate`, 3.3.0; `harness/lib/harnesslib/collect.py`). They fill
+after the first nightly with the 3.3.0 schema deployed; until then those panels say "No data" (or a
+query error, on a table without the new columns). **Upgrading to 3.3.0:** redeploy the results
+(`setup.sh`, stage D) before or together with the caller bump. The Harness health tile "Results
+schema: 3.3.0 columns missing" shows 0 once the table has the new columns.
+Estimated minutes round each job up to a whole minute, as GitHub bills private repositories.
 
 Click a row title to fold or unfold it. **Subscription** and **Workspace** open on the ones the
 deploy used; pick another workspace to look at another install. **All** in Repository, Workflow
 and Status means no filter (rows with an empty value are kept).
 
-**Tabs.** The dashboard uses collapsible rows. Azure has temporarily disabled Grafana dynamic
+**Tabs.** The dashboards use collapsible rows. Azure has temporarily disabled Grafana dynamic
 dashboards (the portal says "The Dynamic Dashboard feature is temporarily disabled" and shows tabs
-as rows). The generator can already write the same panels as tabs (Overview, PR gates,
-Advisories, Identity, Versions and updates, glossary): when Azure turns the feature back on, run
+as rows). The generator can already write the same panels as tabs (Overview, one tab per row,
+glossary): when Azure turns the feature back on, run
 `python3 harness/azure/grafana/build_dashboard.py --layout tabs` (or set `LAYOUT = "tabs"` in the
 script) and redeploy.
 
@@ -1235,25 +1253,31 @@ words ("Teams: not set up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32
 history", and its **Azure alert** cell links to the portal's Alert history, which a Log Analytics
 query cannot join.
 
-**Changing it.** The dashboard is generated by `harness/azure/grafana/build_dashboard.py` into
-`dashboard.json`; never edit `dashboard.json` by hand, and do not rely on edits saved in the
-portal: the next deploy of stage D replaces them. Change the script, run it, and redeploy:
+**Changing them.** The dashboards are generated by `harness/azure/grafana/build_dashboard.py` into
+`dashboard-action.json`, `dashboard-health.json` and `dashboard-activity.json`; never edit them by
+hand, and do not rely on edits saved in the portal: the next deploy of stage D replaces them.
+Change the script, run it with the harness's Python packages installed (`pip install --require-hashes -r harness/requirements.txt`: it reads the check titles through the harness's own checks.yml reader), check every query offline with `--queries`, and redeploy:
 ```sh
 python3 harness/azure/grafana/build_dashboard.py
+python3 harness/azure/grafana/build_dashboard.py --queries > /dev/null
 harness/azure/setup.sh --config harness/azure/setup.env --yes --only dashboard
 ```
-`--only dashboard` deploys the dashboard and nothing else (no rule, action group or GitHub
+`--only dashboard` deploys the three dashboards and nothing else (no rule, action group or GitHub
 change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-dashboard -f harness/azure/grafana/dashboard.bicep -p workspaceName=<workspace>`.
+The other two names follow `dashboardName` (`<name>-health`, `<name>-activity`), so a
+`DASHBOARD_NAME` in `setup.env` can have at most 21 characters.
 
-**Import by hand instead** (another organisation, or no script):
+**Import by hand instead** (another organisation, or no script), once per file:
 
 1. Portal > Monitor > **Dashboards with Grafana** > **New** > **Import**.
-2. Select the file `harness/azure/grafana/dashboard.json`, then **Load**.
-3. Name: `security-harness`. Choose the subscription, the resource group that holds the
-   workspace, and its region. Import.
+2. Select `harness/azure/grafana/dashboard-action.json` (then `dashboard-health.json` and
+   `dashboard-activity.json`), then **Load**.
+3. Name: `security-harness` (then `security-harness-health`, `security-harness-activity`). Choose
+   the subscription, the resource group that holds the workspace, and its region. Import.
 4. Open the dashboard. In the top bar pick the **Subscription** and the **Workspace** that holds
    `HarnessResults_CL` (a hand import opens on the first one in each list). **Save** so it opens
-   there next time.
+   there next time. The links between the dashboards only work after a deploy with the Bicep
+   template (a hand import keeps placeholder links to the portal home page).
 
 ### 3.2 Team access
 
@@ -1630,7 +1654,7 @@ Part 2, Azure (script or by hand)
 - [ ] Basic-auth publishing off on every app and slot; PR-07-BASICAUTH green
 
 Part 3, Dashboard
-- [ ] Grafana dashboard `security-harness` opens with its tiles and four rows
+- [ ] Grafana dashboards `security-harness`, `security-harness-health` and `security-harness-activity` open with their tiles, and the links between them work
 - [ ] Team has read access
 - [ ] Offline dashboard downloaded and opened once
 
