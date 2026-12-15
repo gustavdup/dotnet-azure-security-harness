@@ -239,8 +239,8 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
 
 def test_job_links_match_jobs_run_through_a_caller():
     from harnesslib import prcomment as PC
-    api = lambda m, path: (200, {"jobs": [{"name": "harness / Harness self-test", "html_url": "u"}]})  # noqa: E731
-    assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test"] == "u"
+    api = lambda m, path: (200, {"jobs": [{"name": "Security checks / Harness self-test (this repo only)", "html_url": "u"}]})  # noqa: E731
+    assert PC.job_urls(api, "o/r", "1", "1")["Harness self-test (this repo only)"] == "u"
 
 
 def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):

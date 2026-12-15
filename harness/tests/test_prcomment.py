@@ -78,10 +78,10 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
             "([GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg))") in top
     assert "Wait for a fixed version of the update, or add a dated suppression" in top
     assert "Dependency review rejects this update" in top
-    build = JOBS["Build, NuGet Audit, analysers and tests"]
+    build = JOBS["Build, vulnerable packages and unit tests"]
     assert re.search(r"\]\(" + re.escape(build) + r"\) <sub>PR-06</sub>.*could not run: The build or tests did not produce results.*"
-                     + re.escape(f"[Build, NuGet Audit, analysers and tests job]({build}) log"), top)
-    assert f"]({JOBS['Security tests (T01-T04 and yours)']}) <sub>PR-06-SEC</sub>" in top
+                     + re.escape(f"[Build, vulnerable packages and unit tests job]({build}) log"), top)
+    assert f"]({JOBS['Security tests (access, tenants, secrets)']}) <sub>PR-06-SEC</sub>" in top
     assert "`T04_ProductionExposureTests.T04_production_host_is_up` failed" in top
     assert "`src/HarnessSample.Web.Host/Startup/Startup.cs:105`" in top
     assert "+9 more" in top                                     # 11 failed, 2 findings in the sidecar
@@ -307,7 +307,7 @@ def test_sticky_comment_is_created_once_then_edited(tmp_path, config_dir):
     vp = _write_verdict(tmp_path, config_dir, {"PR-02": ("FAIL", "new_findings", 0, 1, 1)})
     code, body, posted = P.run(vp, HINTS, 5, "someone", "o/r", env=ENV, api=api)
     assert (code, posted.action) == (0, "created") and len(api.comments) == 151
-    assert JOBS["Semgrep CE and ABP guard"] in body                           # job links from the jobs API
+    assert JOBS["Code security scan (injection, unsafe patterns)"] in body                           # job links from the jobs API
     vp = _write_verdict(tmp_path, config_dir, {})
     code, body, posted = P.run(vp, HINTS, 5, "someone", "o/r", env=ENV, api=api)
     assert (code, posted.action) == (0, "updated") and len(api.comments) == 151
