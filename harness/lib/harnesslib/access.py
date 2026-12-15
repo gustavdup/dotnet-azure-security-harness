@@ -16,7 +16,16 @@ of permission is a new key, so read -> admin shows as a new admin entry.
 Decision (harness/README.md, "GH-ACCESS"):
 
 - The first run that can read a category records its baseline: NOT_RUN baseline_recorded (shown
-  as INFRA, never a pass). The detail lists the unaccepted high entries it absorbed.
+  as INFRA, never a pass). The detail lists the unaccepted high entries it absorbed. After
+  reviewing them, the owner commits `baseline_recorded_at: YYYY-MM-DD` to accepted-access.yml.
+- With that marker present, a missing saved state (the cache was cleared or evicted, or the file
+  was not in the expected shape) is not re-baselined (3.3.0 review M2): each category is compared
+  with accepted-access.yml only. Every unaccepted high entry is FAIL state_lost and stays
+  pending (a finding every night) until it is accepted or removed; warn entries are taken into
+  the new baseline and listed. The cache can be cleared by anyone with write access, while
+  accepted-access.yml changes only through a reviewed pull request, so only the file can say
+  "a baseline was recorded before". To re-baseline on purpose, remove the marker in a reviewed
+  pull request, let one nightly record the baseline, then commit the marker again.
 - An entry first seen after the baseline is pending: a finding every run until it is accepted in
   accepted-access.yml or removed. High (admin, maintain or write access, a write deploy key, a
   webhook, an app, a runner) counts as NEW_FINDINGS; warn (triage or read access, a read deploy
@@ -306,6 +315,18 @@ def _day(v, what: str) -> date:
         raise AccessConfigError(f"{what} is not a real date: {s!r}") from None
 
 
+def baseline_marker(data, today: date) -> date | None:
+    """accepted-access.yml `baseline_recorded_at` (the owner commits it after reviewing the first
+    baseline), or None. A value that is not a real date, or is in the future, is AccessConfigError."""
+    if not isinstance(data, dict) or data.get("baseline_recorded_at") in (None, ""):
+        return None
+    v = data["baseline_recorded_at"]
+    d = v if isinstance(v, date) and not isinstance(v, datetime) else _day(v, "accepted-access.yml baseline_recorded_at")
+    if d > today:
+        raise AccessConfigError(f"accepted-access.yml baseline_recorded_at {d} is in the future")
+    return d
+
+
 def load_accepted(data, today: date) -> tuple[dict[str, Accepted], list[str]]:
     """({key: entry} for active entries, notes). Raises AccessConfigError for an invalid file or
     entry (the check is then INFRA, never PASS). Expired entries are notes and accept nothing."""
@@ -404,6 +425,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     now = now or datetime.now(timezone.utc)
     try:
         accepted, notes = load_accepted(accepted_raw, today)
+        marker = baseline_marker(accepted_raw, today)
     except AccessConfigError as exc:
         prev = valid_state(prev_raw)
         return (Outcome("INFRA", "configuration_error", detail=str(exc)[:300]),
@@ -415,7 +437,11 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     new_state = {"version": STATE_VERSION, "recorded_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                  "categories": {k: {"baseline": list(v["baseline"]), "pending": dict(v["pending"])} for k, v in prev_cats.items()}}
 
-    high, warn, absorbed, removed, baseline_kinds = [], [], [], [], []
+    high, warn, absorbed, removed, baseline_kinds, lost_kinds = [], [], [], [], [], []
+    # The whole saved state is missing or malformed although the reviewed marker says a baseline was
+    # recorded. (A category missing from a valid state is one the token could not read before: its
+    # first baseline, as without the marker.)
+    state_lost = marker is not None and prev is None
     rep_entries = []
     infra, not_conf, partial = [], [], []
     read_kinds = []
@@ -435,6 +461,31 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
             notes.append(cat.why)
         pc = prev_cats.get(kind)
         hashes = {e.key: key_hash(repo, e.key) for e in cat.entries}
+        if pc is None and state_lost:
+            # A baseline was recorded before (the reviewed marker says so) but the state is gone:
+            # compare with accepted-access.yml only. High entries are findings, kept pending.
+            lost_kinds.append(kind)
+            pend_new = {}
+            base = set()
+            for e in cat.entries:
+                h = hashes[e.key]
+                if e.key in accepted or _auto_accepted(e, meta):
+                    a = accepted.get(e.key)
+                    rep_entries.append({**_entry_dict(e), "state": "Accepted",
+                                        **({"owner": a.owner, "expires": a.expires.isoformat()} if a else {})})
+                    base.add(h)
+                elif e.severity == "high":
+                    pend_new[h] = today.isoformat()
+                    rep_entries.append({**_entry_dict(e), "state": "New", "first_seen": today.isoformat()})
+                    high.append((e, f"saved state lost; not in accepted-access.yml (baseline recorded {marker})"))
+                else:
+                    rep_entries.append({**_entry_dict(e), "state": "Baseline"})
+                    absorbed.append(_line(e))
+                    base.add(h)
+            new_state["categories"][kind] = {"baseline": sorted(base), "pending": pend_new}
+            if cat.complete:
+                read_kinds.append(kind)
+            continue
         if pc is None:
             # First readable run for this category: its baseline. Never a pass by itself.
             baseline_kinds.append(kind)
@@ -483,6 +534,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     report = {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "repository": repo, "check_id": CHECK_ID,
               "owner_type": (meta.get("owner") or {}).get("type"), "entries": rep_entries,
               "unreadable": infra, "not_configured": not_conf, "baseline_recorded": baseline_kinds,
+              "state_lost": lost_kinds, "baseline_marker": marker.isoformat() if marker else None,
               "removed": removed, "notes": notes,
               "summary": {"high": len(high), "warn": len(warn), "accepted": sum(1 for r in rep_entries if r["state"] == "Accepted"),
                           "baseline": sum(1 for r in rep_entries if r["state"] == "Baseline")}}
@@ -491,9 +543,16 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
                  "message": f"{_line(e, extra)}: {FIX[e.kind]}, or accept it in accepted-access.yml (key {e.key})"}
                 for e, extra in high + warn]
     tail = []
+    if lost_kinds:
+        tail.append(f"saved state lost for {', '.join(lost_kinds)} (baseline_recorded_at {marker} in accepted-access.yml): "
+                    "compared with accepted-access.yml only"
+                    + (f"; warn entries taken into the new baseline: {'; '.join(absorbed[:8])}" if absorbed else ""))
     if baseline_kinds:
         tail.append("baseline recorded for " + ", ".join(baseline_kinds)
-                    + (f"; unaccepted high entries absorbed: {'; '.join(absorbed[:8])}" if absorbed else ""))
+                    + (f"; unaccepted high entries absorbed: {'; '.join(absorbed[:8])}" if absorbed and not lost_kinds else "")
+                    + ("; after reviewing the access entries, commit `baseline_recorded_at: "
+                       f"{today.isoformat()}` to accepted-access.yml so a lost state is never re-baselined"
+                       if marker is None else ""))
     if infra:
         tail.append("cannot read: " + "; ".join(infra))
     if not_conf:
@@ -505,7 +564,8 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     total = len(read_kinds)
     if high or warn:
         items = [f"{'HIGH' if e.severity == 'high' else 'warn'} {_line(e, extra)}" for e, extra in high + warn]
-        reason = "access_drift" if high else "access_drift_warn"
+        lost_high = any(x.startswith("saved state lost") for _, x in high)
+        reason = "state_lost" if lost_high else "access_drift" if high else "access_drift_warn"
         detail = (f"{len(high)} high, {len(warn)} warn access entries not accepted: " + "; ".join(items[:8])
                   + (f" (+{len(items) - 8} more)" if len(items) > 8 else "") + (f". {tail_s}" if tail_s else ""))
         bad_kinds = {e.kind for e, _ in high + warn}
@@ -514,6 +574,9 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
                         detail=detail, findings=findings), new_state, report)
     if infra:
         return Outcome("INFRA", "token_cannot_read", detail=tail_s), new_state, report
+    if lost_kinds:
+        # Nothing unaccepted and high, but the state was lost: said once, never a quiet pass.
+        return Outcome("NOT_RUN", "state_lost", detail=tail_s), new_state, report
     if baseline_kinds:
         findings = [{"file": None, "line": None, "rule": a.split(" ")[0], "severity": "high",
                      "message": f"absorbed into the baseline, not accepted: {a}"} for a in absorbed]

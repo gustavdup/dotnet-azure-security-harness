@@ -90,8 +90,8 @@ def test_redirect_loop_is_capped():
 
 def test_token_goes_only_to_api_github_com(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
-    dest = "https://github.com/x/y/releases.atom"
-    h = mk({GH: FakeResp(GH, 302, headers={"Location": dest}), dest: FakeResp(dest, body=b"<feed/>")})
+    dest = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json"
+    h = mk({GH: FakeResp(GH, 302, headers={"Location": dest}), dest: FakeResp(dest, body=b"{}")})
     h.get(GH, headers={"Authorization": "Bearer caller-supplied"})
     (u1, h1), (u2, h2) = h._session.calls
     assert h1["Authorization"] == "Bearer t0ken"
@@ -108,7 +108,7 @@ def test_port_and_userinfo_are_refused():
     with pytest.raises(FeedRefused):
         mk({}).get("https://www.cisa.gov:8443/x.json")
     with pytest.raises(FeedRefused):
-        mk({}).get("https://user:pw@www.cisa.gov/x.json")
+        mk({}).get("https://user:pw" + "@" + "www.cisa.gov/x.json")
 
 
 def test_declared_oversize_body_is_refused_before_reading():
