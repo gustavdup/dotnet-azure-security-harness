@@ -592,7 +592,18 @@ the token cannot read is INFRA and names the permission. Give BASELINE_TOKEN rea
 and Webhooks (SETUP-GUIDE 1.2). An organisation's apps need an owner's token or the organisation
 permission Administration: read. On a personal account, apps are NOT_CONFIGURED because GitHub has
 no API for them, so review Settings > Applications by hand. Losing the saved state (the actions cache)
-records a new baseline: read the high entries the detail lists as absorbed. Two-factor
+records a new baseline: read the high entries the detail lists as absorbed.
+The saved state is an actions cache entry, `harness-access-nightly-estate-*`, under `harness-state/access`.
+It holds only hashes of the keys and first-seen dates, because pull request runs can read the default
+branch's caches. The nightly only runs from a schedule, a manual run or a caller workflow, and the
+caller template has no pull request trigger. A run on another branch or a pull request saves to that
+ref's own cache, which the default branch never restores, so only default-branch runs write the state
+the nightly reads. GH-ACCESS treats the restored file as untrusted. If the file is missing or not in the
+expected shape, the check records a new baseline instead of passing. A planted file in the right shape
+could still make an entry look like baseline; shape checks cannot stop that. Two things protect against
+it: WF-01 blocks `pull_request_target` and secrets on pull request jobs, so only default-branch code
+can write that cache, and losing or replacing the state shows as `baseline_recorded` (INFRA) with the
+absorbed high entries listed. Two-factor
 authentication is checked by GH-BASELINE (`access.two_factor_required`); on a personal account it is
 NOT_CONFIGURED.
 
