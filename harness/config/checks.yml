@@ -6,7 +6,8 @@
 #   events:   [pull_request, push, ...]            expected only on those events (default: all)
 #   optional: true                                 may report NOT_CONFIGURED (estate modules; PR-07 and
 #                                                  PR-07-BASICAUTH only for app.yml infra_dir: none, which
-#                                                  the iac job refuses when the repo holds any .bicep file)
+#                                                  the iac job refuses when the repo holds any .bicep file;
+#                                                  PR-06 only when the solution has no unit test project)
 #   page_on_fail: true                             a FAIL is sent with page=true (paging list, PLAN 13.3)
 #   job: <job id>                                  pr-gate: the job whose results artifact (harness-results-<job>) alone
 #                                                  may carry this check's result; from any other artifact it blocks (HX-RESULTS)
@@ -16,15 +17,16 @@ version: 1
 workflows:
   pr-gate:
     checks:
-      - { id: PR-01,     name: "Build and NuGet Audit (High, Critical)", owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test }
-      - { id: PR-01-CA,  name: ".NET security analysers",                owner: "[Dev lead]",       card: code-finding, job: build-test }
+      - { id: PR-01,     name: "NuGet Audit (High, Critical)",           owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test }
+      - { id: PR-01-CA,  name: "Build and .NET security analysers",      owner: "[Dev lead]",       card: code-finding, job: build-test }
       - { id: PR-01-MED, name: "NuGet Audit (Moderate)",                 owner: "[Dev lead]",       card: vulnerable-dependency, job: build-test }
       - { id: PR-02,     name: "Semgrep CE (p/csharp, p/secrets, custom)", owner: "[Security owner]", card: code-finding, job: semgrep }
       - { id: PR-03,     name: "Dependency review",                      owner: "[Dev lead]",       card: vulnerable-dependency, requires: code_security, events: [pull_request], job: dependency-review }
       - { id: PR-04,     name: "Gitleaks (commit range and tree)",       owner: "[Security owner]", card: secret-found, job: secrets }
       - { id: PR-04-KEYS, name: "Key container files in the tree",       owner: "[Security owner]", card: secret-found, job: secrets }
       - { id: PR-05,     name: "ABP guard rules",                        owner: "[Security owner]", card: code-finding, job: semgrep }
-      - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure, job: build-test }
+      - { id: PR-06,     name: "xUnit unit tests (all test projects except the security tests)", owner: "[Dev lead]", card: test-failure, job: build-test, optional: true,
+          turn_on: "Add a unit test project to the solution (one whose name does not match app.yml security_test_projects). Set require_unit_tests: true in app.yml to fail instead" }
       - { id: PR-06-SEC, name: "Security tests (T01-T04 and yours)",     owner: "[Security owner]", card: test-failure, job: security-tests }
       - { id: PR-07,     name: "Checkov and Bicep checks on infra/",     owner: "[Dev lead]",       card: iac-finding, job: iac, optional: true,
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }

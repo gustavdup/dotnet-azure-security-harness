@@ -171,6 +171,25 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     return out
 
 
+def split_dotnet_phase(outs: dict[str, Outcome], phase: str, exit_code: int) -> dict[str, Outcome]:
+    """The checks one stage of the build job records from its own log (parse_dotnet_log's outcomes).
+
+    restore: PR-01 and PR-01-MED (the restore log and the package listing). A restore that fails
+    without a High or Critical advisory is PR-01 restore_failed.
+    build: PR-01-CA. A failed build is INFRA build_failed (it blocks whatever PR-01-CA's rollout
+    mode), with any analyser findings kept for the report."""
+    if phase == "restore":
+        pr01 = outs["PR-01"]
+        if pr01.reason == "build_failed":
+            pr01 = Outcome("FAIL", "restore_failed", 0, 1, detail="dotnet restore failed; see the job log")
+        return {"PR-01": pr01, "PR-01-MED": outs["PR-01-MED"]}
+    ca = outs["PR-01-CA"]
+    if exit_code != 0 or outs["PR-01"].reason == "build_failed":
+        detail = "dotnet build failed; see the job log" + (f" ({ca.detail})" if ca.status == "FAIL" else "")
+        ca = Outcome("INFRA", "build_failed", detail=detail, findings=ca.findings if ca.status == "FAIL" else [])
+    return {"PR-01-CA": ca}
+
+
 # --------------------------------------------------------------------------- xUnit TRX
 
 _TRX_NS = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}

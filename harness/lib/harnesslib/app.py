@@ -26,6 +26,7 @@ DEFAULTS = {
     "test_globs": ["**/*.csproj"],
     "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
     "anonymous_allowlist_file": "",
+    "require_unit_tests": False,  # true: a solution with no unit test project fails PR-06 (else NOT_CONFIGURED)
 }
 
 
@@ -39,6 +40,7 @@ class App:
     test_globs: list = field(default_factory=list)            # relative to root
     security_test_projects: list = field(default_factory=list)
     anonymous_allowlist_file: str = ""                         # repo-relative or ""
+    require_unit_tests: bool = False                           # no unit test project: PR-06 FAIL, not NOT_CONFIGURED
 
     def rel(self, p: str) -> str:
         """A path relative to the app root -> repo-relative."""
@@ -103,6 +105,8 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
     pats = data["security_test_projects"]
     if not isinstance(globs, list) or not globs or not isinstance(pats, list) or not pats:
         raise PolicyError(f"{APP_YML}: test_globs and security_test_projects must be non-empty lists")
+    if not isinstance(data["require_unit_tests"], bool):
+        raise PolicyError(f"{APP_YML}: require_unit_tests must be true or false")
     return App(root=root, solution=sln,
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),
@@ -110,7 +114,8 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
                infra_dir="" if str(data["infra_dir"]).strip().lower() == "none"
                else _join(root, _clean("infra_dir", data["infra_dir"])),
                test_globs=[str(g) for g in globs], security_test_projects=[str(p) for p in pats],
-               anonymous_allowlist_file=_join(root, allow) if allow else "")
+               anonymous_allowlist_file=_join(root, allow) if allow else "",
+               require_unit_tests=data["require_unit_tests"])
 
 
 def env_lines(app: App) -> list[str]:

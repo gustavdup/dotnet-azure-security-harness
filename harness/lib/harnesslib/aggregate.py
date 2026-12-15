@@ -104,7 +104,7 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
         return "BLOCK", "skipped_not_allowlisted"
     if s == "NOT_RUN":
         if r.not_configured:
-            return ("NOT_CONFIGURED", "not_configured") if c.optional else ("BLOCK", "not_configured_on_required_check")
+            return ("NOT_CONFIGURED", r.reason) if c.optional else ("BLOCK", "not_configured_on_required_check")
         return "INFRA", r.reason or "not_run"
     # FAIL
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
