@@ -25,17 +25,22 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import harness_version
 from . import policy as P
-from .result import FINDINGS_ARTIFACT, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import FINDINGS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
 POLICY_CHECK = "HX-POLICY"
 RESULTS_CHECK = "HX-RESULTS"
 MAX_REPORT_FINDINGS = 30
+# HX-RESULTS reasons, and the reason of a check whose job's results were refused.
+FLIP_NOTICE_DAYS = 14
+RESULTS_TAMPERED = "results_changed_after_seal"
+RESULTS_UNREADABLE = "result_files_unreadable"
+UNTRUSTED_REASON = {TAMPERED: "results_not_trusted", UNVERIFIED: "results_not_verified"}
 
 
 @dataclass
@@ -74,6 +79,9 @@ class Verdict:
     policy_errors: list[str] = field(default_factory=list)
     expiring_soon: list[dict] = field(default_factory=list)
     warn_gates: list[dict] = field(default_factory=list)
+    # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
+    # comment, the report and an annotation warn before a date turns every pull request red.
+    upcoming_blocks: list[dict] = field(default_factory=list)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
     commit: str = ""
@@ -159,9 +167,10 @@ def aggregate(
 
     owners = registry.owners(workflow)
     owned = owned_layout(results_dir) and bool(owners)
+    rejected: dict[str, str] = {}
     if owned:
         # The verdict job's layout: one folder per job artifact, each check only from its own job.
-        results, read_errors = read_owned(results_dir, owners, digests)
+        results, read_errors = read_owned(results_dir, owners, digests, rejected)
     else:
         results, read_errors = read_dir(results_dir)
     v.errors.extend(read_errors)
@@ -178,6 +187,10 @@ def aggregate(
         r = results.get(c.id)
         gate = rollout.gate(c.id)
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
+        if r is None and owners.get(c.id) in rejected:
+            # Its job's results were refused (HX-RESULTS): say so, not just "missing". Never a pass,
+            # whatever the gate's rollout mode, and no findings are read from that job.
+            reason = UNTRUSTED_REASON[rejected[owners[c.id]]]
         row = Row(
             check_id=c.id, name=c.name, owner=c.owner, card=c.card, status=r.status if r else "MISSING",
             outcome=outcome, reason=reason, mode=gate.mode_text,
@@ -204,6 +217,8 @@ def aggregate(
                           severity=c.severity, turn_on=c.turn_on))
         v.not_configured.append(f"{c.id} ({c.name})")
 
+    v.upcoming_blocks = upcoming_blocks(v.rows, rollout, registry, P.load_yaml(f("rollout.yml")), today, workflow)
+
     pol_outcome = "BLOCK" if v.policy_errors else "PASS"
     v.rows.append(Row(
         check_id=POLICY_CHECK, name="Suppressions, baselines and skip allowlist", owner="[Security owner]",
@@ -217,9 +232,13 @@ def aggregate(
 
     outcomes = [r.outcome for r in v.rows]
     if v.errors:
-        # Unreadable or duplicate result files: fail closed.
-        v.rows.append(Row(check_id=RESULTS_CHECK, name="Result files readable", owner="[Dev lead]", card="",
-                          status="FAIL", outcome="BLOCK", reason="; ".join(v.errors)[:500], mode="block"))
+        # Unreadable, duplicate, refused or changed result files: fail closed.
+        tampered = TAMPERED in rejected.values()
+        v.rows.append(Row(check_id=RESULTS_CHECK, name="Result files readable and unchanged", owner="[Dev lead]",
+                          card="gate-drift", status="FAIL", outcome="BLOCK",
+                          reason=RESULTS_TAMPERED if tampered else RESULTS_UNREADABLE, mode="block",
+                          detail="; ".join(v.errors)[:500],
+                          findings=[{"file": None, "line": None, "message": e[:300]} for e in v.errors[:MAX_REPORT_FINDINGS]]))
         outcomes.append("BLOCK")
     if "BLOCK" in outcomes:
         v.exit_code, v.overall = EXIT_FAIL, "FAIL"
@@ -240,6 +259,60 @@ def aggregate(
         for g in v.warn_gates:
             g["owner"] = P.apply_owners(str(g.get("owner", "")), owners)
     return v
+
+
+def _findings_count(r: Row | None) -> int:
+    if r is None:
+        return 0
+    return max(r.new_findings + r.backlog_findings, len(r.findings), 1 if r.status == "FAIL" else 0)
+
+
+def upcoming_blocks(rows: list[Row], rollout: P.Rollout, registry: P.Registry, rollout_raw: dict, today: date,
+                    workflow: str, days: int = FLIP_NOTICE_DAYS) -> list[dict]:
+    """What starts blocking within `days`: a warn-until date or a backlog_blocks_from date of a
+    pr-gate check, and a dated baseline expiry (HX-POLICY then blocks every pull request).
+
+    In a pr-gate run a gate is listed only when this run has findings it would block (the row
+    warns today); the count is how many. Other workflows (the nightly) cannot see pull request
+    findings, so they list every pr-gate gate that flips soon, with findings None."""
+    out: list[dict] = []
+    by_id = {r.check_id: r for r in rows}
+    for c in registry.workflows.get("pr-gate", []):
+        g = rollout.gate(c.id)
+        d = g.flip_date()
+        if d is None or g.kind == "warn" or not 0 < (d - today).days <= days:
+            continue
+        kind = "backlog" if g.kind == "block-new" else "all"
+        if workflow == "pr-gate":
+            r = by_id.get(c.id)
+            if r is None or r.outcome != "WARN":
+                continue
+            n = r.backlog_findings if kind == "backlog" and r.backlog_findings else _findings_count(r)
+        else:
+            n = None
+        out.append({"kind": "gate", "check_id": c.id, "name": c.name, "date": d.isoformat(), "days_left": (d - today).days,
+                    "findings": n, "what": "backlog findings" if kind == "backlog" else "findings", "owner": g.owner or c.owner})
+    for name, b in (rollout_raw.get("baselines") or {}).items():
+        try:
+            exp = P.to_date((b or {}).get("expires"), f"baseline {name}")
+        except P.PolicyError:
+            continue
+        if 0 <= (exp - today).days <= days:
+            out.append({"kind": "baseline", "check_id": "HX-POLICY", "name": f"dated baseline {name} ({b.get('file')})",
+                        "date": (exp + timedelta(days=1)).isoformat(), "days_left": (exp - today).days + 1, "findings": None,
+                        "what": "", "owner": str(b.get("owner") or "")})
+    return sorted(out, key=lambda x: (x["days_left"], x["check_id"]))
+
+
+def upcoming_text(u: dict) -> str:
+    """One plain line: "In 13 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings"."""
+    when = f"In {u['days_left']} day{'s' if u['days_left'] != 1 else ''} ({u['date']})"
+    if u["kind"] == "baseline":
+        return (f"{when} the {u['name']} expires: HX-POLICY then blocks every pull request until it is renewed "
+                f"or the backlog it covers is fixed")
+    if u.get("findings") is None:
+        return f"{when} {u['check_id']} ({u['name']}) starts to block its {u['what']}"
+    return f"{when} {u['check_id']} will block: {u['findings']} existing {u['what']} (this run warns about them)"
 
 
 @dataclass

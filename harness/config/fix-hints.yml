@@ -47,6 +47,36 @@ rules:
   CKV_AZURE_44: "Set minimumTlsVersion: 'TLS1_2' on the storage account."
   HX_AZURE_1: "Set allowBlobPublicAccess: false on the storage account."
 
+  # Dependency review (PR-03)
+  dependency-review: "Upgrade {package} to a version without the advisory ({advisory}), or drop the change. No fixed version yet: add a dated PR-03 suppression with the GHSA id (harness/README.md#suppressions)."
+  dependency-review-license: "Use a package with an allowed licence, or drop the change."
+  dependency-review-denied: "This package is on the deny list; use another package."
+
+  # WF-01 (harnesslib guards.WF_RULES): one fix per kind of problem.
+  wf-verdict-continue-on-error: "Remove continue-on-error from the verdict job. The required check must fail when the harness fails; copy the template's verdict job (harness/templates/caller/pr-gate.yml)."
+  wf-verdict-template: "Copy the verdict job from harness/templates/caller/pr-gate.yml unchanged (only the needs name may differ)."
+  wf-verdict-if: "Set if: always() on the verdict job, as in the template, so a failed or skipped harness still gives a red verdict."
+  wf-verdict-needs: "Make the verdict job need the job that calls the harness pr-gate, as in the template."
+  wf-verdict-output: "Make the verdict job read needs.<harness job>.outputs.verdict, as in the template."
+  wf-verdict-duplicate: "Rename the other job: only the gate caller's job may be named verdict, or another workflow could satisfy the required check."
+  wf-verdict-placement: "Move the verdict job into the workflow that calls the harness pr-gate."
+  wf-verdict-name-expression: "Give the job a literal name; an expression could render as verdict, the required check."
+  wf-pull-request-target: "Use on: pull_request, not pull_request_target. pull_request_target runs with a write token and secrets on code from forks."
+  wf-harness-ref: "Call the harness at a release commit SHA with its version comment (# vX.Y.Z), as in the caller template; never a branch or tag."
+  wf-harness-source: "Call the approved harness repository (the template's uses: line); a local or other copy is not the reviewed harness."
+  wf-harness-image: "Remove the harness-image input; a product repo runs the image its harness release pins."
+  wf-harness-missing: "Restore .github/workflows/pr-gate.yml from harness/templates/caller/pr-gate.yml (it must call the harness pr-gate at a release SHA)."
+  wf-top-permissions: "Add permissions: {} at the top of the workflow and give each job only what it needs."
+  wf-reusable-unpinned: "Pin the reusable workflow to a full commit SHA (owner/repo/.github/workflows/x.yml@<40-char sha> # vX.Y.Z)."
+  wf-timeout: "Add timeout-minutes to the job."
+  wf-runner: "Run pull_request jobs on GitHub-hosted runners (ubuntu-24.04); a self-hosted or VNet runner would run untrusted code inside your network."
+  wf-secrets-on-pr: "Do not read secrets in a job that runs on pull_request, or add an if: that excludes pull_request (for example github.event_name == 'push')."
+  wf-docker-unpinned: "Pin the docker:// action by digest (image@sha256:...)."
+  wf-action-unpinned: "Pin the action to a full 40-character commit SHA with the version in a comment (uses: owner/action@<sha> # vX.Y.Z)."
+  wf-persist-credentials: "Add with: persist-credentials: false to the actions/checkout step."
+  wf-yaml: "Fix the YAML syntax; the line and column are in the message."
+  wf-dependabot-drift: "Copy the value from .harness/updates.yml into .github/dependabot.yml as the message says, or change updates.yml if the new value is the one the team wants."
+
   # NuGet Audit (PR-01, PR-01-MED)
   NU1904: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md#suppressions)."
   NU1903: "Upgrade {package} to the fixed version in the advisory ({advisory}), regenerate packages.lock.json (dotnet restore --force-evaluate), and push. No fix yet: add a dated suppression (harness/README.md#suppressions)."
@@ -76,6 +106,11 @@ reasons:
   "PR-06:tests_skipped": { what: "Tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-06-SEC:tests_skipped": { what: "Security tests were skipped. Skip is not pass.", fix: "Fix or delete the skipped tests." }
   "PR-02:semgrep_rule_error": { what: "Semgrep could not load a rule.", fix: "Open the {job} log; fix the rule in harness/github/pr-gate/PR-02-semgrep/rules or PR-05-abp-guard/rules, or re-run." }
+  "HX-RESULTS:results_changed_after_seal": { what: "The harness's results changed after they were sealed: code in this pull request (a test, a build step, an MSBuild target or a script it starts) modified harness result files or job outputs. This is blocked on purpose.", fix: "Remove the code that writes to the harness's files (harness-out/, the runner temp folder, GITHUB_ENV or GITHUB_OUTPUT). A re-run does not help. If you did not write such code, treat this as a security incident and tell the security owner." }
+  "HX-RESULTS:result_files_unreadable": { what: "A job's result files were missing their digest, unreadable or duplicated (usually a job that crashed or was cancelled).", fix: "Re-run the failed jobs. If it repeats, open the {job} log." }
+  "*:results_not_trusted": { what: "Not counted: this check's job had its results changed after they were sealed (see HX-RESULTS). The check blocks whatever its rollout mode; nothing it reported is shown.", fix: "Fix HX-RESULTS; this check then reports normally." }
+  "*:results_not_verified": { what: "Not counted: the job that runs this check published no seal for its results (it crashed or was cancelled).", fix: "Re-run the failed jobs. Open the {job} log if it repeats." }
+  "*:missing_result": { what: "No result: the job that runs this check did not report it (it crashed, was cancelled or was skipped). Missing is never a pass.", fix: "Open the {job} log and re-run the failed jobs." }
   "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
 
 checks:
@@ -97,7 +132,7 @@ checks:
   HX-ACTIONLINT: { what: "actionlint found a problem in a workflow or a caller template.", fix: "Open the {job} log; the actionlint step prints file, line and rule. Fix the workflow and push." }
   HX-SUPPRESS: { what: "A scanner ignore file, or a project setting that switches NuGet Audit off or suppresses an advisory, would hide findings outside suppressions.yml.", fix: "Remove it. If an exception is needed, add a dated entry to suppressions.yml (harness/README.md#suppressions)." }
   HX-POLICY: { what: "A suppression, baseline or skip allowlist entry expired or is invalid.", fix: "Fix the underlying finding, or renew the entry with a reviewed change." }
-  HX-RESULTS: { what: "A result file could not be read.", fix: "Re-run the workflow. If it repeats, open the verdict job log." }
+  HX-RESULTS: { what: "A result file could not be read, or did not match its seal.", fix: "Open the {job} log. Re-run the failed jobs if a job crashed or was cancelled." }
 
 dependabot:
   NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)." }
@@ -105,6 +140,7 @@ dependabot:
   NU1902: { what: "This update brings in a package with a known Moderate vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version, or add a dated suppression before the gate starts blocking." }
   "PR-01:nuget_audit_high_or_critical": "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)."
   "PR-01-MED:nuget_audit_moderate": "Wait for a fixed version, or add a dated suppression before the gate starts blocking."
+  dependency-review: "Wait for a fixed version of {package} ({advisory}), or close this update. No fix yet: add a dated PR-03 suppression with the GHSA id."
   "PR-03:dependency_review_failed": { what: "Dependency review rejects this update (a known High or Critical vulnerability, or a licence).", fix: "Open the {job} log for the package and advisory. Wait for a fixed version or close this update." }
   "PR-06:no_trx_files": { what: "The build or tests did not produce results: this update probably breaks the build.", fix: "Open the {job} log and find the first compile error. Fix the code for the new version, or close this update." }
   PR-06: { what: "A unit test fails with this update.", fix: "See the test's message; adapt the code to the new version, or close this update." }

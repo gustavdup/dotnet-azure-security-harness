@@ -84,18 +84,49 @@ _BUILD_FAILED = re.compile(r"Build FAILED|error (?:CS|MSB|NETSDK|NU)\d+", re.I)
 _SEV_CODE = {"critical": "NU1904", "high": "NU1903", "moderate": "NU1902", "low": "NU1901"}
 
 
-def vulnerable_packages(report: dict) -> dict[tuple, str]:
+def vulnerable_packages(report: dict, projects: dict | None = None) -> dict[tuple, str]:
     """(package, version, advisory url) -> NuGet code, from `dotnet list package --vulnerable
     --include-transitive --format json`. That listing ignores NoWarn, NuGetAudit=false and
-    NuGetAuditSuppress in project files, so a project cannot hide an advisory from PR-01 there."""
+    NuGetAuditSuppress in project files, so a project cannot hide an advisory from PR-01 there.
+    projects, when given, is filled with the same key -> [(project path, "direct" | "transitive")]."""
     out: dict[tuple, str] = {}
     for proj in report.get("projects") or []:
         for fw in proj.get("frameworks") or []:
-            for pkg in (fw.get("topLevelPackages") or []) + (fw.get("transitivePackages") or []):
-                for v in pkg.get("vulnerabilities") or []:
-                    code = _SEV_CODE.get(str(v.get("severity", "")).lower())
-                    if code:
-                        out[(str(pkg.get("id")), str(pkg.get("resolvedVersion")), str(v.get("advisoryurl")))] = code
+            for kind, pkgs in (("direct", fw.get("topLevelPackages")), ("transitive", fw.get("transitivePackages"))):
+                for pkg in pkgs or []:
+                    for v in pkg.get("vulnerabilities") or []:
+                        code = _SEV_CODE.get(str(v.get("severity", "")).lower())
+                        if code:
+                            key = (str(pkg.get("id")), str(pkg.get("resolvedVersion")), str(v.get("advisoryurl")))
+                            out[key] = code
+                            if projects is not None and proj.get("path"):
+                                _add_project(projects, key, str(proj["path"]), kind)
+    return out
+
+
+_NU_PROJECT = re.compile(r"(?P<proj>\S+\.(?:cs|vb|fs)proj)\s*:\s*$")
+_ERROR = re.compile(r"^\s*(?P<file>[^\s(][^(\r\n]*?)\((?P<line>\d+)[,\d]*\):\s*error\s+(?P<code>(?:CS|BC|FS|MSB|NETSDK)\d+):\s*(?P<msg>[^\[\r\n]*)", re.M)
+MAX_BUILD_ERRORS = 10
+
+
+def _add_project(projects: dict, key: tuple, path: str, kind: str) -> None:
+    lst = projects.setdefault(key, [])
+    if not any(p == path for p, _ in lst):
+        lst.append((path, kind))
+
+
+def build_errors(text: str, limit: int = MAX_BUILD_ERRORS) -> list[dict]:
+    """The first compile errors in a dotnet build log, file and line (path(line,col): error CS1002: ...),
+    in log order and without repeats (MSBuild prints each error twice: once inline, once in the summary)."""
+    seen, out = set(), []
+    for m in _ERROR.finditer(text):
+        key = (m.group("file").strip(), int(m.group("line")), m.group("code"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"file": key[0], "line": key[1], "rule": key[2], "message": f"{key[2]}: {m.group('msg').strip()}"[:300]})
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -107,6 +138,7 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     except those with an active suppression (suppressed_urls: nuget_advisory_url values), so an
     advisory hidden from the restore log by a project setting still fails PR-01."""
     advisories: dict[tuple, str] = {}
+    projects: dict[tuple, list] = {}
     infra_codes = set()
     for m in _NU.finditer(text):
         code = m.group("code")
@@ -115,9 +147,19 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
             continue
         p = _PKG.search(m.group("msg"))
         if p:
-            advisories[(p.group("pkg"), p.group("ver"), p.group("url"))] = code
+            key = (p.group("pkg"), p.group("ver"), p.group("url"))
+            advisories[key] = code
+            # "<project> : warning NU1903: Package ..." names the project that restored it.
+            pm = _NU_PROJECT.search(text[text.rfind("\n", 0, m.start()) + 1:m.start()])
+            if pm:
+                _add_project(projects, key, pm.group("proj"), "")
     if vulnerable is not None:
-        for key, code in vulnerable_packages(vulnerable).items():
+        listed: dict[tuple, list] = {}
+        found = vulnerable_packages(vulnerable, listed)
+        for key, lst in listed.items():
+            # The listing knows direct or transitive; it replaces the restore log's bare names.
+            projects[key] = lst + [x for x in projects.get(key, []) if not any(x[0] == y[0] for y in lst)]
+        for key, code in found.items():
             if key[2] not in suppressed_urls:
                 advisories.setdefault(key, code)
     high = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c in ("NU1903", "NU1904")})
@@ -129,8 +171,12 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
         out = []
         for i in items:
             (pkg, ver, url), code = by_item[i]
-            out.append({"file": None, "line": None, "message": f"vulnerable package {i}", "rule": code, "package": pkg,
-                        "version": ver, "advisory": url, "severity": _NU_SEVERITY.get(code, "")})
+            projs = projects.get((pkg, ver, url)) or []
+            via = ", ".join(Path(pp.replace("\\", "/")).name + (f" ({k})" if k else "") for pp, k in projs[:5])
+            if len(projs) > 5:
+                via += f" and {len(projs) - 5} more"
+            out.append({"file": projs[0][0] if projs else None, "line": None, "message": f"vulnerable package {i}", "rule": code,
+                        "package": pkg, "version": ver, "advisory": url, "severity": _NU_SEVERITY.get(code, ""), "via": via})
         return out
     out: dict[str, Outcome] = {}
 
@@ -168,6 +214,9 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
                                   findings=ca_findings)
     else:
         out["PR-01-CA"] = Outcome("PASS", "ok", 1, 1)
+    if out["PR-01"].reason == "build_failed" or exit_code != 0:
+        # The first compile errors, file and line, ahead of any analyser findings (the comment shows them).
+        out["PR-01-CA"].findings = build_errors(text) + out["PR-01-CA"].findings
     return out
 
 
@@ -185,8 +234,12 @@ def split_dotnet_phase(outs: dict[str, Outcome], phase: str, exit_code: int) -> 
         return {"PR-01": pr01, "PR-01-MED": outs["PR-01-MED"]}
     ca = outs["PR-01-CA"]
     if exit_code != 0 or outs["PR-01"].reason == "build_failed":
-        detail = "dotnet build failed; see the job log" + (f" ({ca.detail})" if ca.status == "FAIL" else "")
-        ca = Outcome("INFRA", "build_failed", detail=detail, findings=ca.findings if ca.status == "FAIL" else [])
+        errors = [f for f in ca.findings if not str(f.get("rule", "")).startswith("CA")]
+        first = (f"; first error {errors[0]['message'][:120]} at "
+                 f"{Path(str(errors[0]['file']).replace(chr(92), '/')).name}:{errors[0]['line']}") if errors else "; see the job log"
+        detail = "dotnet build failed" + first + (f" ({ca.detail})" if ca.status == "FAIL" else "")
+        # The compile errors first (file and line for the comment), then any analyser findings.
+        ca = Outcome("INFRA", "build_failed", detail=detail, findings=list(ca.findings))
     return {"PR-01-CA": ca}
 
 
@@ -340,6 +393,53 @@ def test_projects(sln_text: str, read_text, patterns) -> tuple[list[str], list[s
         name = Path(path).stem
         (security if any(fnmatch.fnmatchcase(name.lower(), p) for p in pats) else unit).append(path)
     return sorted(security), sorted(unit)
+
+
+# --------------------------------------------------------------------------- dependency review (PR-03)
+
+
+def _json_list(text: str):
+    try:
+        data = json.loads(text) if text and text.strip() else None
+    except json.JSONDecodeError:
+        return None
+    return data
+
+
+def parse_dependency_review(outcome: str, vulnerable: str = "", licenses: str = "", denied: str = "") -> Outcome:
+    """PR-03 from actions/dependency-review-action: its step outcome decides; its JSON outputs
+    (vulnerable-changes, invalid-license-changes, denied-changes) name the package, version,
+    advisory and manifest for the comment. Unparsable or empty outputs on a failure keep the
+    failure with a pointer to the step log."""
+    if outcome == "success":
+        return Outcome("PASS", "ok", 1, 1)
+    found: list[dict] = []
+    for ch in _json_list(vulnerable) or []:
+        if not isinstance(ch, dict) or ch.get("change_type", "added") != "added":
+            continue
+        for v in ch.get("vulnerabilities") or []:
+            ghsa = str(v.get("advisory_ghsa_id") or "")
+            found.append({"file": ch.get("manifest") or None, "line": None, "rule": "dependency-review",
+                          "package": ch.get("name"), "version": ch.get("version"),
+                          "advisory": v.get("advisory_url") or (f"https://github.com/advisories/{ghsa}" if ghsa else ""),
+                          "severity": str(v.get("severity") or "").capitalize(),
+                          "message": f"vulnerable package {ch.get('name')} {ch.get('version')} {ghsa}".strip()})
+    lic = _json_list(licenses)
+    if isinstance(lic, dict):
+        for kind, changes in lic.items():
+            for ch in changes or []:
+                if isinstance(ch, dict):
+                    found.append({"file": ch.get("manifest") or None, "line": None, "rule": "dependency-review-license",
+                                  "message": f"licence {kind}: {ch.get('name')} {ch.get('version')} ({ch.get('license') or 'no licence'})"})
+    for ch in _json_list(denied) or []:
+        if isinstance(ch, dict):
+            found.append({"file": ch.get("manifest") or None, "line": None, "rule": "dependency-review-denied",
+                          "message": f"denied package {ch.get('name')} {ch.get('version')}"})
+    if not found:
+        return Outcome("FAIL", "dependency_review_failed", 0, 1, new_findings=1, detail="see the dependency-review step")
+    items = [f"{f.get('package') or ''} {f.get('version') or ''} {str(f.get('advisory') or '').rsplit('/', 1)[-1]}".strip()
+             if f.get("package") else f["message"] for f in found]
+    return Outcome("FAIL", "dependency_review_failed", 0, 1, new_findings=len(found), detail=_short(items), findings=found)
 
 
 # --------------------------------------------------------------------------- gitleaks
