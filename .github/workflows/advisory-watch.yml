@@ -55,6 +55,11 @@ env:
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
+  # pip/) nor from the user site: harness/README.md#trust-boundaries. Set here so it holds before the
+  # first Python call of every job; the harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
 
 concurrency:
   group: advisory-watch
@@ -166,7 +171,8 @@ jobs:
           args+=(--rules "$(python -m harnesslib path alert-routes.yml)")
           cd "$HARNESS_HOME/github/advisory-watch"
           set +e
-          python -m advisory_watch "${args[@]}"
+          # The package from the harness tree by path: Python ignores the working folder (PYTHONSAFEPATH).
+          PYTHONPATH="$HARNESS_HOME/github/advisory-watch:$PYTHONPATH" python -m advisory_watch "${args[@]}"
           echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"
           mkdir -p out && touch out/alerts.jsonl
           cp out/alerts.jsonl "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-alerts.jsonl"

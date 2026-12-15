@@ -268,7 +268,7 @@ collect_place() {
 # harness-* rules). Those resources are updated in place (display names, short names, tags); none is
 # recreated. --adopt does the same and writes the names to setup.env without deploying.
 install_stem() {  # install_stem SUBSCRIPTION RESOURCE_GROUP
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import hashlib, re, sys
 sub, rg = sys.argv[1], sys.argv[2]
 s = rg.lower()
@@ -623,7 +623,7 @@ plan() {
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
     HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
 Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
-= USD $(python3 -c "print(f'{$nrules*$per+($nmissed+$nsec)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
+= USD $(python3 -I -c "print(f'{$nrules*$per+($nmissed+$nsec)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
 depend on the tenant), harness rows kept $TABLE_DAYS days (beyond 31 days about USD 0.10 per GB a month, cents for the harness)
 and a few cents for Logic App runs.
 Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying the rules
@@ -659,7 +659,7 @@ oidc_subject() {
 }
 
 csv_json() {  # csv_json "a,b" -> ["a","b"]
-  python3 -c 'import json,sys; print(json.dumps([x.strip() for x in sys.argv[1].split(",") if x.strip()]))' "$1"
+  python3 -I -c 'import json,sys; print(json.dumps([x.strip() for x in sys.argv[1].split(",") if x.strip()]))' "$1"
 }
 
 # ------------------------------------------------------------------------------------- stages
@@ -684,7 +684,7 @@ stage_b() {
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
     step "B2 Entra export (az rest PUT, tenant level, no elevated access needed)"
     local body; body="$(mktemp)"
-    python3 - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" > "$body" <<'PY'
+    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" > "$body" <<'PY'
 import json, sys
 print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": [
     {"category": "AuditLogs", "enabled": True},
@@ -826,7 +826,7 @@ deploy_results() {  # harness/azure/results/main.bicep, alerts to the action gro
   P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" P_RET_DEFAULT="$(table_days_default)" \
   P_ACT_RET="$(get HARNESS_ACTIVITY_RETENTION_DAYS)" P_SEC="$(get SECURITY_ALERT_RULES)" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_MISSED="$(get MISSED_RUN_RULES)" P_STEM="$STEM" P_STYLE="$(get RULE_NAMES)" \
-  P_DCR="$DCR_NAME" P_DASH="$DASHBOARD" P_DASH_H="$DASH_HEALTH" P_DASH_A="$DASH_ACTIVITY" python3 - "$pf" <<'PY'
+  P_DCR="$DCR_NAME" P_DASH="$DASHBOARD" P_DASH_H="$DASH_HEALTH" P_DASH_A="$DASH_ACTIVITY" python3 -I - "$pf" <<'PY'
 import json, os, sys
 E = os.environ
 p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "",
