@@ -1,0 +1,17 @@
+# full-scan-harness: this repo's own Full security scan, run the way a product repo runs it
+# (harness/README.md#full-security-scan). By hand only: Actions > full-scan-harness > Run workflow.
+# It scans this repo's history and the fixture app (.harness/app.yml) with this checkout's harness/.
+name: full-scan-harness
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  harness:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/full-scan.yml
+    with:
+      settings-dir: .harness

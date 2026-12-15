@@ -16,6 +16,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
+| `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
@@ -329,6 +330,58 @@ findings in the dated baseline below; new ones still block.
 The baseline covers PR-02, PR-02-HX and PR-05 findings; a finding in it is backlog (warns under
 `block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
 an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
+
+The easiest way to size every gate at once, before switching on, is the Full security scan
+below: its report has the counts per check and severity, and its artifact holds
+`semgrep.baseline.json` from the same scan.
+
+<a id="full-security-scan"></a>
+### Full security scan
+
+A manual workflow over the whole repo (`.github/workflows/full-scan.yml`, called by the product
+repo's `.github/workflows/full-scan.yml` from `harness/templates/caller/full-scan.yml`). Run it once
+at install, before you set the rollout dates, and whenever you want a whole-repo picture:
+Actions > **full-scan** > **Run workflow** on the default branch. It never blocks anything, is
+never a required check and never runs on a schedule. It needs no secrets and no Azure.
+
+1. **Secrets in all history.** A full clone (every branch and tag; pull request refs are not
+   included) scanned by Gitleaks with the PR-04 rules, plus the current tree. Findings are grouped by
+   secret, so one key committed in five places is one row: its type, where it was first seen, the
+   first commit (date and short SHA), the branches and tags that hold it, whether the current code
+   still holds it, and what to do: **Rotate now, then remove from code** when it is still there,
+   otherwise **Rotate if still valid; history rewrite optional**. Values are never shown: the
+   unredacted Gitleaks reports stay on the runner, are read in memory and deleted in the job.
+2. **Every current-code check over the whole tree**, not only changed files: Semgrep (community
+   packs, harness rules, ABP guard), NuGet Audit with transitive packages, the analysers, key files,
+   Checkov and the Bicep guard, the security tests, workflow hardening, the suppression audit and SDK
+   currency. The same scanner images and harnesslib commands as `pr-gate`, with every finding kept
+   (the pull request comment keeps 200 per check). Findings in a dated baseline are marked.
+
+**The report** is the `Full security scan report` job's summary: a one-line headline ("3 secrets in
+history: 1 still in current code (urgent); 42 code findings: 2 high, ..."), a short "Do this first"
+list, the secrets table, findings grouped by severity with what to do, a table per area with the
+gate's mode today (use it to set `rollout.yml`), then every finding collapsed. The
+`full-scan-report` artifact holds `report.md` (all of it), `findings.csv`,
+`history-secrets.baseline.json` and, when Semgrep found anything, `semgrep.baseline.json`. The
+report job fails only when a scan could not run (it names it); findings never fail it.
+
+**Hiding reviewed history findings.** After each old secret is rotated (or judged not valid),
+record it so later runs hide it: copy `history-secrets.baseline.json` from the run's artifact to
+`.harness/baselines/history-secrets.baseline.json`, or build it from the run's `secrets.json`
+(artifact `full-scan-part-history`, folder `full-scan/`) with the harness release tree (`$H`):
+
+```bash
+PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib.fullscan history-baseline \
+  --secrets full-scan/secrets.json --out .harness/baselines/history-secrets.baseline.json --merge
+```
+
+Commit it in a pull request reviewed by the security owner (CODEOWNERS owns
+`.harness/baselines/`). It holds Gitleaks fingerprints (commit, file, rule, line), never a value or a
+hash of one. A secret in the baseline that is still in the current code is still shown.
+
+The scan jobs run the app's build and tests, and their results are not sealed: no verdict reads
+them. Rewriting history to remove an old secret is optional and disruptive (every clone must be
+re-cloned); rotating the secret is what makes it harmless.
 
 <a id="alert-routes"></a>
 
@@ -908,9 +961,9 @@ The example releases 3.1.3.
 2. Run the `release` workflow on `main` with that version (`3.1.3`). It builds `harness/Dockerfile` (the
    harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.3`,
    checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/v3.1.3` cut from that `main` commit, set `HARNESS_IMAGE` in the four
+3. On a branch `release/v3.1.3` cut from that `main` commit, set `HARNESS_IMAGE` in the
    reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
-   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest>`
+   dependabot-auto-merge, full-scan; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest>`
    (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.3` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.
