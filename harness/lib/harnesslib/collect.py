@@ -8,7 +8,7 @@ Three jobs of nightly-estate.yml run them (see that file for their permissions):
 
   collect-prs   pull-requests: read, actions: read. One security_pr row per open Dependabot pull
                 request and per Dependabot pull request merged or closed in the last WINDOW_DAYS:
-                group, package, age, the `verdict` job's conclusion on the head commit, review
+                group, package, age, the "Final verdict" job's conclusion on the head commit, review
                 decision.
   collect-runs  actions: read. One workflow_run row per completed Actions run created in the last
                 WINDOW_DAYS (GET /actions/runs): duration, conclusion, attempt, event, estimated
@@ -242,9 +242,10 @@ def _gate_job(jobs) -> tuple[str | None, dict | None]:
 
 
 def _verdict_on_head(api, repo: str, sha: str) -> str:
-    """The `verdict` job's conclusion on the newest pr-gate run for this commit (the required
+    """The "Final verdict" job's conclusion on the newest pr-gate run for this commit (the required
     check), from the Actions API (actions: read; checks: read is not granted to the nightly).
-    NONE: no pr-gate run for the commit; RUNNING: not finished."""
+    NONE: no pr-gate run for the commit; RUNNING: not finished; DRAFT: a draft run; OLD_CALLER: a
+    caller from before 3.3.0; MISSING: no outer gate job we recognise (never the run's conclusion)."""
     status, body, _ = api.get_page(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     if status != 200 or not isinstance(body, dict):
         return "UNKNOWN"

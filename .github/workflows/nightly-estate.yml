@@ -366,7 +366,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read           # the harness repo's own harness/ folder only (product repos: the image)
-      actions: read            # the verdict job on each pull request's head commit
+      actions: read            # the "Final verdict" job on each pull request's head commit
       pull-requests: read      # Dependabot pull requests and their review decision
     steps:
       - &collect-checkout

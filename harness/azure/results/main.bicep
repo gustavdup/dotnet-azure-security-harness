@@ -96,7 +96,7 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 // version_component, update_job, token_expiry, delivery. Schema 2 (3.2.0) adds:
 //   security_pr     Dependabot pull request, open or merged/closed in the last 2 days (3.3.0 nightly
 //                   collector): pr_number, update_group, package, age_days, opened_at, merged_at,
-//                   pr_status (open, merged, closed), conclusion (the verdict job on the head),
+//                   pr_status (open, merged, closed), conclusion ("Final verdict" job on the head),
 //                   pr_state (review decision)
 //   vuln_alert      open Dependabot alert: package, ecosystem, ghsa, cve, severity, fix_version,
 //                   dependency_scope, age_days, pr_number or update_error, kev, due, state
