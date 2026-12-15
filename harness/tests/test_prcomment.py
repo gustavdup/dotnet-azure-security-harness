@@ -79,9 +79,9 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     assert "Wait for a fixed version of the update, or add a dated suppression" in top
     assert "Dependency review rejects this update" in top
     build = JOBS["Build, vulnerable packages and unit tests"]
-    assert re.search(r"PR-06\]\(" + re.escape(build) + r"\).*could not run: The build or tests did not produce results.*"
+    assert re.search(r"\]\(" + re.escape(build) + r"\) <sub>PR-06</sub>.*could not run: The build or tests did not produce results.*"
                      + re.escape(f"[Build, vulnerable packages and unit tests job]({build}) log"), top)
-    assert f"[PR-06-SEC]({JOBS['Security tests (access, tenants, secrets)']})" in top
+    assert f"]({JOBS['Security tests (access, tenants, secrets)']}) <sub>PR-06-SEC</sub>" in top
     assert "`ProductionExposureTests.production_host_is_up` failed" in top
     assert "`src/HarnessSample.Web.Host/Startup/Startup.cs:105`" in top
     assert "+9 more" in top                                     # 11 failed, 2 findings in the sidecar
@@ -89,8 +89,8 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     assert top.index("**Blocking**") < top.index("**Could not run**")
     # The warn gate's rows are collapsed; only the "blocks soon" notice (14 days before 2026-12-28) is on top.
     assert "**Blocks soon:** In 14 days (2026-12-28) PR-07-BASICAUTH will block: 2 existing findings" in top
-    assert "| [PR-07-BASICAUTH]" not in top and "| [PR-07-BASICAUTH]" in collapsed and "blocks from 2026-12-28" in collapsed
-    assert "<summary>Passed (" in collapsed and "| PR-04 | " in collapsed and "| Check | What it checks |" in collapsed
+    assert "<sub>PR-07-BASICAUTH</sub> | blocks from" not in top and "<sub>PR-07-BASICAUTH</sub> | blocks from" in collapsed and "blocks from 2026-12-28" in collapsed
+    assert "| Check | Protects against | Mode | Result |" in collapsed and "<sub>PR-04" in collapsed
 
 
 def test_a_human_pull_request_gets_the_upgrade_wording(tmp_path, config_dir):
@@ -156,7 +156,7 @@ def test_pass_verdict(tmp_path, config_dir):
     body = P.render(_verdict(tmp_path, config_dir, {}), _hints(), _ctx())
     top, collapsed = _sections(body)
     assert "PASS: nothing blocks this pull request" in top and "**Blocking**" not in top
-    assert "<summary>Passed (20)</summary>" in collapsed
+    assert "**All checks** (20 passed of 20)" in top and "<summary>Harness internals" in collapsed
 
 
 def test_no_verdict_is_not_a_pass():
@@ -330,7 +330,7 @@ def test_read_only_token_falls_back_to_the_summary_without_failing(tmp_path, con
     vp = _write_verdict(tmp_path, config_dir, {"PR-02": ("FAIL", "new_findings", 0, 1, 1)})
     code, body, posted = P.run(vp, HINTS, 5, "dependabot[bot]", "o/r", env=ENV, api=api)
     assert code == 0 and posted.action == "summary_only" and posted.status == 403
-    assert f"[PR-02]({RUN})" in body                                          # no job links: the run link instead
+    assert f"]({RUN}) <sub>PR-02</sub>" in body                                          # no job links: the run link instead
 
 
 def test_other_api_errors_turn_the_job_red(tmp_path, config_dir):
