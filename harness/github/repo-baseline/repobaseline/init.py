@@ -223,7 +223,7 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "environments.prod", "prevent_self_review", a.prevent_self_review, mark)
     owners = sorted({a.dev_lead, a.security_owner})
     t = set_key(t, "codeowners", "owners", owners, mark)
-    t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, f"/{settings_rel}/"])
+    t = set_key(t, "codeowners", "paths", ["/.github/", *BUILD_FILE_PATTERNS, *HOOK_PATTERNS, f"/{settings_rel}/"])
     if harness_source:
         # allowed_actions "selected" also governs reusable workflows: without this the callers fail.
         pats = _array(t, "actions", "patterns_allowed")
@@ -262,6 +262,10 @@ BUILD_FILE_PATTERNS = (
     "**/*.targets",
 )
 
+# The local secret hook (harness/bin/install-hooks.sh): it runs on every developer's machine on each
+# commit, and its Gitleaks config decides what the hook lets through.
+HOOK_PATTERNS = ("/.githooks/",)
+
 
 def codeowners_block(a: Answers, settings_rel: str) -> str:
     both = " ".join(sorted({a.dev_lead, a.security_owner}))
@@ -269,6 +273,7 @@ def codeowners_block(a: Answers, settings_rel: str) -> str:
     rows = [
         ("/.github/", a.dev_lead if a.dev_lead == a.security_owner else both),
         *[(p, both) for p in BUILD_FILE_PATTERNS],
+        *[(p, both) for p in HOOK_PATTERNS],
         (f"/{settings_rel}/", a.dev_lead),
         (f"/{settings_rel}/rollout.yml", sec),
         (f"/{settings_rel}/suppressions.yml", sec),
@@ -283,8 +288,11 @@ def codeowners_block(a: Answers, settings_rel: str) -> str:
     body += [f"{p:<40} {o}" for p, o in rows[1:1 + len(BUILD_FILE_PATTERNS)]]
     body.append("# Project files are not owned by default (most pull requests touch one). Uncomment to own them too.")
     body.append(f"# {'**/*.csproj':<38} {both}")
+    hooks_end = 1 + len(BUILD_FILE_PATTERNS) + len(HOOK_PATTERNS)
+    body.append("# Local secret hook: runs on every developer's machine on each commit.")
+    body += [f"{p:<40} {o}" for p, o in rows[1 + len(BUILD_FILE_PATTERNS):hooks_end]]
     body.append("# Harness settings")
-    body += [f"{p:<40} {o}" for p, o in rows[1 + len(BUILD_FILE_PATTERNS):]]
+    body += [f"{p:<40} {o}" for p, o in rows[hooks_end:]]
     return "\n".join(body + [END]) + "\n"
 
 
