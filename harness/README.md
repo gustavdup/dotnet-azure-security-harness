@@ -17,6 +17,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
 | `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
+| `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
@@ -572,7 +573,8 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/docs/` | `SETUP-GUIDE.md`, `BUILD-NOTES.md`, the dashboard layout mockup |
 
 Run the unit tests locally (the `selftest` job in `pr-gate` runs the same three suites on every
-pull request and push as check HX-SELFTEST, so a broken harness blocks the verdict):
+pull request and push in this repo as check HX-SELFTEST, so a broken harness blocks the verdict;
+`gate.yml` turns the job on with `selftest: true`, and product repos skip it, since 3.2.0):
 
 ```sh
 python3.12 -m venv .venv && . .venv/bin/activate
@@ -758,7 +760,7 @@ container image. Nothing assumes the harness and the app share a repo.
 | Where | What |
 |---|---|
 | this repo | the reusable workflows (`.github/workflows/*.yml`, `on: workflow_call`), the harness code (`harness/`), the image (`harness/Dockerfile`), the release workflow, the caller and settings templates (`harness/templates/`) |
-| product repo `.github/workflows/` | five callers from `harness/templates/caller/`, each pinned to a release commit SHA with its `# vX.Y.Z` comment |
+| product repo `.github/workflows/` | five callers from `harness/templates/caller/`, each pinned to a release commit SHA with its `# vX.Y.Z` comment (HX-VERSIONS warns when the SHA is not that release's commit, 3.2.0) |
 | product repo `.harness/` | `app.yml`, `rollout.yml`, `suppressions.yml`, `estate.yml`, `updates.yml`, `alert-routes.yml`, `stack-manifest.yml`, `guard.yml` (allowlists only), `owners.yml` and `baseline.toml` (from `repo-baseline init`), `baselines/`, optional `semgrep-rules/` |
 | product repo tests | its own security test projects (PR-06-SEC), found by `app.yml` `security_test_projects` |
 
@@ -967,3 +969,7 @@ The example releases 3.1.3.
    (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.3` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.
+   Push only the tag (`git push origin v3.1.3`), then delete the local `release/v3.1.3` branch
+   (3.2.0): the tag keeps the release commit, and a branch next to it invites a second, different
+   "release" commit. If a `release/v*` branch was pushed by an older procedure, delete it on GitHub
+   after the tag exists (`git push origin --delete release/v3.1.3`).

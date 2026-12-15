@@ -605,8 +605,9 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         item = f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')}"
         kind = "backlog" if (not diff_aware and fp in baseline) else "new"
         buckets[check][kind].append(item)
-        # Rule id only, plus the message of the harness's own ABP rules. Never the matched lines.
-        msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check == "PR-05" else "")
+        # Rule id only, plus the message of the harness's own rules (PR-05 ABP guard, PR-02-HX; 3.2.0:
+        # the PR-02-HX cell showed only the rule id). Never the matched lines.
+        msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check in ("PR-05", "PR-02-HX") else "")
         found[check].append({"file": r.get("path"), "line": (r.get("start") or {}).get("line"), "rule": rule,
                              "fingerprint": fp, "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]})
     out = {}

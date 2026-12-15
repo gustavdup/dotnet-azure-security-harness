@@ -60,6 +60,8 @@ def test_a_tampered_job_marks_its_checks_untrusted_and_the_comment_says_so(tmp_p
     assert "Results changed after they were sealed (blocked on purpose)" in top
     assert "This is blocked on purpose" in top and "A re-run does not help" in top
     assert "Not counted because of this" in top and "PR-01-CA" in top
+    # 3.2.0: long check names are not cut mid-word (PR-06 read "...except the security t...").
+    assert "xUnit unit tests (all test projects except the security tests)" in top
     assert "A unit test failed" not in body and "A .NET security analyser flagged" not in body
     assert "A result file could not be read" not in body
     assert "**Blocking**" not in top          # nothing else blocks

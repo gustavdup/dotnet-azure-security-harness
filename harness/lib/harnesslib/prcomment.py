@@ -335,7 +335,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         lines += [f"- {esc(e.get('message', ''), 250)}" for e in (results_row.get("findings") or [])[:5]]
         if untrusted:
             lines += ["", "Not counted because of this (each blocks until the results are trusted again, whatever its "
-                      "rollout mode): " + ", ".join(f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 60)}"
+                      "rollout mode): " + ", ".join(f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 120)}"
                                                     for r in untrusted)]
         lines.append("")
     elif untrusted:

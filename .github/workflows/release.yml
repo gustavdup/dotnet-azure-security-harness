@@ -85,8 +85,9 @@ jobs:
             echo '```sh'
             echo "git switch -c release/v$VERSION $GITHUB_SHA"
             echo "harness/bin/pin-image.sh $REF"
-            echo "git commit -am \"Release v$VERSION: pin the harness image\" && git tag v$VERSION"
-            echo "git push origin release/v$VERSION v$VERSION"
+            echo "git commit -am \"Release v$VERSION: pin the harness image\" && git tag -a v$VERSION -m v$VERSION"
+            echo "git push origin v$VERSION                # the tag only: it keeps the release commit"
+            echo "git switch main && git branch -D release/v$VERSION"
             echo "gh release create v$VERSION --verify-tag --title v$VERSION --notes \"Image: $REF\""
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
