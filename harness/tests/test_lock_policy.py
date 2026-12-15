@@ -1,5 +1,6 @@
-"""3.2.0 lock policy: the lock table, class (b), the 90-day warn cap, the default, WF-01/WF-02 split,
-locked Semgrep rules moving into PR-02-HX, PR-02-HX fingerprint suppressions and the helpers."""
+"""Lock policy (3.2.0; values outside it refused from 3.3.0): the lock table, class (b), the 90-day
+warn cap, the default, WF-01/WF-02 split, locked Semgrep rules moving into PR-02-HX, PR-02-HX
+fingerprint suppressions and the helpers."""
 import json
 import os
 import subprocess
@@ -28,7 +29,14 @@ def rollout(tmp_path, gates: dict, default="block", baselines=None) -> P.Rollout
     f = tmp_path / "rollout.yml"
     f.write_text(yaml.safe_dump({"version": 1, "timezone_offset_hours": 2, "default": default, "gates": gates,
                                  **({"baselines": baselines} if baselines else {})}))
-    return P.load_rollout(f)
+    return P.load_rollout(f, NOW)
+
+
+def refused(tmp_path, gates: dict, default="block") -> str:
+    """The configuration error a rollout.yml raises (3.3.0: the lock table refuses, never forces)."""
+    with pytest.raises(P.PolicyError) as exc:
+        rollout(tmp_path, gates, default)
+    return str(exc.value)
 
 
 # --------------------------------------------------------------------------- the lock table
@@ -47,20 +55,20 @@ def test_lock_table_is_one_table_with_the_agreed_members():
     assert (P.LOCKED | P.NEW_ALWAYS_BLOCKS | P.PERMANENT_WARN_OK) <= known
 
 
-@pytest.mark.parametrize("cid", sorted(P.LOCKED - {"PR-02-HX"}))
-@pytest.mark.parametrize("mode", ["warn-until:2027-01-10", "block-new"])
-def test_locked_checks_always_block_and_say_forced(tmp_path, cid, mode):
-    g = rollout(tmp_path, {cid: {"mode": mode, "note": "x"}}).gate(cid, TODAY)
-    assert g.kind == "block" and g.forced and not g.in_warn_mode(TODAY)
-    assert g.decide("FAIL", 0, 5, TODAY) == "block"
-    assert "(forced:" in g.mode_text and "always blocks" in g.mode_text
-    assert g.flip_date() is None  # not listed as a warn gate or "blocks soon"
+# Mode warn on the secrets checks has its own error (test_secrets_warn_stays_a_configuration_error).
+@pytest.mark.parametrize("cid,mode", [(c, m) for c in sorted(P.LOCKED) for m in ("warn-until:2027-01-10", "block-new", "warn")
+                                      if not (m == "warn" and c in P.NEVER_WARN_ONLY)])
+def test_locked_check_in_another_mode_is_a_configuration_error(tmp_path, cid, mode):
+    msg = refused(tmp_path, {cid: {"mode": mode, "note": "x"}})
+    assert f"{cid}: asks {mode}" in msg and f"{cid} always blocks" in msg
+    assert f"Write `{cid}: {{ mode: block }}`" in msg and "harness/README.md#rollout-dates" in msg
 
 
-@pytest.mark.parametrize("cid", ["EST-01", "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "HX-SUPPRESS"])
-def test_locked_check_with_permanent_warn_is_forced_not_an_error(tmp_path, cid):
-    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "noisy"}}).gate(cid, TODAY)
-    assert g.kind == "block" and g.forced and g.asked == "warn"
+@pytest.mark.parametrize("cid", sorted(P.LOCKED))
+def test_locked_check_block_with_backlog_date_is_refused(tmp_path, cid):
+    # backlog_blocks_from only parses with block-new, which is refused on a locked check.
+    msg = refused(tmp_path, {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}})
+    assert "with backlog_blocks_from 2027-01-11" in msg and f"`{cid}: {{ mode: block }}`" in msg
 
 
 @pytest.mark.parametrize("cid", ["PR-04", "PR-04-KEYS"])
@@ -69,14 +77,25 @@ def test_secrets_warn_stays_a_configuration_error(tmp_path, cid):
         rollout(tmp_path, {cid: {"mode": "warn", "note": "x"}})
 
 
+def test_secrets_warn_until_says_rotate(tmp_path):
+    assert "rotated, never excepted" in refused(tmp_path, {"PR-04": "warn-until:2027-01-01"})
+
+
 def test_warn_without_a_note_stays_an_error(tmp_path):
     with pytest.raises(P.PolicyError, match="needs a note"):
         rollout(tmp_path, {"PR-09": {"mode": "warn"}})
 
 
-def test_locked_check_in_block_mode_is_not_forced(tmp_path):
+def test_locked_check_in_block_mode_is_accepted(tmp_path):
     g = rollout(tmp_path, {"EST-01": {"mode": "block"}}).gate("EST-01", TODAY)
-    assert g.kind == "block" and not g.forced and "forced" not in g.mode_text
+    assert g.kind == "block" and g.mode_text == "block" and not hasattr(g, "forced")
+
+
+def test_every_refused_value_is_listed_in_one_error(tmp_path):
+    msg = refused(tmp_path, {"PR-04": "block-new", "PR-07": {"mode": "warn", "note": "x"},
+                             "PR-02": "warn-until:2030-01-01"}, default="block-new")
+    for part in ("default: asks block-new", "PR-04: asks block-new", "PR-07: asks warn", "PR-02: asks warn-until:2030-01-01"):
+        assert part in msg, part
 
 
 # --------------------------------------------------------------------------- class (b)
@@ -86,126 +105,120 @@ def test_locked_check_in_block_mode_is_not_forced(tmp_path):
 def test_new_always_blocks_takes_block_and_block_new_as_they_are(tmp_path, cid):
     r = rollout(tmp_path, {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}})
     g = r.gate(cid, TODAY)
-    assert g.kind == "block-new" and not g.forced and g.backlog_blocks_from == date(2027, 1, 11)
+    assert g.kind == "block-new" and g.backlog_blocks_from == date(2027, 1, 11)
     assert rollout(tmp_path, {cid: "block"}).gate(cid, TODAY).kind == "block"
 
 
 @pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
-def test_new_always_blocks_forces_warn_until_to_block_new_with_the_date(tmp_path, cid):
-    g = rollout(tmp_path, {cid: {"mode": "warn-until:2027-01-20", "note": "x"}}).gate(cid, TODAY)
-    assert g.kind == "block-new" and g.forced and g.backlog_blocks_from == date(2027, 1, 20)
-    assert g.decide("FAIL", 1, 0, TODAY) == "block"          # a new finding blocks at once
-    assert g.decide("FAIL", 0, 3, TODAY) == "warn"           # backlog waits until the date
-    assert g.decide("FAIL", 0, 3, date(2027, 1, 20)) == "block"
-    assert "(forced:" in g.mode_text and "new findings always block" in g.mode_text
+def test_new_always_blocks_refuses_warn_until_and_says_block_new_with_the_date(tmp_path, cid):
+    msg = refused(tmp_path, {cid: {"mode": "warn-until:2027-01-20", "note": "x"}})
+    assert f"new findings always block for {cid}" in msg
+    assert f"`{cid}: {{ mode: block-new, backlog_blocks_from: 2027-01-20 }}`" in msg
 
 
-def test_new_always_blocks_forces_permanent_warn_to_block_new(tmp_path):
-    g = rollout(tmp_path, {"PR-07": {"mode": "warn", "note": "infra later"}}).gate("PR-07", TODAY)
-    assert g.kind == "block-new" and g.forced and g.decide("FAIL", 1, 0, TODAY) == "block"
+def test_new_always_blocks_refuses_permanent_warn(tmp_path):
+    msg = refused(tmp_path, {"PR-07": {"mode": "warn", "note": "infra later"}})
+    assert f"backlog_blocks_from: {(TODAY + timedelta(days=90)).isoformat()}" in msg
 
 
-def test_new_always_blocks_warn_until_date_is_capped_too(tmp_path):
-    g = rollout(tmp_path, {"PR-05": {"mode": "warn-until:2030-01-01", "note": "x"}}).gate("PR-05", TODAY)
-    assert g.kind == "block-new" and g.backlog_blocks_from == TODAY + timedelta(days=90)
+def test_new_always_blocks_fix_hint_caps_a_far_date(tmp_path):
+    msg = refused(tmp_path, {"PR-05": {"mode": "warn-until:2030-01-01", "note": "x"}})
+    assert f"backlog_blocks_from: {(TODAY + timedelta(days=90)).isoformat()}" in msg
 
 
 # --------------------------------------------------------------------------- warn windows
 
 
-def test_warn_until_more_than_90_days_ahead_is_forced_to_90(tmp_path):
-    r = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2030-06-30", "note": "backlog"}})
-    g = r.gate("PR-02", TODAY)
-    assert g.kind == "warn-until" and g.until == TODAY + timedelta(days=90) and g.forced
-    assert "2030-06-30" in g.asked and "90 days" in g.mode_text
-    assert g.decide("FAIL", 2, 0, TODAY) == "warn"           # still behaves as a warn window
+def test_warn_until_more_than_90_days_ahead_is_refused(tmp_path):
+    msg = refused(tmp_path, {"PR-02": {"mode": "warn-until:2030-06-30", "note": "backlog"}})
+    cap = (TODAY + timedelta(days=90)).isoformat()
+    assert "PR-02: asks warn-until:2030-06-30" in msg and "at most 90 days ahead" in msg
+    assert f'`PR-02: {{ mode: "warn-until:{cap}" }}`' in msg
 
 
 def test_warn_until_cap_is_counted_from_the_run_day(tmp_path):
-    """3.2.0 forces, it does not refuse: the cap moves with the run day, so a 2030 date keeps the
-    gate warning (with the forced note) until 3.3.0 refuses the value. Documented behaviour."""
-    r = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2030-06-30", "note": "backlog"}})
-    later = TODAY + timedelta(days=100)
-    g = r.gate("PR-02", later)
-    assert g.until == later + timedelta(days=90) and g.forced and g.decide("FAIL", 1, 0, later) == "warn"
+    """The same file is refused on one day and accepted 110 days later: the cap is today + 90."""
+    f = tmp_path / "rollout.yml"
+    f.write_text(yaml.safe_dump({"default": "block", "gates": {"PR-02": {"mode": "warn-until:2027-06-30", "note": "x"}}}))
+    with pytest.raises(P.PolicyError, match="at most 90 days"):
+        P.load_rollout(f, NOW)
+    assert P.load_rollout(f, NOW + timedelta(days=110)).gate("PR-02").until == date(2027, 6, 30)
 
 
-def test_warn_until_within_90_days_is_not_forced(tmp_path):
+def test_warn_until_exactly_90_days_ahead_is_accepted(tmp_path):
+    cap = TODAY + timedelta(days=90)
+    g = rollout(tmp_path, {"PR-02": {"mode": f"warn-until:{cap.isoformat()}", "note": "x"}}).gate("PR-02", TODAY)
+    assert g.until == cap
+    assert "PR-02" in refused(tmp_path, {"PR-02": {"mode": f"warn-until:{(cap + timedelta(days=1)).isoformat()}", "note": "x"}})
+
+
+def test_warn_until_in_the_past_is_accepted_and_blocks(tmp_path):
+    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2026-01-01", "note": "x"}}).gate("PR-02", TODAY)
+    assert g.decide("FAIL", 1, 0, TODAY) == "block"
+
+
+def test_warn_until_within_90_days_is_accepted(tmp_path):
     g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2027-03-15", "note": "x"}}).gate("PR-02", TODAY)
-    assert g.until == date(2027, 3, 15) and not g.forced
+    assert g.until == date(2027, 3, 15) and g.mode_text == "warn-until:2027-03-15"
 
 
 @pytest.mark.parametrize("cid", sorted(P.PERMANENT_WARN_OK))
 def test_permanent_warn_allowed_for_the_short_list(tmp_path, cid):
     g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid, TODAY)
-    assert g.kind == "warn" and not g.forced
+    assert g.kind == "warn"
 
 
 @pytest.mark.parametrize("cid", ["PR-02", "PR-07-BASICAUTH", "EST-02", "EST-06", "EST-07", "HX-VERSIONS"])
-def test_permanent_warn_elsewhere_becomes_a_90_day_window(tmp_path, cid):
-    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid, TODAY)
-    assert g.kind == "warn-until" and g.until == TODAY + timedelta(days=90) and g.forced
+def test_permanent_warn_elsewhere_is_refused_with_a_dated_window(tmp_path, cid):
+    msg = refused(tmp_path, {cid: {"mode": "warn", "note": "why"}})
+    cap = (TODAY + timedelta(days=90)).isoformat()
+    assert "may warn for ever" in msg and f'`{cid}: {{ mode: "warn-until:{cap}" }}`' in msg
 
 
-def test_default_other_than_block_is_forced_to_block(tmp_path):
-    r = rollout(tmp_path, {"PR-02": "block-new"}, default="warn-until:2099-12-31")
-    g = r.gate("PR-01-CA", TODAY)
-    assert g.kind == "block" and g.forced and "default" in g.mode_text
-    assert r.gate("PR-02", TODAY).kind == "block-new"       # listed gates keep their own mode
-    notes = r.notes(["PR-01-CA", "PR-06", "PR-02"], TODAY)
-    assert len(notes) == 1 and notes[0].startswith("default:") and "PR-01-CA, PR-06" in notes[0]
+@pytest.mark.parametrize("default", ["warn-until:2099-12-31", "block-new", "warn-until:2027-01-01"])
+def test_default_other_than_block_is_refused(tmp_path, default):
+    msg = refused(tmp_path, {"PR-02": "block-new"}, default={"mode": default, "note": "x"} if default.startswith("warn") else default)
+    assert f"default: asks {default}" in msg and "Write `default: block`" in msg
 
 
-def test_block_new_default_is_forced_too(tmp_path):
-    assert rollout(tmp_path, {}, default="block-new").gate("PR-06", TODAY).forced
-
-
-# --------------------------------------------------------------------------- WF-01 / WF-02 and PR-02-HX transitions
+# --------------------------------------------------------------------------- WF-01 / WF-02 and PR-02-HX (3.2.x transitions ended)
 
 
 def test_wf02_unlisted_runs_block_new_so_its_baseline_works(tmp_path):
     g = rollout(tmp_path, {"WF-01": "block"}).gate("WF-02", TODAY)
-    assert g.kind == "block-new" and not g.forced
+    assert g.kind == "block-new"
     assert g.decide("FAIL", 1, 0, TODAY) == "block" and g.decide("FAIL", 0, 2, TODAY) == "warn"
 
 
-def test_wf01_warn_mode_applies_to_wf02_this_release(tmp_path):
-    r = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2027-01-30", "note": "old deploy workflows"}})
-    w1, w2 = r.gate("WF-01", TODAY), r.gate("WF-02", TODAY)
-    assert w1.kind == "block" and w1.forced
-    # WF-02 is class (b): new hygiene findings block; WF-01's 3.1.x window carries to its baselined findings.
-    assert w2.kind == "block-new" and w2.forced and w2.backlog_blocks_from == date(2027, 1, 30)
-    assert w2.decide("FAIL", 3, 0, TODAY) == "block" and w2.decide("FAIL", 0, 3, TODAY) == "warn"
-    assert "3.2.0 only" in w2.mode_text and "wf-baseline" in w2.mode_text
-    assert "WF-01's" in w2.asked
-    # A permanent warn on WF-01: block-new on WF-02; a 2030 date is capped.
-    w2 = rollout(tmp_path, {"WF-01": {"mode": "warn", "note": "x"}}).gate("WF-02", TODAY)
-    assert w2.kind == "block-new" and w2.forced and w2.decide("FAIL", 1, 0, TODAY) == "block"
-    w2 = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2030-01-01", "note": "x"}}).gate("WF-02", TODAY)
-    assert w2.backlog_blocks_from == TODAY + timedelta(days=90)
-    w2 = rollout(tmp_path, {"WF-01": "block-new"}).gate("WF-02", TODAY)
-    assert w2.kind == "block-new" and w2.forced
-    notes = r.notes(["WF-01", "WF-02"], TODAY)
-    assert any(n.startswith("WF-01:") for n in notes) and any(n.startswith("WF-02:") and "WF-01's" in n for n in notes)
+@pytest.mark.parametrize("mode", ["warn-until:2027-01-30", "warn", "block-new"])
+def test_wf01_warn_mode_no_longer_carries_to_wf02(tmp_path, mode):
+    """3.2.x applied a relaxed WF-01 to WF-02; 3.3.0 refuses the WF-01 value and says how to set WF-02."""
+    msg = refused(tmp_path, {"WF-01": {"mode": mode, "note": "old deploy workflows"}})
+    assert "`WF-01: { mode: block }`" in msg and "no longer carries to WF-02" in msg
+    assert "`WF-02: { mode: block-new }`" in msg and "harnesslib wf-baseline" in msg
 
 
-def test_wf02_own_entry_wins_over_wf01(tmp_path):
-    r = rollout(tmp_path, {"WF-01": {"mode": "warn", "note": "x"}, "WF-02": "block"})
-    assert r.gate("WF-02", TODAY).kind == "block" and not r.gate("WF-02", TODAY).forced
+def test_wf02_own_entry_is_used(tmp_path):
+    r = rollout(tmp_path, {"WF-01": "block", "WF-02": "block"})
+    assert r.gate("WF-02", TODAY).kind == "block"
 
 
-def test_pr02hx_block_new_keeps_the_harness_rule_baseline_this_release(tmp_path):
-    g = rollout(tmp_path, {"PR-02-HX": {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}}).gate("PR-02-HX", TODAY)
-    assert g.kind == "block-new" and g.forced and "3.3.0" in g.mode_text and g.backlog_blocks_from == date(2027, 1, 11)
-    g = rollout(tmp_path, {"PR-02-HX": {"mode": "warn-until:2099-12-31", "note": "x"}}).gate("PR-02-HX", TODAY)
-    assert g.kind == "block-new" and g.forced and g.decide("FAIL", 1, 0, TODAY) == "block"
+@pytest.mark.parametrize("gate", [{"mode": "block-new", "backlog_blocks_from": "2027-01-11"}, {"mode": "warn-until:2027-01-11", "note": "x"}])
+def test_pr02hx_backlog_mode_is_refused_and_points_to_suppressions(tmp_path, gate):
+    msg = refused(tmp_path, {"PR-02-HX": gate})
+    assert "`PR-02-HX: { mode: block }`" in msg and "harnesslib locked-findings" in msg
+    assert "no longer covers PR-02-HX" in msg
     assert rollout(tmp_path, {}).gate("PR-02-HX", TODAY).kind == "block"
 
 
-def test_shipped_rollout_files_force_nothing():
+def test_rollout_never_has_notes_any_more(tmp_path):
+    r = rollout(tmp_path, {"PR-02": "block-new"})
+    assert r.notes(PR_IDS + ["HX-POLICY"], TODAY) == []
+
+
+def test_shipped_rollout_files_are_accepted():
     for f in (HARNESS / "config" / "rollout.yml", HARNESS / "templates" / "settings" / "rollout.yml"):
-        r = P.load_rollout(f)
-        assert r.notes(list(r.gates) + ["WF-02", "HX-POLICY"], TODAY) == [], f
+        P.load_rollout(f, NOW)
 
 
 # --------------------------------------------------------------------------- the verdict
@@ -237,25 +250,29 @@ def _config(tmp_path, gates_patch: dict, default="block"):
     return root, cfg
 
 
-def test_verdict_forced_values_are_notes_not_errors(tmp_path):
+def test_verdict_refused_rollout_is_a_configuration_error(tmp_path):
+    """A 3.1.x-style rollout.yml (relaxed PR-04, WF-01 and a far PR-02 window): the verdict is
+    CONFIG_ERROR, exit 3, and names each value with its fix; nothing passes or warns."""
     root, cfg = _config(tmp_path, {"PR-04": {"mode": "warn-until:2099-12-31", "note": "x"},
-                                   "WF-01": {"mode": "warn", "note": "x"}, "WF-02": None,   # a 3.1.x rollout.yml
+                                   "WF-01": {"mode": "warn", "note": "x"}, "WF-02": None,
                                    "PR-02": {"mode": "warn-until:2030-01-01", "note": "x"}})
-    d = _results(tmp_path, {"PR-04": (1, 0), "WF-01": (1, 0), "WF-02": (1, 0), "PR-02": (1, 0)})
+    d = _results(tmp_path)
     v = A.aggregate(d, cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
-    rows = {r.check_id: r for r in v.rows}
-    assert v.overall == "FAIL" and not v.policy_errors and not v.errors
-    assert rows["HX-POLICY"].outcome == "PASS"
-    assert rows["PR-04"].outcome == "BLOCK" and "(forced:" in rows["PR-04"].mode
-    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "BLOCK"   # new hygiene findings block
-    assert rows["PR-02"].outcome == "WARN" and "(forced:" in rows["PR-02"].mode
-    assert {n.split(":")[0] for n in v.rollout_notes} >= {"PR-04", "WF-01", "WF-02", "PR-02"}
-    assert "PR-04" not in {g["check_id"] for g in v.warn_gates}
-    # The comment shows the forced modes; the run summary too.
-    body = prcomment.render(json.loads(v.to_json()), prcomment.Hints.load(HARNESS / "config" / "fix-hints.yml"), prcomment.Context())
-    assert "**Mode forced:** PR-04: rollout.yml asks warn-until:2099-12-31" in body and "3.3.0 refuses" in body
+    assert v.overall == "CONFIG_ERROR" and v.exit_code == A.EXIT_CONFIG and v.rows == []
+    err = " ".join(v.errors)
+    for part in ("PR-04: asks warn-until:2099-12-31", "WF-01: asks warn", "PR-02: asks warn-until:2030-01-01",
+                 "`WF-02: { mode: block-new }`"):
+        assert part in err, part
+    assert v.rollout_notes == []
     from harnesslib import report
-    assert "Rollout settings forced by the lock table" in report.markdown(v)
+    md = report.markdown(v)
+    assert "PR-04: asks warn-until:2099-12-31" in md and "forced" not in md
+
+
+def test_verdict_refused_default_is_a_configuration_error(tmp_path):
+    root, cfg = _config(tmp_path, {}, default="warn-until:2027-01-01")
+    v = A.aggregate(_results(tmp_path), cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    assert v.overall == "CONFIG_ERROR" and "Write `default: block`" in " ".join(v.errors)
 
 
 def test_verdict_wf02_backlog_only_warns(tmp_path):
@@ -265,22 +282,20 @@ def test_verdict_wf02_backlog_only_warns(tmp_path):
     assert {r.check_id: r.outcome for r in v.rows}["WF-02"] == "WARN" and v.overall == "PASS"
 
 
-def test_nightly_est01_warn_is_forced_to_block_so_it_is_sent(tmp_path):
+def test_nightly_est01_warn_is_a_configuration_error_never_silent(tmp_path):
     root, cfg = _config(tmp_path, {"EST-01": {"mode": "warn", "note": "noisy"}, "AW-HEARTBEAT": "warn-until:2027-01-01"})
     d = tmp_path / "res"
     for cid in ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]:
-        R.finish(d, cid, "FAIL" if cid in ("EST-01", "AW-HEARTBEAT") else "PASS", "x", 0 if cid in ("EST-01", "AW-HEARTBEAT") else 1, 1,
-                 new_findings=1 if cid in ("EST-01", "AW-HEARTBEAT") else 0)
+        R.finish(d, cid, "PASS", "x", 1, 1)
     v = A.aggregate(d, cfg, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)
-    rows = {r.check_id: r for r in v.rows}
-    assert rows["EST-01"].outcome == "BLOCK" and rows["EST-01"].page and rows["AW-HEARTBEAT"].outcome == "BLOCK"
-    assert v.exit_code == A.EXIT_FAIL and not v.policy_errors
+    assert v.exit_code == A.EXIT_CONFIG and v.overall == "CONFIG_ERROR"
+    assert "EST-01: asks warn" in " ".join(v.errors) and "AW-HEARTBEAT: asks warn-until:2027-01-01" in " ".join(v.errors)
 
 
-def test_hx_policy_row_shows_forced_when_rollout_lists_it(tmp_path):
+def test_hx_policy_listed_in_warn_mode_is_refused(tmp_path):
     root, cfg = _config(tmp_path, {"HX-POLICY": "warn-until:2027-01-01"})
     v = A.aggregate(_results(tmp_path), cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
-    assert "(forced:" in {r.check_id: r for r in v.rows}["HX-POLICY"].mode
+    assert v.overall == "CONFIG_ERROR" and "HX-POLICY: asks warn-until:2027-01-01" in " ".join(v.errors)
 
 
 # --------------------------------------------------------------------------- PR-02-HX suppressions
@@ -397,11 +412,17 @@ def test_from_the_date_locked_findings_report_to_pr02hx_and_ignore_the_baseline(
     assert not any("blocks_from" in f for f in hx.findings)
 
 
-def test_harness_rules_keep_their_baseline_this_release(tmp_path, src):
+def test_harness_rules_are_never_backlog(tmp_path, src):
+    """3.3.0 (PR-02-HX step 2): the dated Semgrep baseline no longer covers the harness's own rules."""
     rep = _report(tmp_path, [_hit(HXRULE)])
     base = {S._semgrep_fp(_hit(HXRULE))[1]}
     hx = S.parse_semgrep(rep, False, base, set(), locked=_locked(), today=date(2027, 3, 1), read_source=src)["PR-02-HX"]
-    assert hx.backlog_findings == 1 and hx.new_findings == 0
+    assert hx.status == "FAIL" and hx.new_findings == 1 and hx.backlog_findings == 0
+    assert not any(f["message"].startswith("(backlog)") for f in hx.findings)
+    # A PR-02 finding in the same baseline is still backlog.
+    out = S.parse_semgrep(_report(tmp_path, [_hit(PATHC)]), False, {S._semgrep_fp(_hit(PATHC))[1]}, set(), locked=_locked(),
+                          today=date(2027, 3, 1), read_source=src)
+    assert out["PR-02"].backlog_findings == 1 and out["PR-02"].new_findings == 0
 
 
 def test_step2_rules_are_not_routed(tmp_path, src):
@@ -762,3 +783,15 @@ def test_full_scan_caller_passes_wf01_and_wf02():
     other[".github/workflows/full-scan.yml"] = other[".github/workflows/full-scan.yml"].replace(src, "someone/fork")
     assert any(f["rule"] == "wf-harness-source" for f in G.split_workflow_outcome(
         G.workflow_hardening(other, harness_source=src, verdict_template=verdict))["WF-01"].findings)
+
+
+def test_each_refused_value_fits_one_report_cell(tmp_path):
+    """The report and the comment cut a line at 300 characters: every problem, fix included, fits."""
+    gates = {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"} for cid in P.LOCKED - P.NEVER_WARN_ONLY}
+    gates.update({cid: {"mode": "warn-until:2099-12-31", "note": "x"} for cid in P.NEW_ALWAYS_BLOCKS | {"PR-02", "PR-04"}})
+    gates["EST-07"] = {"mode": "warn", "note": "x"}
+    with pytest.raises(P.RolloutError) as exc:
+        rollout(tmp_path, gates, default="block-new")
+    assert len(exc.value.problems) == len(gates) + 1
+    for line in exc.value.problems:
+        assert len(line) <= 300, line
