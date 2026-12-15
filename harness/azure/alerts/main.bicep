@@ -3,7 +3,7 @@
 // that can read the directory (see harness/docs/BUILD-NOTES.md, "Why identity monitoring left the nightly").
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
-//   - action groups ag-harness-page, ag-harness-page-backup, ag-harness-notify;
+//   - action groups for page, page backup and notify (names: parameters below);
 //   - scheduled query rules (every evaluationFrequencyMinutes, default 5) on AuditLogs and AzureActivity;
 //   - optional: the Teams Logic App (common alert schema -> Adaptive Card);
 //   - optional: the escalation Logic App (15 minutes unacknowledged -> backup);
@@ -106,13 +106,54 @@ param productionUrls array = []
 @description('URLs that must NOT be served in production (N-3): [{ name, url, expectedStatus, forbiddenText }], e.g. /swagger expecting 404 without "swagger-ui".')
 param exposureUrls array = []
 
+// ---- names and tags ---------------------------------------------------------------------------
+// The defaults are the names of installs from before 3.2.0, so a deploy by hand without these
+// parameters never recreates an existing install's resources. harness/azure/setup.sh passes the
+// names derived from the resource group (<type>-<stem>-<purpose>, harness/docs/SETUP-GUIDE.md 2.1)
+// for a new install, and the existing names for an install it adopted.
+
+@description('Stem of this install (the resource group name without rg-, with harness in it), e.g. harness-app. Used in derived rule names and the harness-install tag.')
+param installStem string = 'harness'
+
+@description('legacy: rule names as before 3.2.0 (harness-w1-priv-role-added, ...). caf: alert-<installStem>-w1-privileged-role-added, ...')
+@allowed([ 'legacy', 'caf' ])
+param ruleNameStyle string = 'legacy'
+
+param pageActionGroupName string = 'ag-harness-page'
+param backupActionGroupName string = 'ag-harness-page-backup'
+param notifyActionGroupName string = 'ag-harness-notify'
+
+@description('Short names shown in SMS and e-mail (at most 12 characters).')
+@maxLength(12)
+param pageActionGroupShortName string = 'HarnessPage'
+@maxLength(12)
+param backupActionGroupShortName string = 'HarnessBkup'
+@maxLength(12)
+param notifyActionGroupShortName string = 'HarnessInfo'
+
+@maxLength(43)
+param teamsLogicAppName string = 'la-harness-teams'
+@maxLength(43)
+param escalationLogicAppName string = 'la-harness-escalation'
+
+@description('Tags on every resource this template creates: workload, harness-install, managed-by.')
+param tags object = {
+  workload: 'security-harness'
+  'harness-install': installStem
+  'managed-by': 'harness-setup'
+}
+
+var legacyNames = ruleNameStyle == 'legacy'
+var rulePrefix = 'alert-${installStem}'
+
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 
 // ============================================================================ Teams Logic App
 
 resource teamsLogic 'Microsoft.Logic/workflows@2019-05-01' = if (!empty(teamsWebhookUrl) && useTeamsLogicApp) {
-  name: 'la-harness-teams'
+  name: teamsLogicAppName
   location: location
+  tags: tags
   properties: {
     state: 'Enabled'
     parameters: {
@@ -244,8 +285,9 @@ var msiMonitor = {
 }
 
 resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalation) {
-  name: 'la-harness-escalation'
+  name: escalationLogicAppName
   location: location
+  tags: tags
   identity: {
     type: 'SystemAssigned'
   }
@@ -374,7 +416,7 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
                 headers: {
                   'Content-Type': 'application/json'
                 }
-                // This row fires rule harness-escalate-to-backup -> ag-harness-page-backup.
+                // This row fires the escalation rule (page not acknowledged) -> the backup action group.
                 body: [
                   {
                     TimeGenerated: '@{utcNow()}'
@@ -459,10 +501,11 @@ var escalationReceivers = enableEscalation ? [
 // ============================================================================ action groups
 
 resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: 'ag-harness-page'
+  name: pageActionGroupName
   location: 'global'
+  tags: tags
   properties: {
-    groupShortName: 'harnesspage'
+    groupShortName: pageActionGroupShortName
     enabled: true
     smsReceivers: [for r in pageSmsReceivers: {
       name: r.name
@@ -481,10 +524,11 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: 'ag-harness-page-backup'
+  name: backupActionGroupName
   location: 'global'
+  tags: tags
   properties: {
-    groupShortName: 'harnessbkup'
+    groupShortName: backupActionGroupShortName
     enabled: true
     smsReceivers: [for r in backupSmsReceivers: {
       name: r.name
@@ -503,10 +547,11 @@ resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: 'ag-harness-notify'
+  name: notifyActionGroupName
   location: 'global'
+  tags: tags
   properties: {
-    groupShortName: 'harnessntfy'
+    groupShortName: notifyActionGroupShortName
     enabled: true
     emailReceivers: emails
     webhookReceivers: teamsWebhookReceivers
@@ -531,10 +576,11 @@ var pipelineList = string(pipelineCallerIds)
 
 var rules = [
   {
-    name: 'harness-w1-priv-role-added'
+    legacy: 'harness-w1-priv-role-added'
+    suffix: 'w1-privileged-role-added'
     item: 'W-1'
     entra: true
-    display: 'W-1 Privileged directory role added'
+    display: 'Security harness: privileged directory role added (W-1, page)'
     severity: 0
     page: true
     query: replace(replace('''
@@ -552,10 +598,11 @@ AuditLogs
 ''', '__ROLES__', roleList), '__FRESH__', fresh)
   }
   {
-    name: 'harness-w2-sp-credential-added'
+    legacy: 'harness-w2-sp-credential-added'
+    suffix: 'w2-app-credential-added'
     item: 'W-2'
     entra: true
-    display: 'W-2 Credential, secret or certificate added to a service principal or app'
+    display: 'Security harness: credential added to an app or service principal (W-2, page)'
     severity: 0
     page: true
     query: replace('''
@@ -569,10 +616,11 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    name: 'harness-w3-app-change-outside-pipeline'
+    legacy: 'harness-w3-app-change-outside-pipeline'
+    suffix: 'w3-app-changed-outside-pipeline'
     item: 'W-3'
     entra: false
-    display: 'W-3 App Service or Function deploy or config change by a non-pipeline identity'
+    display: 'Security harness: app deployed or changed outside the pipeline (W-3, page)'
     severity: 0
     page: true
     query: replace(replace('''
@@ -588,10 +636,11 @@ AzureActivity
 ''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
   }
   {
-    name: 'harness-w4-diagnostic-settings-changed'
+    legacy: 'harness-w4-diagnostic-settings-changed'
+    suffix: 'w4-monitoring-changed'
     item: 'W-4'
     entra: false
-    display: 'W-4 Diagnostic settings or monitoring changed or deleted'
+    display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
     severity: 0
     page: true
     query: replace('''
@@ -608,10 +657,11 @@ AzureActivity
 ''', '__FRESH__', fresh)
   }
   {
-    name: 'harness-n4-new-user-or-guest'
+    legacy: 'harness-n4-new-user-or-guest'
+    suffix: 'n4-user-or-guest-added'
     item: 'N-4'
     entra: true
-    display: 'N-4 New user or guest invite'
+    display: 'Security harness: new user or guest invited (N-4)'
     severity: 2
     page: false
     query: replace('''
@@ -623,10 +673,11 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    name: 'harness-n8-app-or-consent'
+    legacy: 'harness-n8-app-or-consent'
+    suffix: 'n8-app-or-consent-added'
     item: 'N-8'
     entra: true
-    display: 'N-8 New app registration or consent grant'
+    display: 'Security harness: new app registration or consent grant (N-8)'
     severity: 2
     page: false
     query: replace('''
@@ -639,10 +690,11 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    name: 'harness-n5-role-assignment'
+    legacy: 'harness-n5-role-assignment'
+    suffix: 'n5-role-assigned'
     item: 'N-5 / N-8'
     entra: false
-    display: 'N-5 Role assignment at subscription or resource group scope'
+    display: 'Security harness: role assigned at subscription or resource group (N-5)'
     severity: 2
     page: false
     query: replace('''
@@ -657,10 +709,11 @@ AzureActivity
 ''', '__FRESH__', fresh)
   }
   {
-    name: 'harness-n6-key-vault-access'
+    legacy: 'harness-n6-key-vault-access'
+    suffix: 'n6-key-vault-access-changed'
     item: 'N-6'
     entra: false
-    display: 'N-6 Key Vault access policy or RBAC change'
+    display: 'Security harness: Key Vault access changed (N-6)'
     severity: 1
     page: false
     query: replace('''
@@ -676,8 +729,9 @@ AzureActivity
 ]
 
 resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if (r.entra ? enableEntraRules : enableActivityRules) {
-  name: r.name
+  name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
   location: location
+  tags: tags
   properties: {
     displayName: r.display
     description: '${r.item}: see harness/azure/alerts/README.md for the owner and the response card.'
@@ -712,10 +766,11 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 // frequency as the other rules, so the backup is paged escalationWaitMinutes plus up to
 // evaluationFrequencyMinutes (plus ingestion delay) after the first page.
 resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (enableEscalation) {
-  name: 'harness-escalate-to-backup'
+  name: legacyNames ? 'harness-escalate-to-backup' : '${rulePrefix}-page-not-acknowledged'
   location: location
+  tags: tags
   properties: {
-    displayName: 'Escalation: page not acknowledged in ${escalationWaitMinutes} minutes, paging the backup'
+    displayName: 'Security harness: page not acknowledged in ${escalationWaitMinutes} minutes, paging the backup'
     severity: 0
     enabled: true
     scopes: [ ws ]
@@ -749,14 +804,14 @@ var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: 
 var tests = concat(prodTests, exposureTests)
 
 resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId)) {
-  name: 'wt-harness-${t.name}'
+  name: legacyNames ? 'wt-harness-${t.name}' : 'webtest-${installStem}-${t.name}'
   location: location
   kind: 'standard'
-  tags: {
+  tags: union(tags, {
     'hidden-link:${appInsightsId}': 'Resource'
-  }
+  })
   properties: {
-    SyntheticMonitorId: 'wt-harness-${t.name}'
+    SyntheticMonitorId: legacyNames ? 'wt-harness-${t.name}' : 'webtest-${installStem}-${t.name}'
     Name: 'harness ${t.name}'
     Enabled: true
     Frequency: 300
@@ -788,10 +843,11 @@ resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if
 }]
 
 resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId)) {
-  name: 'harness-webtest-${t.name}'
+  name: legacyNames ? 'harness-webtest-${t.name}' : (t.page ? '${rulePrefix}-w5-site-down-${t.name}' : '${rulePrefix}-n3-exposed-${t.name}')
   location: 'global'
+  tags: tags
   properties: {
-    description: t.page ? 'W-5 production down for 5 minutes or more' : 'N-3 exposure URL is served in production'
+    description: t.page ? 'Security harness: production site down for 5 minutes (W-5, page)' : 'Security harness: developer page served in production (N-3)'
     severity: t.page ? 0 : 2
     enabled: true
     scopes: [ webTests[i].id, appInsightsId ]

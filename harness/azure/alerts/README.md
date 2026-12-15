@@ -47,6 +47,13 @@ Deployment steps, roles and checks are in `harness/docs/SETUP-GUIDE.md` section 
 
 Source of truth for owners and first steps: `harness/config/alert-routes.yml`.
 
+Names: the table uses the names of installs from before 3.2.0, which are also the Bicep defaults
+(`ruleNameStyle` `legacy`). `setup.sh` 3.2.0 names a new install's rules `alert-<stem>-<code>-<purpose>`
+(for example `alert-harness-app-w1-privileged-role-added`) and its action groups `ag-<stem>-page`,
+`ag-<stem>-page-backup` and `ag-<stem>-notify`; an existing install keeps its names (SETUP-GUIDE
+2.2). Every rule's display name, which the portal lists, reads "Security harness: <what happened>
+(<code>)", with ", page" for the wake-up items.
+
 | Rule | Item | Table | Severity | Action group | Owner | Response card |
 | --- | --- | --- | --- | --- | --- | --- |
 | `harness-w1-priv-role-added` | W-1 | AuditLogs | 0 | ag-harness-page | [Entra admin] | Ask the actor to confirm now. Unconfirmed: remove the role, revoke sessions, incident. |
@@ -60,6 +67,9 @@ Source of truth for owners and first steps: `harness/config/alert-routes.yml`.
 | `harness-n6-key-vault-access` | N-6 | AzureActivity | 1 | ag-harness-notify | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | `harness-n8-app-or-consent` | N-8 | AuditLogs | 2 | ag-harness-notify | [Entra admin] | Confirm with the actor the same working day. |
 | `harness-webtest-<exposure name>` (optional) | N-3 | App Insights | 2 | ag-harness-notify | [Dev lead] | Turn the feature off in app settings, find the change that enabled it. |
+| `harness-alert-open` (in `harness/azure`, 3.2.0) | N-2 | HarnessResults_CL | 1 | ag-harness-notify | Check owner | A critical or high finding from the nightly or the watch: open the run, follow the check's card. |
+| `harness-overdue` (in `harness/azure`, 3.2.0) | deadlines | HarnessResults_CL | 2 | ag-harness-notify | Item owner | A security item passed its due date (critical 7, high 30, medium 90 days): fix it or record a time-limited suppression. |
+| `harness-overdue-kev` (in `harness/azure`, 3.2.0) | W-6 | HarnessResults_CL | 0 | ag-harness-page | [Security owner] | An actively exploited vulnerability passed its due date (2 days or the KEV due date): mitigate now. |
 | `harness-escalate-to-backup` (optional) | W-* | HarnessResults_CL | 0 | ag-harness-page-backup | Backup on call | You are the backup: the primary did not acknowledge in 15 minutes. Take the W-item card. |
 
 Every wake-up response card starts with: **acknowledge within 15 minutes or it escalates to the

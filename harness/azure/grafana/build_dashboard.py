@@ -527,7 +527,7 @@ alertsmanagementresources
 | where type =~ "microsoft.alertsmanagement/alerts"
 | extend RuleId = tostring(properties.essentials.alertRule)
 | extend Rule = extract(@"(?i)/scheduledqueryrules/([^/]+)$", 1, RuleId)
-| where Rule startswith "harness-"
+| where Rule startswith "harness-" or (Rule startswith "alert-" and Rule contains "harness")
 | extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),
     Fired = todatetime(properties.essentials.startDateTime)
 | summarize Fired30d = count(), StillNew = countif(State == "New"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule
