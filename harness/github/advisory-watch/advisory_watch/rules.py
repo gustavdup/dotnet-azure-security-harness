@@ -1,4 +1,5 @@
-"""Paging rules, loaded from paging-rules.yml.
+"""Paging rules: the `advisory_watch` section of alert-routes.yml (load_rules). Until 3.2.x they
+were a separate paging-rules.yml; from 3.3.0 that file is a configuration error.
 
 A rule is a mapping of conditions that must all hold. Supported conditions:
   kev: true|false
@@ -6,23 +7,25 @@ A rule is a mapping of conditions that must all hold. Supported conditions:
   internet_facing: true|false
   confidence: high|low
   feeds: [cisa_kev, ...]
-A match pages when any rule holds. Low-confidence matches never page, whatever
-the rules say (this is enforced in code as well as stated in the file).
+A match pages when any rule holds. Enforced in code whatever the file says: a page_when rule must
+say `kev: true` (only KEV pages), and low-confidence matches never page.
 
 notify_when: rules with the same conditions that never page. A match that holds one goes to the
 teams route (ag-harness-notify on the Azure side) and is escalated when still open after
-`escalate_if_open_hours` (an Azure rule). <settings>/alert-routes.yml `notify_escalation` says
-the same; a test keeps the two files in step.
+`escalate_if_open_hours` (an Azure rule). `item` names its not_wake_up entry in alert-routes.yml.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from .manifest import ConfigError
+from .manifest import ConfigError, load_yaml
 from .models import CONFIDENCES, SEVERITIES, Match
 
 _ALLOWED = {"name", "kev", "severity", "internet_facing", "confidence", "feeds"}
-_NOTIFY_ALLOWED = _ALLOWED | {"route", "escalate_if_open_hours"}
+_NOTIFY_ALLOWED = _ALLOWED | {"route", "escalate_if_open_hours", "item"}
+SECTION = "advisory_watch"          # the section of alert-routes.yml these rules live in
+LEGACY_NAME = "paging-rules.yml"    # merged into alert-routes.yml in 3.3.0; refused
 
 
 @dataclass
@@ -52,6 +55,9 @@ def parse_rules(data: dict) -> Rules:
         bad = set(r) - _ALLOWED
         if bad:
             raise ConfigError(f"unknown paging rule keys: {sorted(bad)}")
+        if r.get("kev") is not True:
+            raise ConfigError(f"page_when {r.get('name', 'unnamed rule')}: only KEV pages; a page_when rule needs "
+                              "`kev: true` (a non-KEV match goes to the teams route: use notify_when)")
         _check_conditions(r)
     notify = data.get("notify_when") or []
     if not isinstance(notify, list):
@@ -112,3 +118,24 @@ def notify_rule(m: Match, rules: Rules) -> dict | None:
         if _rule_holds(rule, m):
             return rule
     return None
+
+
+def load_rules(path: Path) -> Rules:
+    """The one loader for the paging rules: the advisory_watch section of alert-routes.yml (`path`).
+    paging-rules.yml was merged into it in 3.3.0 and is not read: passing one, or finding one next
+    to `path`, is a configuration error that says what to move."""
+    path = Path(path)
+    moved = (f"{LEGACY_NAME} was merged into alert-routes.yml in 3.3.0: move its entries under "
+             f"`{SECTION}:` in alert-routes.yml (see harness/templates/settings/alert-routes.yml) and delete it")
+    data = load_yaml(path)
+    if "page_when" in data and SECTION not in data:
+        raise ConfigError(f"{path.name}: {moved}")
+    if (path.parent / LEGACY_NAME).is_file():
+        raise ConfigError(f"{path.parent.name}/{LEGACY_NAME} is present: {moved}")
+    if SECTION not in data:
+        raise ConfigError(f"{path.name}: no {SECTION} section (the paging rules, merged from {LEGACY_NAME} in 3.3.0). "
+                          f"Copy the {SECTION} section from harness/templates/settings/alert-routes.yml")
+    section = data[SECTION]
+    if not isinstance(section, dict):
+        raise ConfigError(f"{path.name}: {SECTION} must be a mapping")
+    return parse_rules(section)
