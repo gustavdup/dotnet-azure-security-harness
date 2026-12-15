@@ -52,7 +52,7 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 | 1 | 3.1.3 unfinished | Merge #66, docs PR, VERSION/CHANGELOG, tag, re-pin test app, re-drill `.snk`, PR-02-HX, tamper comment | Now (in progress) |
 | 2 | Private mode never proven | Private harness + private product repo, no Code Security; test Actions access and GHCR package access for callers | Before hand-over |
 | 3 | TODO / TO-CONFIGURE / TO-TEST lists only in a temp folder | Move to `harness/docs/` with the corrections in section D | Before hand-over |
-| 4 | No npm/yarn gate | PR-01-JS with `yarn npm audit`, same suppression model | Later |
+| 4 | No npm/yarn gate | Low priority for the target team: front end is ASP.NET Zero MVC (yarn only installs browser libraries into `wwwroot/lib`, no SPA). Dependabot npm alerts and security updates cover it for now. If an Angular/React/Blazor app is added, build PR-01-JS (`yarn npm audit`, block High/Critical in runtime packages, warn on build-only, same suppression model) | Later |
 | 5 | Teams and W-5 unwired | Owner supplies webhook; add `productionUrls` to `setup.sh`; test once | Later |
 | 6 | No full-history secret scan | One-off scan documented at install; weekly workflow later | Later |
 | 7 | Planned guard rules ABP-07, FN-01, FN-02 never built | Semgrep / Checkov custom rules reporting to PR-02-HX / PR-07 | Later |
