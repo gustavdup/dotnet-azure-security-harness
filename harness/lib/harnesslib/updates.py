@@ -16,7 +16,7 @@ not in workflow expressions:
 The `schedule` in updates.yml is the one place the team sets how often version updates arrive.
 Dependabot only reads .github/dependabot.yml, so `schedule_drift` checks that every entry there
 repeats it and has the three groups (`<job>-security`, `<job>-minor-patch`, `<job>-major`).
-WF-01 and HX-VERSIONS report the mismatches.
+WF-02 (workflow hygiene, pr-gate) and HX-VERSIONS report the mismatches.
 """
 from __future__ import annotations
 

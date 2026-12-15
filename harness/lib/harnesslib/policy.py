@@ -13,9 +13,21 @@ harness repo), per gate:
                           allowed for the secrets checks. Listed on every run, the PR comment
                           and the dashboard, so a permanent warning stays visible.
 
-FORCE_BLOCK checks (secrets, key files, the scanner suppression audit) always block, whatever
-rollout.yml says: an entry for them, or the `default`, with any other mode is ignored and the
-report shows "block (forced)".
+The lock table (harness/README.md#rollout-dates) limits what rollout.yml may ask for:
+
+- LOCKED checks always block. Any other mode is ignored and shown "block (forced: ...)".
+- NEW_ALWAYS_BLOCKS checks (class b) take `block` or `block-new` only: new findings always block,
+  existing ones (a dated baseline, a suppression) may wait. `warn` and `warn-until` are forced to
+  `block-new` (a warn-until date becomes its backlog_blocks_from).
+- Every other check is free, within two limits: a `warn-until` date at most MAX_WARN_DAYS ahead
+  (a later one is forced to today + 90 days), and permanent `warn` only for PERMANENT_WARN_OK
+  (any other check is forced to warn-until today + 90 days).
+- `default` other than `block` is forced to `block`.
+
+A forced mode is never a configuration error in 3.2.0: rollout values that 3.1.x accepted keep
+working, the gate uses the forced mode, and the run summary, the pull request comment and the
+dashboard show "(forced: ...)" with what to change. Only the 3.1.x errors stay errors (mode `warn`
+on PR-04 or PR-04-KEYS, `warn` without a note).
 
 "Today" is the calendar date in South African Standard Time (UTC+2, no daylight saving), set
 by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 SAST on 8 February 2027.
@@ -34,9 +46,27 @@ MAX_LIFE_DAYS = {"critical": 7, "high": 30, "medium": 90, "low": 180}
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
-NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration error for these
-# Always block, whatever rollout.yml says (warn-until, block-new or the default are ignored).
-FORCE_BLOCK = NEVER_WARN_ONLY | {"HX-SUPPRESS"}
+NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration error for these (as in 3.1.x)
+# The lock table (harness/README.md#rollout-dates). One place; Rollout.gate() enforces it.
+# LOCKED: always block, whatever rollout.yml says. WF-01 is the gate-integrity part of the workflow
+# guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT and GH-BASELINE page or guard the gate:
+# a WARN outcome is never sent, so a warn mode there would silence them.
+LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
+                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01"})
+# Class (b), new findings always block: modes block or block-new only; warn and warn-until are
+# forced to block-new.
+NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02"})
+# 3.2.0 transition: PR-02-HX is locked, but a rollout.yml that sets it to block-new keeps the dated
+# Semgrep baseline for the harness's own rules (harness-*) this release, as 3.1.x did; shown as
+# forced with a note. 3.3.0 drops this: PR-02-HX exceptions are fingerprint suppressions only.
+LOCKED_BACKLOG_UNTIL_330 = frozenset({"PR-02-HX"})
+# The only checks that may warn for ever (mode `warn`, no date). Advisory-grade checks whose fix is
+# often outside the team's hands (an SDK band, a moderate advisory, analyser noise, the optional
+# estate modules) or that have no security meaning on their own (unit tests).
+PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"})
+MAX_WARN_DAYS = 90
+# Kept for callers of 3.1.x: the checks that always block.
+FORCE_BLOCK = LOCKED
 SEVERITIES = ("critical", "high", "medium", "low")
 # Checks whose suppressions the harness applies, and how. Any other check is refused: an entry
 # that is accepted but never applied would only look like an exception.
@@ -46,7 +76,13 @@ APPLIED = {
     "PR-03": "the dependency review action's allow-ghsas (finding: GHSA id)",
     "PR-07": "Checkov failed checks and checkov:skip comments (finding: CHECK_ID, or CHECK_ID:resource)",
     "EST-07": "open GitHub alerts (finding: GHSA id)",
+    "PR-02-HX": "Semgrep findings by fingerprint (finding: the 24-character fingerprint harnesslib locked-findings prints)",
 }
+# PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
+# edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
+# most 30 days (high) or 7 days (critical).
+FINGERPRINT_CHECKS = {"PR-02-HX"}
+_FINGERPRINT = re.compile(r"^[0-9a-f]{24}$")
 NEEDS_ADVISORY_URL = {"PR-01", "PR-01-MED"}
 
 
@@ -95,12 +131,17 @@ class Gate:
     backlog_blocks_from: date | None = None
     owner: str = ""
     note: str = ""
-    forced: bool = False  # FORCE_BLOCK: rollout.yml asked for another mode, ignored
+    forced: bool = False  # the lock table changed what rollout.yml asked for
+    forced_why: str = ""  # why, and what to change (shown with the mode)
+    asked: str = ""  # the mode rollout.yml asked for, as written
 
     @property
     def mode_text(self) -> str:
         if self.forced:
-            return "block (forced; this check always blocks)"
+            return f"{self._plain()} (forced: {self.forced_why or 'this check always blocks'})"
+        return self._plain()
+
+    def _plain(self) -> str:
         if self.kind == "warn-until":
             return f"warn-until:{self.until.isoformat()}"
         if self.kind == "warn":
@@ -142,28 +183,109 @@ class Gate:
         return "block"
 
 
+def _asked(g: Gate) -> str:
+    if g.asked:
+        return g.asked
+    if g.kind == "warn-until" and g.until:
+        return f"warn-until:{g.until.isoformat()}"
+    return g.kind + (f" (backlog_blocks_from {g.backlog_blocks_from.isoformat()})" if g.backlog_blocks_from else "")
+
+
 @dataclass
 class Rollout:
     offset_hours: float
     gates: dict[str, Gate]
     default: Gate
 
-    def gate(self, check_id: str) -> Gate:
-        g = self.gates.get(check_id) or Gate(check_id, self.default.kind, self.default.until)
-        if check_id in FORCE_BLOCK and (g.kind != "block" or g.forced):
-            # Secrets, key files and the suppression audit must always be able to block.
-            return Gate(check_id, "block", owner=g.owner, note=g.note, forced=g.kind != "block" or g.forced)
-        return g
+    def gate(self, check_id: str, today: date | None = None) -> Gate:
+        """The mode the gate runs with, after the lock table. `today` (the aggregator's) caps warn
+        windows; without it, the current date."""
+        today = today or self.today()
+        own = self.gates.get(check_id)
+        if own is None and check_id == "WF-02" and "WF-01" in self.gates and self.gates["WF-01"].kind != "block":
+            # 3.1.x had one workflow guard. A rollout.yml that relaxed WF-01 relaxes its hygiene
+            # part, WF-02, for this release; WF-01 (gate integrity) is locked.
+            w = self.gates["WF-01"]
+            own = Gate("WF-02", w.kind, w.until, w.backlog_blocks_from, w.owner, w.note, asked=f"WF-01's {_asked(w)}")
+        if own is None and check_id == "WF-02":
+            # New in 3.2.0, so no 3.1.x rollout.yml lists it: block-new, so its dated baseline works
+            # without a rollout change. With no baseline every finding is new and blocks.
+            own = Gate("WF-02", "block-new", owner="[Dev lead]", note="Workflow hygiene")
+        if own is None:
+            d = self.default
+            if d.kind != "block":
+                return Gate(check_id, "block", forced=True, asked=f"default {_asked(d)}",
+                            forced_why=f"rollout.yml default asks {_asked(d)}; a check not listed always blocks. "
+                                       f"Set default: block, and list each gate that may warn")
+            return Gate(check_id, "block")
+        return enforce(own, today)
+
+    def notes(self, check_ids, today: date | None = None) -> list[str]:
+        """One line per gate whose mode the lock table changed, and one for a forced default: the
+        deprecation notes the run summary and the pull request comment show. Never errors."""
+        out, by_default = [], []
+        for cid in check_ids:
+            g = self.gate(cid, today)
+            if not g.forced:
+                continue
+            if g.asked.startswith("default "):
+                by_default.append(cid)
+            else:
+                out.append(f"{cid}: rollout.yml asks {g.asked}; runs as {g.mode_text}")
+        if by_default:
+            out.append(f"default: rollout.yml asks {_asked(self.default)}; the checks it covers here "
+                       f"({', '.join(by_default)}) block. Set default: block (3.3.0 refuses another default)")
+        return out
 
     def today(self, now: datetime | None = None) -> date:
         return today_local(self.offset_hours, now)
+
+
+def _forced(g: Gate, kind: str, why: str, until: date | None = None, backlog: date | None = None) -> Gate:
+    return Gate(g.check_id, kind, until=until, backlog_blocks_from=backlog, owner=g.owner, note=g.note, forced=True,
+                forced_why=why + "; change rollout.yml: 3.3.0 refuses this value", asked=_asked(g))
+
+
+def enforce(g: Gate, today: date) -> Gate:
+    """Apply the lock table to one gate parsed from rollout.yml. Never raises: a value that the
+    table does not allow is forced and the reason shown (rollout values from 3.1.x keep working)."""
+    cid = g.check_id
+    cap = today + timedelta(days=MAX_WARN_DAYS)
+    if cid in LOCKED_BACKLOG_UNTIL_330 and g.kind != "block":
+        # PR-02-HX in 3.2.0: block-new keeps the dated baseline for harness-* rules; warn modes
+        # become block-new. The injection rules moving in from PR-02 never use the baseline.
+        why = ("PR-02-HX always blocks from 3.3.0; this release keeps the dated Semgrep baseline for "
+               "harness-* findings only (move them to PR-02-HX suppressions: harnesslib locked-findings)")
+        if g.kind == "block-new":
+            return Gate(cid, "block-new", backlog_blocks_from=g.backlog_blocks_from, owner=g.owner, note=g.note,
+                        forced=True, forced_why=why, asked=_asked(g))
+        return _forced(g, "block-new", why)
+    if cid in LOCKED:
+        if g.kind == "block" and not g.backlog_blocks_from:
+            return g
+        return _forced(g, "block", "this check always blocks")
+    if cid in NEW_ALWAYS_BLOCKS:
+        if g.kind in ("block", "block-new"):
+            return g
+        if g.kind == "warn-until":
+            d = min(g.until, cap)
+            return _forced(g, "block-new", "new findings always block; existing ones (dated baseline or suppression) "
+                                           f"may wait until {d.isoformat()}", backlog=d)
+        return _forced(g, "block-new", "new findings always block; existing ones (dated baseline or suppression) may wait")
+    if g.kind == "warn-until" and g.until > cap:
+        return _forced(g, "warn-until", f"a warn window may reach at most {MAX_WARN_DAYS} days ahead "
+                                        f"(today + {MAX_WARN_DAYS} = {cap.isoformat()})", until=cap)
+    if g.kind == "warn" and cid not in PERMANENT_WARN_OK:
+        return _forced(g, "warn-until", f"only {', '.join(sorted(PERMANENT_WARN_OK))} may warn for ever; "
+                                        f"other checks warn at most {MAX_WARN_DAYS} days", until=cap)
+    return g
 
 
 def parse_mode(check_id: str, raw) -> Gate:
     if not isinstance(raw, dict):
         raw = {"mode": raw}
     mode = str(raw.get("mode", "")).strip()
-    g = Gate(check_id=check_id, kind="", owner=str(raw.get("owner", "")), note=str(raw.get("note", "")))
+    g = Gate(check_id=check_id, kind="", owner=str(raw.get("owner", "")), note=str(raw.get("note", "")), asked=mode)
     if mode in ("block", "block-new"):
         g.kind = mode
     elif mode == "warn":
@@ -209,6 +331,7 @@ class Suppression:
     created: date | None = None
     approved_by: str = ""
     nuget_advisory_url: str = ""
+    compensating_control: str = ""
 
 
 @dataclass
@@ -257,6 +380,7 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             owner=str(e["owner"]), expires=expires, severity=str(e.get("severity") or "").lower(),
             created=created, approved_by=str(e.get("approved_by") or ""),
             nuget_advisory_url=str(e.get("nuget_advisory_url") or ""),
+            compensating_control=str(e.get("compensating_control") or "").strip(),
         )
         if s.check in SECRET_CHECKS:
             out.errors.append(f"{where}: secrets are never excepted; rotate the secret instead")
@@ -274,6 +398,11 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             out.errors.append(f"{where}: a {s.check} suppression needs nuget_advisory_url (the advisory link NuGet Audit "
                               f"reports); without it nothing is suppressed")
             continue
+        if s.check in FINGERPRINT_CHECKS:
+            problem = fingerprint_suppression_problem(s)
+            if problem:
+                out.errors.append(f"{where}: {problem}")
+                continue
         if s.created > s.expires:
             out.errors.append(f"{where}: created {s.created} is after expires {s.expires}")
             continue
@@ -295,6 +424,26 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
                                       "expires": s.expires.isoformat(), "days_left": days})
         out.active.append(s)
     return out
+
+
+def fingerprint_suppression_problem(s: Suppression) -> str:
+    """A PR-02-HX exception: one finding by fingerprint, high or critical, approved by someone other
+    than the owner, with the compensating control written down. '' when it is valid."""
+    if not _FINGERPRINT.match(s.finding.strip()):
+        return (f"a {s.check} suppression names one finding by its fingerprint (24 hex characters, from "
+                f"harnesslib locked-findings), not {s.finding[:40]!r}")
+    if s.severity not in ("critical", "high"):
+        return f"a {s.check} suppression must be severity high (at most 30 days) or critical (7 days), not {s.severity!r}"
+    if not s.approved_by:
+        return f"a {s.check} suppression needs approved_by (someone other than the owner)"
+    if not s.compensating_control:
+        return f"a {s.check} suppression needs compensating_control: what reduces the risk until it is fixed"
+    return ""
+
+
+def fingerprint_suppressions(active: list[Suppression], check: str = "PR-02-HX") -> dict[str, str]:
+    """fingerprint -> suppression id, for the active entries of a fingerprint check."""
+    return {s.finding.strip(): s.id for s in active if s.check == check}
 
 
 def check_baselines(data: dict, today: date, root: Path) -> list[str]:

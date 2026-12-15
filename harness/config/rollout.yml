@@ -5,10 +5,20 @@
 #   block                  a FAIL blocks the pull request
 #   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
 #                          until backlog_blocks_from, when they block too
-#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST)
-#   warn                   always warns, never blocks. Needs a note saying why. Not allowed for
-#                          PR-04 or PR-04-KEYS. Shown on every run, the PR comment and the dashboard.
-# PR-04, PR-04-KEYS and HX-SUPPRESS always block: any other mode for them (or the default) is ignored.
+#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST). At most 90
+#                          days ahead: a later date runs as today + 90 days, shown "(forced)".
+#   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
+#                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05; any other check runs as
+#                          warn-until today + 90 days, shown "(forced)".
+#
+# The lock table (harnesslib policy.py) decides what a gate may be set to:
+#   Always block (any other mode is ignored and shown "(forced)"): PR-04, PR-04-KEYS, PR-02-HX,
+#     WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, AW-HEARTBEAT, GH-BASELINE.
+#     PR-04 and PR-04-KEYS with mode warn stay a configuration error.
+#   New findings always block (block or block-new; warn and warn-until run as block-new, shown
+#     "(forced)"): PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02.
+#   default must be block (another default runs as block, shown "(forced)").
+# In 3.2.0 a forced value still works and the run says what to change; 3.3.0 refuses it.
 #
 # The dates below are examples. Size the backlog on your repo first (the first runs show the counts),
 # then set each date 2 to 4 weeks after your switch-on day. A date in the past simply blocks.
@@ -23,9 +33,10 @@ gates:
   PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
   PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
   PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
-  # The harness's own Semgrep rules (harness-*, not ABP): few false positives, so they block from
-  # day one, separately from PR-02's community packs and their backlog window (harness/README.md#rollout-dates).
-  PR-02-HX:  { mode: block, owner: "[Security owner]", note: "Harness Semgrep rules (SQL built from strings into EF Core raw SQL)" }
+  # Injection flaws: the harness's own Semgrep rules (harness-*, not ABP) and, from the dates in
+  # harness/config/locked-rules.yml, the community injection rules (SQL, deserialisation, XXE).
+  # Always blocks; an exception is a PR-02-HX suppression for one finding (harness/README.md#rollout-dates).
+  PR-02-HX:  { mode: block, owner: "[Security owner]", note: "Injection flaws (harness rules plus locked community rules)" }
   PR-03:     { mode: block, owner: "[Dev lead]", note: "Dependency review (Tier 1)" }
   PR-04:     { mode: block, owner: "[Security owner]", note: "Gitleaks; secrets are never excepted" }
   PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key files (guard.yml key_file_extensions; .pem and .snk with a private key)" }
@@ -35,7 +46,10 @@ gates:
   PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
   PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
-  WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow hardening guard" }
+  WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow gate integrity; always blocks" }
+  # Workflow hygiene: new findings block; existing ones can go in a dated baseline (baselines.workflows below,
+  # written by python -m harnesslib wf-baseline).
+  WF-02:     { mode: block-new, owner: "[Dev lead]", note: "Workflow hygiene" }
   HX-SUPPRESS: { mode: block, owner: "[Security owner]", note: "Suppression audit; always blocks" }
   HX-SELFTEST: { mode: block, owner: "[Dev lead]", note: "The harness's own tests (harness/tests, advisory watch, repo-baseline)" }
   HX-ACTIONLINT: { mode: block, owner: "[Dev lead]", note: "actionlint on the reusable workflows and the caller templates" }
@@ -57,7 +71,9 @@ gates:
   HX-VERSIONS: { mode: block-new, owner: "[Dev lead]", note: "Versions and updates" }
 
 # Dated backlog baselines: a bulk exception with one shared expiry. An expired or missing
-# baseline fails HX-POLICY. Both start empty; fill them only from the first runs' backlog counts.
+# baseline fails HX-POLICY. A WF-02 baseline is optional: add
+#   workflows: { file: .harness/baselines/workflows.baseline.json, expires: YYYY-MM-DD, owner: "[Dev lead]" }
+# after writing the file with python -m harnesslib wf-baseline --out .harness/baselines/workflows.baseline.json. Both start empty; fill them only from the first runs' backlog counts.
 baselines:
   checkov:
     file: harness/github/pr-gate/PR-07-checkov/checkov.baseline.json

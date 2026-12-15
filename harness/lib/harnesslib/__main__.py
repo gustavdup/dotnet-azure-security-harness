@@ -14,6 +14,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from datetime import timedelta
 from pathlib import Path
 
 from . import aggregate as A
@@ -370,7 +371,10 @@ def cmd_parse_semgrep(a):
     baseline = set()
     if a.baseline and Path(a.baseline).exists():
         baseline = set(json.loads(Path(a.baseline).read_text(encoding="utf-8")).get("fingerprints") or [])
-    outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow)
+    today = _today()
+    suppressed = policy.fingerprint_suppressions(policy.load_suppressions(S("suppressions.yml"), today).active)
+    outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
+                                  suppressed=suppressed, read_source=scanners.read_repo_file(REPO))
     for cid, o in outs.items():
         _finish(cid, o)
     if not a.diff_aware and Path(a.report).is_file():
@@ -451,8 +455,79 @@ def cmd_wf_guard(a):
     source = _product_source() or ("" if paths.is_workspace() or paths.source() else "unknown (the harness image has no SOURCE)")
     tpl = HOME / "templates" / "caller" / "pr-gate.yml"
     template = ((yaml_load(tpl).get("jobs") or {}).get("verdict")) if tpl.exists() else None
-    return _with_start("WF-01", lambda: guards.with_dependabot_sync(
-        guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync))
+    # One run, two checks: WF-01 (gate integrity, locked) and WF-02 (workflow hygiene, dated baseline).
+    for cid in ("WF-01", "WF-02"):
+        result.start(RESULTS, cid)
+    try:
+        both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
+        outs = guards.split_workflow_outcome(both, _wf_baseline())
+    except tokens.TokenRejected as exc:
+        o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
+        outs = {"WF-01": o, "WF-02": o}
+    except Exception as exc:  # anything unexpected: both checks stay INFRA, never PASS
+        o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
+        outs = {"WF-01": o, "WF-02": o}
+    for cid in ("WF-01", "WF-02"):
+        _finish(cid, outs[cid])
+    return 0
+
+
+def _wf_baseline() -> set[str]:
+    """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one.
+    HX-POLICY fails when it is listed but expired or missing."""
+    b = ((policy.load_yaml(S("rollout.yml")) or {}).get("baselines") or {}).get("workflows") or {}
+    f = REPO / b["file"] if isinstance(b, dict) and b.get("file") else None
+    if not f or not f.is_file():
+        return set()
+    data = json.loads(f.read_text(encoding="utf-8"))
+    return {str(k) for k in (data.get("findings") or [])}
+
+
+def cmd_wf_baseline(a):
+    """Write a WF-02 dated-baseline file from the workflows as they are now (harness/README.md#rollout-dates)."""
+    files = guards.read_tree(REPO, ".github/workflows/*.yml") | guards.read_tree(REPO, ".github/workflows/*.yaml")
+    sync = updates.sync_problems(S("updates.yml"), REPO / ".github" / "dependabot.yml")
+    data = guards.wf_baseline(guards.with_dependabot_sync(guards.workflow_hardening(files), sync))
+    out = Path(a.out)
+    if out.exists() and a.merge:
+        data["findings"] = sorted(set(json.loads(out.read_text(encoding="utf-8")).get("findings") or []) | set(data["findings"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    print(f"wrote {out}: {len(data['findings'])} WF-02 findings. Set rollout.yml baselines.workflows.file to it and an "
+          f"expires date. WF-01 (gate integrity) has no baseline: fix those.")
+    return 0
+
+
+def _locked_rules():
+    return scanners.load_locked_rules(CENTRAL / "locked-rules.yml", SETTINGS / "locked-rules.yml")
+
+
+def cmd_locked_findings(a):
+    """Ready-to-paste PR-02-HX suppressions.yml entries for every finding of a locked rule in a
+    Semgrep JSON report (run in the repo root: the fingerprint reads each finding's lines)."""
+    today = _today()
+    found = scanners.locked_findings(Path(a.report), _locked_rules(), today, scanners.read_repo_file(REPO))
+    if not found:
+        print("# No finding of a locked rule (PR-02-HX, or a rule moving into it) in this report.")
+        return 0
+    expires = today + timedelta(days=policy.MAX_LIFE_DAYS["high"])
+    print("# PR-02-HX suppressions: paste under `suppressions:` in .harness/suppressions.yml, then fill in reason and")
+    print("# compensating_control, and have someone other than the owner approve the pull request (CODEOWNERS).")
+    print("# A fix is better: each entry ends when the code on its line changes, and lasts at most 30 days (high).")
+    for f in found:
+        when = f" (reports to PR-02-HX from {f['blocks_from']})" if f["blocks_from"] else ""
+        print(f"  # {f['rule']} ({f['class']}) at {f['path']}:{f['line']}{when}")
+        print(f"  - id: PR02HX-{f['fingerprint'][:8]}")
+        print("    check: PR-02-HX")
+        print(f"    finding: {f['fingerprint']}")
+        print("    severity: high")
+        print('    reason: "TODO: why this finding is not exploitable, or why it cannot be fixed yet"')
+        print('    compensating_control: "TODO: what reduces the risk until it is fixed"')
+        print(f'    owner: "{a.owner}"')
+        print(f'    approved_by: "{a.approver}"')
+        print(f"    created: {today.isoformat()}")
+        print(f"    expires: {expires.isoformat()}")
+    return 0
 
 
 def _tracked_files() -> list[str]:
@@ -728,6 +803,8 @@ def cmd_aggregate(a):
     print(md)
     for u in v.upcoming_blocks:
         print(report.annotation("warning", A.upcoming_text(u), title=f"blocks soon: {u['check_id']}"))
+    for n in v.rollout_notes:
+        print(report.annotation("warning", n, title="rollout.yml value forced"))
     return v.exit_code
 
 
@@ -894,7 +971,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("bicep-guard"); s.set_defaults(fn=cmd_bicep_guard)
     s = sub.add_parser("iac-scope", help="the folder Checkov scans, or none (records PR-07 for app.yml infra_dir: none)")
     s.set_defaults(fn=cmd_iac_scope)
-    s = sub.add_parser("wf-guard"); s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)"); s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")
+    s.add_argument("--out", required=True); s.add_argument("--merge", action="store_true"); s.set_defaults(fn=cmd_wf_baseline)
+    s = sub.add_parser("locked-findings", help="print ready-to-paste PR-02-HX suppressions for the locked findings in a Semgrep JSON report")
+    s.add_argument("report"); s.add_argument("--owner", default="[Dev lead]"); s.add_argument("--approver", default="[Security owner]")
+    s.set_defaults(fn=cmd_locked_findings)
     s = sub.add_parser("suppression-audit", help="HX-SUPPRESS: scanner ignore files and NuGet Audit switched off outside suppressions.yml")
     s.set_defaults(fn=cmd_suppression_audit)
     s = sub.add_parser("results-digest", help="sha256 of a job's result files (job output for the verdict)")

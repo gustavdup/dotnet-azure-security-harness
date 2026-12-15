@@ -4,9 +4,13 @@
   in infra/ must declare basicPublishingCredentialsPolicies `scm` and `ftp` with allow: false.
   A deploy with a publish profile (basic auth) may not show a caller identity in the Activity
   Log, so the Azure alert rule for deploys outside the pipeline could miss it (Verify).
-- workflow_hardening (WF-01, harness/README.md#response-cards, gate-drift): top-level `permissions: {}`, no pull_request_target,
-  third-party actions pinned to a full commit SHA, checkout with persist-credentials: false,
-  timeouts on every job, no secrets referenced in jobs that run on pull_request.
+- workflow_hardening (harness/README.md#response-cards, gate-drift), split by rule (split_workflow_outcome):
+  WF-01 "gate integrity" (locked, always blocks): the verdict job, the harness source and pin, no
+  pull_request_target, no secrets or self-hosted runners on pull_request, readable YAML;
+  WF-02 "workflow hygiene" (new findings block, a dated baseline may hold existing ones):
+  top-level `permissions: {}`, actions and reusable workflows pinned to a full commit SHA, docker
+  actions by digest, checkout with persist-credentials: false, timeouts on every job, and
+  .github/dependabot.yml following updates.yml.
 """
 from __future__ import annotations
 
@@ -354,6 +358,57 @@ def wf_rule(message: str) -> str:
         if text in message:
             return rule
     return ""
+
+
+# WF-02, workflow hygiene: rules whose problem weakens one workflow but not the gate itself. Every
+# other rule, and any problem no rule matches, is WF-01 (gate integrity, locked): fail closed.
+WF_HYGIENE_RULES = frozenset({"wf-timeout", "wf-top-permissions", "wf-persist-credentials", "wf-action-unpinned",
+                              "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift"})
+WF_INTEGRITY_RULES = frozenset(r for r, _ in WF_RULES) - WF_HYGIENE_RULES
+
+
+def wf_baseline_key(f: dict) -> str:
+    """A WF-02 finding's key in the dated baseline: the problem text, which names the file, the job
+    and what is wrong (an action ref, say), never a line number."""
+    file = f.get("file") or ""
+    msg = str(f.get("message") or "")
+    return f"{file}: {msg}" if file else msg
+
+
+def split_workflow_outcome(o: Outcome, baseline: set[str] | None = None) -> dict[str, Outcome]:
+    """WF-01 and WF-02 from one workflow_hardening (+ dependabot sync) outcome. A WF-02 finding whose
+    key is in the dated baseline (rollout.yml baselines.workflows) is backlog; WF-01 has none."""
+    if o.status not in ("PASS", "FAIL"):
+        return {"WF-01": o, "WF-02": Outcome(o.status, o.reason, detail=o.detail)}
+    integ, hyg, backlog = [], [], []
+    for f in o.findings:
+        if f.get("rule") in WF_HYGIENE_RULES:
+            if baseline and wf_baseline_key(f) in baseline:
+                backlog.append({**f, "message": "(backlog) " + str(f.get("message", ""))})
+            else:
+                hyg.append(f)
+        else:
+            integ.append(f)
+    n = max(1, o.total)
+
+    def text(fs):
+        return "; ".join(f"{x['file']}: {x['message']}" if x.get("file") else str(x.get("message")) for x in fs[:8])[:900]
+    out = {"WF-01": Outcome("FAIL", "workflow_integrity", 0, n, new_findings=len(integ), detail=text(integ), findings=integ)
+           if integ else Outcome("PASS", "ok", n, n)}
+    if hyg or backlog:
+        reason = "dependabot_config_drift" if all(x.get("rule") == "wf-dependabot-drift" for x in hyg + backlog) else "workflow_hygiene"
+        out["WF-02"] = Outcome("FAIL", reason if hyg else "backlog_only", 0, n, new_findings=len(hyg),
+                               backlog_findings=len(backlog), detail=text(hyg + backlog), findings=hyg + backlog)
+    else:
+        out["WF-02"] = Outcome("PASS", "ok", n, n)
+    return out
+
+
+def wf_baseline(o: Outcome, note: str = "") -> dict:
+    """A dated-baseline file for WF-02 (rollout.yml baselines.workflows) holding today's hygiene findings."""
+    keys = sorted({wf_baseline_key(f) for f in o.findings if f.get("rule") in WF_HYGIENE_RULES})
+    return {"note": note or "WF-02 workflow hygiene backlog (harnesslib wf-baseline). Expiry in rollout.yml baselines.workflows.",
+            "findings": keys}
 
 
 def read_tree(root: Path, pattern: str) -> dict[str, str]:

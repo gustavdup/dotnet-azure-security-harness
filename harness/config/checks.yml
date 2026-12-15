@@ -34,7 +34,8 @@ workflows:
       - { id: PR-07-BASICAUTH, name: "Basic-auth publishing disabled on web apps (infra/)", owner: "[Dev lead]", card: iac-finding, job: iac, optional: true,
           turn_on: "Set infra_dir in app.yml to the folder holding the Bicep files (only a repo with no .bicep file may set infra_dir: none)" }
       - { id: PR-09,     name: ".NET SDK currency (global.json)",        owner: "[Dev lead]",       card: runtime-behind, job: policy }
-      - { id: WF-01,     name: "Workflow hardening guard",               owner: "[Dev lead]",       card: gate-drift, job: policy }
+      - { id: WF-01,     name: "Workflow gate integrity (verdict job, harness source and pin, no secrets on pull requests)", owner: "[Dev lead]", card: gate-drift, job: policy }
+      - { id: WF-02,     name: "Workflow hygiene (pinned actions, permissions, timeouts, checkout credentials, dependabot.yml)", owner: "[Dev lead]", card: gate-drift, job: policy }
       - { id: HX-SUPPRESS, name: "Suppression audit (scanner ignore files, NuGet Audit switched off)", owner: "[Security owner]", card: gate-drift, job: policy }
       - { id: HX-SELFTEST, name: "Harness self-test (the harness's own test suites)", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest }
       - { id: HX-ACTIONLINT, name: "actionlint on the workflows and the caller templates", owner: "[Dev lead]", card: gate-drift, requires: central, job: selftest }

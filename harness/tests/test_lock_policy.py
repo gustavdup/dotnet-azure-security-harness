@@ -1,0 +1,595 @@
+"""3.2.0 lock policy: the lock table, class (b), the 90-day warn cap, the default, WF-01/WF-02 split,
+locked Semgrep rules moving into PR-02-HX, PR-02-HX fingerprint suppressions and the helpers."""
+import json
+import os
+import subprocess
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+
+from harnesslib import aggregate as A
+from harnesslib import guards as G
+from harnesslib import policy as P
+from harnesslib import prcomment
+from harnesslib import result as R
+from harnesslib import scanners as S
+
+HARNESS = Path(__file__).resolve().parent.parent
+TODAY = date(2026, 12, 15)
+NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)
+PR_IDS = ["PR-01", "PR-01-CA", "PR-01-MED", "PR-02", "PR-02-HX", "PR-04", "PR-04-KEYS", "PR-05", "PR-06", "PR-06-SEC", "PR-07",
+          "PR-07-BASICAUTH", "PR-09", "WF-01", "WF-02", "HX-SUPPRESS", "HX-SELFTEST", "HX-ACTIONLINT"]
+
+
+def rollout(tmp_path, gates: dict, default="block", baselines=None) -> P.Rollout:
+    f = tmp_path / "rollout.yml"
+    f.write_text(yaml.safe_dump({"version": 1, "timezone_offset_hours": 2, "default": default, "gates": gates,
+                                 **({"baselines": baselines} if baselines else {})}))
+    return P.load_rollout(f)
+
+
+# --------------------------------------------------------------------------- the lock table
+
+
+def test_lock_table_is_one_table_with_the_agreed_members():
+    assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
+                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01"}
+    assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02"}
+    assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
+    assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
+    assert not P.PERMANENT_WARN_OK & (P.LOCKED | P.NEW_ALWAYS_BLOCKS)
+    # Every id in the table is a real check (or a check the aggregator builds itself).
+    reg = P.load_registry(HARNESS / "config" / "checks.yml")
+    known = {c.id for cs in reg.workflows.values() for c in cs} | {"HX-POLICY", "HX-RESULTS"}
+    assert (P.LOCKED | P.NEW_ALWAYS_BLOCKS | P.PERMANENT_WARN_OK) <= known
+
+
+@pytest.mark.parametrize("cid", sorted(P.LOCKED - {"PR-02-HX"}))
+@pytest.mark.parametrize("mode", ["warn-until:2027-01-10", "block-new"])
+def test_locked_checks_always_block_and_say_forced(tmp_path, cid, mode):
+    g = rollout(tmp_path, {cid: {"mode": mode, "note": "x"}}).gate(cid, TODAY)
+    assert g.kind == "block" and g.forced and not g.in_warn_mode(TODAY)
+    assert g.decide("FAIL", 0, 5, TODAY) == "block"
+    assert "(forced:" in g.mode_text and "always blocks" in g.mode_text
+    assert g.flip_date() is None  # not listed as a warn gate or "blocks soon"
+
+
+@pytest.mark.parametrize("cid", ["EST-01", "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "HX-SUPPRESS"])
+def test_locked_check_with_permanent_warn_is_forced_not_an_error(tmp_path, cid):
+    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "noisy"}}).gate(cid, TODAY)
+    assert g.kind == "block" and g.forced and g.asked == "warn"
+
+
+@pytest.mark.parametrize("cid", ["PR-04", "PR-04-KEYS"])
+def test_secrets_warn_stays_a_configuration_error(tmp_path, cid):
+    with pytest.raises(P.PolicyError, match="not allowed for secrets"):
+        rollout(tmp_path, {cid: {"mode": "warn", "note": "x"}})
+
+
+def test_warn_without_a_note_stays_an_error(tmp_path):
+    with pytest.raises(P.PolicyError, match="needs a note"):
+        rollout(tmp_path, {"PR-09": {"mode": "warn"}})
+
+
+def test_locked_check_in_block_mode_is_not_forced(tmp_path):
+    g = rollout(tmp_path, {"EST-01": {"mode": "block"}}).gate("EST-01", TODAY)
+    assert g.kind == "block" and not g.forced and "forced" not in g.mode_text
+
+
+# --------------------------------------------------------------------------- class (b)
+
+
+@pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
+def test_new_always_blocks_takes_block_and_block_new_as_they_are(tmp_path, cid):
+    r = rollout(tmp_path, {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}})
+    g = r.gate(cid, TODAY)
+    assert g.kind == "block-new" and not g.forced and g.backlog_blocks_from == date(2027, 1, 11)
+    assert rollout(tmp_path, {cid: "block"}).gate(cid, TODAY).kind == "block"
+
+
+@pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
+def test_new_always_blocks_forces_warn_until_to_block_new_with_the_date(tmp_path, cid):
+    g = rollout(tmp_path, {cid: {"mode": "warn-until:2027-01-20", "note": "x"}}).gate(cid, TODAY)
+    assert g.kind == "block-new" and g.forced and g.backlog_blocks_from == date(2027, 1, 20)
+    assert g.decide("FAIL", 1, 0, TODAY) == "block"          # a new finding blocks at once
+    assert g.decide("FAIL", 0, 3, TODAY) == "warn"           # backlog waits until the date
+    assert g.decide("FAIL", 0, 3, date(2027, 1, 20)) == "block"
+    assert "(forced:" in g.mode_text and "new findings always block" in g.mode_text
+
+
+def test_new_always_blocks_forces_permanent_warn_to_block_new(tmp_path):
+    g = rollout(tmp_path, {"PR-07": {"mode": "warn", "note": "infra later"}}).gate("PR-07", TODAY)
+    assert g.kind == "block-new" and g.forced and g.decide("FAIL", 1, 0, TODAY) == "block"
+
+
+def test_new_always_blocks_warn_until_date_is_capped_too(tmp_path):
+    g = rollout(tmp_path, {"PR-05": {"mode": "warn-until:2030-01-01", "note": "x"}}).gate("PR-05", TODAY)
+    assert g.kind == "block-new" and g.backlog_blocks_from == TODAY + timedelta(days=90)
+
+
+# --------------------------------------------------------------------------- warn windows
+
+
+def test_warn_until_more_than_90_days_ahead_is_forced_to_90(tmp_path):
+    r = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2030-06-30", "note": "backlog"}})
+    g = r.gate("PR-02", TODAY)
+    assert g.kind == "warn-until" and g.until == TODAY + timedelta(days=90) and g.forced
+    assert "2030-06-30" in g.asked and "90 days" in g.mode_text
+    assert g.decide("FAIL", 2, 0, TODAY) == "warn"           # still behaves as a warn window
+
+
+def test_warn_until_cap_is_counted_from_the_run_day(tmp_path):
+    """3.2.0 forces, it does not refuse: the cap moves with the run day, so a 2030 date keeps the
+    gate warning (with the forced note) until 3.3.0 refuses the value. Documented behaviour."""
+    r = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2030-06-30", "note": "backlog"}})
+    later = TODAY + timedelta(days=100)
+    g = r.gate("PR-02", later)
+    assert g.until == later + timedelta(days=90) and g.forced and g.decide("FAIL", 1, 0, later) == "warn"
+
+
+def test_warn_until_within_90_days_is_not_forced(tmp_path):
+    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2027-03-15", "note": "x"}}).gate("PR-02", TODAY)
+    assert g.until == date(2027, 3, 15) and not g.forced
+
+
+@pytest.mark.parametrize("cid", sorted(P.PERMANENT_WARN_OK))
+def test_permanent_warn_allowed_for_the_short_list(tmp_path, cid):
+    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid, TODAY)
+    assert g.kind == "warn" and not g.forced
+
+
+@pytest.mark.parametrize("cid", ["PR-02", "PR-07-BASICAUTH", "EST-02", "EST-06", "EST-07", "HX-VERSIONS"])
+def test_permanent_warn_elsewhere_becomes_a_90_day_window(tmp_path, cid):
+    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid, TODAY)
+    assert g.kind == "warn-until" and g.until == TODAY + timedelta(days=90) and g.forced
+
+
+def test_default_other_than_block_is_forced_to_block(tmp_path):
+    r = rollout(tmp_path, {"PR-02": "block-new"}, default="warn-until:2099-12-31")
+    g = r.gate("PR-01-CA", TODAY)
+    assert g.kind == "block" and g.forced and "default" in g.mode_text
+    assert r.gate("PR-02", TODAY).kind == "block-new"       # listed gates keep their own mode
+    notes = r.notes(["PR-01-CA", "PR-06", "PR-02"], TODAY)
+    assert len(notes) == 1 and notes[0].startswith("default:") and "PR-01-CA, PR-06" in notes[0]
+
+
+def test_block_new_default_is_forced_too(tmp_path):
+    assert rollout(tmp_path, {}, default="block-new").gate("PR-06", TODAY).forced
+
+
+# --------------------------------------------------------------------------- WF-01 / WF-02 and PR-02-HX transitions
+
+
+def test_wf02_unlisted_runs_block_new_so_its_baseline_works(tmp_path):
+    g = rollout(tmp_path, {"WF-01": "block"}).gate("WF-02", TODAY)
+    assert g.kind == "block-new" and not g.forced
+    assert g.decide("FAIL", 1, 0, TODAY) == "block" and g.decide("FAIL", 0, 2, TODAY) == "warn"
+
+
+def test_wf01_warn_mode_applies_to_wf02_this_release(tmp_path):
+    r = rollout(tmp_path, {"WF-01": {"mode": "warn-until:2027-01-30", "note": "old deploy workflows"}})
+    w1, w2 = r.gate("WF-01", TODAY), r.gate("WF-02", TODAY)
+    assert w1.kind == "block" and w1.forced
+    assert w2.kind == "block-new" and w2.forced and w2.backlog_blocks_from == date(2027, 1, 30)
+    assert "WF-01's" in w2.asked
+    notes = r.notes(["WF-01", "WF-02"], TODAY)
+    assert any(n.startswith("WF-01:") for n in notes) and any(n.startswith("WF-02:") and "WF-01's" in n for n in notes)
+
+
+def test_wf02_own_entry_wins_over_wf01(tmp_path):
+    r = rollout(tmp_path, {"WF-01": {"mode": "warn", "note": "x"}, "WF-02": "block"})
+    assert r.gate("WF-02", TODAY).kind == "block" and not r.gate("WF-02", TODAY).forced
+
+
+def test_pr02hx_block_new_keeps_the_harness_rule_baseline_this_release(tmp_path):
+    g = rollout(tmp_path, {"PR-02-HX": {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}}).gate("PR-02-HX", TODAY)
+    assert g.kind == "block-new" and g.forced and "3.3.0" in g.mode_text and g.backlog_blocks_from == date(2027, 1, 11)
+    g = rollout(tmp_path, {"PR-02-HX": {"mode": "warn-until:2099-12-31", "note": "x"}}).gate("PR-02-HX", TODAY)
+    assert g.kind == "block-new" and g.forced and g.decide("FAIL", 1, 0, TODAY) == "block"
+    assert rollout(tmp_path, {}).gate("PR-02-HX", TODAY).kind == "block"
+
+
+def test_shipped_rollout_files_force_nothing():
+    for f in (HARNESS / "config" / "rollout.yml", HARNESS / "templates" / "settings" / "rollout.yml"):
+        r = P.load_rollout(f)
+        assert r.notes(list(r.gates) + ["WF-02", "HX-POLICY"], TODAY) == [], f
+
+
+# --------------------------------------------------------------------------- the verdict
+
+
+def _results(tmp_path, fail=None):
+    d = tmp_path / "res"
+    for cid in PR_IDS:
+        if cid in (fail or {}):
+            R.finish(d, cid, "FAIL", "x", 0, 1, new_findings=fail[cid][0], backlog_findings=fail[cid][1])
+        else:
+            R.finish(d, cid, "PASS", "ok", 1, 1)
+    return d
+
+
+def _config(tmp_path, gates_patch: dict, default="block"):
+    root = tmp_path / "repo"
+    cfg = root / "harness" / "config"
+    import shutil
+    shutil.copytree(HARNESS / "config", cfg)
+    data = yaml.safe_load((cfg / "rollout.yml").read_text())
+    data["gates"].update(gates_patch)
+    data["gates"] = {k: v for k, v in data["gates"].items() if v is not None}   # None: drop the entry
+    data["default"] = default
+    (cfg / "rollout.yml").write_text(yaml.safe_dump(data))
+    for b in data.get("baselines", {}).values():
+        (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
+        (root / b["file"]).write_text("{}")
+    return root, cfg
+
+
+def test_verdict_forced_values_are_notes_not_errors(tmp_path):
+    root, cfg = _config(tmp_path, {"PR-04": {"mode": "warn-until:2099-12-31", "note": "x"},
+                                   "WF-01": {"mode": "warn", "note": "x"}, "WF-02": None,   # a 3.1.x rollout.yml
+                                   "PR-02": {"mode": "warn-until:2030-01-01", "note": "x"}})
+    d = _results(tmp_path, {"PR-04": (1, 0), "WF-01": (1, 0), "WF-02": (1, 0), "PR-02": (1, 0)})
+    v = A.aggregate(d, cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    rows = {r.check_id: r for r in v.rows}
+    assert v.overall == "FAIL" and not v.policy_errors and not v.errors
+    assert rows["HX-POLICY"].outcome == "PASS"
+    assert rows["PR-04"].outcome == "BLOCK" and "(forced:" in rows["PR-04"].mode
+    assert rows["WF-01"].outcome == "BLOCK" and rows["WF-02"].outcome == "BLOCK"   # WF-02 new finding blocks
+    assert rows["PR-02"].outcome == "WARN" and "(forced:" in rows["PR-02"].mode
+    assert {n.split(":")[0] for n in v.rollout_notes} >= {"PR-04", "WF-01", "WF-02", "PR-02"}
+    assert "PR-04" not in {g["check_id"] for g in v.warn_gates}
+    # The comment shows the forced modes; the run summary too.
+    body = prcomment.render(json.loads(v.to_json()), prcomment.Hints.load(HARNESS / "config" / "fix-hints.yml"), prcomment.Context())
+    assert "**Mode forced:** PR-04: rollout.yml asks warn-until:2099-12-31" in body and "3.3.0 refuses" in body
+    from harnesslib import report
+    assert "Rollout settings forced by the lock table" in report.markdown(v)
+
+
+def test_verdict_wf02_backlog_only_warns(tmp_path):
+    root, cfg = _config(tmp_path, {})
+    d = _results(tmp_path, {"WF-02": (0, 2)})
+    v = A.aggregate(d, cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    assert {r.check_id: r.outcome for r in v.rows}["WF-02"] == "WARN" and v.overall == "PASS"
+
+
+def test_nightly_est01_warn_is_forced_to_block_so_it_is_sent(tmp_path):
+    root, cfg = _config(tmp_path, {"EST-01": {"mode": "warn", "note": "noisy"}, "AW-HEARTBEAT": "warn-until:2027-01-01"})
+    d = tmp_path / "res"
+    for cid in ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]:
+        R.finish(d, cid, "FAIL" if cid in ("EST-01", "AW-HEARTBEAT") else "PASS", "x", 0 if cid in ("EST-01", "AW-HEARTBEAT") else 1, 1,
+                 new_findings=1 if cid in ("EST-01", "AW-HEARTBEAT") else 0)
+    v = A.aggregate(d, cfg, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)
+    rows = {r.check_id: r for r in v.rows}
+    assert rows["EST-01"].outcome == "BLOCK" and rows["EST-01"].page and rows["AW-HEARTBEAT"].outcome == "BLOCK"
+    assert v.exit_code == A.EXIT_FAIL and not v.policy_errors
+
+
+def test_hx_policy_row_shows_forced_when_rollout_lists_it(tmp_path):
+    root, cfg = _config(tmp_path, {"HX-POLICY": "warn-until:2027-01-01"})
+    v = A.aggregate(_results(tmp_path), cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    assert "(forced:" in {r.check_id: r for r in v.rows}["HX-POLICY"].mode
+
+
+# --------------------------------------------------------------------------- PR-02-HX suppressions
+
+
+def _sup(tmp_path, **over):
+    e = {"id": "EX-1", "check": "PR-02-HX", "finding": "0123456789abcdef01234567", "severity": "high",
+         "reason": "r", "compensating_control": "WAF rule", "owner": "[Dev lead]", "approved_by": "[Security owner]",
+         "created": "2026-12-10", "expires": "2027-01-05"}
+    e.update(over)
+    e = {k: v for k, v in e.items() if v is not None}
+    f = tmp_path / "suppressions.yml"
+    f.write_text(yaml.safe_dump({"suppressions": [e]}))
+    return P.load_suppressions(f, TODAY)
+
+
+def test_pr02hx_suppression_valid(tmp_path):
+    s = _sup(tmp_path)
+    assert not s.errors and P.fingerprint_suppressions(s.active) == {"0123456789abcdef01234567": "EX-1"}
+
+
+@pytest.mark.parametrize("over,msg", [
+    ({"finding": "csharp-sqli"}, "fingerprint"),
+    ({"severity": "medium", "expires": "2027-02-01"}, "severity high"),
+    ({"compensating_control": None}, "compensating_control"),
+    ({"approved_by": None}, "approved_by"),
+    ({"expires": "2027-01-20"}, "at most 30 days"),
+    ({"severity": "critical", "expires": "2026-12-20"}, "at most 7 days"),
+    ({"approved_by": "[Dev lead]"}, "approver must not be the owner"),
+])
+def test_pr02hx_suppression_rules(tmp_path, over, msg):
+    s = _sup(tmp_path, **over)
+    assert s.errors and msg in s.errors[0], s.errors      # HX-POLICY blocks
+
+
+# --------------------------------------------------------------------------- locked rules and Semgrep routing
+
+
+SQLI = "csharp.lang.security.sqli.csharp-sqli.csharp-sqli"
+BINF = "csharp.lang.security.insecure-deserialization.binary-formatter.insecure-binaryformatter-deserialization"
+PATHC = "csharp.lang.security.filesystem.unsafe-path-combine.unsafe-path-combine"
+HXRULE = "harness.github.pr-gate.PR-02-semgrep.rules.harness-efcore-raw-sql-concatenation"
+
+
+def test_shipped_locked_rules_step1_and_step2():
+    lr = S.load_locked_rules(HARNESS / "config" / "locked-rules.yml")
+    assert lr.state("csharp-sqli", TODAY) == ("pending", date(2027, 2, 1))
+    assert lr.state("csharp-sqli", date(2027, 2, 1)) == ("enforced", date(2027, 2, 1))
+    for rid in ("insecure-binaryformatter-deserialization", "insecure-soapformatter-deserialization",
+                "xmldocument-unsafe-parser-override", "xmltextreader-unsafe-defaults"):
+        assert lr.state(rid, TODAY)[0] == "pending", rid
+    assert lr.state("unsafe-path-combine", date(2030, 1, 1)) == ("", None)        # step 2: listed, not routed
+    assert lr.state("razor-template-injection", date(2030, 1, 1)) == ("", None)
+    assert lr.state("use_ecb_mode", date(2030, 1, 1)) == ("", None)
+    data = yaml.safe_load((HARNESS / "config" / "locked-rules.yml").read_text())
+    assert set(data["steps"][1]["classes"]) == {"sql-injection", "os-command-injection", "unsafe-deserialisation", "xxe"}
+    assert set(data["steps"][2]["classes"]) == {"path-traversal", "xss"}
+
+
+def test_product_can_add_never_remove(tmp_path):
+    prod = tmp_path / "locked-rules.yml"
+    prod.write_text(yaml.safe_dump({"add": [PATHC, "harness-abp-x"], "remove": [SQLI],
+                                    "steps": {1: {"enforce_from": None, "classes": {"x": [SQLI]}}}}))
+    lr = S.load_locked_rules(HARNESS / "config" / "locked-rules.yml", prod)
+    assert lr.state("unsafe-path-combine", TODAY)[0] == "enforced"       # added: at once
+    assert lr.state("csharp-sqli", TODAY) == ("pending", date(2027, 2, 1))  # not removed, date unchanged
+    assert "harness-abp-x" not in lr.rules
+    bad = tmp_path / "bad.yml"
+    bad.write_text("add: csharp-sqli\n")
+    with pytest.raises(P.PolicyError):
+        S.load_locked_rules(HARNESS / "config" / "locked-rules.yml", bad)
+
+
+def _report(tmp_path, results):
+    f = tmp_path / "semgrep.json"
+    f.write_text(json.dumps({"results": results, "errors": [], "paths": {"scanned": ["src/A.cs"]}}))
+    return f
+
+
+def _hit(check_id, path="src/A.cs", line=2, end=None):
+    return {"check_id": check_id, "path": path, "start": {"line": line}, "end": {"line": end or line},
+            "extra": {"lines": "requires login", "message": "m"}}
+
+
+@pytest.fixture
+def src(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "A.cs").write_text("class A {\n  db.ExecuteSqlRaw(\"x\" + n);\n  db.ExecuteSqlRaw(\"y\" + m);\n}\n")
+    return S.read_repo_file(tmp_path)
+
+
+def _locked():
+    return S.load_locked_rules(HARNESS / "config" / "locked-rules.yml")
+
+
+def test_before_the_date_locked_findings_stay_in_pr02_and_are_announced(tmp_path, src):
+    rep = _report(tmp_path, [_hit(SQLI)])
+    out = S.parse_semgrep(rep, False, set(), set(), locked=_locked(), today=TODAY, read_source=src)
+    assert out["PR-02"].status == "FAIL" and out["PR-02"].new_findings == 1 and out["PR-02-HX"].status == "PASS"
+    f = out["PR-02"].findings[0]
+    assert f["blocks_from"] == "2027-02-01" and f["message"].startswith("(blocks as PR-02-HX from 2027-02-01)")
+    # Baseline still applies before the date (3.1.x behaviour for PR-02).
+    base = {S._semgrep_fp(_hit(SQLI))[1]}
+    assert S.parse_semgrep(rep, False, base, set(), locked=_locked(), today=TODAY, read_source=src)["PR-02"].backlog_findings == 1
+
+
+def test_from_the_date_locked_findings_report_to_pr02hx_and_ignore_the_baseline(tmp_path, src):
+    rep = _report(tmp_path, [_hit(SQLI), _hit(BINF, line=3)])
+    base = {S._semgrep_fp(_hit(SQLI))[1], S._semgrep_fp(_hit(BINF, line=3))[1]}
+    out = S.parse_semgrep(rep, False, base, set(), locked=_locked(), today=date(2027, 2, 1), read_source=src)
+    assert out["PR-02"].status == "PASS"
+    hx = out["PR-02-HX"]
+    assert hx.status == "FAIL" and hx.new_findings == 2 and hx.backlog_findings == 0
+    assert not any("blocks_from" in f for f in hx.findings)
+
+
+def test_harness_rules_keep_their_baseline_this_release(tmp_path, src):
+    rep = _report(tmp_path, [_hit(HXRULE)])
+    base = {S._semgrep_fp(_hit(HXRULE))[1]}
+    hx = S.parse_semgrep(rep, False, base, set(), locked=_locked(), today=date(2027, 3, 1), read_source=src)["PR-02-HX"]
+    assert hx.backlog_findings == 1 and hx.new_findings == 0
+
+
+def test_step2_rules_are_not_routed(tmp_path, src):
+    out = S.parse_semgrep(_report(tmp_path, [_hit(PATHC)]), False, set(), set(), locked=_locked(), today=date(2030, 1, 1), read_source=src)
+    assert out["PR-02"].status == "FAIL" and out["PR-02-HX"].status == "PASS"
+    assert "blocks_from" not in out["PR-02"].findings[0]
+
+
+def test_fingerprint_reads_the_code_so_two_findings_in_one_file_differ(tmp_path, src):
+    a, b = _hit(SQLI, line=2), _hit(SQLI, line=3)
+    assert S._semgrep_fp(a)[1] == S._semgrep_fp(b)[1]          # Semgrep CE: "requires login" for both
+    fa, fb = S.finding_fingerprint(a, src), S.finding_fingerprint(b, src)
+    assert fa != fb and len(fa) == 24
+    assert S.finding_fingerprint(a, src) == S.fingerprint("csharp-sqli", "src/A.cs", '  db.ExecuteSqlRaw("x" + n);')
+    # The same code moved to another line keeps its fingerprint; changing the code ends it.
+    (tmp_path / "src" / "A.cs").write_text('// moved\nclass A {\n  db.ExecuteSqlRaw("x" + n);\n}\n')
+    assert S.finding_fingerprint(_hit(SQLI, line=3), src) == fa
+    (tmp_path / "src" / "A.cs").write_text('class A {\n  db.ExecuteSqlRaw("x" + n + o);\n}\n')
+    assert S.finding_fingerprint(a, src) != fa
+
+
+def test_read_repo_file_stays_inside_the_repo(tmp_path):
+    (tmp_path / "secret.txt").write_text("s")
+    inner = tmp_path / "repo"
+    inner.mkdir()
+    assert S.read_repo_file(inner)("../secret.txt") == ""
+
+
+def test_pr02hx_suppression_removes_one_finding(tmp_path, src):
+    rep = _report(tmp_path, [_hit(SQLI, line=2), _hit(SQLI, line=3), _hit(HXRULE, line=2)])
+    fa = S.finding_fingerprint(_hit(SQLI, line=2), src)
+    fh = S.finding_fingerprint(_hit(HXRULE, line=2), src)
+    out = S.parse_semgrep(rep, False, set(), set(), locked=_locked(), today=date(2027, 2, 1), read_source=src,
+                          suppressed={fa: "EX-1", fh: "EX-2"})
+    hx = out["PR-02-HX"]
+    assert hx.new_findings == 1 and "EX-1" in hx.detail and "EX-2" in hx.detail
+    # Before the date the suppression already takes the finding out of PR-02.
+    out = S.parse_semgrep(rep, False, set(), set(), locked=_locked(), today=TODAY, read_source=src, suppressed={fa: "EX-1"})
+    assert out["PR-02"].new_findings == 1
+
+
+def test_diff_aware_scan_unchanged_without_locked_config(tmp_path, src):
+    out = S.parse_semgrep(_report(tmp_path, [_hit(SQLI)]), True, set(), set())
+    assert out["PR-02"].new_findings == 1 and out["PR-02-HX"].status == "PASS"
+
+
+def test_announcement_in_the_verdict_and_comment(tmp_path):
+    root, cfg = _config(tmp_path, {})
+    d = _results(tmp_path, {"PR-02": (2, 0)})
+    fd = tmp_path / "findings"
+    R.write_findings(fd, "PR-02", [{"file": "src/A.cs", "line": 2, "rule": "csharp-sqli", "message": "x", "blocks_from": "2027-02-01"},
+                                   {"file": "src/A.cs", "line": 3, "rule": "csharp-sqli", "message": "y", "blocks_from": "2027-02-01"},
+                                   {"file": "src/B.cs", "line": 1, "rule": "use_ecb_mode", "message": "z"}])
+    v = A.aggregate(d, cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root, findings_dir=fd)
+    ann = [u for u in v.upcoming_blocks if u["kind"] == "locked"]
+    assert ann == [{"kind": "locked", "check_id": "PR-02-HX", "name": "Injection flaws (always blocks)", "date": "2027-02-01",
+                    "days_left": 48, "findings": 2, "what": "findings", "owner": "[Security owner]"}]
+    text = A.upcoming_text(ann[0])
+    assert text.startswith("In 48 days (2027-02-01) PR-02-HX") and "2 findings" in text and "locked-findings" in text
+    body = prcomment.render(json.loads(v.to_json()), prcomment.Hints.load(HARNESS / "config" / "fix-hints.yml"), prcomment.Context())
+    assert "**Blocks soon:** In 48 days (2027-02-01) PR-02-HX" in body
+
+
+# --------------------------------------------------------------------------- WF-01 / WF-02 split
+
+
+def test_every_wf_rule_is_classified():
+    # Every rule the guard can report (WF_RULES plus the dependabot sync) is in exactly one class.
+    assert {r for r, _ in G.WF_RULES} | {"wf-dependabot-drift"} == G.WF_INTEGRITY_RULES | G.WF_HYGIENE_RULES
+    assert not G.WF_INTEGRITY_RULES & G.WF_HYGIENE_RULES
+    assert G.WF_HYGIENE_RULES == {"wf-timeout", "wf-top-permissions", "wf-persist-credentials", "wf-action-unpinned",
+                                  "wf-docker-unpinned", "wf-reusable-unpinned", "wf-dependabot-drift"}
+    assert {"wf-verdict-continue-on-error", "wf-verdict-template", "wf-verdict-if", "wf-verdict-needs", "wf-verdict-output",
+            "wf-verdict-duplicate", "wf-verdict-placement", "wf-verdict-name-expression", "wf-pull-request-target",
+            "wf-harness-ref", "wf-harness-source", "wf-harness-image", "wf-harness-missing", "wf-runner",
+            "wf-secrets-on-pr", "wf-yaml"} == G.WF_INTEGRITY_RULES
+
+
+DEPLOY = """name: deploy
+on: { push: { branches: [main] } }
+permissions: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+"""
+PRT = """name: prt
+on: pull_request_target
+permissions: {}
+jobs:
+  x:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: "true"
+"""
+
+
+def test_split_hygiene_and_integrity():
+    o = G.workflow_hardening({".github/workflows/deploy.yml": DEPLOY, ".github/workflows/prt.yml": PRT})
+    outs = G.split_workflow_outcome(o)
+    assert outs["WF-01"].status == "FAIL" and {f["rule"] for f in outs["WF-01"].findings} == {"wf-pull-request-target"}
+    assert outs["WF-02"].status == "FAIL"
+    assert {f["rule"] for f in outs["WF-02"].findings} == {"wf-timeout", "wf-action-unpinned", "wf-persist-credentials"}
+    assert outs["WF-02"].new_findings == 3
+
+
+def test_wf02_baseline_makes_existing_findings_backlog_and_new_ones_new():
+    o = G.workflow_hardening({".github/workflows/deploy.yml": DEPLOY})
+    base = set(G.wf_baseline(o)["findings"])
+    assert all(k.startswith(".github/workflows/deploy.yml: deploy: ") for k in base)   # file and job, no line number
+    assert ".github/workflows/deploy.yml: deploy: no timeout-minutes" in base
+    outs = G.split_workflow_outcome(o, base)
+    assert outs["WF-02"].status == "FAIL" and outs["WF-02"].reason == "backlog_only"
+    assert outs["WF-02"].new_findings == 0 and outs["WF-02"].backlog_findings == 3
+    assert outs["WF-01"].status == "PASS"
+    # A new problem in the same workflow is not covered.
+    o2 = G.workflow_hardening({".github/workflows/deploy.yml": DEPLOY.replace("permissions: {}\n", "")})
+    outs2 = G.split_workflow_outcome(o2, base)
+    assert outs2["WF-02"].new_findings == 1 and outs2["WF-02"].backlog_findings == 3
+
+
+def test_wf01_integrity_is_never_baselined():
+    o = G.workflow_hardening({".github/workflows/prt.yml": PRT})
+    base = {G.wf_baseline_key(f) for f in o.findings}
+    assert G.split_workflow_outcome(o, base)["WF-01"].new_findings == 1
+
+
+def test_dependabot_drift_is_wf02():
+    o = G.with_dependabot_sync(G.workflow_hardening({".github/workflows/deploy.yml": DEPLOY.replace("@v4", "@" + "a" * 40)
+                                                     .replace("    steps:", "    timeout-minutes: 5\n    steps:")
+                                                     .replace("actions/checkout@" + "a" * 40, "actions/checkout@" + "a" * 40 + "\n        with: { persist-credentials: false }")}),
+                               ["nuget: schedule.interval is weekly, updates.yml says daily"])
+    outs = G.split_workflow_outcome(o)
+    assert outs["WF-01"].status == "PASS"
+    assert outs["WF-02"].reason == "dependabot_config_drift" and outs["WF-02"].new_findings == 1
+
+
+def test_split_keeps_infra_for_both():
+    o = S.Outcome("INFRA", "harness_error", detail="x")
+    outs = G.split_workflow_outcome(o)
+    assert outs["WF-01"].status == outs["WF-02"].status == "INFRA"
+
+
+def test_unknown_problem_is_integrity():
+    o = S.Outcome("FAIL", "workflow_hardening", 0, 1, new_findings=1, findings=[{"file": "x", "line": None, "message": "new kind"}])
+    assert G.split_workflow_outcome(o)["WF-01"].new_findings == 1
+
+
+def test_registry_and_workflow_carry_wf02():
+    reg = P.load_registry(HARNESS / "config" / "checks.yml")
+    assert reg.owners("pr-gate")["WF-02"] == "policy"
+    wf = (HARNESS.parent / ".github" / "workflows" / "pr-gate.yml").read_text()
+    assert "--check WF-01 --check WF-02" in wf
+    assert prcomment.CHECK_JOB["WF-02"] == prcomment.CHECK_JOB["WF-01"]
+    hints = prcomment.Hints.load(HARNESS / "config" / "fix-hints.yml")
+    assert hints.find("WF-02").level == "check" and hints.find("WF-02", rule="wf-timeout").level == "rule"
+
+
+# --------------------------------------------------------------------------- the command line
+
+
+def _cli(args, repo: Path, settings: Path):
+    env = {**os.environ, "PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo),
+           "HARNESS_SETTINGS_DIR": str(settings), "HARNESS_HOME": str(HARNESS)}
+    return subprocess.run([sys.executable, "-m", "harnesslib", *args], capture_output=True, text=True, env=env, cwd=repo)
+
+
+def test_locked_findings_prints_entries_that_validate(tmp_path):
+    repo = tmp_path / "app"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "A.cs").write_text("class A {\n  db.ExecuteSqlRaw(\"x\" + n);\n}\n")
+    settings = repo / ".harness"
+    settings.mkdir()
+    (settings / "rollout.yml").write_text((HARNESS / "templates" / "settings" / "rollout.yml").read_text())
+    rep = _report(repo, [_hit(SQLI), _hit("csharp.dotnet.security.use_ecb_mode.use_ecb_mode")])
+    p = _cli(["locked-findings", str(rep)], repo, settings)
+    assert p.returncode == 0, p.stderr
+    assert "csharp-sqli" in p.stdout and "use_ecb_mode" not in p.stdout and "ExecuteSqlRaw" not in p.stdout
+    entries = yaml.safe_load("suppressions:\n" + "\n".join(l for l in p.stdout.splitlines() if not l.startswith("#")))
+    e = entries["suppressions"][0]
+    assert e["finding"] == S.finding_fingerprint(_hit(SQLI), S.read_repo_file(repo)) and e["check"] == "PR-02-HX"
+    # Filled in, the entry is valid.
+    e.update(reason="internal tool, input is an enum", compensating_control="only admins reach it")
+    f = tmp_path / "s.yml"
+    f.write_text(yaml.safe_dump({"suppressions": [e]}))
+    assert not P.load_suppressions(f, P.to_date(e["created"], "c")).errors
+
+
+def test_wf_baseline_command_writes_keys(tmp_path):
+    repo = tmp_path / "app"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / ".github" / "workflows" / "deploy.yml").write_text(DEPLOY)
+    settings = repo / ".harness"
+    settings.mkdir()
+    out = repo / ".harness" / "baselines" / "workflows.baseline.json"
+    p = _cli(["wf-baseline", "--out", str(out)], repo, settings)
+    assert p.returncode == 0, p.stderr
+    keys = json.loads(out.read_text())["findings"]
+    assert ".github/workflows/deploy.yml: deploy: no timeout-minutes" in keys

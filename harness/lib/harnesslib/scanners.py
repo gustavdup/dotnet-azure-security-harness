@@ -14,7 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .policy import Suppression
+from datetime import date
+
+import yaml
+
+from .policy import PolicyError, Suppression, to_date
 from .result import redact
 
 
@@ -554,6 +558,97 @@ def _semgrep_fp(r: dict) -> tuple[str, str]:
     return rule, fingerprint(rule, str(r.get("path")), (r.get("extra") or {}).get("lines", ""))
 
 
+# Semgrep CE without a login writes "requires login" instead of the matched code in extra.lines, so
+# the report alone cannot tell two findings of one rule in one file apart.
+_NO_LINES = {"", "requires login"}
+
+
+def read_repo_file(root: Path):
+    """A reader for finding_fingerprint: the text of a repo-relative file, or '' (outside the repo or unreadable)."""
+    base = Path(root).resolve()
+
+    def read(path: str) -> str:
+        try:
+            f = (base / str(path)).resolve()
+            f.relative_to(base)
+            return f.read_text(encoding="utf-8", errors="replace")[:2_000_000]
+        except (OSError, ValueError):
+            return ""
+    return read
+
+
+def finding_fingerprint(r: dict, read_source=None) -> str:
+    """The fingerprint a PR-02-HX suppression names: fingerprint(rule, path, the code on the
+    finding's lines). The code is read from the scanned file (start to end line) because Semgrep CE
+    leaves extra.lines empty; editing those lines ends the exception. Falls back to extra.lines."""
+    rule = str(r.get("check_id", "")).rsplit(".", 1)[-1]
+    path = str(r.get("path"))
+    code = ""
+    text = read_source(path) if read_source else ""
+    start, end = (r.get("start") or {}).get("line"), (r.get("end") or {}).get("line")
+    if text and isinstance(start, int):
+        lines = text.splitlines()
+        end = end if isinstance(end, int) and end >= start else start
+        code = "\n".join(lines[start - 1:end])
+    if not code.strip():
+        extra = str((r.get("extra") or {}).get("lines") or "")
+        code = "" if extra.strip() in _NO_LINES else extra
+    return fingerprint(rule, path, code)
+
+
+@dataclass
+class LockedRules:
+    """harness/config/locked-rules.yml (plus a product's `add:`): community Semgrep rules that move
+    from PR-02 into PR-02-HX. rule name (last segment of the id) -> the date its findings start to
+    report to PR-02-HX (None: listed for a later step, not routed)."""
+    rules: dict[str, date | None] = field(default_factory=dict)
+    classes: dict[str, str] = field(default_factory=dict)  # rule name -> class (sql-injection, ...)
+
+    def state(self, rule: str, today: date) -> tuple[str, date | None]:
+        """("enforced", date) | ("pending", date) | ("", None)."""
+        if rule not in self.rules or self.rules[rule] is None:
+            return "", None
+        when = self.rules[rule]
+        return ("enforced" if today >= when else "pending"), when
+
+    def pending_classes(self, today: date) -> list[str]:
+        return sorted({self.classes[r] for r, d in self.rules.items() if d is not None and today < d and r in self.classes})
+
+
+def load_locked_rules(central: Path, product: Path | None = None, today: date | None = None) -> LockedRules:
+    """The harness's list, plus rule ids a product adds (`add:` in .harness/locked-rules.yml), which
+    report to PR-02-HX at once. A product file can only add: anything else in it is ignored."""
+    out = LockedRules()
+    try:
+        data = yaml.safe_load(Path(central).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise PolicyError(f"cannot read {central}: {exc}") from exc
+    for step, body in (data.get("steps") or {}).items():
+        body = body or {}
+        when = body.get("enforce_from")
+        when = None if when in (None, "", "null") else to_date(when, f"locked-rules.yml step {step} enforce_from")
+        for cls, ids in (body.get("classes") or {}).items():
+            for rid in ids or []:
+                name = str(rid).rsplit(".", 1)[-1]
+                out.rules[name] = when if name not in out.rules or out.rules[name] is None else min(out.rules[name], when or out.rules[name])
+                out.classes[name] = str(cls)
+    if product and Path(product).is_file() and Path(product).resolve() != Path(central).resolve():
+        try:
+            pdata = yaml.safe_load(Path(product).read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise PolicyError(f"cannot read {product}: {exc}") from exc
+        add = pdata.get("add") or []
+        if not isinstance(add, list):
+            raise PolicyError(f"{product}: add must be a list of Semgrep rule ids")
+        for rid in add:
+            name = str(rid).rsplit(".", 1)[-1]
+            if name.startswith("harness-"):
+                continue  # the harness's own rules already report to PR-02-HX or PR-05
+            out.rules[name] = date.min    # a product's own addition: enforced at once
+            out.classes.setdefault(name, "added by this repo")
+    return out
+
+
 def semgrep_baseline(report: Path, note: str = "") -> dict:
     """A dated-baseline file (rollout.yml baselines.semgrep) holding every finding of a Semgrep JSON
     report: {"note", "fingerprints"}. Run it on a full scan (no --baseline-commit) of the default
@@ -564,13 +659,21 @@ def semgrep_baseline(report: Path, note: str = "") -> dict:
             "fingerprints": fps}
 
 
-def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str]) -> dict[str, Outcome]:
+def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str],
+                  locked: LockedRules | None = None, today: date | None = None,
+                  suppressed: dict[str, str] | None = None, read_source=None) -> dict[str, Outcome]:
     """PR-02 (registry packs and a product's own rules), PR-02-HX (the harness's own SAST rules,
-    harness-* other than harness-abp-*) and PR-05 (harness-abp-* guard rules).
+    harness-* other than harness-abp-*, plus the locked community rules from their enforce_from
+    date) and PR-05 (harness-abp-* guard rules).
 
     diff_aware: the scan used --baseline-commit, so every reported finding is new.
-    Otherwise findings whose fingerprint is in the dated baseline are backlog.
+    Otherwise findings whose fingerprint is in the dated baseline are backlog, except a locked
+    community rule's findings once enforced: the baseline never covers those.
+    suppressed: active PR-02-HX suppressions (finding_fingerprint -> suppression id). They apply to
+    PR-02-HX findings and to a locked rule's findings before its date (in PR-02).
     """
+    today = today or date.today()
+    suppressed = suppressed or {}
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))
         results = data["results"]
@@ -589,9 +692,19 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     buckets = {c: {"new": [], "backlog": []} for c in SEMGREP_CHECKS}
     found: dict[str, list[dict]] = {c: [] for c in SEMGREP_CHECKS}
+    excepted: dict[str, list[str]] = {c: [] for c in SEMGREP_CHECKS}
     for r in results:
         rule, fp = _semgrep_fp(r)
         check = semgrep_check(rule)
+        state, when = locked.state(rule, today) if locked and check == "PR-02" else ("", None)
+        if state == "enforced":
+            check = "PR-02-HX"
+        sfp = ""
+        if check == "PR-02-HX" or state:
+            sfp = finding_fingerprint(r, read_source)
+            if sfp in suppressed:
+                excepted[check].append(f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')} ({suppressed[sfp]})")
+                continue
         mv = (r.get("extra") or {}).get("metavars") or {}
         cls = (mv.get("$CLASS") or {}).get("abstract_content", "")
         method = (mv.get("$METHOD") or {}).get("abstract_content", "")
@@ -603,20 +716,46 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         if check == "PR-05" and _allowed(cls, method, allow):
             continue
         item = f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')}"
-        kind = "backlog" if (not diff_aware and fp in baseline) else "new"
+        # A locked rule's finding, once enforced, is never backlog: the dated baseline does not cover it.
+        kind = "backlog" if (not diff_aware and fp in baseline and state != "enforced") else "new"
         buckets[check][kind].append(item)
         # Rule id only, plus the message of the harness's own ABP rules. Never the matched lines.
         msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check == "PR-05" else "")
-        found[check].append({"file": r.get("path"), "line": (r.get("start") or {}).get("line"), "rule": rule,
-                             "fingerprint": fp, "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]})
+        f = {"file": r.get("path"), "line": (r.get("start") or {}).get("line"), "rule": rule, "fingerprint": fp,
+             "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]}
+        if sfp:
+            f["suppress_fingerprint"] = sfp
+        if state == "pending":
+            # Announce (display only): from `when` this finding reports to PR-02-HX and always blocks.
+            f["blocks_from"] = when.isoformat()
+            f["message"] = f"(blocks as PR-02-HX from {when.isoformat()}) " + f["message"]
+        found[check].append(f)
     out = {}
     for check, b in buckets.items():
+        note = f"; suppressed: {_short(excepted[check])}" if excepted[check] else ""
         if b["new"] or b["backlog"]:
             out[check] = Outcome("FAIL", "new_findings" if b["new"] else "backlog_only", 0, 1,
                                  new_findings=len(b["new"]), backlog_findings=len(b["backlog"]),
-                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]), findings=found[check])
+                                 detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]) + note, findings=found[check])
         else:
-            out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1)
+            out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1, detail=note.lstrip("; "))
+    return out
+
+
+def locked_findings(report: Path, locked: LockedRules, today: date, read_source=None) -> list[dict]:
+    """Every finding that reports to PR-02-HX now or from a step date: the harness's own rules
+    (harness-* other than ABP) and the locked community rules. For harnesslib locked-findings."""
+    data = json.loads(Path(report).read_text(encoding="utf-8"))
+    out = []
+    for r in data.get("results") or []:
+        rule, _ = _semgrep_fp(r)
+        check = semgrep_check(rule)
+        state, when = locked.state(rule, today) if check == "PR-02" else ("", None)
+        if check != "PR-02-HX" and not state:
+            continue
+        out.append({"rule": rule, "path": str(r.get("path")), "line": (r.get("start") or {}).get("line"),
+                    "fingerprint": finding_fingerprint(r, read_source), "class": locked.classes.get(rule, "harness rule"),
+                    "blocks_from": when.isoformat() if state == "pending" else ""})
     return out
 
 
