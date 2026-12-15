@@ -51,9 +51,10 @@ class GhRunner:
         self.allow_writes = allow_writes
         self.timeout = timeout
 
-    def _run(self, args: list[str], stdin: str | None = None) -> Response:
+    def _run(self, args: list[str], stdin: str | None = None, accept: str | None = None) -> Response:
+        headers = API_HEADERS if accept is None else ["-H", f"Accept: {accept}", *API_HEADERS[2:]]
         try:
-            proc = subprocess.run(["gh", "api", *args, *API_HEADERS], input=stdin,
+            proc = subprocess.run(["gh", "api", *args, *headers], input=stdin,
                                   capture_output=True, text=True, timeout=self.timeout)
         except FileNotFoundError:
             return Response(0, None, "gh CLI not found")
@@ -69,8 +70,10 @@ class GhRunner:
         err = proc.stderr.strip() if status == 0 or status >= 400 else ""
         return Response(status, data, err)
 
-    def get(self, path: str) -> Response:
-        r = self._run(["--method", "GET", "--include", path])
+    def get(self, path: str, accept: str | None = None) -> Response:
+        """GET path. accept replaces the default media type (some endpoints return more with their
+        own type, for example the team repository permission check)."""
+        r = self._run(["--method", "GET", "--include", path], accept=accept)
         r.path = path
         return r
 

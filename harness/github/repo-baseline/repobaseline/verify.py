@@ -111,6 +111,35 @@ def code_scanning_off(resp) -> bool:
             or "code security must be" in m or "no analysis found" in m)
 
 
+CODEQL_WORKFLOW = ".github/workflows/codeql.yml"
+# The harness CodeQL workflow runs on every push to main and weekly: a newest analysis older than
+# this means CodeQL has stopped running on the default branch.
+MAX_CODEQL_AGE_DAYS = 8
+
+
+def codeql_analysis_row(runner, base: str, admin: bool, default_branch: str, now=None) -> Row:
+    """security.code_scanning_recent: the newest CodeQL analysis of the default branch is recent."""
+    rid = "security.code_scanning_recent"
+    r = runner.get(f"{base}/code-scanning/analyses?tool_name=CodeQL&ref=refs/heads/{default_branch}&per_page=1")
+    k, w = classify(r, admin)
+    if k != "ok" or not isinstance(r.data, list):
+        if r.status == 404 and admin:
+            return Row(rid, FAIL, f"no CodeQL analysis of {default_branch}")
+        return Row(rid, INFRA, w or "unexpected response")
+    if not r.data:
+        return Row(rid, FAIL, f"no CodeQL analysis of {default_branch}")
+    created = str(r.data[0].get("created_at") or "")
+    try:
+        when = _dt.datetime.fromisoformat(created.replace("Z", "+00:00"))
+    except ValueError:
+        return Row(rid, INFRA, f"analysis date not readable: {created!r}")
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    age = (now - when).total_seconds() / 86400
+    ok = age <= MAX_CODEQL_AGE_DAYS
+    return Row(rid, PASS if ok else FAIL, f"newest CodeQL analysis of {default_branch}: {created} "
+                                          f"({age:.1f} days old" + (")" if ok else f", over {MAX_CODEQL_AGE_DAYS})"))
+
+
 def _infra_rows(ids: list[str], reason: str) -> list[Row]:
     return [Row(i, INFRA, reason) for i in ids]
 
@@ -432,12 +461,16 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                     if wk != "ok":
                         rows.append(Row(rid, INFRA, f"workflows list: {ww}"))
                     else:
-                        paths = [x.get("path", "") for x in (wf.data or {}).get("workflows", [])]
-                        has = any("codeql" in p.lower() for p in paths)
-                        good = state == "not-configured" and has
+                        # M23: the CodeQL workflow itself (.github/workflows/codeql.yml), and active
+                        # (a workflow disabled in the Actions UI analyses nothing).
+                        wfs = [x for x in (wf.data or {}).get("workflows", [])
+                               if str(x.get("path", "")).lower() == CODEQL_WORKFLOW]
+                        wstate = wfs[0].get("state") if wfs else None
+                        good = state == "not-configured" and wstate == "active"
                         rows.append(Row(rid, PASS if good else FAIL,
-                                        f"advanced setup: default setup state={state}, "
-                                        f"CodeQL workflow {'found' if has else 'not found'}"))
+                                        f"advanced setup: default setup state={state}, {CODEQL_WORKFLOW} "
+                                        + (f"state={wstate}" if wfs else "not found")))
+                rows.append(codeql_analysis_row(runner, base, admin, ctx.default_branch))
             elif r.status == 403 and code_scanning_off(r):
                 msg = (r.data or {}).get("message", "") if isinstance(r.data, dict) else ""
                 rows.append(Row(rid, FAIL, f"code scanning is not enabled for this repo: {msg}"))
@@ -464,8 +497,13 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     cs_wanted, cs_reason = P.code_scanning_rule_wanted(cfg, ctx)
     tag_exp = P.tag_ruleset_payload(cfg)
     if not cap.available:
-        rows.append(Row("ruleset.branch", SKIPPED, cap.reason))
-        rows.append(Row("ruleset.tag", SKIPPED, cap.reason))
+        # I8 addendum: no ruleset means no required check at all. Never a quiet skip.
+        accepted = str(cfg["branch_ruleset"].get("rulesets_unavailable_reason") or "").strip()
+        st, why = (NOT_CONFIGURED, f"accepted in baseline.toml: {accepted}. {cap.reason}") if accepted else \
+            (INFRA, f"no required check can exist on this plan: {cap.reason} (set "
+                    "branch_ruleset.rulesets_unavailable_reason to accept it)")
+        rows.append(Row("ruleset.branch", st, why))
+        rows.append(Row("ruleset.tag", st, why))
     else:
         r = runner.get(f"{base}/rulesets?includes_parents=false&per_page=100")
         k, w = classify(r, admin)
@@ -499,6 +537,7 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
                 for name, env_cfg in cfg["environments"].items():
                     rows += _check_environment(name, env_cfg, envs.get(name), ctx, runner,
                                                base, admin, rev_cap)
+                rows.append(harness_env_floor_row(envs.get(C.HARNESS_ENV), ctx, runner, base, admin))
 
     # Actions -----------------------------------------------------------------
     act = cfg["actions"]
@@ -608,6 +647,34 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             rows.append(Row("oidc.subject_template", INFRA, w))
 
     return rows, ctx
+
+
+def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:
+    """env.harness-main.floor, whatever the config lists (I8 addendum). The environment holds the
+    harness secrets and is the Azure identity's OIDC subject, so it must deploy from the default
+    branch only. When it does not exist but the Azure identity is set up (AZURE_CLIENT_ID), the
+    first workflow that names it would create it with no branch limit: FAIL."""
+    rid = f"env.{C.HARNESS_ENV}.floor"
+    if env is None:
+        v = runner.get(f"{base}/actions/variables/AZURE_CLIENT_ID")
+        if v.ok:
+            return Row(rid, FAIL, f"AZURE_CLIENT_ID is set but environment '{C.HARNESS_ENV}' does not exist: a workflow "
+                                  "that names it creates it with no branch limit (add it to baseline.toml and apply)")
+        k, w = classify(v, admin)
+        if k == "absent":
+            return Row(rid, PASS, f"no '{C.HARNESS_ENV}' environment and no Azure identity variable")
+        return Row(rid, INFRA, f"AZURE_CLIENT_ID: {w}")
+    dbp = env.get("deployment_branch_policy")
+    if not dbp or not dbp.get("custom_branch_policies") or dbp.get("protected_branches"):
+        return Row(rid, FAIL, f"policy={dbp} (want the default branch only)")
+    r = runner.get(f"{base}/environments/{C.HARNESS_ENV}/deployment-branch-policies?per_page=100")
+    k, w = classify(r, admin)
+    if k != "ok":
+        return Row(rid, INFRA, w)
+    have = {(x.get("name"), x.get("type", "branch")) for x in (r.data or {}).get("branch_policies", [])}
+    want = {(ctx.default_branch, "branch")}
+    return Row(rid, PASS if have == want else FAIL,
+               f"deploys from {sorted(have)}" + ("" if have == want else f" (want {sorted(want)})"))
 
 
 TWO_FACTOR_PERMISSION = ("an organisation owner's token, or the fine-grained organisation permission "

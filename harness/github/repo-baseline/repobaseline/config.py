@@ -20,6 +20,16 @@ FLOOR_CHECK = "Final verdict"
 # Booleans in [branch_ruleset] and [tag_ruleset] that must stay true.
 FLOOR_BRANCH_TRUE = ("dismiss_stale_reviews", "block_force_push", "block_deletion")
 FLOOR_TAG_TRUE = ("block_update", "block_deletion")
+# [security] switches that must stay on (EST-07 and HX-VERSIONS read Dependabot; secret scanning and
+# push protection apply wherever the tier or visibility makes them available).
+FLOOR_SECURITY_TRUE = ("dependabot_alerts", "dependabot_security_updates", "secret_scanning", "push_protection")
+# [actions] values the harness relies on: a read-only default token that cannot approve pull
+# requests, an allowlist, and no fork pull request runs without approval.
+FLOOR_ACTIONS = {"default_workflow_permissions": ("read",), "can_approve_pull_request_reviews": (False,),
+                 "allowed_actions": ("selected", "local_only"), "fork_pr_run_workflows": (False,),
+                 "fork_pr_require_approval": (True,)}
+# The environment that holds the harness secrets and the Azure identity: main only.
+HARNESS_ENV = "harness-main"
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -82,6 +92,10 @@ DEFAULTS: dict = {
         # NOT_CONFIGURED with that reason, never PASS. A real team must not set it.
         "single_maintainer": False,
         "single_maintainer_reason": "",
+        # Rulesets need a paid plan on a private repo. Without them verify reports the ruleset rows
+        # INFRA ("no required check can exist"); a non-empty reason here accepts that risk and makes
+        # them NOT_CONFIGURED (never PASS).
+        "rulesets_unavailable_reason": "",
     },
     "tag_ruleset": {
         "name": "baseline-release-tags",
@@ -312,6 +326,18 @@ def floor_problems(cfg: dict) -> list[str]:
     for k in FLOOR_TAG_TRUE:
         if tr[k] is not True:
             errors.append(f"floor: tag_ruleset.{k} must be true (release tags must not move)")
+    for k in FLOOR_SECURITY_TRUE:
+        if cfg["security"][k] is not True:
+            errors.append(f"floor: security.{k} must be true")
+    for k, allowed in FLOOR_ACTIONS.items():
+        if cfg["actions"][k] not in allowed or isinstance(cfg["actions"][k], bool) != isinstance(allowed[0], bool):
+            errors.append(f"floor: actions.{k} must be {' or '.join(str(x).lower() if isinstance(x, bool) else x for x in allowed)}")
+    hm = cfg["environments"].get(HARNESS_ENV)
+    if hm is not None and (hm["deploy_from"] != "default_branch" or hm["deploy_tag_patterns"]):
+        errors.append(f"floor: environments.{HARNESS_ENV} must deploy from the default branch only "
+                      "(it holds the harness secrets and the Azure identity)")
+    if not isinstance(br.get("rulesets_unavailable_reason", ""), str):
+        errors.append("branch_ruleset.rulesets_unavailable_reason must be text")
     single = br.get("single_maintainer", False)
     reason = br.get("single_maintainer_reason", "")
     if not isinstance(single, bool):
