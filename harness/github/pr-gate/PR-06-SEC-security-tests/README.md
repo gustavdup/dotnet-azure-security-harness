@@ -2,7 +2,7 @@
 
 ## Read this first
 
-The four example tests T01 to T04 ([`examples/security-tests/`](../../../../examples/security-tests/)) were written for the **sample app** that was built to prove the harness works. They are models, not a finished set for your app: write your own against your app, do not copy them unchanged. Small working versions of T01, T03 and T04 run against the harness fixture (`fixture-app/test/Fixture.SecurityTests/`).
+The four example tests in [`examples/security-tests/`](../../../../examples/security-tests/) (`UnauthenticatedRejectionTests`, `TenantIsolationTests`, `ConfigGuardTests`, `ProductionExposureTests`) were written for the **sample app** that was built to prove the harness works. They are models, not a finished set for your app: write your own against your app, do not copy them unchanged. Small working versions of the login, config and production tests run against the harness fixture (`fixture-app/test/Fixture.SecurityTests/`).
 
 Your app is ASP.NET Zero, not the free template the sample uses. Project names, startup, defaults and endpoints differ. So you will either port these four to your app, or write your own. You can add as many of your own security tests as you want. The harness needs nothing extra to pick them up.
 
@@ -21,7 +21,7 @@ The security tests run in their own PR gate job, **"Security tests (access, tena
 - The job builds the security test projects itself, with NuGet Audit off. So a vulnerable package (PR-01) or a red build job never stops the security tests.
 - Each failed test shows as an annotation on the job, with the file and line from the stack trace. The verdict summary lists every failed test under PR-06-SEC. Annotations and the summary name the test only.
 - The pull request comment shows each failed test with its name, the first 300 characters of its assertion message, and the file and line. Values that look like secrets are replaced with `[redacted]` (see `harness/README.md#reading-the-results`).
-- So give tests names that say what went wrong (for example `T02_tenant_A_cannot_load_tenant_B_invoice`), and write the assertion message as the fix instruction (next section).
+- So give tests names that say what went wrong (for example `tenant_A_cannot_load_tenant_B_invoice`), and write the assertion message as the fix instruction (next section).
 
 ## Write the assertion message as the fix
 
@@ -50,7 +50,7 @@ So adding a check is the same as adding any unit or integration test. Keep secur
 
 ## The four example tests
 
-### T01: login required on every endpoint
+### Login required on every endpoint (`UnauthenticatedRejectionTests`)
 
 - **What it catches:** an app service or controller method that anyone can call without logging in.
 - **How it works:** reflection. It lists every public method that ABP exposes as an API (application services, controllers) and checks each has `[AbpAuthorize]` (on the method or class) or `[AbpAllowAnonymous]`. Methods that are meant to be public go on `Security/anonymous-allowlist.txt`, one per line, with a reason. A second test fails if the allowlist names a method that no longer exists.
@@ -58,20 +58,20 @@ So adding a check is the same as adding any unit or integration test. Keep secur
 - **To port:** change the list of assemblies it scans to your `*.Application`, `*.Web.Core`, `*.Web.Host` and `*.Web.Mvc` assemblies. Build your own allowlist (login, register, password reset and so on).
 - **Limit:** it checks that a permission attribute is there, not that it is the right permission.
 
-### T02: tenants kept apart
+### Tenants kept apart (`TenantIsolationTests`)
 
 - **What it catches:** a query that lets tenant A read tenant B's data (for example the tenant filter switched off, or a raw SQL query without `TenantId`).
 - **How it works:** an integration test. It seeds two tenants with one record each, logs in as a user of tenant A, then calls the real app service: "get all" must not return B's record, and "get by id" with B's id must fail.
 - **To port:** use your own test base (ASP.NET Zero ships one in its test project). Write one test pair per important entity: customers, documents, invoices, anything sensitive. Add a pair when you add such an entity.
 - **Limit:** it does not cover users inside the same tenant (see "Tests to add" below).
 
-### T03: no default keys or passwords
+### No default keys or passwords (`ConfigGuardTests`)
 
 - **What it catches:** template defaults left in: the JWT signing key in `appsettings*.json`, the default pass phrase in code, the template admin password in seed data.
 - **How it works:** reads the committed config files and the seed code, and compares against known template defaults and "a key must not be committed at all" rules.
 - **To port:** point it at your config files and seed classes, and use ASP.NET Zero's defaults (for example the `123qwe` admin password, and the pass phrase and key names in your template version).
 
-### T04: nothing exposed in production
+### Nothing exposed in production (`ProductionExposureTests`)
 
 - **What it catches:** developer tools reachable in production: Swagger, the Hangfire dashboard.
 - **How it works:** starts the web host in memory in `Production` mode and requests each path. Anything other than 401, 403 or 404 fails.
@@ -80,7 +80,7 @@ So adding a check is the same as adding any unit or integration test. Keep secur
 
 ## Porting estimate
 
-About 1 to 2 days, once, by someone who knows the codebase. After that, T01, T03 and T04 need almost no upkeep. T02 grows as you add sensitive entities.
+About 1 to 2 days, once, by someone who knows the codebase. After that, the login, config and production tests need almost no upkeep. The tenant test grows as you add sensitive entities.
 
 ## Tests to add yourselves
 

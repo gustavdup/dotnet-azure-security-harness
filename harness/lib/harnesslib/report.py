@@ -161,7 +161,7 @@ def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 5
         if not level or r.outcome == "INFRA":
             continue
         # One annotation per place: GitHub shows only 10 errors and 10 warnings per step, so
-        # findings at the same file and line (six T04 cases failing in one startup check) share one.
+        # findings at the same file and line (six production exposure cases failing in one startup check) share one.
         places: dict[tuple, list[str]] = {}
         for f in findings.get(r.check_id, []):
             places.setdefault((f.get("file"), f.get("line")), []).append(str(f.get("message", "")))

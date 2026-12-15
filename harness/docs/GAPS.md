@@ -29,7 +29,7 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 | P0 rebuild, DFIR, POPIA, legacy inventory, firewall hardening | Deferred | Pointers only |
 | P0 identity clean-up, least privilege | Partial (detects new only) | W-1, W-2, N-4, N-5, N-8 alert rules |
 | P0 MFA incl. Git platform | **Missing** | No 2FA check in repo-baseline; planned for [3.3.1](ROADMAP-3.3.md) |
-| P0 secrets out of files | Done (repo side) | PR-04, PR-04-KEYS, T03, HX-SUPPRESS |
+| P0 secrets out of files | Done (repo side) | PR-04, PR-04-KEYS, ConfigGuardTests, HX-SUPPRESS |
 | P1 secret detection + push protection | Done | PR-04; push protection refused an AWS key in a drill |
 | P1 SAST | Done | PR-02, PR-02-HX, PR-01-CA, PR-05, CodeQL |
 | P1 SCA | Partial | PR-01, PR-01-MED, PR-03, EST-06, Dependabot. **No npm/yarn gate** |
@@ -93,7 +93,7 @@ Not planned. Revisit only if the product repo's gate uses more than about 2,000 
 - Added-lines-only custom lint with a unit-tested script (good shape for raw SQL or `DisableFilter` rules).
 - EF Core migration order lint (inferred fit for Azure SQL).
 - Architecture tests per module (NetArchTest equivalents for ABP layering).
-- DB-level permission and visibility tests (permission matrix beyond T01/T02).
+- DB-level permission and visibility tests (permission matrix beyond the login and tenant example tests).
 - Destination guard (tests refuse any non-test database), disposable per-run test secrets, real-login auth proof.
 - Production-defect register with one regression test per defect; the test must fail on the defect and pass on the fix. Covered by item 3 (escape tracking) of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 - Build once, promote the scanned artefact; two manual confirmations for production.
@@ -177,7 +177,7 @@ A nightly check that inventories the repo and reports anything new that the harn
 | Infra outside `infra_dir` | Checkov scans that folder only | `.bicep`, `.tf`, ARM JSON elsewhere |
 | Solution or project not in `app.yml` | Not built or analysed | second `.sln`/`.slnx`, stray `.csproj` |
 | Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
-| New public endpoints | No security test covers them | controllers or app service methods outside the T01 allowlist |
+| New public endpoints | No security test covers them | controllers or app service methods outside the login allowlist (UnauthenticatedRejectionTests) |
 | New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |
 | New workflows | Not harness callers | workflows using `secrets.` or `azure/login` |
 | New languages | No Semgrep rules | `.ts`, `.py`, `.ps1` |

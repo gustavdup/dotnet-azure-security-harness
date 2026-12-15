@@ -9,7 +9,7 @@ using Xunit;
 namespace Fixture.SecurityTests;
 
 /// <summary>
-/// The fixture's version of example T01 (examples/security-tests/): every endpoint rejects a
+/// The fixture's version of example UnauthenticatedRejectionTests (examples/security-tests/): every endpoint rejects a
 /// caller without a login, unless it is on Security/anonymous-allowlist.txt with a reason.
 /// It finds endpoints from the app's own route table, so a new endpoint is covered without work.
 /// </summary>
@@ -32,7 +32,7 @@ public class UnauthenticatedRejectionTests : IClassFixture<WebApplicationFactory
     private static string Name(RouteEndpoint e) => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName ?? e.RoutePattern.RawText ?? "";
 
     [Fact]
-    public async Task T01a_every_endpoint_not_on_the_allowlist_answers_401_without_a_login()
+    public async Task every_endpoint_not_on_the_allowlist_answers_401_without_a_login()
     {
         var allow = Allowlist();
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
@@ -51,7 +51,7 @@ public class UnauthenticatedRejectionTests : IClassFixture<WebApplicationFactory
     }
 
     [Fact]
-    public void T01b_every_allowlist_entry_names_an_endpoint_and_gives_a_reason()
+    public void every_allowlist_entry_names_an_endpoint_and_gives_a_reason()
     {
         var names = Endpoints().Select(Name).ToHashSet();
         var stale = Allowlist().Where(a => !names.Contains(a.Key) || a.Value.Length == 0).Select(a => a.Key).ToList();

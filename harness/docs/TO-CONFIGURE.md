@@ -46,5 +46,5 @@ Updated for 3.2.0 (December 2026).
 | **EST-04 FortiGate config diff** | Daily alert on any firewall or VPN configuration change | Network owner | Save a daily config backup to a blob the nightly can read, enable EST-04 in `estate.yml` |
 | **EST-05 deployed runtime and hash** | Proves production runs the built package | Dev lead | After the deploy workflow and its hook exist (TODO 1, 2), enable it in `estate.yml` |
 | **ABP guard rules on the real code** (PR-05) | Rules were proven on the public template; rule locations may differ in the real code | Dev lead | Run the Full security scan on the real repo, adjust `guard.yml` |
-| **Security tests T01 to T04** in the app | Authorisation, tenant isolation and login tests live in the app repo, not the harness | Dev lead | Add the test project, name it to match `app.yml` `security_test_projects` |
+| **The example security tests** in the app | Authorisation, tenant isolation and login tests live in the app repo, not the harness | Dev lead | Add the test project, name it to match `app.yml` `security_test_projects` |
 | **Stack list for advisory watch** (`stack-manifest.yml`) | Advisories are matched against what the team actually runs | Dev lead | List products and versions (SETUP-GUIDE 1.1) |

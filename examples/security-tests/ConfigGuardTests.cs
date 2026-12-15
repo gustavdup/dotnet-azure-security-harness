@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// EXAMPLE SECURITY TEST T03. Not compiled or run in this repo (see README.md in this folder).
+// EXAMPLE SECURITY TEST ConfigGuardTests (no template secrets in config). Not compiled or run in this repo (see README.md in this folder).
 //
 // What it proves: no committed configuration ships a template default: no JWT signing key in appsettings,
 // no template pass phrase, no template admin password. It names those public template values on purpose.
@@ -31,17 +31,17 @@ using Xunit;
 namespace HarnessSample.SecurityTests;
 
 /// <summary>
-/// T03: configuration guards. Each fact maps to one class of template default that must never ship.
+/// configuration guards. Each fact maps to one class of template default that must never ship.
 /// The checks look at values, not comments.
 /// </summary>
-public class T03_ConfigGuardTests : HarnessSampleTestBase
+public class ConfigGuardTests : HarnessSampleTestBase
 {
     // Public values from the ABP startup template.
     private static readonly string[] TemplatePassPhrases = { "gsKxGZ012HLL3MI5", "{{DEFAULT_PASS_PHRASE_HERE}}" };
     private static readonly string[] TemplateAdminPasswords = { "123qwe" };
 
     [Fact]
-    public void T03a_no_committed_appsettings_has_a_jwt_security_key()
+    public void no_committed_appsettings_has_a_jwt_security_key()
     {
         var files = Directory.EnumerateFiles(SecurityTestSetup.RepoRoot, "appsettings*.json", SearchOption.AllDirectories)
             .Where(f => !IsBuildOutput(f))
@@ -64,7 +64,7 @@ public class T03_ConfigGuardTests : HarnessSampleTestBase
     }
 
     [Fact]
-    public void T03b_pass_phrase_is_not_a_template_default_or_hard_coded()
+    public void pass_phrase_is_not_a_template_default_or_hard_coded()
     {
         TemplatePassPhrases.ShouldNotContain(HarnessSampleConsts.DefaultPassPhrase);
 
@@ -76,7 +76,7 @@ public class T03_ConfigGuardTests : HarnessSampleTestBase
     }
 
     [Fact]
-    public void T03c_seeded_admin_users_do_not_use_the_template_password()
+    public void seeded_admin_users_do_not_use_the_template_password()
     {
         var admins = UsingDbContext(null, context => context.Users.IgnoreQueryFilters()
             .Where(u => u.UserName == AbpUserBase.AdminUserName)

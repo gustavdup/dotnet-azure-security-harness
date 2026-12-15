@@ -1,9 +1,9 @@
 # Harness guard rule ABP-04 (harness/README.md#response-cards): ABP turns every public method of an application
 # service into an API endpoint. Each one needs [AbpAuthorize] or [Authorize] on the method or
 # the class, or [AbpAllowAnonymous]/[AllowAnonymous] on purpose, or a line in the reviewed
-# anonymous allowlist (the T01 allowlist when the repo has one; see harness/config/guard.yml).
+# anonymous allowlist (the login allowlist of UnauthenticatedRejectionTests when the repo has one; see harness/config/guard.yml).
 # Semgrep sees one file at a time, so a base class that carries [AbpAuthorize] is not seen;
-# the xUnit test T01 (reflection) stays the authoritative check.
+# the xUnit test UnauthenticatedRejectionTests (reflection) stays the authoritative check.
 rules:
   - id: harness-abp-appservice-method-without-authorization
     languages: [csharp]

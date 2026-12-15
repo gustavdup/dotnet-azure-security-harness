@@ -88,11 +88,18 @@ rules:
 
 tests:
   # The example security tests (PR-06-SEC). Your own tests show their assertion message.
-  T01_: "A remote method can be called without logging in. Add [AbpAuthorize(...)] to the method or class. If that is intended, list it with a reason in Security/anonymous-allowlist.txt."
-  T02_: "A query returns another tenant's rows. Keep the tenant filter on: no IgnoreQueryFilters, and no raw SQL without a TenantId condition."
-  T03_: "A value from the project template (a default password, key or pass phrase) is still in config or code. Remove it, change the value everywhere it was used, and read it from Key Vault or configuration."
-  T04_ProductionExposureTests.T04_production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
-  T04_: "A developer page (Swagger or the Hangfire dashboard) is reachable in Production. Map it only outside Production (env.IsDevelopment()), or require authorisation for it."
+  # Keyed by the exact example method (a prefix, so Theory cases with arguments match too). Class
+  # names alone would also catch your own tests of the same class name, which get their own message.
+  UnauthenticatedRejectionTests.every_remote_method_requires_authorisation_unless_allowlisted: "A remote method can be called without logging in. Add [AbpAuthorize(...)] to the method or class. If that is intended, list it with a reason in Security/anonymous-allowlist.txt."
+  UnauthenticatedRejectionTests.allowlist_has_no_stale_entries: "A remote method can be called without logging in. Add [AbpAuthorize(...)] to the method or class. If that is intended, list it with a reason in Security/anonymous-allowlist.txt."
+  TenantIsolationTests.tenant_A_GetAll_does_not_return_tenant_B_users: "A query returns another tenant's rows. Keep the tenant filter on: no IgnoreQueryFilters, and no raw SQL without a TenantId condition."
+  TenantIsolationTests.tenant_A_Get_by_id_cannot_load_tenant_B_user: "A query returns another tenant's rows. Keep the tenant filter on: no IgnoreQueryFilters, and no raw SQL without a TenantId condition."
+  ConfigGuardTests.no_committed_appsettings_has_a_jwt_security_key: "A value from the project template (a default password, key or pass phrase) is still in config or code. Remove it, change the value everywhere it was used, and read it from Key Vault or configuration."
+  ConfigGuardTests.pass_phrase_is_not_a_template_default_or_hard_coded: "A value from the project template (a default password, key or pass phrase) is still in config or code. Remove it, change the value everywhere it was used, and read it from Key Vault or configuration."
+  ConfigGuardTests.seeded_admin_users_do_not_use_the_template_password: "A value from the project template (a default password, key or pass phrase) is still in config or code. Remove it, change the value everywhere it was used, and read it from Key Vault or configuration."
+  ProductionExposureTests.production_host_is_up: "The web host did not start in Production. Read the test's message and the job log: usually a startup exception or missing configuration."
+  ProductionExposureTests.swagger_is_not_mapped_in_production: "A developer page (Swagger or the Hangfire dashboard) is reachable in Production. Map it only outside Production (env.IsDevelopment()), or require authorisation for it."
+  ProductionExposureTests.hangfire_dashboard_is_not_mapped_in_production: "A developer page (Swagger or the Hangfire dashboard) is reachable in Production. Map it only outside Production (env.IsDevelopment()), or require authorisation for it."
 
 reasons:
   "PR-01:nuget_audit_high_or_critical": "Upgrade {package} to the fixed version named in {advisory}, regenerate packages.lock.json (dotnet restore --force-evaluate), and push. If the advisory names no fixed version, add a dated suppression (harness/README.md#suppressions)."

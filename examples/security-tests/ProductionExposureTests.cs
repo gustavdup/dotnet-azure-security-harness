@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// EXAMPLE SECURITY TEST T04. Not compiled or run in this repo (see README.md in this folder).
+// EXAMPLE SECURITY TEST ProductionExposureTests (nothing exposed in production). Not compiled or run in this repo (see README.md in this folder).
 //
 // What it proves: run as Production, the web host does not expose developer-only surfaces (Swagger,
 // the job dashboard); a sanity request proves the host is up, so a 404 means "not mapped".
@@ -24,20 +24,20 @@ using Xunit;
 namespace HarnessSample.ProductionExposureTests;
 
 /// <summary>
-/// T04: with ASPNETCORE_ENVIRONMENT=Production, the Web.Host does not expose Swagger or Hangfire.
+/// with ASPNETCORE_ENVIRONMENT=Production, the Web.Host does not expose Swagger or Hangfire.
 /// The real Startup pipeline runs; a sanity check proves the host is up, so a 404 means "not mapped".
 /// </summary>
-public class T04_ProductionExposureTests : IClassFixture<ProductionWebHostFixture>
+public class ProductionExposureTests : IClassFixture<ProductionWebHostFixture>
 {
     private readonly ProductionWebHostFixture _fixture;
 
-    public T04_ProductionExposureTests(ProductionWebHostFixture fixture)
+    public ProductionExposureTests(ProductionWebHostFixture fixture)
     {
         _fixture = fixture;
     }
 
     [Fact]
-    public async Task T04_production_host_is_up()
+    public async Task production_host_is_up()
     {
         // An anonymous ABP endpoint that reads settings and localisation from the database.
         var response = await _fixture.Client.GetAsync("/AbpUserConfiguration/GetAll");
@@ -48,7 +48,7 @@ public class T04_ProductionExposureTests : IClassFixture<ProductionWebHostFixtur
     [InlineData("/swagger/v1/swagger.json")]
     [InlineData("/swagger/index.html")]
     [InlineData("/swagger")]
-    public async Task T04_swagger_is_not_mapped_in_production(string path)
+    public async Task swagger_is_not_mapped_in_production(string path)
     {
         var response = await _fixture.Client.GetAsync(path);
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"{path} answered in Production");
@@ -57,7 +57,7 @@ public class T04_ProductionExposureTests : IClassFixture<ProductionWebHostFixtur
     [Theory]
     [InlineData("/hangfire")]
     [InlineData("/hangfire/stats")]
-    public async Task T04_hangfire_dashboard_is_not_mapped_in_production(string path)
+    public async Task hangfire_dashboard_is_not_mapped_in_production(string path)
     {
         var response = await _fixture.Client.GetAsync(path);
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"{path} answered in Production");

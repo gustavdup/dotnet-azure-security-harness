@@ -61,9 +61,9 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     log = ("/src/a.csproj : error NU1903: Package 'Microsoft.Bcl.Cryptography' 11.0.0 has a known high severity "
            "vulnerability, https://github.com/advisories/GHSA-jhxf-6qff-p2jg [/src/x.sln]\n")
     pr01 = S.parse_dotnet_log(log, 1, r"^CA\d+$")["PR-01"]
-    sec = [{"file": "src/HarnessSample.Web.Host/Startup/Startup.cs", "line": 105, "test": f"T04_ProductionExposureTests.{n}",
-            "message": f"test failed: T04_ProductionExposureTests.{n}"} for n in
-           ("T04_production_host_is_up", 'T04_swagger_is_not_mapped_in_production(path: "/swagger")')]
+    sec = [{"file": "src/HarnessSample.Web.Host/Startup/Startup.cs", "line": 105, "test": f"ProductionExposureTests.{n}",
+            "message": f"test failed: ProductionExposureTests.{n}"} for n in
+           ("production_host_is_up", 'swagger_is_not_mapped_in_production(path: "/swagger")')]
     v = _verdict(tmp_path, config_dir, {
         "PR-01": (pr01.status, pr01.reason, 0, 1, 1), "PR-03": ("FAIL", "dependency_review_failed", 0, 1, 1),
         "PR-06": ("INFRA", "no_trx_files", 0, 0, 0), "PR-06-SEC": ("FAIL", "tests_failed", 2, 13, 11),
@@ -82,7 +82,7 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
     assert re.search(r"\]\(" + re.escape(build) + r"\) <sub>PR-06</sub>.*could not run: The build or tests did not produce results.*"
                      + re.escape(f"[Build, vulnerable packages and unit tests job]({build}) log"), top)
     assert f"]({JOBS['Security tests (access, tenants, secrets)']}) <sub>PR-06-SEC</sub>" in top
-    assert "`T04_ProductionExposureTests.T04_production_host_is_up` failed" in top
+    assert "`ProductionExposureTests.production_host_is_up` failed" in top
     assert "`src/HarnessSample.Web.Host/Startup/Startup.cs:105`" in top
     assert "+9 more" in top                                     # 11 failed, 2 findings in the sidecar
     # Blocking first; warn and passed collapsed.
@@ -142,8 +142,8 @@ def test_a_repeated_assertion_message_is_shown_once(tmp_path, config_dir):
 
 def test_a_hint_for_a_test_name_prefix_is_used(tmp_path):
     h = P.Hints.load(HINTS)
-    assert h.find("PR-06-SEC", "tests_failed", test="T04_ProductionExposureTests.T04_production_host_is_up").key.endswith("host_is_up")
-    assert h.find("PR-06-SEC", "tests_failed", test="T04_ProductionExposureTests.T04_swagger_x").key == "T04_"
+    assert h.find("PR-06-SEC", "tests_failed", test="ProductionExposureTests.production_host_is_up").key.endswith("host_is_up")
+    assert h.find("PR-06-SEC", "tests_failed", test='ProductionExposureTests.swagger_is_not_mapped_in_production(path: "/x")').key == "ProductionExposureTests.swagger_is_not_mapped_in_production"
     assert h.find("PR-05", "new_findings", rule="harness-abp-crud-appservice-without-authorization").key == "harness-abp-*"
     assert h.find("PR-04", "secrets_found", rule="stripe-api-key").key == "*-api-key"
     assert h.find("PR-06", "tests_failed", test="Mine.Test1").level == "check"

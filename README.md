@@ -13,7 +13,7 @@ release; the harness code runs from a versioned container image pinned by digest
 | `harness/templates/` | What a product repo copies: the caller workflows, the `.harness/` settings folder, `dependabot.yml`, the optional local secret hook (`githooks/`, installed by `harness/bin/install-hooks.sh`) |
 | `.harness/` | This repo's own settings (the fixture's `app.yml`, the repo baseline) |
 | `fixture-app/` | A tiny ASP.NET Core app with unit and security tests and Bicep, so every gate check has something to check here. Not a product |
-| `examples/security-tests/` | Example security tests T01 to T04, written for the sample app the harness was first tested on. Models for your own tests, not for copying |
+| `examples/security-tests/` | Example security tests (login required, tenants kept apart, no template secrets, nothing exposed in production), written for the sample app the harness was first tested on. Models for your own tests, not for copying |
 
 **Installing in a product repo:** clone the harness at a release tag (for example
 `git -c advice.detachedHead=false clone --branch v3.1.3 https://github.com/OWNER/dotnet-security-harness`), copy the templates and

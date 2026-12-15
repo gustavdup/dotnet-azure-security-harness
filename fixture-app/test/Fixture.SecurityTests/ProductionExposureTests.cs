@@ -6,7 +6,7 @@ using Xunit;
 namespace Fixture.SecurityTests;
 
 /// <summary>
-/// The fixture's version of example T04 (examples/security-tests/): run as Production, an error
+/// The fixture's version of example ProductionExposureTests (examples/security-tests/): run as Production, an error
 /// shows no stack trace and the app sends HSTS.
 /// </summary>
 public class ProductionExposureTests : IClassFixture<ProductionExposureTests.ProductionFactory>
@@ -21,7 +21,7 @@ public class ProductionExposureTests : IClassFixture<ProductionExposureTests.Pro
     public ProductionExposureTests(ProductionFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task T04a_an_unknown_path_in_production_answers_404_with_an_empty_body()
+    public async Task an_unknown_path_in_production_answers_404_with_an_empty_body()
     {
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://example.test") });
         var response = await client.GetAsync("/no-such-page");
@@ -31,7 +31,7 @@ public class ProductionExposureTests : IClassFixture<ProductionExposureTests.Pro
     }
 
     [Fact]
-    public async Task T04b_production_sends_strict_transport_security()
+    public async Task production_sends_strict_transport_security()
     {
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://example.test") });
         var response = await client.GetAsync("/health");
