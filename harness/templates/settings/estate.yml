@@ -22,7 +22,18 @@ dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
 # .harness/app.yml.
 
 github_alerts:                        # EST-07
-  max_age_days_high: 7                # an open High or Critical Dependabot alert older than this fails
+  # Days from first detection (the alert's created date) until an open Dependabot alert is overdue
+  # and EST-07 fails. kev: an alert whose CVE is in the CISA KEV catalogue (2 days, or the KEV due
+  # date when earlier). Low has no deadline. The same limits as the suppression caps by severity.
+  # Open critical, high and KEV alerts not yet due are listed at once (detail and a run warning),
+  # without failing. A Dependabot security update that failed (no pull request, an error) fails
+  # at once: nothing fixes that alert on its own. Code scanning uses the critical and high values.
+  # The 3.1.x key max_age_days_high still works for 3.2.x only (it sets critical and high); replace it.
+  deadlines:
+    kev: 2
+    critical: 7
+    high: 30
+    medium: 90
   code_scanning: auto                 # auto = only when HARNESS_CODE_SECURITY is true
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 
@@ -32,7 +43,7 @@ advisory_watch_heartbeat:             # AW-HEARTBEAT
 
 versions:                             # HX-VERSIONS (harness/versions.yml, .harness/updates.yml)
   # max_days_since_update_run: 8      # an update job with no successful Dependabot run for longer fails.
-  #                                   # Unset: from the updates.yml schedule (daily 2, weekly 8, monthly 32)
+  #                                   # Unset: from the updates.yml schedule (daily 4 (weekdays only), weekly 8, monthly 32)
   behind_warn_days: 60                # days since the first newer release; more warns
   # pr_open_warn_days: 14             # a Dependabot pull request (single or grouped) open longer warns.
   #                                   # Unset: from the updates.yml schedule (daily 7, weekly 14, monthly 35)

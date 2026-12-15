@@ -229,6 +229,24 @@ def test_summary_line_counts_azure_rows(routes, tmp_path):
     assert "azure_monitor not sent (" in off.summary(1)
 
 
+def test_est06_payload_carries_the_real_advisory_severity(config_dir, monkeypatch, tmp_path):
+    """G8: a critical NuGet advisory found by EST-06 is sent as critical, not the registry's high.
+    A lower finding severity never lowers the route."""
+    import harnesslib.__main__ as cli
+    from harnesslib import result as R
+    monkeypatch.setattr(cli, "SETTINGS", config_dir)
+    monkeypatch.setattr(cli, "CENTRAL", config_dir)
+    monkeypatch.setattr(cli, "FINDINGS", tmp_path / "findings")
+    row = {"check_id": "EST-06", "status": "FAIL", "outcome": "BLOCK", "reason": "x", "detail": "", "passed": 0, "total": 1}
+    R.write_findings(tmp_path / "findings", "EST-06", [{"message": "a", "severity": "High"}, {"message": "b", "severity": "Critical"}])
+    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "critical"
+    R.write_findings(tmp_path / "findings", "EST-06", [{"message": "a", "severity": "Moderate"}])
+    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "high"
+    R.write_findings(tmp_path / "findings", "EST-06", [])
+    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "high"
+    assert N.finding_severity([{"severity": "Moderate"}, {"severity": "low"}]) == "medium"
+
+
 def test_schema_level_defaults_to_1():
     assert N.schema_level({}) == 1
     assert N.schema_level({"HARNESS_AZURE_SCHEMA": ""}) == 1

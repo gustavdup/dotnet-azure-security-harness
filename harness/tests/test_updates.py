@@ -154,26 +154,40 @@ def test_npm_aliases():
 DEPENDABOT = REPO / ".github" / "dependabot.yml"
 
 
-def test_shipped_schedule_is_weekly_and_dependabot_yml_follows_it():
+def test_shipped_schedule_is_daily_and_dependabot_yml_follows_it():
+    """3.2.0: the harness repo's update jobs run daily (7-day cooldown and grouping kept)."""
     cfg = U.load_updates(SHIPPED)
-    assert (cfg.schedule.interval, cfg.schedule.day, cfg.schedule.cooldown_days, cfg.schedule.open_pull_requests_limit) == \
-        ("weekly", "monday", 7, 5)
+    assert (cfg.schedule.interval, cfg.schedule.day, cfg.schedule.cooldown_days, cfg.schedule.open_pull_requests_limit,
+            cfg.schedule.app_limit()) == ("daily", "", 7, 5, 3)
     assert U.schedule_drift(cfg, DEPENDABOT) == []
     assert U.sync_problems(SHIPPED, DEPENDABOT) == []
 
 
-def test_every_job_has_security_minor_patch_and_major_groups():
+def test_every_job_has_the_agreed_groups():
     data = yaml.safe_load(DEPENDABOT.read_text())
     cfg = U.load_updates(SHIPPED)
     for u in data["updates"]:
         groups = u["groups"]
-        sec = [g for g in groups.values() if g.get("applies-to") == "security-updates"]
-        assert len(sec) == 1 and sec[0]["patterns"] == ["*"] and "update-types" not in sec[0]
-        assert sorted(sorted(g["update-types"]) for g in groups.values() if g.get("applies-to") == "version-updates") == \
-            [["major"], ["minor", "patch"]]
-        app = u["package-ecosystem"] in ("nuget", "npm")
+        eco = u["package-ecosystem"]
+        app = eco in ("nuget", "npm")
+        sec = {n: g for n, g in groups.items() if g.get("applies-to") == "security-updates"}
+        if eco == "npm":
+            assert {n: g.get("dependency-type") for n, g in sec.items()} == {"npm-security-prod": "production",
+                                                                             "npm-security-dev": "development"}
+        else:
+            assert len(sec) == 1 and list(sec.values())[0]["patterns"] == ["*"]
+        assert all("update-types" not in g for g in sec.values())
+        version = [sorted(g["update-types"]) for g in groups.values() if g.get("applies-to") == "version-updates"]
+        if app:
+            assert all(t == ["minor", "patch"] for t in version)       # majors: one pull request each
+        else:
+            assert sorted(version) == [["major"], ["minor", "patch"]]
         assert u["open-pull-requests-limit"] == (0 if app else 5) and u["cooldown"]["default-days"] == 7
-        assert u["schedule"]["interval"] == "weekly" and u["schedule"]["day"] == "monday"
+        assert u["schedule"]["interval"] == "daily" and "day" not in u["schedule"]
+    nuget = next(u for u in data["updates"] if u["package-ecosystem"] == "nuget")
+    assert list(nuget["groups"]) == ["nuget-security", "nuget-abp", "nuget-microsoft", "nuget-test-tools", "nuget-minor-patch"]
+    assert {i["dependency-name"] for i in nuget["ignore"]} == {"Abp*", "Microsoft.*"}
+    assert all(i["update-types"] == ["version-update:semver-major"] for i in nuget["ignore"])
     assert len(data["updates"]) == len(cfg.jobs) == 6
 
 
@@ -186,11 +200,11 @@ def _with_schedule(tmp_path, **sched):
 
 
 def test_schedule_change_in_updates_yml_alone_fails_with_the_fix(tmp_path):
-    p = _with_schedule(tmp_path, interval="daily")
+    p = _with_schedule(tmp_path, interval="weekly", day="monday")
     problems = U.sync_problems(p, DEPENDABOT)
-    assert len([x for x in problems if "schedule.interval is weekly, updates.yml says daily" in x]) == 6
-    assert any("Set `interval: daily`" in x for x in problems)
-    assert any("Remove `day`" in x for x in problems)  # day only belongs to weekly
+    assert len([x for x in problems if "schedule.interval is daily, updates.yml says weekly" in x]) == 6
+    assert any("Set `interval: weekly`" in x for x in problems)
+    assert any("schedule.day is missing, updates.yml says monday" in x for x in problems)
 
 
 def test_dependabot_yml_change_alone_fails(tmp_path):
@@ -204,7 +218,7 @@ def test_dependabot_yml_change_alone_fails(tmp_path):
     d.write_text(yaml.safe_dump(data))
     problems = U.sync_problems(SHIPPED, d)
     text = "\n".join(problems)
-    assert "job npm): schedule.interval is monthly, updates.yml says weekly" in text
+    assert "job npm): schedule.interval is monthly, updates.yml says daily" in text
     assert "open-pull-requests-limit is 10, updates.yml says 5" in text
     assert "group github-actions-major is missing" in text
     assert "group pip-harness-minor-patch is" in text and "expected" in text
@@ -214,7 +228,8 @@ def test_dependabot_yml_change_alone_fails(tmp_path):
 def test_monthly_and_daily_are_allowed_and_bad_values_are_config_errors(tmp_path):
     assert U.load_updates(_with_schedule(tmp_path, interval="monthly")).schedule.run_limit_days() == 32
     assert U.load_updates(_with_schedule(tmp_path, interval="daily")).schedule.day == ""
-    for bad in ({"interval": "hourly"}, {"day": "someday"}, {"time": "6am"}, {"cooldown_days": "x"}):
+    for bad in ({"interval": "hourly"}, {"interval": "weekly", "day": "someday"}, {"time": "6am"}, {"cooldown_days": "x"},
+                {"app_open_pull_requests_limit": -1}, {"app_open_pull_requests_limit": "x"}):
         with pytest.raises(PolicyError):
             U.load_updates(_with_schedule(tmp_path, **bad))
 
@@ -224,6 +239,7 @@ def test_schedule_defaults_when_absent(tmp_path):
     p.write_text("version: 1\njobs: {}\n")
     s = U.load_updates(p).schedule
     assert (s.interval, s.day, s.time, s.cooldown_days, s.open_pull_requests_limit) == ("weekly", "monday", "06:00", 7, 5)
+    assert s.app_open_pull_requests_limit is None and s.app_limit() == 5   # a 3.1.x updates.yml: the shared limit
 
 
 # ---------------------------------------------------------------- auto-merge of grouped pull requests
@@ -296,9 +312,8 @@ def _app(tmp_path, **settings):
 def test_app_version_updates_switch_on_needs_dependabot_yml_too(tmp_path):
     p = _app(tmp_path, app_version_updates="monthly")
     text = "\n".join(U.sync_problems(p, DEPENDABOT))
-    assert "job nuget): open-pull-requests-limit is 0, updates.yml says 5" in text
-    assert "job nuget): schedule.interval is weekly, updates.yml says monthly (app_version_updates: monthly)" in text
-    assert "Remove `day`" in text
+    assert "job nuget): open-pull-requests-limit is 0, updates.yml says 3 (app job with version updates on)" in text
+    assert "job nuget): schedule.interval is daily, updates.yml says monthly (app_version_updates: monthly)" in text
     assert "job npm)" not in text
 
 
@@ -325,3 +340,137 @@ def test_app_settings_are_validated(tmp_path):
         U.load_updates(p)
     jobs = {j.id: j for j in U.load_updates(_app(tmp_path, app_version_updates=False)).jobs}
     assert jobs["nuget"].version_updates == "off"  # a bare off
+
+
+# ---------------------------------------------------------------- 3.2.0 group shapes (and the 3.1.x shape)
+
+TEMPLATE_UPDATES = REPO / "harness" / "templates" / "settings" / "updates.yml"
+TEMPLATE_DEPENDABOT = REPO / "harness" / "templates" / "dependabot" / "dependabot.yml"
+
+# The product template files as shipped in 3.1.3 (harness/templates/{settings/updates.yml,dependabot/dependabot.yml}).
+V313_UPDATES = """version: 1
+semgrep_rules: live
+schedule: {interval: weekly, day: monday, time: "06:00", timezone: Africa/Johannesburg, cooldown_days: 7, open_pull_requests_limit: 5}
+jobs:
+  nuget: {name: n, kind: app, ecosystem: nuget, directories: ["/"], app_version_updates: "off", app_security_updates: "on", auto_merge: "off"}
+  npm: {name: n, kind: app, ecosystem: npm, directories: ["**/*"], app_version_updates: "off", app_security_updates: "on", auto_merge: "off"}
+  github-actions: {name: g, kind: harness, ecosystem: github-actions, directories: ["/"], auto_merge: "off"}
+"""
+
+
+def _v313_dependabot(limit_nuget=0):
+    def entry(eco, dirs, job, limit):
+        e = {"package-ecosystem": eco, "schedule": {"interval": "weekly", "day": "monday", "time": "06:00",
+                                                    "timezone": "Africa/Johannesburg"},
+             "cooldown": {"default-days": 7}, "open-pull-requests-limit": limit, "groups": U.legacy_groups(job)}
+        e.update({"directories": dirs} if len(dirs) > 1 or "*" in dirs[0] else {"directory": dirs[0]})
+        return e
+    return {"version": 2, "updates": [entry("nuget", ["/"], "nuget", limit_nuget), entry("npm", ["**/*"], "npm", 0),
+                                      entry("github-actions", ["/"], "github-actions", 5)]}
+
+
+def test_product_template_files_agree():
+    assert U.sync_problems(TEMPLATE_UPDATES, TEMPLATE_DEPENDABOT) == []
+    cfg = U.load_updates(TEMPLATE_UPDATES)
+    assert cfg.schedule.interval == "weekly" and cfg.schedule.app_limit() == 3
+
+
+def test_313_shapes_still_pass_wf01_with_old_and_new_updates_yml(tmp_path):
+    """An installed product repo keeps its 3.1.3 dependabot.yml: WF-01 must not fail in 3.2.x,
+    whether it keeps its 3.1.3 updates.yml or takes the 3.2.0 one."""
+    d = tmp_path / "dependabot.yml"
+    d.write_text(yaml.safe_dump(_v313_dependabot()))
+    old = tmp_path / "updates.yml"
+    old.write_text(V313_UPDATES)
+    assert U.sync_problems(old, d) == []
+    assert U.sync_problems(TEMPLATE_UPDATES, d) == []
+    # version updates on in 3.1.x: limit 5 (the shared limit) is still accepted, and so is 3
+    data = yaml.safe_load(V313_UPDATES)
+    data["jobs"]["nuget"]["app_version_updates"] = "weekly"
+    old.write_text(yaml.safe_dump(data))
+    for lim in (5, 3):
+        d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=lim)))
+        assert U.sync_problems(old, d) == [], lim
+    d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=10)))
+    assert any("open-pull-requests-limit is 10, updates.yml says 5" in x for x in U.sync_problems(old, d))
+
+
+def test_a_mixed_or_extra_group_is_refused(tmp_path):
+    data = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    npm = next(u for u in data["updates"] if u["package-ecosystem"] == "npm")
+    npm["groups"]["npm-major"] = {"applies-to": "version-updates", "update-types": ["major"], "patterns": ["*"]}
+    nuget = next(u for u in data["updates"] if u["package-ecosystem"] == "nuget")
+    nuget["groups"]["nuget-everything"] = {"patterns": ["*"]}
+    d = tmp_path / "dependabot.yml"
+    d.write_text(yaml.safe_dump(data))
+    text = "\n".join(U.sync_problems(TEMPLATE_UPDATES, d))
+    assert "group npm-major is not one of npm-security-prod, npm-security-dev, npm-minor-patch" in text
+    assert "3.1.x shape npm-security, npm-minor-patch, npm-major is also accepted" in text
+    assert "group nuget-everything is not one of" in text
+    # a wrong dependency-type is a mismatch, not a new shape
+    npm["groups"].pop("npm-major")
+    npm["groups"]["npm-security-dev"]["dependency-type"] = "production"
+    nuget["groups"].pop("nuget-everything")
+    d.write_text(yaml.safe_dump(data))
+    assert any("group npm-security-dev is" in x and "expected" in x for x in U.sync_problems(TEMPLATE_UPDATES, d))
+
+
+@pytest.mark.parametrize("group,kind,label", [
+    ("npm-security-prod", "security-prod", "security-update"), ("npm-security-dev", "security-dev", "security-update"),
+    ("nuget-security", "security", "security-update"), ("github-actions-security", "security", "security-update"),
+    ("nuget-abp", "abp", "routine-update"), ("nuget-microsoft", "microsoft", "routine-update"),
+    ("nuget-test-tools", "test-tools", "routine-update"), ("npm-minor-patch", "minor-patch", "routine-update"),
+    ("pip-harness-major", "major", "routine-update"), ("", "", ""), ("something", "", ""),
+])
+def test_group_kinds_and_labels(group, kind, label):
+    assert U.group_kind(group) == kind and U.update_label(group) == label
+
+
+@pytest.mark.parametrize("group", ["npm-security-prod", "npm-security-dev"])
+def test_split_npm_security_groups_are_never_auto_merged(tmp_path, group):
+    data = yaml.safe_load(SHIPPED.read_text())
+    data["jobs"]["npm"]["auto_merge"] = "patch-and-minor"
+    p = tmp_path / "updates.yml"
+    p.write_text(yaml.safe_dump(data))
+    d = U.decide(U.load_updates(p), BOT, "npm_and_yarn", "/src/Web", PATCH, GATED, dependency_group=group,
+                 updated_dependencies_json=_deps(PATCH))
+    assert not d.allow and "app security updates" in d.reason
+
+
+def test_workflow_label_rule_matches_update_label():
+    """dependabot-auto-merge.yml labels without a checkout, so it repeats update_label in shell."""
+    import re
+    wf = (REPO / ".github" / "workflows" / "dependabot-auto-merge.yml").read_text()
+    job = yaml.safe_load(wf)["jobs"]["labels"]
+    run = next(s["run"] for s in job["steps"] if "run" in s and "case" in s["run"])
+    sec = re.search(r"\n\s*(\*-security[^)]*)\)", run).group(1).split("|")
+    routine = re.search(r"\n\s*(\*-minor-patch[^)]*)\)", run).group(1).split("|")
+    assert {p.strip().lstrip("*-") for p in sec} == set(U.SECURITY_KINDS)
+    assert {p.strip().lstrip("*-") for p in routine} == set(U.GROUP_KINDS) - set(U.SECURITY_KINDS)
+
+
+def test_labels_job_is_least_privilege_and_dependabot_only():
+    """The labels job never runs for a person's pull request (or a person pushing to a Dependabot
+    branch: github.actor), holds only pull-requests: write, checks out nothing and runs no repo or
+    harness code, and never puts an expression into the shell script (the group name comes from
+    the pull request, so it is passed through env)."""
+    import re
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "dependabot-auto-merge.yml").read_text())
+    jobs = wf["jobs"]
+    job = jobs["labels"]
+    assert job["if"] == jobs["config"]["if"] == \
+        "github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'"
+    assert job["permissions"] == {"pull-requests": "write"}
+    assert "needs" not in job                                   # runs whether auto-merge is on or off
+    uses = [s["uses"] for s in job["steps"] if "uses" in s]
+    assert len(uses) == 1 and re.fullmatch(r"dependabot/fetch-metadata@[0-9a-f]{40}", uses[0])
+    assert uses[0] == next(s["uses"] for s in jobs["merge"]["steps"] if "fetch-metadata" in s.get("uses", ""))
+    for s in job["steps"]:
+        assert "${{" not in s.get("run", "")
+    # The 3.1.3 caller grants contents: write, pull-requests: write and packages: read; a reusable
+    # job asking for more would fail the whole workflow in an installed repo.
+    caller = yaml.safe_load((REPO / "harness" / "templates" / "caller" / "dependabot-auto-merge.yml").read_text())
+    granted = caller["jobs"]["harness"]["permissions"]
+    for name, j in jobs.items():
+        for scope, level in (j.get("permissions") or {}).items():
+            assert granted.get(scope) == "write" or (level == "read" and granted.get(scope) in ("read", "write")), (name, scope)

@@ -4,7 +4,7 @@ HX-VERSIONS (nightly-estate, rollout mode block-new):
 
 - new findings (they turn the nightly red):
     an update job in .github/dependabot.yml with no successful run in `max_days_since_update_run`
-    (default from the updates.yml schedule: daily 2, weekly 8, monthly 32 days);
+    (default from the updates.yml schedule: daily 4 (weekdays only), weekly 8, monthly 32 days);
     a component whose pinned version has a GitHub advisory fixed in a newer release;
     inventory drift: a workflow uses an action, runner or image that versions.yml does not list,
     or updates.yml and dependabot.yml disagree (jobs, schedule, the three groups per job);
@@ -15,6 +15,7 @@ HX-VERSIONS (nightly-estate, rollout mode block-new):
     a Dependabot pull request, single or grouped, open longer than `pr_open_warn_days`
     (default from the schedule: daily 7, weekly 14, monthly 35 days);
     a reader token that expires within `token_warn_days`;
+    an update job whose newest Dependabot security update run failed (EST-07 fails on the alerts);
 - INFRA: a lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be
   read, or a reader token secret GitHub rejects (with what to do). INFRA is never PASS. A component with no lookup source (`latest_from: none`) is shown as
   NOT_TRACKED with its reason and is left out of PASSED/TOTAL.
@@ -411,6 +412,18 @@ def parse_run_title(title: str) -> tuple[str, list[str]] | None:
     return U.norm_ecosystem(m.group("eco")), [U.norm_dir(d) for d in m.group("dirs").split(", ") if d.strip()]
 
 
+_SECURITY_DEPS = re.compile(r" for (?P<deps>.+?) - Update #\d+$")
+
+
+def security_run_deps(title: str) -> list[str] | None:
+    """A security update run is titled '<eco> in <dirs> for <dep>, <dep> - Update #N' (version update
+    runs have no ' for ...'). The dependency names, or None for a version update run."""
+    m = _SECURITY_DEPS.search(str(title or "").strip())
+    if not m:
+        return None
+    return [d.strip() for d in m.group("deps").split(",") if d.strip()]
+
+
 def dependabot_runs(gh_get, repo: str, since: datetime, max_pages: int = 5) -> list[dict]:
     runs = []
     for page in range(1, max_pages + 1):
@@ -742,6 +755,15 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
                 row.update(state="INFRA", note=f"{unparsed} Dependabot run title(s) could not be read; cannot tell if this job ran")
             else:
                 row.update(state="FAIL", note=f"no successful run in {limit} days" + (f" ({len(mine)} run(s), none succeeded)" if mine else ""))
+        sec = sorted((r for r in mine if security_run_deps(r.get("display_title") or r.get("name") or "") is not None),
+                     key=lambda r: r.get("created_at", ""))
+        if sec and sec[-1].get("conclusion") == "failure" and row["state"] in ("PASS", "NOT_TRACKED"):
+            # A failed security update opens no pull request and is otherwise silent (the test app,
+            # 15 Dec 2026). EST-07 fails on the alerts themselves with the GHSA and Dependabot's error.
+            deps = sorted(set(security_run_deps(sec[-1].get("display_title") or sec[-1].get("name") or "") or []))
+            row.update(state="WARN", note=f"last security update run failed ({sec[-1].get('created_at', '')[:16].replace('T', ' ')}, "
+                                          f"{', '.join(deps[:6])}{' and more' if len(deps) > 6 else ''}); "
+                                          "EST-07 lists the alerts and Dependabot's error type")
         if row["state"] == "PASS" and ages and max(ages) > pr_warn:
             what = f"#{oldest.get('number')}" + (f" ({pr_group(oldest)})" if pr_group(oldest) else "") if oldest else ""
             row.update(state="WARN", note=f"update pull request {what} open {max(ages)} days (limit {pr_warn})".replace("  ", " "))

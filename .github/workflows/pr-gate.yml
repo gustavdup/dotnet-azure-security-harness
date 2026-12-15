@@ -639,7 +639,7 @@ jobs:
         if: always()
         run: python -m harnesslib job-status --job "PR-07, PR-07-BASICAUTH" --check PR-07 --check PR-07-BASICAUTH
 
-  # ------------------------------------------------------------------ PR-09, WF-01, HX-SUPPRESS
+  # ------------------------------------------------------------------ PR-09, WF-01, WF-02, HX-SUPPRESS
   policy:
     name: SDK currency and workflow hardening
     runs-on: ubuntu-24.04
@@ -669,9 +669,13 @@ jobs:
           fi
       - name: .NET SDK currency (PR-09)
         run: python -m harnesslib currency --check PR-09 ${CHANGED:+"$CHANGED"}
-      - name: Workflow hardening (WF-01)
+      - name: Workflow gate integrity and hygiene (WF-01, WF-02)
         if: always()
-        run: python -m harnesslib wf-guard
+        env:
+          # On a pull request the WF-02 baseline is read from the base commit, so a pull request
+          # cannot baseline its own new findings. A push reads the checkout.
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE"}
       - name: Suppression audit (HX-SUPPRESS)
         if: always()
         run: python -m harnesslib suppression-audit
@@ -696,9 +700,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
           overwrite: true
-      - name: Job status (the verdict's rules for PR-09, WF-01, HX-SUPPRESS)
+      - name: Job status (the verdict's rules for PR-09, WF-01, WF-02, HX-SUPPRESS)
         if: always()
-        run: python -m harnesslib job-status --job "PR-09, WF-01, HX-SUPPRESS" --check PR-09 --check WF-01 --check HX-SUPPRESS
+        run: python -m harnesslib job-status --job "PR-09, WF-01, WF-02, HX-SUPPRESS" --check PR-09 --check WF-01 --check WF-02 --check HX-SUPPRESS
 
   # ------------------------------------------------------------------ HX-SELFTEST
   # The harness's own tests: harness/tests, the advisory watch and repo-baseline (pytest, the

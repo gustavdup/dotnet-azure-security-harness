@@ -55,7 +55,8 @@ rules:
   dependency-review-license: "Use a package with an allowed licence, or drop the change."
   dependency-review-denied: "This package is on the deny list; use another package."
 
-  # WF-01 (harnesslib guards.WF_RULES): one fix per kind of problem.
+  # WF-01 gate integrity and WF-02 workflow hygiene (harnesslib guards.WF_RULES; the hygiene rules are
+  # guards.WF_HYGIENE_RULES): one fix per kind of problem.
   wf-verdict-continue-on-error: "Remove continue-on-error from the verdict job. The required check must fail when the harness fails; copy the template's verdict job (harness/templates/caller/pr-gate.yml)."
   wf-verdict-template: "Copy the verdict job from harness/templates/caller/pr-gate.yml unchanged (only the needs name may differ)."
   wf-verdict-if: "Set if: always() on the verdict job, as in the template, so a failed or skipped harness still gives a red verdict."
@@ -114,6 +115,8 @@ reasons:
   "*:results_not_trusted": { what: "Not counted: this check's job had its results changed after they were sealed (see HX-RESULTS). The check blocks whatever its rollout mode; nothing it reported is shown.", fix: "Fix HX-RESULTS; this check then reports normally." }
   "*:results_not_verified": { what: "Not counted: the job that runs this check published no seal for its results (it crashed or was cancelled).", fix: "Re-run the failed jobs. Open the {job} log if it repeats." }
   "*:missing_result": { what: "No result: the job that runs this check did not report it (it crashed, was cancelled or was skipped). Missing is never a pass.", fix: "Open the {job} log and re-run the failed jobs." }
+  "WF-02:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
+  "WF-02:backlog_only": { what: "Workflow hygiene findings that are in the dated baseline (rollout.yml baselines.workflows): they warn until the baseline expires.", fix: "Fix them before the baseline's expires date; HX-POLICY then blocks every pull request until it is renewed or they are fixed." }
   "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
 
 checks:
@@ -131,7 +134,8 @@ checks:
   PR-07: { what: "Checkov found a problem in infra/.", fix: "Fix the Bicep in infra/ at that line." }
   PR-07-BASICAUTH: { what: "A web app allows basic-auth publishing.", fix: "Add basicPublishingCredentialsPolicies scm and ftp with allow: false (harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep)." }
   PR-09: { what: "The .NET SDK in global.json is behind a security release or out of support.", fix: "Raise global.json to the newest SDK in the same feature band." }
-  WF-01: { what: "A workflow is less hardened than the harness requires.", fix: "Pin actions to a full SHA, set permissions per job, persist-credentials: false, timeout-minutes, no secrets on pull request jobs." }
+  WF-01: { what: "A workflow change weakens the gate itself (the verdict job, the harness source or pin, pull_request_target, secrets or a self-hosted runner on pull requests). This check always blocks.", fix: "Undo the change, or copy the job from the caller templates (harness/templates/caller/). There is no exception for these." }
+  WF-02: { what: "A workflow is less hardened than the harness requires (unpinned actions, missing permissions: {}, timeouts or persist-credentials: false, or dependabot.yml out of step).", fix: "Pin actions to a full SHA, set permissions per job, persist-credentials: false, timeout-minutes. Existing findings in older workflows can go in a dated baseline (python -m harnesslib wf-baseline; harness/README.md#rollout-dates); new ones block." }
   HX-SELFTEST: { what: "The harness's own tests failed: this change breaks the gate's code, config or paths.", fix: "Open the {job} log for the failing test. Run the three suites locally (commands in harness/README.md) and fix the change." }
   HX-ACTIONLINT: { what: "actionlint found a problem in a workflow or a caller template.", fix: "Open the {job} log; the actionlint step prints file, line and rule. Fix the workflow and push." }
   HX-SUPPRESS: { what: "A scanner ignore file, or a project setting that switches NuGet Audit off or suppresses an advisory, would hide findings outside suppressions.yml.", fix: "Remove it. If an exception is needed, add a dated entry to suppressions.yml (harness/README.md#suppressions)." }

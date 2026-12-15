@@ -108,7 +108,7 @@ cd harness/github/repo-baseline
 ./repo-baseline verify --repo owner/name
 ./repo-baseline verify --repo owner/name --result-file .harness-output/results/GH-BASELINE.result
 
-# Write out/dependabot.yml and out/CODEOWNERS
+# Write out/dependabot.yml (a copy of harness/templates/dependabot/dependabot.yml) and out/CODEOWNERS
 ./repo-baseline generate
 
 # Print the Entra federated-credential subjects (exact prefix read from GitHub)
@@ -319,8 +319,8 @@ From `grep -rn "# VERIFY"` across the tool, plus the README:
    nightly run.
 8. Org-level OIDC subject template handling; verify reads only the repo template
    (`planner.py`, README).
-9. The ASP.NET Zero solution folder for Dependabot (`nuget_directory`, likely
-   `aspnet-core/`) (`baseline.toml`).
+9. The ASP.NET Zero solution folder for Dependabot (the nuget entry's `directory` in
+   `.github/dependabot.yml` and `directories` in `.harness/updates.yml`, likely `aspnet-core/`).
 10. GitHub App permission names for `estate-reader` (`VERIFY-SAMPLE.md`).
 11. Python 3.12 on the runner image used by `nightly-estate` (README).
 
@@ -336,6 +336,12 @@ Every label `.github/dependabot.yml` puts on its pull requests must exist, or De
 `.github/dependabot.yml` (read from the repo checkout) plus `[labels]` in `baseline.toml`, which
 sets colours and descriptions. `plan` lists the missing ones, `--apply` creates only those
 (idempotent), and `verify` reports FAIL for each missing label.
+
+From 3.2.0 the shipped `[labels]` also lists the labels the harness itself sets:
+`security-update` and `routine-update` (added to every grouped Dependabot pull request by the
+`labels` job in `dependabot-auto-merge.yml`), `harness-release`, `harness: warnings`,
+`harness-finding`, `severity:critical`, `severity:high` and `kev`. A repo installed with 3.1.x adds
+these lines to its `.harness/baseline.toml` `[labels]` and runs `plan --apply` once.
 
 ## Token permissions
 

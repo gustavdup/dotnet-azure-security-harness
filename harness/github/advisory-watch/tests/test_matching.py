@@ -4,7 +4,8 @@ from advisory_watch.feeds.base import FetchContext
 from advisory_watch.feeds.cisa_kev import CisaKev
 from advisory_watch.matching import match_advisory, match_all
 from advisory_watch.models import Advisory, Affected
-from advisory_watch.rules import should_page
+from advisory_watch.rules import notify_rule, should_page
+from advisory_watch.runner import _match_payload
 
 from .conftest import NOW, comp
 
@@ -123,14 +124,20 @@ def test_confidence_cap_keeps_release_hints_low(components):
     assert match_advisory(adv, replace(abp, version="10.5.2")) is None
 
 
-def test_critical_internet_facing_pages_but_not_internal(components, rules):
+def test_critical_internet_facing_notifies_with_escalation_but_never_pages(components, rules):
+    """G4: only KEV pages. A critical advisory on an internet-facing component goes to Teams with a
+    24-hour escalation (notify_when), and an internal one is an ordinary Teams match."""
     adv = Advisory(feed="msrc", advisory_id="CVE-1", title="t", severity="critical",
                    affected=[Affected(kind="product", vendor="Microsoft", name="Azure SQL Database")])
     sql = comp(components, "azure-sql")  # internet_facing: false
     m = match_advisory(adv, sql)
-    assert m.confidence == "high" and should_page(m, rules) == (False, None)
+    assert m.confidence == "high" and should_page(m, rules) == (False, None) and notify_rule(m, rules) is None
     m2 = match_advisory(adv, replace(sql, internet_facing=True))
-    assert should_page(m2, rules) == (True, "critical-internet-facing")
+    assert should_page(m2, rules) == (False, None)
+    rule = notify_rule(m2, rules)
+    assert rule["name"] == "critical-internet-facing" and rule["escalate_if_open_hours"] == 24
+    p = _match_payload(m2, "advisory-watch", False, None, None, rule)
+    assert p["page"] is False and "Escalates if still open after 24 h" in p["summary"] and "Pages" not in p["summary"]
 
 
 def test_high_severity_internet_facing_does_not_page(components, rules):
