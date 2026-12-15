@@ -541,9 +541,13 @@ A draft pull request runs the **quick checks** only: secrets and key files (PR-0
 Semgrep (PR-02, PR-02-HX, PR-05), and the workflow and policy guards (PR-09, WF-01, WF-02,
 HX-SUPPRESS, HX-POLICY, HX-RESULTS). The build, NuGet Audit, analysers, unit and security tests,
 Checkov, dependency review and CodeQL wait. Their rows read "not run:
-draft", and the `verdict` check stays red on a draft on purpose: "Draft: quick checks only. Full
-checks run when marked ready for review." Marking the pull request ready (`gh pr ready`) runs the
-full gate on its head commit; every later push to it runs the full gate too. The one pull
+draft". The required check does not run on a draft (3.3): the caller's verdict job reports
+as **Draft: quick checks** instead, green when the quick checks pass and red when they find
+something, with one plain line: "Draft: quick checks passed. The full security checks run when you
+mark this pull request ready for review (gh pr ready). Merging needs the full checks." (or "Draft:
+N problems found, see below."). The required `verdict` shows as "Expected, waiting for status",
+which never counts as passed. Marking the pull request ready (`gh pr ready`) runs the full gate on
+its head commit, which reports `verdict`; every later push to it runs the full gate too. The one pull
 request comment is updated on drafts as well: the draft headline, the quick-check results with
 their fixes, and the checks not run, so a coding agent can read what to fix.
 
@@ -559,15 +563,21 @@ suggests converting it to a draft while iterating.
 | Mistake | What happens |
 | --- | --- |
 | Forget to open as a draft | Every push runs the full gate: more Actions minutes, same safety |
-| Forget to mark ready | `verdict` stays red; the pull request cannot merge until it is marked ready and the full gate passes |
+| Forget to mark ready | `verdict` stays "expected"; the pull request cannot merge until it is marked ready and the full gate passes |
 | Mark ready too early | The full gate runs; convert back with `gh pr ready --undo` to iterate cheaply |
 | A caller without `ready_for_review` | Marking ready starts no run; push a commit (or update the caller) to run the full gate |
 
 Forgetting costs minutes, never safety: a draft verdict is never a pass, and the draft flag comes
-from GitHub's event payload, not from anything in the pull request.
+from GitHub's event payload, not from anything in the pull request. The job's name and its exit
+code read the same harness output, so only a full run's pass can turn `verdict` green, and WF-01
+holds the caller's verdict job (its name expression included) to the template.
 
-**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped, and
-`verdict` red with the draft message. Mark it ready: a new run with every job.
+**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped,
+"Draft: quick checks" green (or red with the problems), and in the merge box `verdict` expected,
+waiting for status. Mark it ready: a new run with every job, and `verdict` reports.
+
+**Upgrading from 3.2.1:** copy the `verdict` job from the 3.3 caller template (its `name:` is now an
+expression). WF-01 fails an older verdict job as "differs from the template job".
 
 ---
 

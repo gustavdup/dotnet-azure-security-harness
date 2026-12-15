@@ -54,7 +54,9 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 
 On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
 Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
-is `DRAFT`, never a pass. Mark the pull request ready for review to run the full gate
+is `DRAFT`, never a pass. The caller's verdict job then reports as "Draft: quick checks" (green
+when the quick checks pass, red when they find something), and the required `verdict` waits as
+"expected" until the full run (3.3). Mark the pull request ready for review to run the full gate
 (SETUP-GUIDE 1.13).
 
 A job is red when one of its checks would block, or could not finish (INFRA). It stays green
