@@ -90,25 +90,174 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
 
 # --------------------------------------------------------------------------- EST-07
 
+# Days from first detection (the alert's created_at) until an open alert is overdue. KEV: 2 days, or
+# the KEV catalogue's due date when that is earlier. They match the suppression caps by severity
+# (policy.MAX_LIFE_DAYS), so "how long may it stay open" has one answer. Low has no deadline.
+DEADLINE_DAYS = {"kev": 2, "critical": 7, "high": 30, "medium": 90}
+SEVERITY_ORDER = ("kev", "critical", "high", "medium", "low")
+# Dependabot names medium "medium" in REST and "MODERATE" in GraphQL; NuGet says "Moderate".
+_SEV_ALIASES = {"moderate": "medium"}
 
-def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str]) -> Outcome:
+ALERTS_QUERY = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    vulnerabilityAlerts(first: 100, states: OPEN) {
+      nodes { number dependabotUpdate { error { errorType } pullRequest { number } } }
+    }
+  }
+}"""
+
+
+def norm_severity(s) -> str:
+    s = str(s or "").strip().lower()
+    return _SEV_ALIASES.get(s, s)
+
+
+def deadlines(cfg: dict) -> tuple[dict, list[str]]:
+    """Days per class from estate.yml github_alerts.deadlines (defaults DEADLINE_DAYS). The 3.1.x key
+    max_age_days_high (one limit for High and Critical) still works for this release, as the
+    critical and high deadlines, with a note to move to `deadlines`."""
+    days, notes = dict(DEADLINE_DAYS), []
+    raw = cfg.get("deadlines")
+    old = cfg.get("max_age_days_high")
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k in days:
+                days[k] = int(v)
+        if old is not None:
+            notes.append("estate.yml github_alerts.max_age_days_high is ignored because `deadlines` is set; remove it")
+    elif old is not None:
+        days["critical"] = days["high"] = int(old)
+        notes.append(f"estate.yml github_alerts.max_age_days_high ({int(old)}) is deprecated: it sets the critical and high "
+                     "deadlines for this release only. Replace it with `deadlines: {kev: 2, critical: 7, high: 30, medium: 90}`")
+    return days, notes
+
+
+def kev_due_dates(kev_json) -> dict[str, date]:
+    """CVE id -> KEV due date, from the CISA catalogue JSON. Entries without a readable date are left out."""
+    out = {}
+    for v in (kev_json or {}).get("vulnerabilities") or []:
+        if not isinstance(v, dict) or not v.get("cveID"):
+            continue
+        try:
+            out[str(v["cveID"]).upper()] = date.fromisoformat(str(v.get("dueDate"))[:10])
+        except ValueError:
+            out[str(v["cveID"]).upper()] = None
+    return out
+
+
+def _alert_cves(a: dict) -> list[str]:
+    adv = a.get("security_advisory") or {}
+    cves = [str(adv.get("cve_id") or "").upper()] if adv.get("cve_id") else []
+    cves += [str(i.get("value") or "").upper() for i in adv.get("identifiers") or []
+             if isinstance(i, dict) and str(i.get("type", "")).upper() == "CVE"]
+    return sorted({c for c in cves if c})
+
+
+def failed_updates(gh_graphql, repo: str) -> tuple[dict[int, str] | None, str]:
+    """{alert number: Dependabot errorType} for open alerts whose security update failed (an error and
+    no pull request), from GraphQL RepositoryVulnerabilityAlert.dependabotUpdate. Only the error code
+    is kept, never the error's title or body. (None, why) when it cannot be read."""
+    if gh_graphql is None:
+        return None, "no GraphQL reader"
+    owner, _, name = repo.partition("/")
+    try:
+        code, body = gh_graphql(ALERTS_QUERY, {"owner": owner, "name": name})
+    except Exception as exc:  # a reader problem must never hide overdue alerts
+        return None, type(exc).__name__
+    if code != 200 or not isinstance(body, dict) or body.get("errors") or not body.get("data"):
+        return None, f"GraphQL HTTP {code}" + (" (errors)" if isinstance(body, dict) and body.get("errors") else "")
+    nodes = ((((body["data"].get("repository") or {}).get("vulnerabilityAlerts")) or {}).get("nodes")) or []
+    out = {}
+    for n in nodes:
+        upd = (n or {}).get("dependabotUpdate") or {}
+        err = upd.get("error")
+        if err and not upd.get("pullRequest"):
+            out[int(n["number"])] = re.sub(r"[^a-z0-9_.-]", "", str(err.get("errorType") or "unknown").lower())[:60] or "unknown"
+    return out, ""
+
+
+def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due: dict | None,
+                          failed: dict[int, str] | None, suppressed: set[str]) -> list[dict]:
+    """One structured row per open Dependabot alert: ids, package, severity, KEV, first detection,
+    due date, overdue, Dependabot's update error. Built from structured fields only (no advisory text)."""
+    rows = []
+    today = now.date()
+    for a in alerts:
+        adv = a.get("security_advisory") or {}
+        dep = a.get("dependency") or {}
+        pkg = dep.get("package") or {}
+        sev = norm_severity(adv.get("severity") or (a.get("security_vulnerability") or {}).get("severity"))
+        cves = _alert_cves(a)
+        kev_hits = [c for c in cves if kev_due is not None and c in kev_due]
+        first = _parse_ts(a["created_at"])
+        cls = "kev" if kev_hits else sev
+        due = None
+        if cls in days:
+            due = (first + timedelta(days=days[cls])).date()
+            kdues = [kev_due[c] for c in kev_hits if kev_due.get(c)]
+            if kdues:
+                due = min([due] + kdues)
+        ghsa = str(adv.get("ghsa_id") or "")
+        num = a.get("number")
+        patched = ((a.get("security_vulnerability") or {}).get("first_patched_version") or {}).get("identifier")
+        rows.append({
+            "number": num, "ghsa": ghsa, "cves": cves, "package": str(pkg.get("name") or "?"),
+            "ecosystem": str(pkg.get("ecosystem") or ""), "manifest": str(dep.get("manifest_path") or ""),
+            "scope": str(dep.get("scope") or ""), "severity": sev, "kev": bool(kev_hits), "class": cls,
+            "first_detected": first.strftime("%Y-%m-%dT%H:%M:%SZ"), "due": due.isoformat() if due else None,
+            "days_left": (due - today).days if due else None, "overdue": bool(due and today > due),
+            "fixed_version": patched, "update_error": (failed or {}).get(int(num)) if isinstance(num, int) else None,
+            "suppressed": ghsa in suppressed, "url": a.get("html_url") or None,
+        })
+    return rows
+
+
+def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
+                  gh_graphql=None, kev_json=None, report: dict | None = None) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
-    scanning alerts when those tiers are on."""
-    problems, infra, checked, no_analysis = [], [], 0, False
-    max_age = int(cfg.get("max_age_days_high", 7))
+    scanning alerts when those tiers are on.
+
+    Dependabot alerts have a due date by class (deadlines()): FAIL when one is past it. Open
+    critical, high and KEV alerts that are not yet due are listed in the detail at once ("not yet
+    due"), so a person sees them the first night without the check blocking. A failed Dependabot
+    security update (GraphQL dependabotUpdate.error with no pull request) FAILs too: nothing will
+    fix that alert on its own. gh_graphql(query, variables) -> (status, JSON); kev_json: the CISA
+    catalogue, to class alerts whose CVE is in KEV. Either missing only adds a note.
+    report: filled with the per-alert rows and the summary (the JSON findings file)."""
+    problems, infra, notes, checked, no_analysis = [], [], [], 0, False
+    days, cfg_notes = deadlines(cfg)
+    notes += cfg_notes
+    kev_due = kev_due_dates(kev_json) if kev_json else None
+    if kev_due is None:
+        notes.append("KEV join unavailable this run (alerts classed by severity only)")
+    rows: list[dict] = []
+    summary: dict = {}
     code, body = gh_get(f"/repos/{repo}/dependabot/alerts?state=open&per_page=100")
     checked += 1
     if code != 200 or not isinstance(body, list):
         infra.append(f"dependabot alerts: HTTP {code}")
     else:
-        for a in body:
-            sev = ((a.get("security_advisory") or {}).get("severity") or "").lower()
-            ghsa = (a.get("security_advisory") or {}).get("ghsa_id", "")
-            if sev in ("high", "critical") and ghsa not in suppressed:
-                age = (now - _parse_ts(a["created_at"])).days
-                if age > max_age:
-                    pkg = ((a.get("dependency") or {}).get("package") or {}).get("name", "?")
-                    problems.append(f"Dependabot #{a.get('number')} {sev} {pkg} {ghsa} open {age} days")
+        failed, why = failed_updates(gh_graphql, repo) if body else ({}, "")
+        if failed is None:
+            notes.append(f"failed Dependabot security updates could not be read ({why})")
+        rows = dependabot_alert_rows(body, now, days, kev_due, failed, suppressed)
+        live = [r for r in rows if not r["suppressed"]]
+        for r in sorted((r for r in live if r["overdue"]), key=lambda r: r["due"]):
+            problems.append(f"Dependabot #{r['number']} {r['class']} {r['package']} {r['ghsa']} overdue since {r['due']}")
+        for r in (r for r in live if r["update_error"]):
+            problems.append(f"Dependabot could not fix {r['ghsa']} in {r['package']} (#{r['number']}): {r['update_error']}")
+        waiting = sorted((r for r in live if not r["overdue"] and r["class"] in ("kev", "critical", "high") and r["due"]),
+                         key=lambda r: r["due"])
+        counts = {s: sum(1 for r in live if r["class"] == s) for s in SEVERITY_ORDER}
+        dated = [r["due"] for r in live if r["due"] and not r["overdue"]]
+        summary = {"open": len(live), "suppressed": len(rows) - len(live), "by_class": counts,
+                   "overdue": sum(1 for r in live if r["overdue"]),
+                   "failed_updates": sum(1 for r in live if r["update_error"]),
+                   "not_yet_due_critical_high": len(waiting), "nearest_due": min(dated) if dated else None,
+                   "deadline_days": days, "kev_joined": kev_due is not None, "update_errors_read": failed is not None}
+        if waiting:
+            notes.insert(0, "not yet due: " + "; ".join(f"#{r['number']} {r['class']} {r['package']} {r['ghsa']} due {r['due']}"
+                                                         for r in waiting[:5]) + (f" (+{len(waiting) - 5} more)" if len(waiting) > 5 else ""))
     if tiers.get("code_security"):
         checked += 1
         code, body = gh_get(f"/repos/{repo}/code-scanning/alerts?state=open&per_page=100")
@@ -120,8 +269,8 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             infra.append(f"code scanning alerts: HTTP {code}")
         else:
             for a in body:
-                sev = ((a.get("rule") or {}).get("security_severity_level") or "").lower()
-                if sev in ("high", "critical") and (now - _parse_ts(a["created_at"])).days > max_age:
+                sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
+                if sev in ("high", "critical") and (now - _parse_ts(a["created_at"])).days > days[sev]:
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
     if tiers.get("secret_protection"):
         checked += 1
@@ -132,13 +281,30 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             for a in body:
                 problems.append(f"secret scanning #{a.get('number')} {a.get('secret_type_display_name', a.get('secret_type'))}"
                                 + (" (push protection bypassed)" if a.get("push_protection_bypassed") else ""))
+    if report is not None:
+        report.update({"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "repository": repo, "summary": summary,
+                       "dependabot_alerts": rows, "notes": notes})
+    head = ""
+    if summary:
+        c = summary["by_class"]
+        head = (f"{summary['open']} open Dependabot alerts (KEV {c['kev']}, critical {c['critical']}, high {c['high']}, "
+                f"medium {c['medium']}, low {c['low']}); overdue {summary['overdue']}; failed updates {summary['failed_updates']}; "
+                f"nearest due {summary['nearest_due'] or '-'}")
+    tail = "; ".join(notes)
     if problems:
-        return Outcome("FAIL", "open_security_alerts", checked - 1, checked, new_findings=len(problems),
-                       detail="; ".join(problems[:10]) + (f" (also INFRA: {'; '.join(infra)})" if infra else ""))
+        reasons = []
+        if any(not p.startswith("Dependabot could not fix") for p in problems):
+            reasons.append("open_security_alerts")
+        if any(p.startswith("Dependabot could not fix") for p in problems):
+            reasons.append("security_update_failed")
+        detail = "; ".join(problems[:8]) + (f". {head}" if head else "") + (f". {tail}" if tail else "") \
+            + (f" (also INFRA: {'; '.join(infra)})" if infra else "")
+        return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(problems), detail=detail,
+                       findings=[{"file": None, "line": None, "message": p} for p in problems])
     if infra:
         reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
-        return Outcome("INFRA", reason, detail="; ".join(infra))
-    return Outcome("PASS", "ok", checked, checked)
+        return Outcome("INFRA", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
+    return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
 
 
 NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default branch yet (HTTP 404). It clears by "

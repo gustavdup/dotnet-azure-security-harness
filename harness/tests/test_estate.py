@@ -119,14 +119,14 @@ def test_kev_sweep_infra_cases():
 
 
 def test_github_alerts():
-    old = (NOW - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (NOW - timedelta(days=31)).strftime("%Y-%m-%dT%H:%M:%SZ")
     alerts = [{"number": 1, "created_at": old, "security_advisory": {"severity": "high", "ghsa_id": "GHSA-a"}, "dependency": {"package": {"name": "P"}}},
               {"number": 2, "created_at": old, "security_advisory": {"severity": "high", "ghsa_id": "GHSA-sup"}, "dependency": {"package": {"name": "Q"}}},
               {"number": 3, "created_at": old, "security_advisory": {"severity": "medium", "ghsa_id": "GHSA-m"}}]
     def get(path):
         return (200, alerts) if "dependabot" in path else (200, [{"number": 7, "secret_type": "x", "push_protection_bypassed": True}])
     o = E.github_alerts(get, "o/r", {"secret_protection": True}, NOW, {}, {"GHSA-sup"})
-    assert o.status == "FAIL" and "#1" in o.detail and "#2" not in o.detail and "bypassed" in o.detail
+    assert o.status == "FAIL" and "#1 high P GHSA-a overdue" in o.detail and "#2" not in o.detail and "bypassed" in o.detail
     assert E.github_alerts(lambda p: (403, None), "o/r", {}, NOW, {}, set()).status == "INFRA"
     assert E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, {}, set()).status == "PASS"
 
@@ -222,3 +222,113 @@ def test_approved_change_records_expire(tmp_path):
     (tmp_path / "a.yml").write_text("section: system admin\nexpires: 2026-12-20\n")
     (tmp_path / "b.yml").write_text("section: vpn ssl settings\nexpires: 2026-12-01\n")
     assert E.approved_change_keys(tmp_path, TODAY) == {"system admin"}
+
+
+# ---------------------------------------------------------------- EST-07 deadlines, KEV join, failed updates
+#
+# Fixtures: est07-dependabot-alerts.json (REST shape) and est07-graphql-alerts.json are built from
+# the test app's real open alerts on 15 Dec 2026 (owner and repo names replaced): 11 open npm
+# alerts, 5 high, all first detected 2026-12-15 09:48Z. The grouped npm security update failed
+# with security_update_not_possible; GraphQL shows that error on four minimatch alerts (its title
+# names braces, so only errorType is trusted), dependabotUpdate null or with no error on the rest.
+
+DETECTED = datetime(2026, 12, 15, 9, 48, tzinfo=timezone.utc)
+
+
+def _est07(fixtures, now, cfg=None, kev=None, gql=True, suppressed=frozenset(), report=None):
+    alerts = _load(fixtures, "est07-dependabot-alerts.json")
+    gq = _load(fixtures, "est07-graphql-alerts.json")
+    graphql = (lambda q, v: (200, gq)) if gql is True else gql
+    return E.github_alerts(lambda p: (200, alerts) if "dependabot" in p else (200, []), "o/r", {}, now, cfg or {},
+                           set(suppressed), gh_graphql=graphql, kev_json=kev, report=report)
+
+
+def test_est07_first_night_lists_not_yet_due_and_fails_on_failed_security_update(fixtures):
+    rep = {}
+    o = _est07(fixtures, DETECTED + timedelta(hours=15), report=rep, kev={"vulnerabilities": []})
+    # The failed security update fails at once: nothing will fix those alerts on its own.
+    assert o.status == "FAIL" and o.reason == "security_update_failed"
+    assert "Dependabot could not fix GHSA-7r86-cg39-jmmj in minimatch (#11): security_update_not_possible" in o.detail
+    # Only the error code, never Dependabot's free-text title or body.
+    assert "Has it been released" not in json.dumps(rep) and "cannot update braces" not in json.dumps(rep)
+    s = rep["summary"]
+    assert s["open"] == 11 and s["by_class"]["high"] == 5 and s["by_class"]["medium"] == 6
+    assert s["overdue"] == 0 and s["failed_updates"] == 4 and s["not_yet_due_critical_high"] == 5
+    assert s["nearest_due"] == "2027-01-14"           # high: 30 days from first detection
+    assert "11 open Dependabot alerts" in o.detail and "nearest due 2027-01-14" in o.detail
+    row = {r["number"]: r for r in rep["dependabot_alerts"]}
+    assert row[1]["update_error"] is None and row[2]["update_error"] is None      # error null / dependabotUpdate null
+    assert row[2]["due"] == "2027-03-15" and row[1]["class"] == "high" and not row[1]["kev"]
+
+
+def test_est07_without_failed_updates_passes_with_notice_until_due(fixtures):
+    no_err = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"nodes": []}}}})  # noqa: E731
+    o = _est07(fixtures, DETECTED + timedelta(days=29), gql=no_err, kev={"vulnerabilities": []})
+    assert o.status == "PASS" and "not yet due: #1 high braces" in o.detail
+    o = _est07(fixtures, DETECTED + timedelta(days=31), gql=no_err, kev={"vulnerabilities": []})
+    assert o.status == "FAIL" and o.reason == "open_security_alerts" and o.new_findings == 5
+    assert "overdue since 2027-01-14" in o.detail
+    o = _est07(fixtures, DETECTED + timedelta(days=91), gql=no_err, kev={"vulnerabilities": []})
+    assert o.new_findings == 11                        # medium: 90 days
+
+
+def test_est07_kev_join_uses_two_days_or_the_earlier_kev_due_date(fixtures):
+    """Synthetic KEV entries for two of the fixture's CVEs (they are not in the real catalogue)."""
+    kev = {"vulnerabilities": [{"cveID": "CVE-2024-4068", "dueDate": "2027-02-01"},     # later than +2 days
+                               {"cveID": "CVE-2025-64756", "dueDate": "2026-12-01"}]}  # already past
+    rep = {}
+    no_err = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"nodes": []}}}})  # noqa: E731
+    o = _est07(fixtures, DETECTED + timedelta(hours=15), kev=kev, gql=no_err, report=rep)
+    row = {r["number"]: r for r in rep["dependabot_alerts"]}
+    assert row[1]["kev"] and row[1]["class"] == "kev" and row[1]["due"] == "2026-12-17"
+    assert row[5]["due"] == "2026-12-01" and row[5]["overdue"]          # old KEV entry: overdue the first night
+    assert o.status == "FAIL" and "#5 kev glob GHSA-5j98-mcp5-4vw2 overdue since 2026-12-01" in o.detail
+    assert rep["summary"]["by_class"]["kev"] == 2
+
+
+def test_est07_readers_missing_never_hide_overdue_alerts(fixtures):
+    boom = lambda q, v: (_ for _ in ()).throw(RuntimeError("x"))  # noqa: E731
+    o = _est07(fixtures, DETECTED + timedelta(days=31), gql=boom, kev=None)
+    assert o.status == "FAIL" and o.new_findings == 5
+    assert "failed Dependabot security updates could not be read" in o.detail and "KEV join unavailable" in o.detail
+    o = _est07(fixtures, DETECTED + timedelta(days=31), gql=lambda q, v: (403, None))
+    assert o.status == "FAIL" and "GraphQL HTTP 403" in o.detail
+
+
+def test_est07_suppression_covers_overdue_and_failed_update(fixtures):
+    sup = {"GHSA-7r86-cg39-jmmj", "GHSA-g3hv-75wg-m249", "GHSA-c859-jr93-m5j4"}
+    o = _est07(fixtures, DETECTED + timedelta(hours=15), suppressed=sup)
+    assert o.status == "PASS" and "could not fix" not in o.detail
+
+
+def test_est07_deadline_config_and_old_key_alias():
+    assert E.deadlines({}) == (E.DEADLINE_DAYS, [])
+    days, notes = E.deadlines({"max_age_days_high": 7})
+    assert days["critical"] == days["high"] == 7 and days["medium"] == 90 and "deprecated" in notes[0]
+    days, notes = E.deadlines({"deadlines": {"high": 14}, "max_age_days_high": 7})
+    assert days["high"] == 14 and days["critical"] == 7 and "ignored" in notes[0]
+
+
+def test_est07_shipped_estate_yml_uses_the_defaults():
+    import yaml
+    for p in (Path(E.__file__).parents[2] / "config" / "estate.yml", Path(E.__file__).parents[2] / "templates" / "settings" / "estate.yml"):
+        cfg = yaml.safe_load(p.read_text())["github_alerts"]
+        assert E.deadlines(cfg) == (E.DEADLINE_DAYS, []), p
+
+
+def test_est07_alerts_out_file(fixtures, tmp_path, monkeypatch):
+    """The CLI writes the per-alert rows for the later collector and dashboards (not sent to Azure)."""
+    import harnesslib.__main__ as cli
+    alerts, gq = _load(fixtures, "est07-dependabot-alerts.json"), _load(fixtures, "est07-graphql-alerts.json")
+    monkeypatch.setattr(cli, "gh_get", lambda path, tok=None: (200, alerts) if "dependabot" in path else (200, []))
+    monkeypatch.setattr(cli, "gh_graphql", lambda q, v, tok=None: (200, gq))
+    monkeypatch.setattr(cli, "http_json", lambda url: {"vulnerabilities": []})
+    monkeypatch.setattr(cli.estate, "now_utc", lambda: DETECTED + timedelta(hours=15))
+    monkeypatch.setattr(cli, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(cli, "FINDINGS", tmp_path / "findings")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    out = tmp_path / "archive" / "dependabot-alerts.json"
+    assert cli.main(["estate", "EST-07", "--alerts-out", str(out)]) == 0
+    data = json.loads(out.read_text())
+    assert data["summary"]["open"] == 11 and len(data["dependabot_alerts"]) == 11
+    assert "STATUS=FAIL" in (tmp_path / "results" / "EST-07.result").read_text()

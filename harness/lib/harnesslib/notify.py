@@ -109,11 +109,34 @@ def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
 # --------------------------------------------------------------------------- payloads from results
 
 
-def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, workflow: str, run_url: str | None) -> dict:
+# Checks whose FAIL carries the real advisory severity from their findings (G8): a critical NuGet
+# advisory found by the default-branch rescan is sent as critical, not as the registry's "high".
+FINDING_SEVERITY_CHECKS = ("EST-06",)
+_SEV_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def finding_severity(findings: list[dict]) -> str | None:
+    """The highest severity among a check's findings (NuGet says Low, Moderate, High, Critical), or None."""
+    best = None
+    for f in findings or []:
+        s = str((f or {}).get("severity") or "").strip().lower()
+        s = "medium" if s == "moderate" else s
+        if s in _SEV_RANK and (best is None or _SEV_RANK[s] > _SEV_RANK[best]):
+            best = s
+    return best
+
+
+def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, workflow: str, run_url: str | None,
+                        severity: str | None = None) -> dict:
+    """severity: the real severity from the check's findings (finding_severity). A FAIL takes it when
+    it is higher than the registry's per-check default (critical stays critical)."""
     status = r.status if r.status in ("PASS", "FAIL", "INFRA") else "INFRA"
     if outcome == "PASS":
         status = "PASS"
-    sev = (check_def.severity if check_def else "high") if status == "FAIL" else ("medium" if status == "INFRA" else "info")
+    base = check_def.severity if check_def else "high"
+    if severity in _SEV_RANK and _SEV_RANK[severity] > _SEV_RANK.get(base, 0):
+        base = severity  # raised only: a low finding never moves a FAIL off its usual route
+    sev = base if status == "FAIL" else ("medium" if status == "INFRA" else "info")
     name = check_def.name if check_def else r.check_id
     page = bool(check_def and check_def.page_on_fail and status == "FAIL")
     summary = f"{r.reason}. {r.detail}".strip(". ") if r.detail else r.reason

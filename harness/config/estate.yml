@@ -22,7 +22,18 @@ dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
 # harness/config/app.yml.
 
 github_alerts:                        # EST-07
-  max_age_days_high: 7                # an open High or Critical Dependabot alert older than this fails
+  # Days from first detection (the alert's created date) until an open Dependabot alert is overdue
+  # and EST-07 fails. kev: an alert whose CVE is in the CISA KEV catalogue (2 days, or the KEV due
+  # date when earlier). Low has no deadline. The same limits as the suppression caps by severity.
+  # Open critical, high and KEV alerts not yet due are listed at once (detail and a run warning),
+  # without failing. A Dependabot security update that failed (no pull request, an error) fails
+  # at once: nothing fixes that alert on its own. Code scanning uses the critical and high values.
+  # The 3.1.x key max_age_days_high still works for 3.2.x only (it sets critical and high); replace it.
+  deadlines:
+    kev: 2
+    critical: 7
+    high: 30
+    medium: 90
   code_scanning: auto                 # auto = only when HARNESS_CODE_SECURITY is true
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 

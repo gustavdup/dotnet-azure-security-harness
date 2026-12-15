@@ -116,6 +116,27 @@ def gh_get(path: str, token_from: tuple[str, str] | None = None):
         return 0, None
 
 
+def gh_graphql(query: str, variables: dict, token_from: tuple[str, str] | None = None):
+    """(status, parsed JSON) for one GitHub GraphQL query, with the same token rules as gh_get."""
+    name, token = token_from or (tokens.JOB_TOKEN, tokens.clean(os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN")))
+    if token and not tokens.header_safe(token):
+        raise tokens.TokenRejected(tokens.unusable_message(name))
+    data = json.dumps({"query": query, "variables": variables}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/graphql", data=data, method="POST", headers={
+        "Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401 and name != tokens.JOB_TOKEN:
+            raise tokens.TokenRejected(tokens.rejected_message(name)) from None
+        return exc.code, None
+    except ValueError:
+        raise tokens.TokenRejected(tokens.unusable_message(name)) from None
+    except (urllib.error.URLError, TimeoutError):
+        return 0, None
+
+
 def gh_probe(token: str):
     """(status, lower-case headers) for one cheap API call with this token: the expiry header.
     Raises tokens.TokenRejected (never the header text) when the token cannot be sent at all."""
@@ -525,8 +546,25 @@ def cmd_estate(a):
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
             reader = tokens.pick(os.environ, "EST-07")
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
-            return estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
-                                        {s.finding for s in sup.active})
+            from advisory_watch.feeds.cisa_kev import URL
+            try:
+                kev = http_json(URL)
+            except Exception as exc:  # the KEV join is extra: without it alerts are classed by severity
+                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}); alerts classed by severity only", file=sys.stderr)
+                kev = None
+            rep: dict = {}
+            o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
+                                     {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
+                                     kev_json=kev, report=rep)
+            if a.alerts_out and rep:
+                Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+            n = (rep.get("summary") or {}).get("not_yet_due_critical_high")
+            if n:
+                # Seen on the run page the first night; does not change the check's outcome.
+                print(report.annotation("warning", f"EST-07: {n} critical, high or KEV Dependabot alert(s) open, not yet due; "
+                                                   f"nearest due {rep['summary'].get('nearest_due')}", title="EST-07 not yet due"))
+            return o
     elif a.check == "AW-HEARTBEAT":
         def run():
             return estate.watch_heartbeat(gh_get, repo, now, cfg.get("advisory_watch_heartbeat") or {})
@@ -757,7 +795,10 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
                           passed=row.get("passed", 0), total=row.get("total", 0))
         if row["outcome"] == "WARN":
             continue  # warnings live in the summary and the dashboard, not in channels
-        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url))
+        sev = (notify.finding_severity(result.read_findings(FINDINGS, row["check_id"]))
+               if row["check_id"] in notify.FINDING_SEVERITY_CHECKS else None)
+        out.append(notify.payload_from_result(r, "PASS" if row["outcome"] == "PASS" else row["outcome"], reg.find(row["check_id"]), workflow, run_url,
+                                              severity=sev))
     return out
 
 
@@ -906,6 +947,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
+    s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
     s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)

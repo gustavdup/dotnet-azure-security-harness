@@ -494,3 +494,23 @@ def test_manifest_coverage(tmp_path):
 def test_shipped_repo_manifests_are_all_covered():
     from harnesslib import updates as U
     assert U.manifest_coverage(REPO, REPO / ".github" / "dependabot.yml") == []
+
+
+def test_failed_security_update_run_warns_instead_of_not_tracked():
+    """The test app on 15 Dec 2026: app version updates off, the grouped npm security update run
+    failed (security_update_not_possible) and HX-VERSIONS showed NOT_TRACKED. Now a WARN that
+    points to EST-07 (which fails on the alerts with the GHSA and the error type)."""
+    from harnesslib import updates as U
+    upd = U.load_updates(REPO / "harness" / "config" / "updates.yml")
+    title = ("npm_and_yarn in /src/Sample.Web.Mvc for braces, glob, minimatch, minimatch, picomatch, summernote "
+             "- Update #1791994397")
+    assert V.security_run_deps(title) == ["braces", "glob", "minimatch", "minimatch", "picomatch", "summernote"]
+    assert V.security_run_deps("github_actions in /. - Update #1791993958") is None
+    failed = {"display_title": title, "conclusion": "failure", "created_at": "2026-12-14T00:48:24Z"}
+    rows = V._job_rows(upd, [failed], "", [], "", NOW, {}, {})
+    npm = next(r for r in rows if r["id"] == "npm")
+    assert npm["state"] == "WARN" and "last security update run failed" in npm["note"]
+    assert "braces, glob, minimatch, picomatch, summernote" in npm["note"] and "EST-07" in npm["note"]
+    # a later successful security run clears it
+    ok = {**failed, "conclusion": "success", "created_at": "2026-12-14T00:58:00Z"}
+    assert next(r for r in V._job_rows(upd, [failed, ok], "", [], "", NOW, {}, {}) if r["id"] == "npm")["state"] == "PASS"

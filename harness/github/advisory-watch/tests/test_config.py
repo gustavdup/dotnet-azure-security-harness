@@ -13,7 +13,8 @@ def test_shipped_files_load():
     assert {c.id for c in comps} >= {"dotnet-runtime", "abp-framework", "fortigate-vpn", "azure-sql", "app-service", "azure-functions", "key-vault", "entra-id", "github-actions"}
     assert next(c for c in comps if c.id == "fortigate-vpn").version == "unknown"
     rules = parse_rules(load_yaml(ROOT / "paging-rules.yml"))
-    assert [r["name"] for r in rules.page_when] == ["kev-any-component", "critical-internet-facing"]
+    assert [r["name"] for r in rules.page_when] == ["kev-any-component"]
+    assert [r["name"] for r in rules.notify_when] == ["critical-internet-facing"]
 
 
 def test_bad_manifest(tmp_path):
@@ -31,6 +32,13 @@ def test_bad_rules():
         parse_rules({"page_when": [{"severity": ["urgent"]}]})
     with pytest.raises(ConfigError):
         parse_rules({"page_when": [{"colour": "red"}]})
+    ok = {"page_when": [{"kev": True}]}
+    with pytest.raises(ConfigError, match="route must be teams"):
+        parse_rules({**ok, "notify_when": [{"name": "n", "route": "page"}]})
+    with pytest.raises(ConfigError, match="escalate_if_open_hours"):
+        parse_rules({**ok, "notify_when": [{"name": "n", "escalate_if_open_hours": 0}]})
+    with pytest.raises(ConfigError, match="unknown notify_when keys"):
+        parse_rules({**ok, "notify_when": [{"name": "n", "pager": True}]})
 
 
 def test_cli_config_error_exits_3(tmp_path):
