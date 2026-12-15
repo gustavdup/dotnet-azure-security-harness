@@ -698,7 +698,7 @@ def fingerprints(verdict: dict | None) -> tuple[list[str], list[str]]:
         found = [normalise(f) for f in r.get("findings") or [] if isinstance(f, dict)]
         base = ([_fp(cid, f.get("rule"), f.get("test"), f.get("package"), (GHSA.search(str(f.get("advisory") or "")) or [""])[0],
                      f.get("file"), "" if f.get("rule") or f.get("test") or f.get("package") else f.get("message")) for f in found]
-                or [_fp(cid, "check", r.get("reason"))])
+                or ["~" + _fp(cid, "check", r.get("reason"))[1:]])
         seen: dict = {}
         for k in base:
             seen[k] = seen.get(k, 0) + 1
@@ -712,6 +712,16 @@ def changes(prev: dict | None, keys: list[str], ran: list[str]) -> tuple[int, in
     if not prev or not isinstance(prev.get("keys"), list) or not isinstance(prev.get("ran"), list):
         return None
     both = set(ran) & {str(x) for x in prev["ran"]}
+    # A check known only as a whole on one side ("~" key: a row without findings) and by its
+    # findings on the other cannot be compared finding by finding: left out.
+    def level(ks):
+        out: dict = {}
+        for k in ks:
+            c, _, h = str(k).partition(":")
+            out.setdefault(c, set()).add(h.startswith("~"))
+        return out
+    a, b = level(keys), level(prev["keys"])
+    both -= {c for c in both if c in a and c in b and a[c] != b[c]}
     cur = {k for k in keys if k.split(":", 1)[0] in both}
     old = {str(k) for k in prev["keys"] if str(k).split(":", 1)[0] in both}
     return len(cur - old), len(old - cur)
