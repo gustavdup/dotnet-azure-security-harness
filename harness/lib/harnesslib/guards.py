@@ -313,9 +313,47 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
                     problems.append(f"{path}:{jname}: actions/checkout without persist-credentials: false")
     n = max(1, len(files))
     if problems:
+        found = [{**f, "rule": wf_rule(f["message"])} if wf_rule(f["message"]) else f for f in _findings(problems)]
         return Outcome("FAIL", "workflow_hardening", 0, n, new_findings=len(problems), detail="; ".join(problems[:8]),
-                       findings=_findings(problems))
+                       findings=found)
     return Outcome("PASS", "ok", n, n)
+
+
+# WF-01 rule ids, by the problem text (first match wins). The pull request comment looks each one up
+# in fix-hints.yml `rules:`, so a problem gets its own fix, not the general hardening list.
+WF_RULES = (
+    ("wf-verdict-continue-on-error", "verdict must not set continue-on-error"),
+    ("wf-verdict-template", "differs from the template job"),
+    ("wf-verdict-if", "verdict must have if: always()"),
+    ("wf-verdict-needs", "verdict must need the harness call"),
+    ("wf-verdict-output", "verdict must read needs."),
+    ("wf-verdict-duplicate", "named verdict"),
+    ("wf-verdict-duplicate", "jobs are named verdict"),
+    ("wf-verdict-placement", "is not in the workflow that calls the harness pr-gate"),
+    ("wf-verdict-name-expression", "is an expression that could render as"),
+    ("wf-pull-request-target", "uses pull_request_target"),
+    ("wf-harness-ref", "calls the harness at"),
+    ("wf-harness-source", "which is not the approved harness source"),
+    ("wf-harness-source", "calls a local workflow"),
+    ("wf-harness-image", "sets harness-image"),
+    ("wf-harness-missing", "no workflow calls"),
+    ("wf-top-permissions", "top-level permissions must be"),
+    ("wf-reusable-unpinned", "reusable workflow not pinned"),
+    ("wf-timeout", "no timeout-minutes"),
+    ("wf-runner", "self-hosted or VNet runner"),
+    ("wf-secrets-on-pr", "references secrets but can run on pull_request"),
+    ("wf-docker-unpinned", "not pinned by digest"),
+    ("wf-action-unpinned", "is not pinned to a full commit SHA"),
+    ("wf-persist-credentials", "without persist-credentials: false"),
+    ("wf-yaml", "not valid YAML"),
+)
+
+
+def wf_rule(message: str) -> str:
+    for rule, text in WF_RULES:
+        if text in message:
+            return rule
+    return ""
 
 
 def read_tree(root: Path, pattern: str) -> dict[str, str]:
@@ -328,7 +366,7 @@ def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
     in updates.yml and the gate says what to copy across."""
     if not problems:
         return o
-    found = [{"file": ".github/dependabot.yml", "line": None, "message": p} for p in problems]
+    found = [{"file": ".github/dependabot.yml", "line": None, "message": p, "rule": "wf-dependabot-drift"} for p in problems]
     detail = "; ".join(problems[:4]) + (f"; {o.detail}" if o.status == "FAIL" and o.detail else "")
     return Outcome("FAIL", "workflow_hardening+dependabot_config_drift" if o.status == "FAIL" else "dependabot_config_drift", o.passed, o.total + 1,
                    new_findings=(o.new_findings if o.status == "FAIL" else 0) + len(problems), detail=detail[:900],
