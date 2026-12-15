@@ -42,6 +42,30 @@ param activityRetentionDays int = 0
 @allowed([ 5, 10, 15 ])
 param evaluationFrequencyMinutes int = 5
 
+// Names and tags: the defaults are the names of installs from before 3.2.0, so a deploy by hand
+// without these parameters keeps an existing install's resources. setup.sh passes derived names for
+// a new install (see harness/azure/alerts/main.bicep).
+@description('Stem of this install, e.g. harness-app (derived rule names, harness-install tag).')
+param installStem string = 'harness'
+
+@description('legacy: harness-w6-kev-page, ... caf: alert-<installStem>-w6-exploited-vulnerability, ...')
+@allowed([ 'legacy', 'caf' ])
+param ruleNameStyle string = 'legacy'
+
+@description('Data collection rule name. Changing it on an existing install creates a new DCR with a new immutable id (AZURE_MONITOR_DCR_ID changes in every repo).')
+param dcrName string = 'dcr-harness-results'
+
+@description('Grafana dashboard resource name, 2 to 30 characters.')
+@minLength(2)
+@maxLength(30)
+param dashboardName string = 'security-harness'
+
+param tags object = {
+  workload: 'security-harness'
+  'harness-install': installStem
+  'managed-by': 'harness-setup'
+}
+
 var tableName = 'HarnessResults_CL'
 var streamName = 'Custom-${tableName}'
 var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
@@ -176,8 +200,9 @@ resource activityTable 'Microsoft.OperationalInsights/workspaces/tables@2022-10-
 }
 
 resource dcr 'Microsoft.Insights/dataCollectionRules@2023-03-11' = {
-  name: 'dcr-harness-results'
+  name: dcrName
   location: location
+  tags: tags
   kind: 'Direct'
   properties: {
     streamDeclarations: {
@@ -221,6 +246,8 @@ module dashboard '../grafana/dashboard.bicep' = {
   params: {
     workspaceName: workspaceName
     location: location
+    dashboardName: dashboardName
+    tags: tags
   }
   dependsOn: [ table ]
 }
@@ -262,7 +289,8 @@ var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(d
 
 var rules = [
   {
-    name: 'harness-w6-kev-page'
+    legacy: 'harness-w6-kev-page'
+    suffix: 'w6-exploited-vulnerability'
     display: 'Security harness: actively exploited vulnerability in something we run (W-6, page)'
     severity: 0
     actionGroup: pageActionGroupId
@@ -274,7 +302,8 @@ var rules = [
     deploy: true
   }
   {
-    name: 'harness-watch-missed'
+    legacy: 'harness-watch-missed'
+    suffix: 'advisory-watch-missed'
     display: 'Security harness: advisory watch has not run for 10 hours'
     severity: 2
     actionGroup: notifyActionGroupId
@@ -286,7 +315,8 @@ var rules = [
     deploy: true
   }
   {
-    name: 'harness-nightly-missed'
+    legacy: 'harness-nightly-missed'
+    suffix: 'nightly-check-missed'
     display: 'Security harness: nightly check has not run for 26 hours'
     severity: 2
     actionGroup: notifyActionGroupId
@@ -300,7 +330,8 @@ var rules = [
   {
     // Check rows from pushes to main only: pull request data uses its own RecordTypes (pr_run,
     // pr_check), and rows from before 3.2.0 have no event.
-    name: 'harness-verdict-failed-main'
+    legacy: 'harness-verdict-failed-main'
+    suffix: 'main-verdict-failed'
     display: 'Security harness: main branch verdict failed (deploys held)'
     severity: 2
     actionGroup: notifyActionGroupId
@@ -316,7 +347,8 @@ var rules = [
     // or when it changes: notify() sends an unchanged open finding again with route "summary", and
     // a page-route finding is W-6's. pr-gate is left out: a failing main already fires the verdict
     // rule above for the same run.
-    name: 'harness-alert-open'
+    legacy: 'harness-alert-open'
+    suffix: 'finding-opened'
     display: 'Security harness: critical or high finding opened (notify)'
     severity: 1
     actionGroup: notifyActionGroupId
@@ -328,7 +360,8 @@ var rules = [
     deploy: securityRulesEnabled
   }
   {
-    name: 'harness-overdue'
+    legacy: 'harness-overdue'
+    suffix: 'item-overdue'
     display: 'Security harness: security item past its due date (notify)'
     severity: 2
     actionGroup: notifyActionGroupId
@@ -340,7 +373,8 @@ var rules = [
     deploy: securityRulesEnabled
   }
   {
-    name: 'harness-overdue-kev'
+    legacy: 'harness-overdue-kev'
+    suffix: 'exploited-vulnerability-overdue'
     display: 'Security harness: actively exploited vulnerability past its due date (page)'
     severity: 0
     actionGroup: pageActionGroupId
@@ -354,8 +388,9 @@ var rules = [
 ]
 
 resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if (r.deploy && !empty(r.actionGroup)) {
-  name: r.name
+  name: ruleNameStyle == 'legacy' ? r.legacy : 'alert-${installStem}-${r.suffix}'
   location: location
+  tags: tags
   properties: {
     displayName: r.display
     severity: r.severity

@@ -338,7 +338,7 @@ The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml
 repo). This table is a copy for reading; the
 file wins if they differ.
 
-### Wake-up list (ag-harness-page: SMS and voice, any hour)
+### Wake-up list (the page action group, `ag-<stem>-page`: SMS and voice, any hour)
 
 **Acknowledge within 15 minutes or it escalates to the backup.** Acknowledge in the Azure portal
 (Monitor > Alerts > the alert > Change state > Acknowledged) or in the Azure mobile app. This
