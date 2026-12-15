@@ -598,9 +598,12 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 
 ## 8. Dashboards
 
-- **With Azure:** the Grafana dashboard `security-harness` (Azure Monitor dashboards with Grafana,
-  free in the portal; deployed by `harness/azure/results/main.bicep`) shows `HarnessResults_CL` and the
-  Azure alert tables together. See `harness/docs/SETUP-GUIDE.md` parts 2 and 3.
+- **With Azure:** three Grafana dashboards (Azure Monitor dashboards with Grafana, free in the portal;
+  deployed by `harness/azure/results/main.bicep`) show `HarnessResults_CL` and the Azure alert tables
+  together: `security-harness` (Action needed), `security-harness-health` (Harness health) and
+  `security-harness-activity` (Pull requests and Actions). Three nightly collector jobs add the data
+  the checks do not produce: Dependabot pull requests, Actions runs and each pull request gate run's
+  archive (`harness/lib/harnesslib/collect.py`). See `harness/docs/SETUP-GUIDE.md` parts 2 and 3.
 - **Without Azure:** each nightly and watch run uploads `dashboard/dashboard.html` inside its run
   archive. The job summary links the artefact. Download it and open it in a browser: it is one
   self-contained file with no external requests, built from the run's results plus 30 days of
@@ -636,7 +639,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/lib/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
 | `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example tests T01 to T04 |
 | `harness/report/build_dashboard.py` | Offline dashboard |
-| `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (dashboard) |
+| `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (the three dashboards) |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate locally with Docker |
 | `harness/tests/` | Unit tests (`pytest`) |

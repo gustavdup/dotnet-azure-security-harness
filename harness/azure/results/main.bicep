@@ -1,6 +1,6 @@
 // Harness results in Azure Monitor: the HarnessResults_CL table, a Direct-kind data collection
 // rule (no data collection endpoint needed; VERIFY in the target region), the Monitoring Metrics
-// Publisher role on that DCR for the harness identity, the harness dashboard (Azure Monitor
+// Publisher role on that DCR for the harness identity, the three harness dashboards (Azure Monitor
 // dashboards with Grafana, module ../grafana/dashboard.bicep), and alert rules on the harness rows
 // (wake-up item W-6, verdict failed on main, the missed-run alerts and, from 3.2.0, open critical or
 // high findings and overdue items).
@@ -55,10 +55,22 @@ param ruleNameStyle string = 'legacy'
 @description('Data collection rule name. Changing it on an existing install creates a new DCR with a new immutable id (AZURE_MONITOR_DCR_ID changes in every repo).')
 param dcrName string = 'dcr-harness-results'
 
-@description('Grafana dashboard resource name, 2 to 30 characters.')
+@description('"Action needed" Grafana dashboard resource name (the single dashboard before 3.3.1), 2 to 30 characters.')
 @minLength(2)
 @maxLength(30)
 param dashboardName string = 'security-harness'
+
+@description('"Harness health" Grafana dashboard resource name, 2 to 30 characters.')
+@minLength(2)
+@maxLength(30)
+#disable-next-line BCP335 // a dashboardName over 23 characters needs this name set (the deploy says so)
+param healthDashboardName string = '${dashboardName}-health'
+
+@description('"Pull requests and Actions" Grafana dashboard resource name, 2 to 30 characters.')
+@minLength(2)
+@maxLength(30)
+#disable-next-line BCP335 // a dashboardName over 21 characters needs this name set (the deploy says so)
+param activityDashboardName string = '${dashboardName}-activity'
 
 param tags object = {
   workload: 'security-harness'
@@ -82,17 +94,25 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 //
 // RecordTypes. Schema 1 (3.1.x): alert, result, check, warn_gate, suppression_expiring,
 // version_component, update_job, token_expiry, delivery. Schema 2 (3.2.0) adds:
-//   security_pr     open Dependabot pull request: pr_number, update_group, package, ghsa, severity,
-//                   kev, age_days, conclusion (verdict on the head), pr_state (review decision)
+//   security_pr     Dependabot pull request, open or merged/closed in the last 2 days (3.3.1 nightly
+//                   collector): pr_number, update_group, package, age_days, opened_at, merged_at,
+//                   pr_status (open, merged, closed), conclusion (the verdict job on the head),
+//                   pr_state (review decision)
 //   vuln_alert      open Dependabot alert: package, ecosystem, ghsa, cve, severity, fix_version,
 //                   dependency_scope, age_days, pr_number or update_error, kev, due, state
 //                   (EST-07, nightly; dedup_key EST-07:dependabot:<alert number>; due is the end
 //                   of the due day, so due < TimeGenerated turns true the night EST-07 calls it
 //                   overdue; suppressed alerts are sent as Acknowledged)
-//   inbox_snapshot  one marker row per collector run (no rows is not the same as did not run)
-//   workflow_run    an Actions run: workflow_file, event, conclusion, attempt, duration_s, pr_number
-//   pr_run          a pull request gate run: pr_number, overall, warnings, duration_s, event
+//   inbox_snapshot  one marker row per collector run (no rows is not the same as did not run):
+//                   source (the collector), outcome (PASS or INFRA), row_count, reason
+//   workflow_run    an Actions run: workflow_file, event, conclusion, attempt, duration_s,
+//                   billable_minutes (estimated), started_at, head_branch, pr_number
+//   pr_run          a pull request gate run: pr_number, overall, warnings, duration_s, event,
+//                   mode (draft or full), billable_minutes, started_at
 //   pr_check        one check of a pull request gate run: pr_number, check_id, outcome, mode
+// The collector rows (security_pr, inbox_snapshot, workflow_run, pr_run, pr_check) never carry
+// due, dedup_key or route, so the overdue and paging rules cannot match them either
+// (harnesslib/collect.py SEND_COLUMNS, tested in test_collect.py).
 //   finding_issue   the GitHub issue for a finding: issue_number, check_id, severity, kev, due, state
 // Rules below that read check rows (verdict failed on main, missed runs) filter on
 // RecordType == "check", so none of these new types can fire them or keep them quiet.
@@ -172,6 +192,15 @@ var columns = [
   { name: 'workflow_file', type: 'string' }
   { name: 'attempt', type: 'int' }
   { name: 'update_group', type: 'string' }
+  // 3.3.1: the nightly collectors (harnesslib/collect.py). Additive only; the schema level stays 2.
+  // A row from a collector reaching an older stream loses only these columns.
+  { name: 'started_at', type: 'datetime' }
+  { name: 'opened_at', type: 'datetime' }
+  { name: 'merged_at', type: 'datetime' }
+  { name: 'pr_status', type: 'string' }
+  { name: 'head_branch', type: 'string' }
+  { name: 'billable_minutes', type: 'int' }
+  { name: 'row_count', type: 'int' }
 ]
 
 resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
@@ -250,6 +279,8 @@ module dashboard '../grafana/dashboard.bicep' = {
     workspaceName: workspaceName
     location: location
     dashboardName: dashboardName
+    healthDashboardName: healthDashboardName
+    activityDashboardName: activityDashboardName
     tags: tags
   }
   dependsOn: [ table ]
@@ -434,3 +465,5 @@ output dcrResourceId string = dcr.id
 @description('Schema level of HarnessResults_CL and the DCR stream. setup.sh copies it to the Actions variable HARNESS_AZURE_SCHEMA of each connected repo; rows of a newer schema are sent only when it is high enough.')
 output schemaVersion int = 2
 output dashboardId string = dashboard.outputs.dashboardId
+output healthDashboardId string = dashboard.outputs.healthDashboardId
+output activityDashboardId string = dashboard.outputs.activityDashboardId

@@ -7,7 +7,7 @@ from pathlib import Path
 from harnesslib import doclinks
 
 ROOT = Path(__file__).resolve().parents[2]
-DASHBOARD = ROOT / "harness" / "azure" / "grafana" / "dashboard.json"
+DASHBOARDS = sorted((ROOT / "harness" / "azure" / "grafana").glob("dashboard-*.json"))
 MD_ANCHOR = re.compile(r"((?:harness/)?[A-Za-z0-9_./-]*README\.md)#([A-Za-z0-9_-]+)")
 
 
@@ -39,13 +39,14 @@ def test_links_point_at_head_not_a_commit():
     assert doclinks.url("rollout-dates", "https://github.example", "o/r") == \
         "https://github.example/o/r/blob/HEAD/harness/README.md#rollout-dates"
     assert doclinks.url("rollout-dates", "https://github.example", "") == "harness/README.md#rollout-dates"
-    text = DASHBOARD.read_text(encoding="utf-8")
+    assert len(DASHBOARDS) == 3
+    text = "".join(d.read_text(encoding="utf-8") for d in DASHBOARDS)
     assert "/blob/HEAD/harness/README.md#response-cards" in text
     assert not re.search(r'"/blob/", *iff\(isnotempty\(commit\)', text), "a dashboard link still uses the row's commit"
 
 
 def _readme_refs():
-    files = [ROOT / "harness" / "config" / "fix-hints.yml", DASHBOARD]
+    files = [ROOT / "harness" / "config" / "fix-hints.yml", *DASHBOARDS]
     files += sorted((ROOT / "harness" / "config").glob("*.yml")) + sorted((ROOT / ".github").rglob("*.yml"))
     files += sorted((ROOT / "harness" / "lib" / "harnesslib").glob("*.py"))
     for f in dict.fromkeys(files):
