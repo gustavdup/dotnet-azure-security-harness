@@ -31,6 +31,7 @@ Updated for 3.2.0 (December 2026). Highest value first. **Status**: Open (not st
 | 16 | **Richer security test examples**: low-privilege user, lockout, destination guard (tests refuse any non-test database), a pull request review checklist | The examples cover T01 to T04 only | Open | Nothing | M |
 | 17 | **Advisory watch, layer 1** (a faster first pass for critical advisories on the stack) | Layer 2 runs every 4 hours | Open | Nothing | M |
 | 18 | One folder per Azure alert rule (optional) | Easier to find and change one alert | Open | Nothing | S |
+| 19 | **Rename the required check to "Final verdict"**, with the draft check named "Draft verdict" (today `verdict` and "Draft: quick checks") | Makes the pair read clearly: a draft gets a draft verdict, merging needs the final one. GitHub matches required check names exactly (tested in 3.3: "Verdict" did not count as `verdict`), so the switch needs the ruleset's required check changed (repo-baseline `required_status_checks`) and every caller's name expression changed together, in one planned window per repo; pull requests open in between stay blocked. Update WF-01, the caller template, tests and docs in the same release | Open (optional) | Nothing | S |
 
 Also open, from the ideas in GAPS.md section C: added-lines-only custom lint, EF Core migration
 order lint, architecture tests per module, a permission matrix beyond T01 and T02, a
