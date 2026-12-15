@@ -39,9 +39,11 @@ Copilot work are tracked in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), not here
 
 ## Planned for 3.3 and 3.4
 
-See [ROADMAP-3.3.md](ROADMAP-3.3.md) (visibility: plain names, the pull request comment rewrite,
-the collectors and issues per finding, the three dashboards) and
-[ROADMAP-3.4.md](ROADMAP-3.4.md) (id aliases for a major version only). The gate restructure is a
+See [ROADMAP-3.3.md](ROADMAP-3.3.md) (solid, no new features: leftovers removed, plain names,
+the pull request comment with warnings, the three dashboards and the nightly data they need, a
+fresh install with Azure on, team docs) and [ROADMAP-3.4.md](ROADMAP-3.4.md) (new features: the
+2FA and access drift check, the drill suite, sign-in alert rules, an issue per finding, guard rules,
+more example tests, licence scan, a review checklist, Teams). The gate restructure is a
 GAPS.md item, only if gate minutes stay high after 3.2.1.
 Time-limited acceptance records are item 5 of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 
@@ -51,7 +53,7 @@ Time-limited acceptance records are item 5 of [SELF-IMPROVEMENT.md](SELF-IMPROVE
 |---|---|
 | Full-history secret scan (was "weekly full scan", first part) | 3.2.0: the manual Full security scan (`.github/workflows/full-scan.yml`): every branch and tag, grouped by secret, with the whole-tree code checks. Run by hand, never scheduled |
 | Local pre-commit secret hook | 3.2.0: `harness/templates/githooks/`, `harness/bin/install-hooks.sh` |
-| Dependabot alert poll (new alerts within hours) | Partial in 3.2.0: EST-07 deadlines by severity, the KEV join and failed security updates, nightly. The 4-hour collector and an issue per finding are in [ROADMAP-3.3.md](ROADMAP-3.3.md) |
+| Dependabot alert poll (new alerts within hours) | Partial in 3.2.0: EST-07 deadlines by severity, the KEV join and failed security updates, nightly. Dependabot security pull request rows in [ROADMAP-3.3.md](ROADMAP-3.3.md); an issue per finding in [ROADMAP-3.4.md](ROADMAP-3.4.md); a 4-hour collector is deferred ([GAPS.md](GAPS.md)) |
 | Central harness repo (the dependency of embedded mode) | 3.0.0 |
 | `.snk` key pairs, PR-02-HX as its own blocking check, code scanning rule in the ruleset, suppression caps for medium and low | 3.1.3 |
 | Lists moved out of a temporary folder into the repo | This folder (GAPS.md section B, item 3) |
