@@ -302,7 +302,7 @@ def test_webhook_url_host_only_everywhere():
         "url": "https://u:p4ss@hooks.example.com:8443/path/x?token=y", "secret": "s3cret", "insecure_ssl": "0"}}])
     o, st2, rep = go(Gh(routes), prev=st)
     assert "webhook:8:hooks.example.com" in o.detail
-    blob = json.dumps([o.detail, o.findings, rep, st2, AC.azure_rows(rep)])
+    blob = json.dumps([o.detail, o.findings, rep, st2, AC.azure_rows(rep)[0]])
     for leak in ("p4ss", "u:p", "8443", "/path", "token=y", "s3cret", "example.com/"):
         assert leak not in blob, leak
 
@@ -322,7 +322,8 @@ def test_azure_rows_baseline_and_accepted_never_alert():
     routes = org_routes()
     routes["/repos/acme/app/keys?per_page=100"] = (200, [{"id": 9, "title": "ci", "read_only": False}])
     _, _, rep = go(Gh(routes), prev=st)
-    rows = AC.azure_rows(rep)
+    rows, note = AC.azure_rows(rep)
+    assert note == ""
     by_state = {}
     for r in rows:
         by_state.setdefault(r["state"], []).append(r)
@@ -457,7 +458,7 @@ def _access_rows():
     acc = {"accepted": [{"id": "A1", "key": "collaborator:lead:admin", "reason": "r", "owner": "a", "approved_by": "b",
                          "created": "2026-12-01", "expires": "2027-06-01"}]}
     _, _, rep = go(Gh(routes), prev=st, accepted=acc)
-    rows = AC.azure_rows(rep)
+    rows, _ = AC.azure_rows(rep)
     assert {r["state"] for r in rows} == {"Baseline", "Accepted", "New"}
     return rows
 
@@ -508,3 +509,33 @@ def test_notify_sends_access_rows_from_the_archive(tmp_path, monkeypatch):
     assert M.cmd_notify(a) == 0
     acc_rows = [r for r in seen["rows"] if r["RecordType"] == "access_entry"]
     assert len(acc_rows) == len(rep["entries"]) and acc_rows
+
+
+def test_access_rows_capped_findings_first_and_batch_under_ingestion_limit():
+    """Worst case: 7 categories x 1000 entries with long names, plus the vuln_alert cap and the
+    allowance the vuln test uses for the other rows: one Logs Ingestion call stays under 900 KB."""
+    from datetime import timedelta
+
+    from harnesslib import __main__ as cli
+    from harnesslib import notify
+    long = "x" * 300
+    entries = [{"kind": "collaborator", "key": f"collaborator:{long}{i}:admin", "name": long, "permission": long,
+                "severity": "high", "note": long, "state": "Baseline", "owner": long, "expires": "2027-01-01"}
+               for i in range(7000)]
+    entries[6999]["state"] = "New"
+    entries[3]["state"] = "Pending"
+    repo = "o" * 39 + "/" + "r" * 100
+    rows, note = AC.azure_rows({"repository": repo, "entries": entries})
+    assert len(rows) == AC.MAX_ACCESS_ROWS and "100 of 7000" in note
+    assert [r["state"] for r in rows[:2]] == ["New", "Pending"]
+    worst = {"number": 1, "ghsa": "GHSA-xxxx-xxxx-xxxx", "cves": ["CVE-2026-1234567"], "package": "@scope/" + "p" * 200,
+             "ecosystem": "npm", "scope": "development", "severity": "critical", "kev": True, "due": "2027-01-01",
+             "first_detected": "2026-01-01T00:00:00Z", "fixed_version": "1" * 40, "suppressed": False,
+             "url": "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/security/dependabot/123456",
+             "update_error": "security_update_not_possible_" + "x" * 31, "pr_number": 123456}
+    vrows, _ = cli._vuln_alert_rows({"repository": repo, "dependabot_alerts": [dict(worst, number=i) for i in range(cli.MAX_VULN_ROWS)]},
+                                    datetime(2026, 2, 10, tzinfo=timezone.utc) + timedelta(days=1))
+    envelope = {"workflow": "nightly-estate", "run_id": "12345678901", "repo": repo, "commit": "f" * 40}
+    body = [notify.azure_row({"TimeGenerated": "2027-01-01T00:00:00Z", **envelope, **r}) for r in vrows + rows]
+    size = len(json.dumps(body).encode()) + 150_000
+    assert size < 900_000, size

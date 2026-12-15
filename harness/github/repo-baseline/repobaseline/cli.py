@@ -181,7 +181,7 @@ def cmd_verify(args, cfg) -> int:
                       "Token does NOT have admin on the repo: admin-only settings report INFRA.")
     print(V.render_report(rows, summary, f"{owner}/{repo}", ctx, admin_note))
     V.write_result(result_file, check_id, summary["status"], summary["reason"],
-                   summary["passed"], summary["total"], summary["fails"])
+                   summary["passed"], summary["total"], summary["fails"], detail=V.result_detail(rows))
     print(f"\nresult file: {result_file}")
     return summary["exit"]
 

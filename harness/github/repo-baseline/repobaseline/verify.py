@@ -627,8 +627,20 @@ def run_id() -> str:
     return "local-" + _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def result_detail(rows: list[Row]) -> str:
+    """One line for the result file's DETAIL (the run summary, Azure and the dashboard show it): every
+    NOT_CONFIGURED row with its reason, then the ids of FAIL and INFRA rows. At most 400 characters."""
+    parts = [f"{r.id} NOT_CONFIGURED: {r.detail.split(':', 1)[0]}: {r.detail.split(':', 1)[-1].split('.')[0].strip()}"
+             for r in rows if r.status == NOT_CONFIGURED]
+    for st in (FAIL, INFRA):
+        ids = [r.id for r in rows if r.status == st]
+        if ids:
+            parts.append(f"{st}: {', '.join(ids)}")
+    return " ".join("; ".join(parts).split())[:400]
+
+
 def write_result(path: Path, check_id: str, status: str, reason: str,
-                 passed: int = 0, total: int = 0, new_findings: int = 0) -> None:
+                 passed: int = 0, total: int = 0, new_findings: int = 0, detail: str = "") -> None:
     """Write the harness key-value result file. Refuses PASS unless PASSED == TOTAL > 0."""
     if status == PASS and (passed != total or total == 0):
         status, reason = INFRA, "pass_refused_passed_not_equal_total"
@@ -643,7 +655,7 @@ def write_result(path: Path, check_id: str, status: str, reason: str,
         "BACKLOG_FINDINGS=0",
         f"RUN_ID={run_id()}",
         f"COMMIT={os.environ.get('GITHUB_SHA', 'none')}",
-    ]) + "\n"
+    ] + ([f"DETAIL={' '.join(detail.split())[:400]}"] if detail.strip() else [])) + "\n"
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(body)
     tmp.replace(path)

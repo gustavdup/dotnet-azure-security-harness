@@ -853,6 +853,26 @@ class TwoFactorTests(unittest.TestCase):
         report = V.render_report(rows, s, "o/r", None, "")
         self.assertIn("| `access.two_factor_required` | NOT_CONFIGURED |", report)
 
+    def test_result_file_detail_names_the_not_configured_reason(self):
+        import sys as _s
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r"].data["owner"] = {"type": "User"}
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        rows.append(V.Row("labels", V.INFRA, "x"))
+        d = V.result_detail(rows)
+        self.assertIn("access.two_factor_required NOT_CONFIGURED: personal account: GitHub has no setting", d)
+        self.assertIn("INFRA: labels", d)
+        self.assertLessEqual(len(d), 400)
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "GH-BASELINE.result"
+            s = V.summarise(rows)
+            V.write_result(p, "GH-BASELINE", s["status"], s["reason"], s["passed"], s["total"], s["fails"], detail=d)
+            _s.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+            from harnesslib import result as R
+            r = R.read(p)
+            self.assertEqual(r.detail, d)
+
     def test_not_configured_alone_is_never_pass(self):
         s = V.summarise([V.Row("access.two_factor_required", V.NOT_CONFIGURED, "personal account")])
         self.assertEqual((s["status"], s["reason"]), ("INFRA", "no_checks"))

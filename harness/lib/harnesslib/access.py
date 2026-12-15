@@ -542,10 +542,19 @@ def run(gh_pages, repo: str, prev_raw, accepted_raw, today: date, now: datetime 
 # --------------------------------------------------------------------------- Azure rows
 
 
-def azure_rows(rep: dict, run_states=("New", "Pending")) -> list[dict]:
-    """access_entry rows for the HarnessResults table, existing columns only. dedup_key is stable per
-    entry (a hash of the key, not the login or host in clear). State Baseline and Accepted rows are
-    sent for the dashboard inventory with severity info, so no alert rule fires on them."""
+# notify sends every Azure row in one Logs Ingestion call (1 MB; see __main__.MAX_VULN_ROWS). Access
+# rows are capped so the batch stays under the limit: New and Pending first (they are findings),
+# then Accepted, then Baseline. test_access checks the worst case together with the vuln_alert cap.
+MAX_ACCESS_ROWS = 100
+_FIELD = 150   # characters per text column in a row; the full key is in access.json
+_ROW_ORDER = {"New": 0, "Pending": 1, "Accepted": 2, "Baseline": 3}
+
+
+def azure_rows(rep: dict, run_states=("New", "Pending")) -> tuple[list[dict], str]:
+    """(access_entry rows for the HarnessResults table, note). Existing columns only. dedup_key is
+    stable per entry (a hash of the key, not the login or host in clear). Baseline and Accepted
+    rows carry severity info and no due date or Open state, so no alert rule fires on them.
+    note says how many rows were left out above MAX_ACCESS_ROWS ('' when none)."""
     repo = str(rep.get("repository") or "") or None
     out = []
     for e in rep.get("entries") or []:
@@ -554,11 +563,17 @@ def azure_rows(rep: dict, run_states=("New", "Pending")) -> list[dict]:
         out.append({"RecordType": "access_entry", "check_id": CHECK_ID, **({"repo": repo} if repo else {}),
                     "dedup_key": f"{CHECK_ID}:{e.get('kind')}:{key_hash(repo or '', str(e.get('key')))[:16]}",
                     "state": st, "severity": sev, "component_type": e.get("kind"),
-                    "alert_title": f"{e.get('kind')} {e.get('name')}"[:250], "finding": str(e.get("key"))[:300],
-                    "summary": (f"{e.get('permission')}" + (f"; {e['note']}" if e.get("note") else ""))[:300],
-                    **({"owner": e["owner"]} if e.get("owner") else {}),
+                    "alert_title": f"{e.get('kind')} {e.get('name')}"[:_FIELD], "finding": str(e.get("key"))[:_FIELD],
+                    "summary": (f"{e.get('permission')}" + (f"; {e['note']}" if e.get("note") else ""))[:_FIELD],
+                    **({"owner": str(e["owner"])[:60]} if e.get("owner") else {}),
                     **({"expires": e["expires"]} if e.get("expires") else {})})
-    return out
+    out.sort(key=lambda r: _ROW_ORDER.get(r["state"], 9))
+    note = ""
+    if len(out) > MAX_ACCESS_ROWS:
+        note = (f"access_entry rows: sent {MAX_ACCESS_ROWS} of {len(out)} (findings first); the full inventory is "
+                f"access.json in the run archive")
+        out = out[:MAX_ACCESS_ROWS]
+    return out, note
 
 
 # --------------------------------------------------------------------------- command line
