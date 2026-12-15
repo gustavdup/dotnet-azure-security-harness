@@ -455,7 +455,8 @@ results, skipped tests and INFRA.
 ### 1.9 Open the pull request
 
 1. Push the branch and open a pull request to the default branch.
-2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
+2. Wait for the "Security gate (pull requests and main)" run. A red job in the checks list tells
+   you which check failed. Read the
    `Security checks / Results and fix-it summary` summary for the full list.
 3. Fix or suppress anything that blocks (only `.harness/suppressions.yml` entries count; see
    `harness/README.md#suppressions`), or set the rollout dates (1.6). Merge.
