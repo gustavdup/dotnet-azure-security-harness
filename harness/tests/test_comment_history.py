@@ -210,7 +210,7 @@ def test_two_drafts_ready_a_failing_full_run_and_a_fix_make_one_comment_with_fou
     assert body.count("<details><summary>2026-12-15") == 4
     s = {st["run"]: P.summary_line(st) for st, _ in p.entries}
     assert s["101"] == "2026-12-15 09:00 UTC · commit 1111111 · draft (quick checks) · blocked (1 check) · first run"
-    assert s["102"].endswith("draft (quick checks) · quick checks clean (a draft is never a pass) · 0 new, 1 fixed")
+    assert s["102"].endswith("draft (quick checks) · quick checks passed · 0 new, 1 fixed")
     assert s["103"].endswith("full checks · passed · 0 new, 0 fixed")
     assert s["105"].endswith("full checks · blocked (2 checks) · 2 new, 0 fixed")
     assert "Since the run before: 0 new findings, 2 fixed" in body.split(P.HISTORY_TAG)[0]
@@ -306,3 +306,9 @@ def test_a_missing_repo_label_is_created_yellow_and_a_refusal_never_fails(tmp_pa
     assert "label not created in the repo (403)" in note
     code, _, posted = _run(tmp_path, api, _v(warn={"PR-02": [SQLI]}), 402)
     assert code == 0 and posted.action == "created"
+
+
+def test_the_summary_shows_the_pushed_commit_not_the_merge_commit():
+    pl = P.plan(None, _v(commit="m" * 40), _latest, "10", "1", "u", head_sha="b" * 40)
+    assert pl.state["commit"] == "b" * 40
+    assert P.plan(None, _v(commit="c" * 40), _latest, "10", "1", "u", head_sha="not-a-sha").state["commit"] == "c" * 40

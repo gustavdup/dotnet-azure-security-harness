@@ -55,7 +55,7 @@ def not_running_table(rows: list[dict]) -> list[str]:
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
             "CONFIG_ERROR": "CONFIGURATION ERROR",
-            "DRAFT": "DRAFT: quick checks only, not a pass"}[v.overall]
+            "DRAFT": "Draft: quick checks passed"}[v.overall]
     lines = [f"## Harness verdict ({v.workflow}): {head}", ""]
     lines.append(f"Harness {v.harness_version or '-'}. Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
