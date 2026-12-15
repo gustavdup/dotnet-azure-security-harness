@@ -13,6 +13,7 @@
 #   harness/azure/setup.sh --adopt              existing install (before 3.2.0): read the names in the resource
 #                                               group and write them to setup.env, deploy nothing; the next
 #                                               run keeps them and changes display names, titles and tags only
+#   harness/azure/setup.sh --lower-retention    allow a retention below the current one (deletes older rows)
 #   harness/azure/setup.sh --add-repo OWNER/REPO
 #                                               connect one more repo to this install: a federated credential on
 #                                               the existing identity, the GitHub environment and the five
@@ -36,9 +37,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; CONFIG_GIVEN=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
 
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONFIG="$2"; CONFIG_GIVEN=1; shift 2 ;;
@@ -46,6 +47,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --teardown) TEARDOWN=1; shift ;;
     --adopt) ADOPT=1; shift ;;
+    --lower-retention) LOWER_RETENTION=1; shift ;;
     --keep-github) KEEP_GITHUB=1; shift ;;
     --only) ONLY="${2:-}"; shift 2; case "$ONLY" in dashboard|missed-run-rules) ;; *) echo "--only takes: dashboard, missed-run-rules" >&2; exit 2 ;; esac ;;
     --add-repo) ADD_REPO="${2:-}"; shift 2
@@ -80,6 +82,37 @@ load_config() {  # KEY='value' lines; never executed as shell code
     v="${v#\'}"; v="${v%\'}"; v="${v#\"}"; v="${v%\"}"
     put "$k" "$v"
   done < "$1"
+  validate_keys
+}
+
+# Every value that reaches an az command, a --query or a file name is checked on load, in every
+# mode: a name such as x' || name!=' would otherwise change what a --query selects. Empty is
+# allowed (derived or asked later); derived names match these patterns by construction.
+validate_keys() {
+  local k re v
+  for k in SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_ID WORKSPACE_NAME IDENTITY_NAME DCR_NAME \
+           AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME RULE_NAMES \
+           ACTIVITY_LOG_SETTING ENTRA_SETTING GITHUB_REPO GITHUB_ENVIRONMENT; do
+    v="$(get "$k")"; [ -n "$v" ] || continue
+    case "$k" in
+      SUBSCRIPTION_ID|TENANT_ID) re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ;;
+      LOCATION) re='^[a-z0-9]{1,40}$' ;;
+      RESOURCE_GROUP) re='^[-A-Za-z0-9_.()]{1,90}$' ;;
+      WORKSPACE_MODE) re='^(new|existing)$' ;;
+      WORKSPACE_ID) re='^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[-A-Za-z0-9_.()]{1,90}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9][-A-Za-z0-9]{2,62}$' ;;
+      WORKSPACE_NAME) re='^[A-Za-z0-9][-A-Za-z0-9]{2,62}$' ;;
+      IDENTITY_NAME) re='^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$' ;;
+      DCR_NAME) re='^[A-Za-z0-9][-A-Za-z0-9_.]{2,63}$' ;;
+      AG_*) re='^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$' ;;
+      LOGIC_*) re='^[A-Za-z0-9][-A-Za-z0-9_.]{0,42}$' ;;
+      DASHBOARD_NAME) re='^[A-Za-z0-9][-A-Za-z0-9]{1,29}$' ;;
+      RULE_NAMES) re='^(legacy|caf)$' ;;
+      ACTIVITY_LOG_SETTING|ENTRA_SETTING) re='^[A-Za-z0-9_-]{1,64}$' ;;
+      GITHUB_REPO) re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ;;
+      GITHUB_ENVIRONMENT) re='^[A-Za-z0-9_.-]{1,255}$' ;;
+    esac
+    printf '%s\n' "$v" | grep -Eq "$re" || die "$k in $CONFIG is not valid: '$v' (allowed: $re)"
+  done
 }
 
 save_config() {
@@ -329,6 +362,38 @@ resolve_names() {  # sets the name keys that setup.env does not have; never chan
   DCR_NAME="$(get DCR_NAME)"; DASHBOARD="$(get DASHBOARD_NAME)"
   LA_ESC="$(get LOGIC_ESCALATION_NAME)"
   TAGS_CLI="workload=security-harness harness-install=$STEM managed-by=harness-setup"
+  validate_keys
+}
+
+# Retention is never lowered without --lower-retention: shrinking it deletes rows. The current
+# workspace and HarnessResults_CL retention are read (read only); an empty setting takes the
+# current value (this is how --adopt records it), a lower one is raised to it.
+retention_guard() {
+  RETENTION_NOTES=""
+  local cur_ws cur_tab want
+  cur_ws="$(az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query retentionInDays -o tsv 2>/dev/null || true)"
+  cur_tab="$(az monitor log-analytics workspace table show $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --query retentionInDays -o tsv 2>/dev/null || true)"
+  case "$cur_ws" in ''|*[!0-9]*) cur_ws="" ;; esac
+  case "$cur_tab" in ''|*[!0-9]*) cur_tab="" ;; esac
+  if [ -n "$cur_ws" ] && [ "$(get WORKSPACE_MODE)" != existing ]; then
+    want="$(get RETENTION_DAYS)"
+    if [ -z "$want" ]; then put RETENTION_DAYS "$cur_ws"
+    elif [ "$want" -lt "$cur_ws" ] && [ "$LOWER_RETENTION" = 0 ]; then
+      put RETENTION_DAYS "$cur_ws"
+      RETENTION_NOTES="$RETENTION_NOTES
+   Workspace retention stays $cur_ws days (setup.env asks for $want; --lower-retention to shrink it, which deletes older rows)."
+    fi
+  fi
+  if [ -n "$cur_tab" ]; then
+    want="$(get HARNESS_TABLE_RETENTION_DAYS)"
+    if [ -z "$want" ]; then put HARNESS_TABLE_RETENTION_DAYS "$(( cur_tab > $(table_days_default) ? cur_tab : $(table_days_default) ))"
+    elif [ "$want" -lt "$cur_tab" ] && [ "$LOWER_RETENTION" = 0 ]; then
+      put HARNESS_TABLE_RETENTION_DAYS "$cur_tab"
+      RETENTION_NOTES="$RETENTION_NOTES
+   HarnessResults_CL retention stays $cur_tab days (setup.env asks for $want; --lower-retention to shrink it, which deletes older rows)."
+    fi
+  fi
+  [ -z "$RETENTION_NOTES" ] || say "NOTE: retention is not lowered:$RETENTION_NOTES"
 }
 
 src_of() { printf '%s\n' $NAME_SRC | awk -F= -v k="$1" '$1 == k {print $2; exit}'; }
@@ -564,7 +629,8 @@ EOF
     say "   W-3, W-4, N-5 and N-6 are not created; they could never fire. Export later (ACTIVITY_LOG_EXPORT='yes') to add them."
   fi
   if [ -n "${STALE_NAMES// /}" ]; then
-    say " C3 Remove existing rules that can never fire (no Activity Log or AuditLogs reaches $WS):$STALE_NAMES"
+    say " C3 DELETE existing alert rules that can never fire (no Activity Log or AuditLogs reaches $WS), also with --yes:"
+    say "   $STALE_NAMES"
   fi
   if [ -n "${STALE_KEPT// /}" ]; then
     say "NOTE: rules$STALE_KEPT are not deployed, and existing ones are kept: the diagnostic settings could not be read."
@@ -883,10 +949,12 @@ adopt() {
   NAMES_IN_PLAN=1
   derive
   [ -n "$RG_EXISTS" ] || die "resource group $RG not found in subscription $SUB: nothing to adopt"
+  retention_guard
   resolve_exports
   step "Adopt: names of the install in $RG (subscription $SUB)"
   print_names
   say "    Activity Log export: $ACT_NAME   Entra export: $ENTRA_NAME"
+  say "    Retention: workspace $(get RETENTION_DAYS) days, HarnessResults_CL $(get HARNESS_TABLE_RETENTION_DAYS) days"
   [ -z "${ADOPTED// /}" ] && say "NOTE: no resource of an install from before 3.2.0 found in $RG; the names above are the derived ones."
   [ -z "$NAME_PROBLEMS" ] || die "names are not clear:$NAME_PROBLEMS"
   if [ "$DRY" = 1 ]; then say ""; say "Dry run: $CONFIG not written."; exit 0; fi
@@ -907,13 +975,43 @@ collect_adopt_place() {
 }
 
 # ------------------------------------------------------------------------------------- teardown
+# Teardown deletes the whole group only when setup created it (tag managed-by=harness-setup, or
+# harness=setup from before 3.2.0) and the workspace is not someone else's; otherwise only the
+# harness resources in it.
+teardown_mode() {
+  RG_TAG="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.harness]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
+  TEARDOWN_MODE=resources
+  if [ "$(get WORKSPACE_MODE)" != existing ]; then
+    case " $RG_TAG " in *" harness-setup "*|*" setup "*) TEARDOWN_MODE=group ;; esac
+  fi
+}
+# The harness resources: anything tagged with this install, and the names from before 3.2.0 (no
+# tags) of the types the harness creates only. Filtered here, not in a --query, so no name from
+# setup.env can change the selection.
+teardown_ids() {
+  az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\"]" -o tsv 2>/dev/null | awk -F'\t' \
+    -v stem="$STEM" -v dcr="$(lc "$DCR_NAME")" -v idn="$(lc "$ID_NAME")" -v dash="$(lc "$DASHBOARD")" -v keepws="$(get WORKSPACE_MODE)" '
+    { n = tolower($1); t = tolower($2); sel = 0
+      if ($4 == stem) sel = 1
+      if (n ~ /^harness-/ && (t == "microsoft.insights/scheduledqueryrules" || t == "microsoft.insights/metricalerts")) sel = 1
+      if (n ~ /^wt-harness-/ && t == "microsoft.insights/webtests") sel = 1
+      if (n ~ /^ag-harness-/ && t == "microsoft.insights/actiongroups") sel = 1
+      if (n ~ /^la-harness-/ && t == "microsoft.logic/workflows") sel = 1
+      if ((n == "dcr-harness-results" || n == dcr) && t == "microsoft.insights/datacollectionrules") sel = 1
+      if (n == idn && t == "microsoft.managedidentity/userassignedidentities") sel = 1
+      if (n == dash && t == "microsoft.dashboard/dashboards") sel = 1
+      if (keepws == "existing" && t == "microsoft.operationalinsights/workspaces") sel = 0
+      if (sel) print $3 }'
+}
+
 teardown() {
+  teardown_mode
   step "Teardown plan$( [ "$DRY" = 1 ] && echo ' (dry run: nothing is deleted)')"
   cat <<EOF
  1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS
  2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS
  3 Subscription-scope role assignments of the escalation Logic App identity
- 4 $( [ "$(get WORKSPACE_MODE)" = existing ] && echo "Harness resources in $RG (tag harness-install=$STEM, or the names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboard $DASHBOARD, table, identity); the workspace and group are kept" || echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME")
+ 4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the names from before 3.2.0 of the harness resource types: rules, action groups, Logic Apps, web tests, DCR $DCR_NAME, dashboard $DASHBOARD, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)')")
  5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
 EOF
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing deleted."; exit 0; }
@@ -941,15 +1039,14 @@ EOF
   if [ -n "$la_pid" ]; then
     az role assignment delete $(S) --assignee "$la_pid" --scope "/subscriptions/$SUB" -o none 2>/dev/null && say "deleted the escalation identity's subscription role" || true
   fi
-  if [ "$(get WORKSPACE_MODE)" = existing ]; then
-    local ids
-    # By tag (3.2.0 and later), and by the names of installs from before 3.2.0, which have no tags.
-    ids="$(az resource list $(S) -g "$RG" --query "[?tags.\"harness-install\"=='$STEM' || starts_with(name,'harness-') || starts_with(name,'ag-harness-') || starts_with(name,'la-harness-') || name=='dcr-harness-results' || name=='$DCR_NAME' || name=='$ID_NAME' || (name=='$DASHBOARD' && type=='Microsoft.Dashboard/dashboards')].id" -o tsv)"
-    [ -n "$ids" ] && az resource delete $(S) --ids $ids -o none
-    az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
-  else
+  if [ "$TEARDOWN_MODE" = group ]; then
     az monitor log-analytics workspace delete $(S) -g "$RG" -n "$WS" --force true --yes -o none 2>/dev/null || true
     az group delete $(S) -n "$RG" --yes
+  else
+    local ids
+    ids="$(teardown_ids)"
+    [ -n "$ids" ] && az resource delete $(S) --ids $ids -o none
+    az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
   fi
   if [ "$KEEP_GITHUB" = 0 ]; then
     for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
@@ -973,12 +1070,13 @@ if [ -n "$ADD_REPO" ]; then add_repo; exit 0; fi
 if [ "$ADOPT" = 1 ]; then adopt; exit 0; fi
 if [ "$ONLY" = missed-run-rules ]; then
   [ -f "$CONFIG" ] || die "--only missed-run-rules needs the install's answers: $CONFIG not found (use --config FILE)"
-  load_config "$CONFIG"; derive; only_missed_run_rules; exit 0
+  load_config "$CONFIG"; derive; retention_guard; only_missed_run_rules; exit 0
 fi
 collect
 [ "$TEARDOWN" = 1 ] || [ -n "$ONLY" ] || NAMES_IN_PLAN=1
 derive
 if [ "$TEARDOWN" = 1 ]; then teardown; exit 0; fi
+retention_guard
 if [ "$ONLY" = dashboard ]; then
   step "Plan: only the Grafana dashboard $DASHBOARD in $RG (workspace $WS), subscription $SUB"
   [ "$DRY" = 1 ] && { say "Dry run: nothing changed."; exit 0; }

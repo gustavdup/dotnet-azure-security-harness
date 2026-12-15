@@ -131,7 +131,10 @@ case "$*" in
   "rest --method get"*) [ -n "${FAKE_ENTRA_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
   "resource list"*" -g "*) [ -n "${FAKE_RG_LIST_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_RG_RESOURCES:-}" ;;
   "resource list"*scheduledQueryRules*) printf '%b' "${FAKE_OTHER_W4:-}" ;;
+  "group show"*tags*) printf '%b' "${FAKE_RG_TAG:-}" ;;
   "group show"*) [ -n "${FAKE_RG_EXISTS:-}" ] && echo "$FAKE_RG_EXISTS" ;;
+  "monitor log-analytics workspace show"*retentionInDays*) echo "${FAKE_WS_RET:-}" ;;
+  "monitor log-analytics workspace table show"*) echo "${FAKE_TABLE_RET:-}" ;;
   "identity show"*clientId*) echo cid-123 ;;
   "identity federated-credential list"*) printf '%b' "${FAKE_FICS:-}" ;;
   "deployment group show"*schemaVersion*) echo "${FAKE_SCHEMA-2}" ;;
@@ -449,12 +452,18 @@ def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
     assert not [c for c in calls.splitlines() if " create" in c or " delete" in c or "variable set" in c]
 
 
+def _c3(out: str) -> str:
+    lines = out.splitlines()
+    i = next(i for i, x in enumerate(lines) if x.startswith(" C3 DELETE"))
+    return lines[i] + lines[i + 1]
+
+
 def test_setup_removes_rules_that_can_never_fire(tmp_path):
     off = _NEW + "ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n"
     env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"}
     p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env=env)
     assert p.returncode == 0, p.stdout + p.stderr
-    line = next(x for x in p.stdout.splitlines() if x.startswith(" C3 Remove"))
+    line = _c3(p.stdout)
     for r in ("harness-w3-app-change-outside-pipeline", "harness-w4-diagnostic-settings-changed", "harness-w1-priv-role-added"):
         assert r in line
     assert "harness-w6-kev-page" not in line
@@ -472,13 +481,13 @@ def test_setup_removes_rules_that_can_never_fire(tmp_path):
     # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
     p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
     assert p.returncode == 0 and "W-1 W-2 N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
-    line = next(x for x in p.stdout.splitlines() if x.startswith(" C3 Remove"))
+    line = _c3(p.stdout)
     assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
     # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
     ws = _SUBP + "Microsoft.OperationalInsights/workspaces/law-harness"
     p, _, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_EXPORTS": f"by-hand\\t{ws}\\n"})
     assert "Entra (W-1, W-2, N-4, N-8): yes (the workspace already receives AuditLogs from setting by-hand)" in p.stdout
-    assert "harness-w1-priv-role-added" not in next(x for x in p.stdout.splitlines() if x.startswith(" C3 Remove"))
+    assert "harness-w1-priv-role-added" not in _c3(p.stdout)
 
 
 def test_setup_asks_few_questions_with_recommended_settings():
@@ -498,8 +507,7 @@ def test_setup_teardown_selects_by_tag_and_old_names(tmp_path):
     p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
                          env={"FAKE_RG_EXISTS": "x"})
     assert p.returncode == 0, p.stdout + p.stderr
-    q = next(c for c in calls.splitlines() if c.startswith("az resource list") and "harness-install" in c)
-    assert "tags.\"harness-install\"=='harness-app'" in q and "starts_with(name,'ag-harness-')" in q
+    assert any(c.startswith("az resource list") and "harness-install" in c for c in calls.splitlines())
     assert "group delete" not in calls
 
 
@@ -605,3 +613,56 @@ def test_setup_dry_run_from_a_config_never_prompts(tmp_path):
     # Without --dry-run and without --yes nothing is applied when nobody can confirm.
     p, calls = _setup_no_yes(tmp_path)
     assert p.returncode != 0 and "deployment" not in calls
+
+
+
+_MIXED = _res(("harness-w1-priv-role-added", "Microsoft.Insights/scheduledQueryRules"),
+              ("harness-notes", "Microsoft.Storage/storageAccounts"),
+              ("ag-harness-page", "microsoft.insights/actiongroups"),
+              ("law-harness", "Microsoft.OperationalInsights/workspaces"),
+              ("someone-elses-vm", "Microsoft.Compute/virtualMachines"))
+
+
+def _teardown_fake(tmp_path, tagged=""):
+    """The fake az lists resources with a 4th column (the harness-install tag) for teardown."""
+    lines = _MIXED.splitlines()
+    return "".join(l + "\\t" + (tagged if "law-harness" in l else "") + "\\n" for l in lines)
+
+
+def test_setup_teardown_deletes_the_group_only_when_setup_created_it(tmp_path):
+    env = {"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _teardown_fake(tmp_path)}
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "az group delete" not in calls and "setup did not create the group" in p.stdout
+    delete = next(c for c in calls.splitlines() if c.startswith("az resource delete"))
+    assert "harness-w1-priv-role-added" in delete and "actiongroups/ag-harness-page" in delete
+    # A storage account that happens to start with harness-, an untagged workspace, another VM: kept.
+    assert "harness-notes" not in delete and "law-harness" not in delete and "someone-elses-vm" not in delete
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    assert "az group delete" in calls
+    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "\\tsetup\\n"})
+    assert "az group delete" in calls  # created by setup before 3.2.0 (harness=setup)
+
+
+def test_setup_refuses_names_that_could_change_a_query(tmp_path):
+    for key, bad in (("DCR_NAME", "x' || name!='"), ("IDENTITY_NAME", "id x"), ("DASHBOARD_NAME", "a'b"),
+                     ("SUBSCRIPTION_ID", "0000 --help"), ("AG_PAGE_NAME", "ag'"), ("RULE_NAMES", "other")):
+        for args in (("--dry-run",), ("--add-repo", "owner/x"), ("--only", "missed-run-rules"), ("--adopt",), ("--teardown",)):
+            p, calls, _ = _setup(tmp_path, *args, extra=f"{key}='{bad}'\n".replace("''", "'"))
+            assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (key, args, p.stderr)
+            assert "deployment" not in calls and "delete" not in calls
+
+
+def test_setup_never_lowers_current_retention(tmp_path):
+    old_env = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME='law-harness'\nIDENTITY_NAME='id-harness-github'\n"
+    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x", "FAKE_WS_RET": "90", "FAKE_TABLE_RET": "400"}
+    p, calls, cfg = _setup(tmp_path, extra=old_env + "RETENTION_DAYS='30'\nHARNESS_TABLE_RETENTION_DAYS='365'\n", env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Workspace retention stays 90 days" in p.stdout and "HarnessResults_CL retention stays 400 days" in p.stdout
+    assert "--retention-time 90" in calls and _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 400
+    p, calls, _ = _setup(tmp_path, "--lower-retention", extra=old_env + "RETENTION_DAYS='30'\nHARNESS_TABLE_RETENTION_DAYS='365'\n", env=env)
+    assert "--retention-time 30" in calls
+    # --adopt records the current retention.
+    p, _, cfg = _setup(tmp_path, "--adopt", extra=_NEW + "RETENTION_DAYS=''\nHARNESS_TABLE_RETENTION_DAYS=''\n", env=env)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "RETENTION_DAYS='90'" in cfg and "HARNESS_TABLE_RETENTION_DAYS='400'" in cfg
