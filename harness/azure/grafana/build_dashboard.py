@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
-"""Generate dashboard.json, the harness dashboard for Azure Monitor dashboards with Grafana.
+"""Generate the three harness dashboards for Azure Monitor dashboards with Grafana.
 
 Azure Monitor dashboards with Grafana are the free Grafana dashboards built into the Azure portal
 (Monitor > Dashboards with Grafana), not Azure Managed Grafana. Each dashboard is an Azure resource
-(Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds this JSON), deployed by
-harness/azure/grafana/dashboard.bicep. The same file can be imported by hand (New > Import).
+(Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds the JSON), deployed by
+harness/azure/grafana/dashboard.bicep. The same files can be imported by hand (New > Import).
 
-This script is the only source: never edit dashboard.json by hand. Layout follows
-harness/docs/dashboard-mockup.html:
+This script is the only source: never edit the JSON files by hand. It writes (3.3.0):
 
-  stat tiles: open page alerts, checks failing, INFRA, warn gates near their date,
-              components behind, security update waiting
-  Recent important alerts (State variable, default Open; "Sent to" per channel)
-  Latest status per check, check results over time, heartbeat
-  rows: PR gates | Advisories | Identity (Azure alerts) | Versions and updates
+  dashboard-action.json    "Action needed" (resource security-harness, the name bookmarks know):
+                           open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
+                           failed security updates, security pull requests waiting, expiring
+                           suppressions; rows Advisories and Identity (Azure alerts)
+  dashboard-health.json    "Harness health" (security-harness-health): heartbeat per workflow and
+                           repo, collectors, checks in ERROR, delivery failures, harness version per
+                           repo, settings drift, tokens, gates in warn mode, the harness's own alerts;
+                           row Versions and updates
+  dashboard-activity.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
+                           day, checks that block most, warnings over time, durations and estimated
+                           minutes (per workflow and per gate mode), Dependabot pull requests opened
+                           and merged
+
+Each has header links to the other two (and the same links as text at the top). The link URLs are
+markers that dashboard.bicep replaces with the portal URL of each dashboard.
+
+Checks show their plain title (harness/config/checks.yml `title`) with the id in its own column;
+internal checks (checks.yml `internal: true`) are on Harness health, not Action needed.
 
 Nothing names a workspace or subscription. Variables: ds (the Azure Monitor data source), sub
 (subscription) and workspace (Log Analytics workspace) are picked on the dashboard; the Bicep
@@ -21,17 +33,21 @@ template replaces the two DEFAULT_* markers below with its own subscription and 
 hand import falls back to the first subscription and workspace in the lists.
 
 Sources, all in the same Log Analytics workspace unless noted:
-  - HarnessResults_CL: rows from GitHub Actions (the notify step's azure_monitor sink). Column
-    names: alert_title (the payload's title) and latest_version, because Azure custom tables
-    reserve 'title' and 'latest';
+  - HarnessResults_CL: rows from GitHub Actions (the notify step's azure_monitor sink, and the
+    nightly collectors in harnesslib/collect.py: security_pr, workflow_run, pr_run, pr_check,
+    inbox_snapshot). Column names: alert_title (the payload's title) and latest_version, because
+    Azure custom tables reserve 'title' and 'latest';
   - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/alerts/;
   - Azure Resource Graph (alertsmanagementresources): alerts fired by the Azure alert rules (harness/azure/alerts),
     last 30 days, for the Identity row.
 
 Run after changing a panel:  python3 harness/azure/grafana/build_dashboard.py
-Check every query against a workspace:  python3 harness/azure/grafana/build_dashboard.py --queries
-(prints each query with the Grafana macros and default variable values filled in, as JSON lines;
-kind 'la' runs with az monitor log-analytics query, kind 'arg' with az graph query).
+(needs harness/requirements.txt installed: check titles come from checks.yml through harnesslib.policy)
+Check every query:           python3 harness/azure/grafana/build_dashboard.py --queries
+(prints each query with the Grafana macros and default variable values filled in, as JSON lines,
+after an offline syntax check: balanced brackets and strings, known operators after each pipe, no
+macro left; exit 1 on an error. kind 'la' runs with az monitor log-analytics query, kind 'arg' with
+az graph query).
 """
 from __future__ import annotations
 
@@ -149,6 +165,12 @@ STATUS_COLOURS = {
     "Sev0": "red", "Sev1": "orange", "Sev2": "yellow", "Sev3": "blue", "Sev4": "text",
     # delivery and escalation outcomes
     "sent": "green", "failed": "red", "pending": "orange", "skipped": "text", "cancelled": "text",
+    # pull request gate runs, Dependabot pull requests and Actions runs (3.3.0)
+    "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "OLD_CALLER": "text", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
+    "SKIPPED": "text", "NOT_RUN": "text", "OVERDUE": "red", "APPROVED": "green", "CHANGES_REQUESTED": "red",
+    "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
+    # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
+    "Pending": "orange", "Accepted": "green", "Baseline": "text",
 }
 # Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
 # not run (permission, outage, timeout, no results); never a pass.
@@ -156,9 +178,9 @@ DISPLAY = {"INFRA": "ERROR"}
 STATUS_MAPPINGS = [{"type": "value", "options": {
     k: {"color": c, "index": i, **({"text": DISPLAY[k]} if k in DISPLAY else {})}
     for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
-STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome)$/"
-LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation)$/"
-TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run")
+STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
 
 
 def no_source_links() -> dict:
@@ -290,7 +312,78 @@ def row(title: str, y: int, collapsed: bool = False) -> dict:
             "panels": []}
 
 
-# ---------------------------------------------------------------------------------------------- tiles
+
+
+# ---------------------------------------------------------------------------------------------- check names
+
+# Plain check names (3.3) from harness/config/checks.yml through the policy registry: title, and
+# internal for the harness's own health checks (they go on "Harness health", not "Action needed").
+# The id stays in its own column ("Id").
+CHECKS_YML = Path(__file__).resolve().parents[2] / "config" / "checks.yml"
+# Checks the verdict adds itself (not in checks.yml).
+EXTRA_NAMES = {"HX-POLICY": ("Harness settings valid", False), "HX-RESULTS": ("Result files readable and unchanged", False)}
+
+
+def check_names(path: Path = CHECKS_YML) -> dict[str, tuple[str, bool]]:
+    from harnesslib import policy
+    reg = policy.load_registry(path)
+    out: dict[str, tuple[str, bool]] = {}
+    for checks in reg.workflows.values():
+        for c in checks:
+            found = reg.find(c.id)
+            if found and c.id not in out:
+                out[c.id] = (found.title or found.id, bool(found.internal))
+    for k, v in EXTRA_NAMES.items():
+        out.setdefault(k, v)
+    return out
+
+
+def _kql_str(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+NAMES = check_names()
+# A let statement every query that shows a check starts with, and the lookup that adds CheckName
+# (the plain title, else the id) and Internal.
+CHECK_NAMES = ("let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    "
+               + ",\n    ".join(f"{_kql_str(k)}, {_kql_str(t)}, {'true' if i else 'false'}" for k, (t, i) in sorted(NAMES.items()))
+               + "\n];")
+NAMED = ("| lookup kind=leftouter CheckNames on check_id\n"
+         "| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)")
+
+# ---------------------------------------------------------------------------------------------- dashboards
+
+# The three dashboards: uid (also the default resource name), title, output file, and the marker
+# that dashboard.bicep replaces with the portal URL of that dashboard (header links).
+DASHBOARDS = {
+    "action": {"uid": "security-harness", "title": "Security harness: action needed", "file": "dashboard-action.json"},
+    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "dashboard-health.json"},
+    "activity": {"uid": "security-harness-activity", "title": "Security harness: pull requests and Actions",
+                 "file": "dashboard-activity.json"},
+}
+SHORT = {"action": "Action needed", "health": "Harness health", "activity": "Pull requests and Actions"}
+
+
+def link_marker(key: str) -> str:
+    """Replaced by dashboard.bicep with the dashboard's portal URL. A hand import keeps it: the link
+    then opens the portal home page."""
+    return f"https://portal.azure.com/#harness-dashboard-{key}"
+
+
+def header_links(key: str) -> list[dict]:
+    return [{"title": SHORT[k], "type": "link", "url": link_marker(k), "targetBlank": False, "icon": "dashboard",
+             "tooltip": DASHBOARDS[k]["title"], "asDropdown": False, "includeVars": False, "keepTime": False, "tags": []}
+            for k in DASHBOARDS if k != key]
+
+
+def nav_panel(key: str) -> dict:
+    """The same links as text at the top, in case the portal does not show dashboard links."""
+    parts = [f"**{SHORT[key]}**"] + [f"[{SHORT[k]}]({link_marker(k)})" for k in DASHBOARDS if k != key]
+    return {"id": 0, "type": "text", "title": "", "gridPos": pos(0, 0, 24, 2), "transparent": True,
+            "options": {"mode": "markdown", "content": "Dashboards: " + " | ".join(parts)}}
+
+
+# ---------------------------------------------------------------------------------------------- shared queries
 
 # The newest row in the time range: where a tile links when its own rows do not say.
 LAST_ROW = f"""let newest = {T}
@@ -299,7 +392,102 @@ LAST_ROW = f"""let newest = {T}
 {F_REPO}
 | top 1 by TimeGenerated;"""
 
-TILES = [
+# The latest status of each check (per repo and workflow), with its plain name.
+LATEST_CHECKS = f"""{T}
+{F_TIME}
+| where RecordType == "check"
+{F_ALL}
+| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id
+{NAMED}"""
+
+# Open Dependabot alerts: the vuln_alert rows of the newest nightly per repo whose EST-07 ran
+# (EST-07 in ERROR sends no rows, so its run is skipped, not read as "no alerts").
+VULNS = f"""let nightly = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "check" and check_id == "EST-07" and outcome != "INFRA"
+{F_REPO}
+| summarize arg_max(TimeGenerated, run_id) by repo
+| project repo, run_id;
+let vulns = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "vuln_alert"
+{F_REPO}
+| join kind=inner (nightly) on repo, run_id
+| summarize arg_max(TimeGenerated, *) by repo, dedup_key
+| extend Overdue = isnotnull(due) and due < now(), Rank = {SEVERITY_RANK};"""
+
+# Dependabot pull requests: the rows of the newest complete security_pr collection per repo (its
+# inbox_snapshot marker says PASS). Security: a security group, or the fix of an open alert.
+PRS = f"""{VULNS}
+let collected = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "inbox_snapshot" and source == "security_pr" and outcome == "PASS"
+{F_REPO}
+| summarize arg_max(TimeGenerated, run_id) by repo
+| project repo, run_id;
+let fixes = vulns
+| where isnotnull(pr_number) and state == "Open"
+| summarize Fixes = count(), WorstRank = min(Rank), Kev = max(toint(kev)), Advisories = strcat_array(make_set(ghsa, 5), ", ") by repo, pr_number;
+let prs = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "security_pr"
+| join kind=inner (collected) on repo, run_id
+| summarize arg_max(TimeGenerated, *) by repo, pr_number
+| join kind=leftouter (fixes) on repo, pr_number
+| extend Security = update_group matches regex @"-security(-prod|-dev)?$" or coalesce(Fixes, 0) > 0;"""
+
+# Deduplicated runs (the nightly collects two days, so a run is sent twice).
+RUNS = f"""{T}
+{F_TIME}
+| where RecordType == "workflow_run"
+{F_ALL}
+| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt"""
+
+# Gate: the archive's overall (untrusted: the run built the pull request's code) must agree with
+# the "Final verdict" job's conclusion and the mode from the Actions API; if not, ERROR. OLD_CALLER:
+# a caller from before 3.3.0 (outer job "verdict"), grey, never a pass and not a failure.
+PR_RUNS = f"""{T}
+{F_TIME}
+| where RecordType == "pr_run"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt
+| extend Gate = case(
+    overall == "OLD_CALLER", "OLD_CALLER",
+    overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR",
+    overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR",
+    overall == "PASS" and warnings > 0, "PASS with warnings", overall == "PASS", "PASS", overall == "FAIL", "BLOCKED",
+    overall == "DRAFT", "DRAFT", "ERROR")"""
+
+PR_CHECKS = f"""{CHECK_NAMES}
+{T}
+{F_TIME}
+| where RecordType == "pr_check"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt, check_id
+{NAMED}"""
+
+PR_URL = f'iff(isnotempty(repo) and isnotnull(pr_number), {GH}, "/pull/", tostring(pr_number)), "")'
+SETTINGS_DOC = doc_url("response-cards")
+
+# Access drift (GH-ACCESS, 3.3.0): access_entry rows of the newest nightly per repo whose GH-ACCESS
+# ran (an INFRA run sends no rows, so it is skipped, not read as "nothing open"). State: New (not
+# accepted yet), Pending, Accepted, Baseline (recorded on the first run).
+ACCESS = f"""let accessRun = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "check" and check_id == "GH-ACCESS" and outcome != "INFRA"
+{F_REPO}
+| summarize arg_max(TimeGenerated, run_id) by repo
+| project repo, run_id;
+{T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "access_entry"
+{F_REPO}
+| join kind=inner (accessRun) on repo, run_id
+| summarize arg_max(TimeGenerated, *) by repo, dedup_key"""
+
+# ---------------------------------------------------------------------------------------------- Action needed
+
+ACTION_TILES = [
     stat("Open page alerts", f"""{T}
 {F_TIME}
 | where RecordType == "alert" and route == "page"
@@ -309,40 +497,217 @@ TILES = [
 | summarize Value = count()
 | extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open. "
          "Click: Azure Monitor alerts.", "Azure Monitor alerts"),
-    stat("Checks failing", f"""{LAST_ROW}
+    stat("Main blocked", f"""{LAST_ROW}
 {T}
 {F_TIME}
-| where RecordType == "check"
-{F_ALL}
-| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id
-| where outcome in ("FAIL", "BLOCK")
+| where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
+{F_REPO}
+| summarize arg_max(TimeGenerated, overall, run_id, run_url, workflow) by repo
+| where overall in ("FAIL", "INFRA", "CONFIG_ERROR")
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
-         pos(4, 0, 4, 4), "Checks whose latest run failed (FAIL or BLOCK). Click: the run of a failing check.",
-         "GitHub Actions run"),
-    stat("Checks in ERROR", f"""{LAST_ROW}
+         pos(4, 0, 4, 4), "Repos whose latest gate run on the main branch did not pass: deploys are held. "
+         "Click: that run.", "GitHub Actions run"),
+    stat("Overdue Dependabot alerts", f"""{VULNS}
+{LAST_ROW}
+vulns
+| where state == "Open" and Overdue
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))""", pos(8, 0, 4, 4),
+         "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). "
+         "Click: Dependabot alerts.", "Dependabot alerts"),
+    stat("Critical and high alerts", f"""{VULNS}
+{LAST_ROW}
+vulns
+| where state == "Open" and severity in ("critical", "high")
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))""", pos(12, 0, 4, 4),
+         "Open critical and high Dependabot alerts. Click: Dependabot alerts.", "Dependabot alerts", colour="orange"),
+    stat("Security PRs waiting", f"""{PRS}
+{LAST_ROW}
+prs
+| where pr_status == "open" and Security and pr_state != "APPROVED"
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(16, 0, 4, 4),
+         "Dependabot security pull requests not approved yet. Click: open Dependabot pull requests.",
+         "Dependabot pull requests", colour="orange"),
+    stat("Suppressions expiring", f"""{LAST_ROW}
 {T}
 {F_TIME}
-| where RecordType == "check"
+| where RecordType == "suppression_expiring"
+{F_REPO}
+| summarize arg_max(TimeGenerated, expires) by repo, suppression_id
+| where todatetime(expires) >= startofday(now())
+| summarize Value = count()
+| extend link_value = toscalar(newest | project {SUPPRESSIONS_FILE})""", pos(20, 0, 4, 4),
+         "Suppressions that expire within 14 days (an expired one fails its gate). Click: suppressions.yml.",
+         "suppressions.yml", colour="yellow"),
+]
+
+RUN_LINK = ("link_run", "GitHub Actions run")
+ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc", "Response card"),
+               "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
+
+
+def alerts_table(title: str, internal: bool, grid: dict, description: str) -> dict:
+    return table(title, f"""{CHECK_NAMES}
+{T}
+| where TimeGenerated > ago(7d)
+| where RecordType == "alert"
 {F_ALL}
-| summarize arg_max(TimeGenerated, outcome, repo, run_id, run_url) by workflow, check_id
+| summarize arg_max(TimeGenerated, *) by dedup_key
+| where "$state" == "All" or state == "$state"
+{NAMED}
+| where Internal == {'true' if internal else 'false'}
+| join kind=leftouter ({DELIVERED}) on dedup_key
+{WITH_AZURE}
+| extend Rank = iff(route == "page", -1, {SEVERITY_RANK})
+| order by Rank asc, TimeGenerated desc
+| project Severity = severity, When = TimeGenerated, Alert = alert_title, Check = CheckName, Id = check_id, Repository = repo,
+    ["Sent to"] = SentTo, ["Azure alert"] = AzureAlert, ["What to do"] = summary, State = state, Route = route, Status = status,
+    link_alert = iff(isnotempty({ADVISORY_URL}), {ADVISORY_URL}, {RUN_URL}), link_run = {RUN_URL}, link_doc = {CHECK_DOC},
+    link_azure""", grid, description, dashboard_time=False,
+                 links={**ALERT_LINKS, "Check": ("link_doc", "Response card")},
+                 header_links=[("Azure Monitor alerts", ALERTS_URL)])
+
+
+ACTION = [
+    alerts_table("Open alerts (pages first)", False, pos(0, 4, 24, 9),
+                 "Last 7 days, pages first, then most severe. State: the State variable (default Open). Sent to: the "
+                 "latest delivery per channel; pages go through Azure Monitor (see Alert history). The harness's own "
+                 "health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for "
+                 "the response card, When for the run."),
+    table("Main branch: what blocks the latest gate run", f"""{CHECK_NAMES}
+let latest = {T}
+{F_TIME}
+| where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
+{F_REPO}
+| summarize arg_max(TimeGenerated, run_id) by repo
+| project repo, run_id;
+{T}
+{F_TIME}
+| where RecordType == "check" and workflow == "pr-gate"
+| join kind=inner (latest) on repo, run_id
+| where outcome in ("BLOCK", "FAIL", "INFRA")
+{NAMED}
+| project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,
+    Commit = substring(commit, 0, 7), link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_commit = {COMMIT_URL}
+| order by Repository asc, Check asc""", pos(0, 13, 24, 7),
+          "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), "
+          "the harness's own checks included: a blocked main needs action whatever blocks it. "
+          "Click Check for its response card, Status or Finished for the run, Commit for the commit.",
+          links={"Check": ("link_doc", "Response card"), "Status": RUN_LINK, "Finished": RUN_LINK,
+                 "Commit": ("link_commit", "Commit")}),
+    table("Open critical and high Dependabot alerts", f"""{VULNS}
+vulns
+| where state == "Open" and severity in ("critical", "high")
+| order by Overdue desc, kev desc, Rank asc, due asc
+| project Severity = severity, KEV = iff(kev, "yes", "no"), Package = package, Ecosystem = ecosystem, Advisory = coalesce(ghsa, cve),
+    Fix = fix_version, Due = due, Overdue = iff(Overdue, "OVERDUE", ""), ["Age (days)"] = age_days, ["Fix PR"] = pr_number,
+    Repository = repo, link_alert = url, link_advisory = iff(isnotempty(ghsa), strcat("https://github.com/advisories/", ghsa), url),
+    link_pr = {PR_URL}""", pos(0, 20, 24, 9),
+          "From EST-07 in the newest nightly. Due: KEV 2 days, critical 7, high 30 (from the day Dependabot found it). "
+          "Click Package for the alert, Advisory for the advisory, Fix PR for its pull request.", dashboard_time=False,
+          links={"Package": ("link_alert", "Dependabot alert"), "Advisory": ("link_advisory", "Advisory"),
+                 "Fix PR": ("link_pr", "Pull request")}),
+    table("Failed security updates (Dependabot could not open a fix)", f"""{VULNS}
+vulns
+| where state == "Open" and isnotempty(update_error)
+| order by Rank asc, due asc
+| project Severity = severity, Package = package, Advisory = coalesce(ghsa, cve), Error = update_error, Due = due,
+    Overdue = iff(Overdue, "OVERDUE", ""), Repository = repo, link_alert = url""", pos(0, 29, 12, 8),
+          "Open alerts whose Dependabot security update failed: a person has to update the package. Click Package for "
+          "the alert.", dashboard_time=False, links={"Package": ("link_alert", "Dependabot alert")}),
+    table("Dependabot security pull requests waiting for approval", f"""{PRS}
+prs
+| where pr_status == "open" and Security and pr_state != "APPROVED"
+| order by WorstRank asc, Kev desc, age_days desc
+| project PR = pr_number, Title = alert_title, Group = update_group, Fixes = Advisories, ["Age (days)"] = age_days,
+    ["Verdict on head"] = conclusion, Review = pr_state, Repository = repo, link_pr = url""", pos(12, 29, 12, 8),
+          "From the nightly collector (security_pr rows). Verdict on head: the required \"Final verdict\" check on "
+          "the pull request's newest commit (DRAFT for a draft run, OLD_CALLER for a caller from before 3.3.0). "
+          "Click PR or Title for the pull request.", dashboard_time=False,
+          links={"PR": ("link_pr", "Pull request"), "Title": ("link_pr", "Pull request")}),
+    table("Open access findings (GH-ACCESS)", f"""{ACCESS}
+| where state in ("New", "Pending")
+| extend Rank = {SEVERITY_RANK}
+| order by Rank asc, TimeGenerated desc
+| project Severity = severity, Entry = alert_title, Kind = component_type, State = state, ["What to do"] = summary,
+    Finding = finding, Owner = owner, Expires = expires, Repository = repo, ["Last run"] = TimeGenerated,
+    link_doc = {CHECK_DOC}, link_run = {RUN_URL}""", pos(0, 37, 24, 7),
+          "Collaborators, deploy keys, webhooks, apps and runners that are new or still pending since the access "
+          "baseline (nightly GH-ACCESS), most severe first. Accept an entry or remove the access. Click Entry for the "
+          "response card, Last run for the run.", dashboard_time=False,
+          links={"Entry": ("link_doc", "Response card"), "Last run": RUN_LINK}),
+    table("Suppressions expiring in 14 days", f"""{CHECK_NAMES}
+{T}
+{F_TIME}
+| where RecordType == "suppression_expiring"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, suppression_id
+| where todatetime(expires) >= startofday(now())
+{NAMED}
+| project Id = suppression_id, Gate = CheckName, Check = check_id, Owner = owner, Expires = expires,
+    Days = datetime_diff('day', todatetime(expires), startofday(now())), Repository = repo,
+    link_file = {SUPPRESSIONS_FILE}, link_doc = {CHECK_DOC}
+| order by Days asc""", pos(0, 44, 24, 6), "An expired suppression fails its gate. Click Id for suppressions.yml, Gate "
+          "for the response card.", links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
+]
+
+# ---------------------------------------------------------------------------------------------- Harness health
+
+# Columns added to HarnessResults_CL in 3.3.0 (results/main.bicep).
+SCHEMA_330 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
+
+HEALTH_TILES = [
+    stat("Checks in ERROR", f"""{LAST_ROW}
+{LATEST_CHECKS}
 | where outcome == "INFRA"
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
-         pos(8, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
-         "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.", "GitHub Actions run", colour="orange"),
-    stat("Warn gates due in 14 days", f"""{LAST_ROW}
+         pos(0, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
+         "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
+         "GitHub Actions run", colour="orange"),
+    stat("Late workflows", f"""{LAST_ROW}
 {T}
 {F_TIME}
-| where RecordType == "warn_gate"
+| where RecordType == "check" and isnotempty(run_id)
+{F_ALL}
+| summarize LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")) by repo, workflow
+| extend ExpectedHours = iff(workflow == "advisory-watch", 10, 26)
+| where workflow != "pr-gate" and (isnull(LastCompleted) or now() - LastCompleted > ExpectedHours * 1h)
+| summarize Value = count(), link_value = take_any({WORKFLOW_URL})""", pos(4, 0, 4, 4),
+         "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, others 26). "
+         "Click: its runs.", "Workflow runs"),
+    stat("Collectors failing", f"""{LAST_ROW}
+{T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "inbox_snapshot"
 {F_REPO}
-| summarize arg_max(TimeGenerated, flip_date) by check_id
-| extend DaysLeft = datetime_diff('day', todatetime(flip_date), startofday(now()))
-| where DaysLeft between (0 .. 14)
+| summarize arg_max(TimeGenerated, outcome, run_id) by repo, source
+| where outcome != "PASS"
+| summarize Value = count(), link_value = take_any({GH}, "/actions/runs/", run_id))""", pos(8, 0, 4, 4),
+         "Nightly collectors (Dependabot pull requests, Actions runs) whose latest run could not read GitHub. "
+         "Click: that run.", "GitHub Actions run"),
+    stat("Delivery failures (7 days)", f"""{LAST_ROW}
+{T}
+| where TimeGenerated > ago(7d)
+| where RecordType == "delivery" and outcome == "failed"
+{F_ALL}
+| summarize Value = count(), link_value = take_any({RUN_URL})""", pos(12, 0, 4, 4),
+         "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). Click: a run.",
+         "GitHub Actions run"),
+    stat("Tokens expiring", f"""{LAST_ROW}
+{T}
+{F_TIME}
+| where RecordType == "token_expiry"
+{F_REPO}
+| summarize arg_max(TimeGenerated, days_left, status) by repo, alert_title
+| where status != "PASS" or days_left <= 14
 | summarize Value = count()
-| extend link_value = toscalar(newest | project {ROLLOUT_DOC})""", pos(12, 0, 4, 4),
-         "Gates in warn mode that flip to blocking within 14 days. Click: the rollout dates.", "Rollout dates",
-         colour="yellow"),
+| extend link_value = toscalar(newest | project {GH}, "/settings/secrets/actions"))""", pos(16, 0, 4, 4),
+         "Reader token secrets that expire within 14 days or are already refused (HX-VERSIONS). Click: the repo's "
+         "Actions secrets.", "Actions secrets", colour="yellow"),
     stat("Components behind", f"""{LAST_ROW}
 {T}
 {F_TIME}
@@ -351,134 +716,279 @@ TILES = [
 | summarize arg_max(TimeGenerated, status, days_behind) by component_id
 | where status in ("BEHIND", "WARN", "FAIL") and isnotnull(days_behind)
 | summarize Value = count()
-| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(16, 0, 4, 4),
+| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(20, 0, 4, 4),
          "Pinned components with a newer release (HX-VERSIONS). Click: open Dependabot pull requests.",
          "Dependabot pull requests", colour="blue"),
-    stat("Security update waiting", f"""{LAST_ROW}
-{T}
-{F_TIME}
-| where RecordType == "version_component"
-{F_REPO}
-| summarize arg_max(TimeGenerated, status) by component_id
-| where status == "FAIL"
-| summarize Value = count()
-| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(20, 0, 4, 4),
-         "Pinned components with a security fix not yet applied. Click: open Dependabot pull requests.",
-         "Dependabot pull requests"),
 ]
 
-# ---------------------------------------------------------------------------------------------- overview
-
-RUN_LINK = ("link_run", "GitHub Actions run")
-ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc", "Response card"),
-               "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
-
-OVERVIEW = [
-    table("Recent important alerts", f"""{T}
-| where TimeGenerated > ago(7d)
-| where RecordType == "alert"
+HEALTH = [
+    table("Heartbeat: latest run and last success per workflow and repo", f"""{T}
+{F_TIME}
+| where RecordType == "check" and isnotempty(run_id)
 {F_ALL}
-| summarize arg_max(TimeGenerated, *) by dedup_key
-| where "$state" == "All" or state == "$state"
-| join kind=leftouter ({DELIVERED}) on dedup_key
-{WITH_AZURE}
-| extend Rank = {SEVERITY_RANK}
-| order by Rank asc, TimeGenerated desc
-| project Severity = severity, When = TimeGenerated, Alert = alert_title, Source = source, ["Sent to"] = SentTo,
-    ["Azure alert"] = AzureAlert, ["What to do"] = summary, State = state, Route = route, Status = status,
-    link_alert = iff(isnotempty({ADVISORY_URL}), {ADVISORY_URL}, {RUN_URL}), link_run = {RUN_URL}, link_doc = {CHECK_DOC},
-    link_azure""",
-          pos(0, 4, 24, 9), "Last 7 days, most urgent first. State: the State variable (default Open). Sent to: the "
-          "latest delivery per channel. Pages go through Azure Monitor: see Alert history. Click Alert for the "
-          "advisory or the run, Source for the response card, When for the run.",
-          dashboard_time=False, links=ALERT_LINKS, header_links=[("Azure Monitor alerts", ALERTS_URL)]),
-    table("Latest status per check", f"""{T}
+| summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id
+| summarize arg_max(TimeGenerated, run_id, Overall, run_url),
+    LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in ("PASS", "FAIL")) by repo, workflow
+| extend ExpectedHours = case(workflow == "advisory-watch", 10, workflow == "pr-gate", int(null), 26)
+| extend HoursSince = round((now() - LastCompleted) / 1h, 1)
+| extend Freshness = case(isnull(ExpectedHours), "", isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
+| join kind=leftouter ({T} {F_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by repo, workflow) on repo, workflow
+| project Repository = repo, Workflow = workflow, ["Latest run"] = TimeGenerated, ["Latest result"] = Overall, ["Last success"] = LastSuccess,
+    ["Hours since last completed run"] = HoursSince, ["Expected every (h)"] = ExpectedHours, Freshness,
+    ["Heartbeat outcome"] = outcome, link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL},
+    link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")
+| order by Freshness desc, Repository asc, Workflow asc""", pos(0, 4, 24, 8),
+          "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). LATE: no "
+          "completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click "
+          "Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
+          links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
+                 "Last success": ("link_success", "Successful runs")}),
+    table("Nightly collectors (rows for the dashboards)", f"""{T}
+| where TimeGenerated > ago(7d)
+| where RecordType == "inbox_snapshot"
+{F_REPO}
+| summarize arg_max(TimeGenerated, outcome, row_count, reason, run_id) by repo, source
+| extend Collector = case(source == "security_pr", "Dependabot pull requests", source == "workflow_run", "Actions runs and gate archives", source)
+| project Collector, Repository = repo, Status = outcome, Rows = row_count, Note = reason, Last = TimeGenerated,
+    link_run = {GH}, "/actions/runs/", run_id)
+| order by Status desc, Collector asc""", pos(0, 12, 20, 5),
+          "One marker row per collector run: no rows from a collector that ran is not the same as a collector that did "
+          "not run. Click Last for the run.", dashboard_time=False, links={"Last": RUN_LINK, "Status": RUN_LINK}),
+    # getschema reads the table definition, so this works on an install whose table predates 3.3.0
+    # (a panel that names a missing column fails with "Failed to resolve" instead of showing why).
+    stat("Results schema: 3.3.0 columns missing", f"""{LAST_ROW}
+{T}
+| getschema
+| where ColumnName in ({", ".join(f'"{c}"' for c in SCHEMA_330)})
+| summarize Value = {len(SCHEMA_330)} - count()
+| extend link_value = toscalar(newest | project {GH}, "/blob/HEAD/harness/docs/SETUP-GUIDE.md#31-the-grafana-dashboards"))""",
+         pos(20, 12, 4, 5), "Columns the collector panels need that the results table does not have yet. Not 0: "
+         "redeploy the results (setup.sh, stage D) before or with the caller bump to 3.3.0; until then the pull "
+         "request, Actions run and collector panels show No data or a query error. Click: the setup guide.",
+         "Setup guide"),
+    table("Checks in ERROR (latest run)", f"""{CHECK_NAMES}
+{LATEST_CHECKS}
+| where outcome == "INFRA"
+| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, ["Last run"] = TimeGenerated,
+    link_doc = {CHECK_DOC}, link_run = {RUN_URL}
+| order by Check asc""", pos(0, 17, 24, 6),
+          "ERROR (stored as INFRA): the check could not run. Never a pass. Click Check for its response card, Last run "
+          "for the run.", links={"Check": ("link_doc", "Response card"), "Last run": RUN_LINK}),
+    table("Latest status per check", f"""{CHECK_NAMES}
+{T}
 {F_TIME}
 | where RecordType == "check"
 {F_ALL}
-| summarize arg_max(TimeGenerated, *) by check_id, workflow
-| join kind=leftouter ({T} {F_TIME} | where RecordType == "check" | summarize Runs = count(), Passes = countif(outcome == "PASS") by check_id, workflow) on check_id, workflow
+| summarize arg_max(TimeGenerated, *) by repo, check_id, workflow
+| join kind=leftouter ({T} {F_TIME} | where RecordType == "check" | summarize Runs = count(), Passes = countif(outcome == "PASS") by repo, check_id, workflow) on repo, check_id, workflow
 {F_STATUS}
-| project Check = check_id, Name = alert_title, Workflow = workflow, Status = outcome,
+{NAMED}
+| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Status = outcome,
     ["Pass rate %"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,
     ["New findings"] = new_findings, Backlog = backlog_findings, ["Harness version"] = harness_version, ["Last run"] = TimeGenerated,
     link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_workflow = {WORKFLOW_URL}
-| order by Status asc, Check asc""", pos(0, 13, 24, 10),
-          "Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a pass. Click Check for its response "
-          "card, Name, Status or Last run for the run (job logs), Workflow for its run history.",
-          links={"Check": ("link_doc", "Response card"), "Name": RUN_LINK, "Status": RUN_LINK, "Last run": RUN_LINK,
+| order by Status asc, Check asc""", pos(0, 23, 24, 10),
+          "Every check, internal ones included. Disabled checks are listed as NOT_CONFIGURED. A skip never counts as a "
+          "pass. Click Check for its response card, Status or Last run for the run, Workflow for its run history.",
+          links={"Check": ("link_doc", "Response card"), "Status": RUN_LINK, "Last run": RUN_LINK,
                  "Workflow": ("link_workflow", "Workflow runs")}),
-    bars("Check results over time", f"""{T}
+    table("Delivery failures (7 days)", f"""{T}
+| where TimeGenerated > ago(7d)
+| where RecordType == "delivery" and outcome in ("failed", "pending")
+{F_ALL}
+| project Time = TimeGenerated, Channel = channel, Outcome = outcome, ["HTTP status"] = http_status, Error = error, Tries = retry_count,
+    Alert = dedup_key, Repository = repo, Workflow = workflow, link_run = {RUN_URL}
+| order by Time desc""", pos(0, 33, 12, 7), "Pending: retried on the next run. Failed: given up (the run's notify step "
+          "is ERROR). Click Time for the run.", dashboard_time=False, links={"Time": RUN_LINK}),
+    table("Harness version per repo", f"""{T}
+{F_TIME}
+| where RecordType == "check" and isnotempty(harness_version)
+{F_ALL}
+| summarize arg_max(TimeGenerated, harness_version, run_id, run_url) by repo, workflow
+| project Repository = repo, Workflow = workflow, ["Harness version"] = harness_version, ["Last run"] = TimeGenerated,
+    link_run = {RUN_URL}, link_changelog = {doc_url("changelog")}
+| order by Repository asc, Workflow asc""", pos(12, 33, 12, 7),
+          "The harness release each workflow ran last. Click Harness version for the changelog, Last run for the run.",
+          links={"Harness version": ("link_changelog", "Changelog"), "Last run": RUN_LINK}),
+    table("Settings drift (GH-BASELINE)", f"""{CHECK_NAMES}
+{LATEST_CHECKS}
+| where check_id == "GH-BASELINE"
+| project Repository = repo, Status = outcome, Detail = reason, ["Last run"] = TimeGenerated, link_run = {RUN_URL}, link_doc = {CHECK_DOC}
+| order by Status asc""", pos(0, 40, 12, 6),
+          "Repo settings compared with baseline.toml every night. Click Status or Last run for the run, Detail for the "
+          "response card.", links={"Status": RUN_LINK, "Last run": RUN_LINK, "Detail": ("link_doc", "Response card")}),
+    table("Access check (GH-ACCESS): latest run", f"""{CHECK_NAMES}
+{LATEST_CHECKS}
+| where check_id == "GH-ACCESS"
+| project Repository = repo, Status = outcome, Detail = reason, ["Last run"] = TimeGenerated, link_run = {RUN_URL}, link_doc = {CHECK_DOC}
+| order by Status asc""", pos(0, 46, 24, 6),
+          "Whether the nightly access check could read collaborators, deploy keys, webhooks, apps and runners (ERROR: "
+          "it could not; never a pass), and baseline_recorded on its first run. Open findings are on Action needed. "
+          "Click Status or Last run for the run, Detail for the response card.",
+          links={"Status": RUN_LINK, "Last run": RUN_LINK, "Detail": ("link_doc", "Response card")}),
+    table("Reader tokens (expiry)", f"""{T}
+{F_TIME}
+| where RecordType == "token_expiry"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, alert_title
+| project Token = alert_title, Repository = repo, Expires = expires, ["Days left"] = days_left, State = status, Note = summary,
+    link_secrets = {GH}, "/settings/secrets/actions")
+| order by ["Days left"] asc""", pos(12, 40, 12, 6), "HX-VERSIONS reads each reader token's expiry. Click Token for the "
+          "repo's Actions secrets.", links={"Token": ("link_secrets", "Actions secrets")}),
+    table("Gates in warn mode (each flips to blocking on its date)", f"""{CHECK_NAMES}
+{T}
+{F_TIME}
+| where RecordType == "warn_gate"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, check_id
+| where todatetime(flip_date) > now()
+| join kind=leftouter ({T} {F_TIME} | where RecordType == "check" | summarize arg_max(TimeGenerated, backlog_findings) by repo, check_id) on repo, check_id
+{NAMED}
+| project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, ["Flips on"] = flip_date,
+    ["Days left"] = datetime_diff('day', todatetime(flip_date), startofday(now())),
+    Backlog = backlog_findings, Owner = owner, link_doc = {CHECK_DOC}, link_rollout = {ROLLOUT_DOC}
+| order by ["Days left"] asc""", pos(0, 52, 24, 7), "Click Gate for its response card, Flips on for the rollout dates.",
+          links={"Gate": ("link_doc", "Response card"), "Flips on": ("link_rollout", "Rollout dates")}),
+    alerts_table("Harness alerts (the harness's own checks)", True, pos(0, 59, 24, 7),
+                 "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and "
+                 "updates), last 7 days. State: the State variable (default Open)."),
+]
+
+# ---------------------------------------------------------------------------------------------- Activity
+
+# Series names and colours of the gate outcome chart.
+GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue"),
+               ("OLD_CALLER", "text")]
+
+ACTIVITY_TILES = [
+    stat("Pull request gate runs", f"""{PR_RUNS}
+| where event == "pull_request"
+| summarize Value = count(), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=event%3Apull_request"))""",
+         pos(0, 0, 4, 4), "pr-gate runs on pull requests in the time range. Click: those runs.", "Workflow runs",
+         warn_at=1_000_000, colour="blue"),
+    stat("Blocked runs %", f"""{PR_RUNS}
+| where event == "pull_request" and Gate !in ("DRAFT", "OLD_CALLER")
+| summarize Value = round(100.0 * countif(Gate == "BLOCKED") / count(), 0), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=is%3Afailure"))""",
+         pos(4, 0, 4, 4), "Share of full pull request gate runs that blocked. Click: failed runs.", "Failed runs",
+         warn_at=30, colour="orange", unit="percent"),
+    stat("Gate minutes, last 30 days", f"""{T}
+| where TimeGenerated > ago(32d)
+| where RecordType == "workflow_run" and workflow == "pr-gate"
+{F_REPO}
+| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt
+| where started_at > ago(30d)
+| summarize Value = sum(billable_minutes), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""",
+         pos(8, 0, 4, 4), "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above "
+         "about 2,000 a month: see the gate restructure note in GAPS.md.", "Workflow runs", warn_at=2000, colour="yellow"),
+    stat("Draft share of gate minutes %", f"""{PR_RUNS}
+| summarize Value = round(100.0 * sumif(billable_minutes, mode == "draft") / sum(billable_minutes), 0),
+    link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""", pos(12, 0, 4, 4),
+         "Minutes of draft runs (quick checks only) out of all pull request gate minutes.", "Workflow runs",
+         warn_at=1_000_000, colour="blue", unit="percent"),
+    stat("Runs without archive", f"""{PR_RUNS}
+| where overall in ("MISSING", "UNKNOWN")
+| summarize Value = count(), link_value = take_any(run_url)""", pos(16, 0, 4, 4),
+         "pr-gate runs whose run archive could not be read (expired, missing or not valid): counted as ERROR, never as "
+         "a pass. Click: such a run.", "GitHub Actions run", colour="orange"),
+    stat("Dependabot PRs merged", f"""{T}
+{F_TIME}
+| where RecordType == "security_pr" and isnotnull(merged_at)
+{F_REPO}
+| summarize arg_max(TimeGenerated, merged_at, repo) by repo, pr_number
+| where $__timeFilter(merged_at)
+| summarize Value = count(), link_value = take_any({GH}, "/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Fdependabot"))""",
+         pos(20, 0, 4, 4), "Dependabot pull requests merged in the time range. Click: merged Dependabot pull requests.",
+         "Merged pull requests", warn_at=1_000_000, colour="green"),
+]
+
+
+def gate_bars(title: str, kql: str, grid: dict, description: str) -> dict:
+    p = bars(title, kql, grid, description, series="Gate")
+    p["fieldConfig"]["overrides"] = [no_source_links()] + [series_colour(k, c) for k, c in GATE_SERIES]
+    return p
+
+
+ACTIVITY = [
+    gate_bars("Pull request gate outcomes per day", f"""{PR_RUNS}
+| where event == "pull_request"
+| summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate
+| order by TimeGenerated asc""", pos(0, 4, 14, 8),
+              "pr-gate runs on pull requests by day started. PASS with warnings: passed, with gates in warn mode that "
+              "found something. DRAFT: quick checks only, never a pass. ERROR: the gate could not finish, or its archive "
+              "could not be read."),
+    table("Checks that block most (pull requests)", f"""{PR_CHECKS}
+| where outcome == "BLOCK"
+| summarize Blocks = count(), Runs = dcount(run_id), PRs = dcount(pr_number), Last = max(started_at), repo = take_any(repo) by CheckName, check_id
+| project Check = CheckName, Id = check_id, Blocks, ["Runs blocked"] = Runs, ["Pull requests"] = PRs, Last, link_doc = {CHECK_DOC}
+| order by Blocks desc""", pos(14, 4, 10, 8), "From each pull request run's archive (pr_check rows), drafts included. "
+          "Click Check for its response card.", links={"Check": ("link_doc", "Response card")}),
+    bars("Warnings per check over time (pull requests)", f"""{PR_CHECKS}
+| where outcome == "WARN"
+| summarize Warnings = count() by TimeGenerated = bin(started_at, 1d), CheckName
+| order by TimeGenerated asc""", pos(0, 12, 14, 8), "Gates in warn mode that found something, per day. They block from "
+         "their date (Harness health: gates in warn mode)."),
+    table("Minutes by gate mode (pull requests)", f"""{PR_RUNS}
+| where event == "pull_request"
+| summarize Runs = count(), Minutes = sum(billable_minutes), ["Median minutes"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, "unknown")
+| extend ["Median minutes"] = round(["Median minutes"], 1)
+| order by Minutes desc""", pos(14, 12, 10, 8), "draft: quick checks only (3.2.1 draft mode). full: the whole gate. "
+          "Minutes are estimated: each job rounded up to a whole minute."),
+    table("Run durations and estimated minutes per workflow", f"""{RUNS}
+| summarize Runs = count(), Failed = countif(conclusion == "failure"), ["Median (min)"] = round(percentile(duration_s, 50) / 60.0, 1),
+    ["95th percentile (min)"] = round(percentile(duration_s, 95) / 60.0, 1), Minutes = sum(billable_minutes),
+    First = min(started_at), Last = max(started_at) by repo, workflow
+| extend Days = max_of(1.0, (Last - First) / 1d)
+| project Workflow = workflow, Repository = repo, Runs, Failed, ["Median (min)"], ["95th percentile (min)"], ["Estimated minutes"] = Minutes,
+    ["Minutes per week"] = round(Minutes * 7.0 / Days, 0), Last, link_workflow = {WORKFLOW_URL}
+| order by ["Estimated minutes"] desc""", pos(0, 20, 24, 8),
+          "Every completed Actions run (workflow_run rows from the nightly collector). Estimated minutes: each job "
+          "rounded up to a whole minute, as GitHub bills private repos. Click Workflow for its runs.",
+          links={"Workflow": ("link_workflow", "Workflow runs")}),
+    bars("Estimated minutes per day by workflow", f"""{RUNS}
+| summarize Minutes = sum(billable_minutes) by TimeGenerated = bin(started_at, 1d), workflow
+| order by TimeGenerated asc""", pos(0, 28, 14, 8), "Input for the gate restructure trigger in GAPS.md (about 2,000 "
+         "gate minutes a month)."),
+    bars("Dependabot pull requests opened and merged", f"""let p = {T}
+{F_TIME}
+| where RecordType == "security_pr"
+{F_REPO}
+| summarize arg_max(TimeGenerated, opened_at, merged_at) by repo, pr_number;
+union (p | where $__timeFilter(opened_at) | summarize PRs = count() by TimeGenerated = bin(opened_at, 1d), Event = "opened"),
+    (p | where isnotnull(merged_at) and $__timeFilter(merged_at) | summarize PRs = count() by TimeGenerated = bin(merged_at, 1d), Event = "merged")
+| order by TimeGenerated asc""", pos(14, 28, 10, 8), "From the nightly collector (security_pr rows).", stacked=False),
+    table("Recent pull request gate runs", f"""{PR_RUNS}
+| order by started_at desc
+| take 200
+| project Started = started_at, PR = pr_number, Repository = repo, Gate, Mode = mode, Warnings = warnings,
+    ["Duration (min)"] = round(duration_s / 60.0, 1), ["Estimated minutes"] = billable_minutes, Event = event,
+    Commit = substring(commit, 0, 7), link_run = run_url, link_pr = {PR_URL}, link_commit = {COMMIT_URL}""", pos(0, 36, 24, 8),
+          "Newest first. Click Started or Gate for the run, PR for the pull request, Commit for the commit.",
+          links={"Started": RUN_LINK, "Gate": RUN_LINK, "PR": ("link_pr", "Pull request"), "Commit": ("link_commit", "Commit")}),
+    bars("Check results over time (main branch and nightly)", f"""{T}
 {F_TIME}
 | where RecordType == "check"
 {F_ALL}
 {F_STATUS}
 | extend outcome = iff(outcome == "INFRA", "ERROR", outcome)
 | summarize Results = count() by bin(TimeGenerated, 1d), outcome
-| order by TimeGenerated asc""", pos(0, 23, 14, 8), "Check results per status per day. ERROR is stored as INFRA.",
-         series="outcome"),
-    table("Heartbeat: latest run and last success per workflow", f"""{T}
-{F_TIME}
-| where RecordType == "check" and isnotempty(run_id)
-{F_ALL}
-| summarize arg_max(TimeGenerated, repo, run_url), Overall = take_anyif(overall, isnotempty(overall)) by workflow, run_id
-| summarize arg_max(TimeGenerated, run_id, Overall, repo, run_url),
-    LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in ("PASS", "FAIL")) by workflow
-| extend ExpectedHours = iff(workflow == "advisory-watch", 10, 26)
-| extend HoursSince = round((now() - LastCompleted) / 1h, 1)
-| extend Freshness = iff(isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
-| join kind=leftouter ({T} {F_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by workflow) on workflow
-| project Workflow = workflow, ["Latest run"] = TimeGenerated, ["Latest result"] = Overall, ["Last success"] = LastSuccess,
-    ["Hours since last completed run"] = HoursSince, ["Expected every (h)"] = ExpectedHours, Freshness,
-    ["Heartbeat outcome"] = outcome, link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL},
-    link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")""", pos(14, 23, 10, 8),
-          "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). Last "
-          "success: the newest run whose overall result is PASS. LATE: no completed run (PASS or FAIL) within the "
-          "expected interval. Click Workflow for its run history, Latest run or Latest result for that run, Last "
-          "success for its successful runs.",
-          links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
-                 "Last success": ("link_success", "Successful runs")}),
-]
-
-# ---------------------------------------------------------------------------------------------- PR gates
-
-GATES = [
-    table("Gates in warn mode (each flips to blocking on its date)", f"""{T}
-{F_TIME}
-| where RecordType == "warn_gate"
-{F_REPO}
-| summarize arg_max(TimeGenerated, *) by check_id
-| where todatetime(flip_date) > now()
-| join kind=leftouter ({T} {F_TIME} | where RecordType == "check" | summarize arg_max(TimeGenerated, backlog_findings) by check_id) on check_id
-| project Gate = check_id, Mode = mode, ["Flips on"] = flip_date, ["Days left"] = datetime_diff('day', todatetime(flip_date), startofday(now())),
-    Backlog = backlog_findings, Owner = owner, link_doc = {CHECK_DOC}, link_rollout = {ROLLOUT_DOC}
-| order by ["Days left"] asc""", pos(0, 0, 12, 8), "Click Gate for its response card, Flips on for the rollout dates.",
-          links={"Gate": ("link_doc", "Response card"), "Flips on": ("link_rollout", "Rollout dates")}),
-    table("Suppressions expiring in 14 days", f"""{T}
-{F_TIME}
-| where RecordType == "suppression_expiring"
-{F_REPO}
-| summarize arg_max(TimeGenerated, *) by suppression_id
-| where todatetime(expires) >= startofday(now())
-| project Id = suppression_id, Gate = check_id, Owner = owner, Expires = expires, Days = datetime_diff('day', todatetime(expires), startofday(now())),
-    link_file = {SUPPRESSIONS_FILE}, link_doc = {CHECK_DOC}
-| order by Days asc""", pos(12, 0, 12, 8), "An expired suppression fails its gate. Click Id for suppressions.yml.",
-          links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
-    table("PR verdicts (pr-gate runs)", f"""{T}
+| order by TimeGenerated asc""", pos(0, 44, 14, 8), "Check results per status per day (check rows: pushes to main and "
+         "scheduled workflows). ERROR is stored as INFRA.", series="outcome"),
+    table("Main branch gate runs (pr-gate on push)", f"""{CHECK_NAMES}
+{T}
 {F_TIME}
 | where RecordType == "check" and workflow == "pr-gate"
 {F_REPO}
+{NAMED}
 | summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),
-    FailedGates = strcat_array(make_set_if(check_id, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), commit = take_any(commit),
+    FailedGates = strcat_array(make_set_if(CheckName, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), commit = take_any(commit),
     run_url = take_anyif(run_url, isnotempty(run_url)), workflow = take_any(workflow) by run_id, repo
 | order by Finished desc
 | project Run = run_id, Repository = repo, Commit = substring(commit, 0, 7), Verdict, ["Failed gates"] = FailedGates, Finished,
-    link_run = {RUN_URL}, link_commit = {COMMIT_URL}, link_repo = {REPO_URL}""",
-          pos(0, 8, 24, 8), "The rows carry the run id and commit; the pull request number and author are not sent. "
+    link_run = {RUN_URL}, link_commit = {COMMIT_URL}, link_repo = {REPO_URL}""", pos(14, 44, 10, 8),
           "Click Run or Verdict for the run, Commit for the commit.",
-          links={"Run": RUN_LINK, "Verdict": RUN_LINK, "Commit": ("link_commit", "Commit"),
-                 "Repository": ("link_repo", "Repository")}),
+          links={"Run": RUN_LINK, "Verdict": RUN_LINK, "Commit": ("link_commit", "Commit"), "Repository": ("link_repo", "Repository")}),
 ]
+
 
 # ---------------------------------------------------------------------------------------------- Advisories
 
@@ -639,30 +1149,16 @@ GLOSSARY = """\
 | **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |
 | **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |
 | **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |
+| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |
+| **Verdict on head / Review** | A pull request's required "Final verdict" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |
+| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |
+| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no "Final verdict" or "Draft verdict" job: shown as ERROR, never as a pass. |
+| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |
+| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |
 | **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
 
 Click a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.
 """
-
-SECTIONS = [("PR gates", GATES), ("Advisories", ADVISORIES), ("Identity (Azure alerts)", IDENTITY),
-            ("Versions and updates", VERSIONS)]
-
-
-def layout() -> list[dict]:
-    """Rows layout: a folded glossary row, the top panels, then one open row per section."""
-    glossary = row("What the words mean", 0, collapsed=True)
-    glossary["panels"] = [text("Glossary", GLOSSARY, pos(0, 1, 24, 13))]
-    panels = [glossary]
-    for p in [*TILES, *OVERVIEW]:
-        panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + 1)))
-    y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
-    for title, items in SECTIONS:
-        panels.append(row(title, y))
-        y += 1
-        for p in items:
-            panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + y)))
-        y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
-    return panels
 
 
 # ---------------------------------------------------------------------------------------------- variables
@@ -718,16 +1214,48 @@ VARIABLES = [
 LAYOUT = "rows"
 
 
-def build(layout_kind: str | None = None) -> dict:
-    global _ids
-    _ids = iter(range(1, 1000))
-    panels = layout()
+
+# Each dashboard: tiles, top panels, then one open row per section. A folded glossary row first.
+SPECS = {
+    "action": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Identity (Azure alerts)", IDENTITY)]),
+    "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS)]),
+    "activity": (ACTIVITY_TILES, ACTIVITY, []),
+}
+
+
+def layout(key: str) -> list[dict]:
+    tiles, top, sections = SPECS[key]
+    glossary = row("What the words mean", 0, collapsed=True)
+    glossary["panels"] = [text("Glossary", GLOSSARY, pos(0, 1, 24, 18))]
+    nav = nav_panel(key)
+    panels = [glossary, dict(nav, gridPos=dict(nav["gridPos"], y=1))]
+    for p in [*tiles, *top]:
+        panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + 3)))
+    y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
+    for title, items in sections:
+        panels.append(row(title, y))
+        y += 1
+        for p in items:
+            panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + y)))
+        y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
+    return panels
+
+
+def variables_for(panels: list[dict]) -> list[dict]:
+    """ds, sub and workspace always; the others only when a query of this dashboard uses them."""
+    text_ = json.dumps(panels)
+    return [v for v in VARIABLES if v["name"] in ("ds", "sub", "workspace") or re.search(rf"\${v['name']}\b", text_)]
+
+
+def build(key: str = "action", layout_kind: str | None = None) -> dict:
+    d = DASHBOARDS[key]
+    panels = [json.loads(json.dumps(p)) for p in layout(key)]  # deep copies: shared panels get their own ids
     for i, p in enumerate(all_panels(panels), start=1):
         p["id"] = i
     v1 = {
-        "title": "Security harness",
-        "uid": UID,
-        "description": "GitHub Actions results (HarnessResults_CL) and Azure identity and control-plane alerts. "
+        "title": d["title"],
+        "uid": d["uid"],
+        "description": f"{SHORT[key]}: GitHub Actions results (HarnessResults_CL) and Azure alerts. "
                        "Generated by harness/azure/grafana/build_dashboard.py.",
         "tags": ["security-harness"],
         "editable": True,
@@ -737,9 +1265,9 @@ def build(layout_kind: str | None = None) -> dict:
         "time": {"from": "now-30d", "to": "now"},
         "timepicker": {"refresh_intervals": ["5m", "15m", "1h"]},
         "refresh": "",
-        "links": [],
+        "links": header_links(key),
         "annotations": {"list": []},
-        "templating": {"list": VARIABLES},
+        "templating": {"list": variables_for(panels)},
         "panels": panels,
     }
     kind = layout_kind or LAYOUT
@@ -748,6 +1276,10 @@ def build(layout_kind: str | None = None) -> dict:
     if kind == "tabs":
         return to_v2_tabs(v1)
     raise ValueError(f"layout must be rows or tabs, not {kind!r}")
+
+
+def build_all(layout_kind: str | None = None) -> dict[str, dict]:
+    return {k: build(k, layout_kind) for k in DASHBOARDS}
 
 
 def all_panels(panels: list[dict]):
@@ -825,7 +1357,7 @@ def to_v2_tabs(v1: dict) -> dict:
     tabs = [("Overview", top), *rest, *glossary]
     return {
         "title": v1["title"], "description": v1["description"], "tags": v1["tags"], "editable": True,
-        "cursorSync": "Crosshair", "preload": False, "liveNow": False, "links": [], "annotations": [],
+        "cursorSync": "Crosshair", "preload": False, "liveNow": False, "links": v1["links"], "annotations": [],
         "timeSettings": {"timezone": v1["timezone"], "from": v1["time"]["from"], "to": v1["time"]["to"],
                          "autoRefresh": "", "autoRefreshIntervals": v1["timepicker"]["refresh_intervals"],
                          "hideTimepicker": False, "fiscalYearStartMonth": 0},
@@ -834,6 +1366,7 @@ def to_v2_tabs(v1: dict) -> dict:
         "layout": {"kind": "TabsLayout", "spec": {"tabs": [
             {"kind": "TabsLayoutTab", "spec": {"title": t, "layout": _v2_grid(items, elements)}} for t, items in tabs]}},
     }
+
 
 
 # ---------------------------------------------------------------------------------------------- --queries
@@ -845,31 +1378,83 @@ DEFAULTS = [
     (re.compile(r"\$show\b"), "Needs attention"),
 ]
 
+OPERATORS = frozenset("""where summarize extend project project-away project-rename order sort top take limit join lookup
+union distinct count mv-expand parse serialize make-series sample getschema as invoke render""".split())
 
-def queries(dash: dict | None = None):
-    """Every query: (panel title, kind 'la' or 'arg', query with the defaults filled in)."""
-    dash = dash or build("rows")
-    for v in dash["templating"]["list"]:
-        q = v.get("query")
-        if isinstance(q, dict) and q.get("azureLogAnalytics"):
-            yield f"variable {v['name']}", "la", q["azureLogAnalytics"]["query"]
-    for p in all_panels(dash["panels"]):
-        for t in p.get("targets", []):
-            if "azureLogAnalytics" in t:
-                q, kind = t["azureLogAnalytics"]["query"], "la"
-            else:
-                q, kind = t["azureResourceGraph"]["query"], "arg"
-            for rx, rep in DEFAULTS:
-                q = rx.sub(rep, q)
-            yield p["title"], kind, q
+
+def lint(q: str) -> list[str]:
+    """Offline KQL syntax check (no Kusto parser here): strings closed, brackets balanced, a known
+    operator after every pipe, every let ends with ;, no Grafana macro or variable left."""
+    errs, stack, i, n = [], [], 0, len(q)
+    pairs = {")": "(", "]": "[", "}": "{"}
+    while i < n:
+        c = q[i]
+        if c in "\"'":
+            j = i + 1
+            verbatim = i > 0 and q[i - 1] == "@"
+            while j < n and q[j] != c:
+                j += 1 if verbatim or q[j] != "\\" else 2
+            if j >= n:
+                errs.append(f"string not closed at {i}")
+                break
+            i = j + 1
+            continue
+        if c in "([{":
+            stack.append(c)
+        elif c in ")]}":
+            if not stack or stack.pop() != pairs[c]:
+                errs.append(f"unbalanced {c!r} at {i}")
+        elif c == "|":
+            word = re.match(r"\s*([a-z][a-z-]*)", q[i + 1:])
+            if not word or word.group(1) not in OPERATORS:
+                errs.append(f"unknown operator after | at {i}: {q[i + 1:i + 20]!r}")
+        i += 1
+    if stack:
+        errs.append(f"brackets not closed: {''.join(stack)}")
+    for m in re.finditer(r"(^|;)\s*let\s+(\w+)\s*=", q):
+        if ";" not in q[m.end():]:
+            errs.append(f"let {m.group(2)} has no ;")
+    if re.search(r"\$[A-Za-z_]", q):
+        errs.append("a Grafana macro or variable is left")
+    return errs
+
+
+def queries(dashes: dict | None = None):
+    """Every query: (dashboard, panel title, kind 'la' or 'arg', query with the defaults filled in)."""
+    dashes = dashes or build_all("rows")
+    for key, dash in dashes.items():
+        for v in dash["templating"]["list"]:
+            q = v.get("query")
+            if isinstance(q, dict) and q.get("azureLogAnalytics"):
+                yield key, f"variable {v['name']}", "la", q["azureLogAnalytics"]["query"]
+        for p in all_panels(dash["panels"]):
+            for t in p.get("targets", []):
+                if "azureLogAnalytics" in t:
+                    q, kind = t["azureLogAnalytics"]["query"], "la"
+                else:
+                    q, kind = t["azureResourceGraph"]["query"], "arg"
+                for rx, rep in DEFAULTS:
+                    q = rx.sub(rep, q)
+                yield key, p["title"], kind, q
+
+
+def write_all(layout_kind: str | None = None) -> list[Path]:
+    out = []
+    for key, dash in build_all(layout_kind).items():
+        f = Path(__file__).with_name(DASHBOARDS[key]["file"])
+        f.write_text(json.dumps(dash, indent=1) + "\n", encoding="utf-8")
+        out.append(f)
+    return out
 
 
 if __name__ == "__main__":
     if "--queries" in sys.argv:
-        for title, kind, q in queries():
-            print(json.dumps({"panel": title, "kind": kind, "query": q}))
-        sys.exit(0)
+        bad = 0
+        for key, title, kind, q in queries():
+            errs = lint(q)
+            bad += bool(errs)
+            print(json.dumps({"dashboard": key, "panel": title, "kind": kind, "query": q, **({"errors": errs} if errs else {})}))
+        sys.exit(1 if bad else 0)
     kind = sys.argv[sys.argv.index("--layout") + 1] if "--layout" in sys.argv else LAYOUT
-    out = Path(__file__).with_name("dashboard.json")
-    out.write_text(json.dumps(build(kind), indent=1) + "\n", encoding="utf-8")
-    print(f"wrote {out} ({out.stat().st_size} bytes)")
+    for f in write_all(kind):
+        print(f"wrote {f} ({f.stat().st_size} bytes)")
