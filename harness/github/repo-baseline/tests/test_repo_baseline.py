@@ -800,11 +800,23 @@ class VerifyTests(unittest.TestCase):
 class GenerateTests(unittest.TestCase):
     def test_dependabot(self):
         text = G.dependabot_yml(base_cfg())
-        self.assertIn('package-ecosystem: "nuget"', text)
-        self.assertIn('package-ecosystem: "github-actions"', text)
-        self.assertIn('interval: "weekly"', text)
-        self.assertIn('update-types: ["minor", "patch"]', text)
-        self.assertIn('"Abp.*"', text)
+        # The harness's product template, not the 3.1.x shape built from [dependabot].
+        self.assertIn(G.TEMPLATE.read_text(), text)
+        self.assertIn("package-ecosystem: nuget", text)
+        self.assertIn("npm-security-prod", text)
+        self.assertIn('patterns: ["Abp*"]', text)
+
+    def test_old_dependabot_section_is_ignored(self):
+        cfg = base_cfg(dependabot={"open_pull_requests_limit": 10, "schedule_interval": "weekly"})
+        self.assertEqual(G.dependabot_yml(cfg), G.dependabot_yml(base_cfg()))
+
+    def test_shipped_baseline_has_no_dependabot_section_and_the_harness_labels(self):
+        import tomllib
+        raw = tomllib.loads(REPO_CONFIG.read_text())
+        self.assertNotIn("dependabot", raw)
+        names = {lab["name"] for lab in raw["labels"]["label"]}
+        self.assertLessEqual({"security-update", "routine-update", "harness-release", "harness: warnings",
+                              "harness-finding", "severity:critical", "severity:high", "kev"}, names)
 
     def test_codeowners_includes_config_path(self):
         text = G.codeowners(base_cfg())

@@ -228,7 +228,7 @@ jobs:
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
-        run: python -m harnesslib estate EST-07
+        run: python -m harnesslib estate EST-07 --alerts-out harness-out/archive/dependabot-alerts.json
       - name: GH-BASELINE repo-baseline verify
         if: always()
         env:
@@ -304,6 +304,7 @@ jobs:
         env:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" ""
       - name: Heartbeat (only when the run completed, whatever the verdict)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
