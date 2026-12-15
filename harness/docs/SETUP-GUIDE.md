@@ -214,9 +214,9 @@ One token serves every reader (optional but recommended; full table in
 `harness/README.md#versions-and-updates`, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
 tokens > Generate. Resource owner: the org. Repository access: only this repo. Expiry: 90 days.
 
-- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, and EST-07): Repository permissions, all
+- `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, EST-07 and GH-ACCESS): Repository permissions, all
   **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
-  Issues (labels), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  Issues (labels), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it INFRA, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
@@ -1599,7 +1599,7 @@ Part 5, Fire drill
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
-| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE and EST-07; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts (1.2) |
+| `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 

@@ -444,3 +444,67 @@ def test_cli_writes_result_state_and_archive(tmp_path, monkeypatch):
     state.write_text("{not json")
     AC.main(["--state", str(state)])
     assert RS.read(RS.path_for(tmp_path / "results", "GH-ACCESS")).reason == "baseline_recorded"
+
+
+# --------------------------------------------------------------------------- Azure alert rules ignore access_entry rows
+
+
+def _access_rows():
+    st = baseline(org_routes())
+    routes = org_routes()
+    routes["/repos/acme/app/keys?per_page=100"] = (200, routes["/repos/acme/app/keys?per_page=100"][1] + [
+        {"id": 9, "title": "ci", "read_only": False}])
+    acc = {"accepted": [{"id": "A1", "key": "collaborator:lead:admin", "reason": "r", "owner": "a", "approved_by": "b",
+                         "created": "2026-12-01", "expires": "2027-06-01"}]}
+    _, _, rep = go(Gh(routes), prev=st, accepted=acc)
+    rows = AC.azure_rows(rep)
+    assert {r["state"] for r in rows} == {"Baseline", "Accepted", "New"}
+    return rows
+
+
+def test_alert_rules_do_not_fire_on_access_entry_rows():
+    """Every scheduled query in harness/azure/results/main.bicep either filters on another RecordType
+    (check, alert) or is the overdue base, which needs a due date and state Open. access_entry rows
+    carry neither, so harness-verdict-failed-main, the overdue rules and the paging rule cannot fire
+    on them (Baseline and Accepted rows included)."""
+    import re
+    bicep = (Path(__file__).resolve().parents[1] / "azure" / "results" / "main.bicep").read_text(encoding="utf-8")
+    overdue = re.search(r"var overdueBase = '(.*)'", bicep).group(1)
+    assert "isnotnull(due)" in overdue and 'state == "Open"' in overdue
+    queries = re.findall(r"^\s*query: '(.*)'$", bicep, flags=re.M)
+    assert queries
+    for q in queries:
+        if q.startswith("${overdueBase}"):
+            continue
+        types = set(re.findall(r'RecordType == "([a-z_]+)"', q))
+        assert types and "access_entry" not in types, q
+    for r in _access_rows():
+        assert "due" not in r and r["state"] != "Open" and "status" not in r and "page" not in r
+
+
+def test_notify_sends_access_rows_from_the_archive(tmp_path, monkeypatch):
+    from harnesslib import __main__ as M
+    from harnesslib import notify as N
+    rep_dir = tmp_path / "archive"
+    rep_dir.mkdir()
+    st = baseline(org_routes())
+    _, _, rep = go(Gh(org_routes()), prev=st)
+    (rep_dir / "access.json").write_text(json.dumps(rep), encoding="utf-8")
+    seen = {}
+
+    def fake_notify(payloads, routes, workflow, event, archive, state, extra_rows=None):
+        seen["rows"] = extra_rows
+
+        class R:
+            exit_code = 0
+
+            def summary(self, n):
+                return "ok"
+        return R()
+    monkeypatch.setattr(N, "notify", fake_notify)
+    import argparse
+    a = argparse.Namespace(verdict=None, payloads=None, state=None, rows_verdict=None, archive=str(rep_dir),
+                           workflow="nightly-estate", event="schedule")
+    assert M.cmd_notify(a) == 0
+    acc_rows = [r for r in seen["rows"] if r["RecordType"] == "access_entry"]
+    assert len(acc_rows) == len(rep["entries"]) and acc_rows

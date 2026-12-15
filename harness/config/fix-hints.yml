@@ -118,6 +118,12 @@ reasons:
   "WF-02:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
   "WF-02:backlog_only": { what: "Workflow hygiene findings that are in the dated baseline (rollout.yml baselines.workflows): they warn until the baseline expires.", fix: "Fix them before the baseline's expires date; HX-POLICY then blocks every pull request until it is renewed or they are fixed." }
   "WF-01:dependabot_config_drift": { what: ".github/dependabot.yml does not follow .harness/updates.yml (harness/config/updates.yml in the harness repo) (schedule, jobs or the three groups per job).", fix: "Each finding names the entry and the value to set. Copy the updates.yml schedule into every dependabot.yml entry, or change updates.yml if the new value is the one the team wants (harness/README.md#versions-and-updates)." }
+  # GH-ACCESS access drift (3.3.1): one block, appended.
+  "GH-ACCESS:access_drift": { what: "Someone or something new can write to the repo or receive its data: an admin, maintain or write collaborator or team, a write deploy key, a webhook, a GitHub App or a self-hosted runner, added after the baseline and not accepted.", fix: "Confirm the change with the person who made it (repo audit log). Not expected: remove it now and treat it as an incident. Expected: add it to accepted-access.yml with the key shown, an owner, an approver and an expiry." }
+  "GH-ACCESS:access_drift_warn": { what: "New read or triage access (a collaborator, team or read-only deploy key), added after the baseline and not accepted.", fix: "Confirm it is expected, then add the key to accepted-access.yml, or remove the access." }
+  "GH-ACCESS:baseline_recorded": { what: "No saved inventory from an earlier run (the first run, or the cache was cleared), so this run recorded one. Nothing was compared.", fix: "Read the access entries listed in the detail and the run archive (access.json); the high ones were taken into the baseline without review. It clears on the next run." }
+  "GH-ACCESS:token_cannot_read": { what: "The reader token cannot list some access (collaborators, deploy keys, webhooks, apps or runners).", fix: "Give BASELINE_TOKEN (or ESTATE_READER_TOKEN) the permissions the detail names: repository Administration: read and Webhooks: read; for an organisation's apps, an owner's token or organisation Administration: read." }
+  "GH-ACCESS:configuration_error": { what: "accepted-access.yml is invalid.", fix: "Fix the entry the detail names (id, key, reason, owner, approved_by not the owner, created, expires at most 365 days after created)." }
 
 checks:
   PR-01: { what: "A package has a known High or Critical vulnerability, or the build failed.", fix: "Upgrade the package to the fixed version, or add a dated suppression (harness/README.md#suppressions)." }
@@ -141,6 +147,8 @@ checks:
   HX-SUPPRESS: { what: "A scanner ignore file, or a project setting that switches NuGet Audit off or suppresses an advisory, would hide findings outside suppressions.yml.", fix: "Remove it. If an exception is needed, add a dated entry to suppressions.yml (harness/README.md#suppressions)." }
   HX-POLICY: { what: "A suppression, baseline or skip allowlist entry expired or is invalid.", fix: "Fix the underlying finding, or renew the entry with a reviewed change." }
   HX-RESULTS: { what: "A result file could not be read, or did not match its seal.", fix: "Open the {job} log. Re-run the failed jobs if a job crashed or was cancelled." }
+  # GH-ACCESS access drift (3.3.1)
+  GH-ACCESS: { what: "Access to the repo changed since the last run, or could not be read.", fix: "See the access entries in the detail; remove what is not expected, accept the rest in accepted-access.yml." }
 
 dependabot:
   NU1904: { what: "This update brings in a package with a known Critical vulnerability: {package} version {version} ({advisory}).", fix: "Wait for a fixed version of the update, or add a dated suppression (harness/README.md#suppressions)." }

@@ -573,6 +573,29 @@ permissions, SHA pins, `persist-credentials: false`, timeouts, `dependabot.yml`)
 workflow, or put existing findings in older workflows in the dated baseline (section 5). GH-BASELINE: from the product checkout, run
 `repo-baseline --config .harness/baseline.toml plan --repo OWNER/APP`, review, then add `--apply`.
 
+<a id="gh-access-access-drift"></a>
+
+**access-change** (GH-ACCESS, nightly, 3.3.1). Who and what can get into the repo changed since the
+last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
+webhooks (URL host only), GitHub Apps on the organisation, and self-hosted runners. The first run
+records a baseline (`baseline_recorded`, shown as INFRA, never a pass). After that, access that was
+not in the baseline is a finding every night until it is removed or accepted. High findings block the
+nightly: admin, maintain or write access, a write deploy key, a webhook, an app or a runner. Read or
+triage access and read-only keys only warn (GH-ACCESS is `block-new` unless rollout.yml lists it).
+First ask whoever added it (the repo's audit log names them). If nobody expected it, remove it now
+and treat it as an incident: remove the collaborator, delete the key or webhook (and rotate its
+secret), uninstall the app, or remove the runner. If it was expected, add its key to
+`.harness/accepted-access.yml` with an owner, an approver who is not the owner, and an expiry of at
+most 365 days. The key is the one shown in the detail or in `access.json` in the run archive. A
+key includes the permission, so a later change from read to admin is new again. A category
+the token cannot read is INFRA and names the permission. Give BASELINE_TOKEN read-only Administration
+and Webhooks (SETUP-GUIDE 1.2). An organisation's apps need an owner's token or the organisation
+permission Administration: read. On a personal account, apps are NOT_CONFIGURED because GitHub has
+no API for them, so review Settings > Applications by hand. Losing the saved state (the actions cache)
+records a new baseline: read the high entries the detail lists as absorbed. Two-factor
+authentication is checked by GH-BASELINE (`access.two_factor_required`); on a personal account it is
+NOT_CONFIGURED.
+
 **advisory-match** (advisory-watch, EST-01). See W-6 or N-7 above.
 
 **watch-missed** (AW-HEARTBEAT). The watch has not completed in 10 hours. Open the Actions tab,
@@ -808,7 +831,7 @@ applies: with one required approval, someone must still approve each pull reques
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
 access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
-Administration, Metadata, Variables, Environments, Actions, Issues, Code scanning alerts, Secret
+Administration, Metadata, Variables, Environments, Actions, Issues, Webhooks, Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
 the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
 secret works too); `ESTATE_READER_TOKEN` is only needed if

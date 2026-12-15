@@ -1,0 +1,28 @@
+# Accepted access for GH-ACCESS, the nightly access drift check (harness/README.md#gh-access-access-drift).
+# Copy to .harness/accepted-access.yml in the product repo. Changes are reviewed (CODEOWNERS on .harness/).
+#
+# GH-ACCESS lists who and what can get into the repo: collaborators and teams with their role,
+# pending invitations, deploy keys (read or write), webhooks (host only), GitHub Apps on the
+# organisation, and self-hosted runners. Access found on the first run is the baseline. Access
+# added later is a finding every night until it is removed or accepted here:
+#   high (blocks the nightly): admin, maintain or write access, a write deploy key, a webhook,
+#                              an app, a self-hosted runner
+#   warn:                      read or triage access, a read-only deploy key
+#
+# Every entry needs: id, key (copied from the GH-ACCESS detail or access.json in the run archive),
+# reason, owner, approved_by (not the owner), created and expires (YYYY-MM-DD, at most 365 days
+# apart). An expired entry accepts nothing, so the finding returns. An invalid entry makes
+# GH-ACCESS INFRA (never PASS). A key names the permission too: when read access becomes admin,
+# the old entry no longer matches.
+version: 1
+
+accepted: []
+# Example (remove the [] above and uncomment):
+# accepted:
+#   - id: ACC-2027-001
+#     key: deploy_key:123456:write
+#     reason: The release workflow pushes version tags with this key.
+#     owner: "[Dev lead]"
+#     approved_by: "[Security owner]"
+#     created: 2027-01-04
+#     expires: 2027-07-04

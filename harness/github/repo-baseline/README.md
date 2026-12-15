@@ -357,7 +357,10 @@ these lines to its `.harness/baseline.toml` `[labels]` and runs `plan --apply` o
 
 `verify` reads settings only. With a fine-grained token (the nightly's `BASELINE_TOKEN`) give it
 these repository permissions, all **Read**: Administration, Metadata, Variables, Environments,
-Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts.
+Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts (and Webhooks for
+the nightly GH-ACCESS check, which uses the same token). On an organisation repo the
+`access.two_factor_required` row also needs an organisation owner's token or the organisation
+permission Administration: read; without it the row is INFRA.
 
 A 401 or 403 caused by the token ("Resource not accessible by personal access token") is INFRA,
 never FAIL, and the row names the permission the endpoint needs (`verify.PERMISSIONS`). FAIL comes

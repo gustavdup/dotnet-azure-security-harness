@@ -9,6 +9,7 @@
 #   EST-06        default-branch dependency rescan (NuGet Audit, all mode)
 #   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
 #   GH-BASELINE   repo-baseline verify (settings drift)
+#   GH-ACCESS     access drift: collaborators, deploy keys, webhooks, apps, runners new since the last run
 #   AW-HEARTBEAT  the advisory watch succeeded in the last 10 hours
 #   HX-VERSIONS   versions and updates: every Dependabot job ran in 8 days, no security fix
 #                 waiting, pins compared with the latest releases (harness/versions.yml),
@@ -271,6 +272,34 @@ jobs:
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
         run: python -m harnesslib estate HX-VERSIONS --versions-out harness-out/archive/versions.json
+      # ---- GH-ACCESS access drift (3.3.1, harnesslib/access.py) -------------------------------
+      # Who and what can get into the repo, compared with the last run. The inventory state (hashes
+      # only) lives in the actions cache: only runs on this branch write this scope, pull request
+      # runs write their own scope, which this run never restores. The check treats the restored
+      # file as untrusted: a missing or malformed one records a new baseline, never a pass.
+      # Reads with ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token (which cannot read
+      # deploy keys, webhooks or runners: INFRA naming the permission, never PASS).
+      - name: Restore GH-ACCESS state
+        if: always()
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/access
+          key: harness-access-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-access-nightly-estate-
+      - name: GH-ACCESS who can access the repo (collaborators, deploy keys, webhooks, apps, runners)
+        if: always()
+        env:
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
+          BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.access --state harness-state/access/GH-ACCESS.json --archive-out harness-out/archive/access.json
+      - name: Save GH-ACCESS state
+        if: always() && hashFiles('harness-state/access/GH-ACCESS.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/access
+          key: harness-access-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
+      # ---- end GH-ACCESS ------------------------------------------------------------------------
       # Optional checks: each step is named on or off from estate.yml, so an off check is visible
       # by name in the run, and the run summary lists it under "Not running in this repo" with why
       # and how to turn it on. An off check records NOT_CONFIGURED; it is never a pass.
