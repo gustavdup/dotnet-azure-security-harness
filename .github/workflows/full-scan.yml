@@ -1,0 +1,369 @@
+# full-scan: the Full security scan (harness/README.md#full-security-scan). Run by hand, never on a
+# schedule and never on a pull request: a product repo calls it from its own
+# .github/workflows/full-scan.yml (harness/templates/caller/full-scan.yml, workflow_dispatch only);
+# this repo from .github/workflows/full-scan-harness.yml.
+#
+# Two parts, both over the whole repo:
+#   a. secrets in ALL history: every commit of every branch and tag (full clone), Gitleaks with the
+#      PR-04 rules, grouped by secret: first commit, branches and tags, still in the current code,
+#      what to do. Values are never shown. A reviewed history baseline hides old findings.
+#   b. every current-code check of the pull request gate over the whole tree (not only changed
+#      files): Semgrep (community packs and harness rules), NuGet Audit with transitive packages, the
+#      analysers, key files, Checkov and the Bicep guard, the security tests, workflow hardening and
+#      the suppression audit. Same scanner images and the same harnesslib commands as pr-gate.
+#
+# Informational: it blocks nothing and is no required check. The report job fails only when a scan
+# could not run (INFRA). Its results are not sealed (no verdict reads them). No secrets, no cloud
+# identity, read-only token.
+name: full-scan
+
+on:
+  workflow_call:
+    inputs:
+      harness-image:
+        description: Only for the harness repo's own runs (an image built from a pull request). Product repos leave it unset.
+        type: string
+        default: ""
+      settings-dir:
+        description: The settings folder in the calling repo (app.yml, rollout.yml, baselines/, ...)
+        type: string
+        default: .harness
+
+permissions: {}
+
+concurrency:
+  group: full-scan-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The harness image, pinned by digest. Empty on the harness repo's main: the jobs then use this
+  # repo's own harness/ folder, which only the harness repo itself may do. The release replaces
+  # this line with the plain pinned image (harness/bin/pin-image.sh).
+  HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
+  HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+
+jobs:
+  # ------------------------------------------------------------------ a. secrets in all history
+  history:
+    name: Secrets in all history (every branch and tag)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0                 # every commit, every branch and every tag
+          persist-credentials: false
+      - &setup-python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - &harness
+        # The same step as in pr-gate: the harness tree from the pinned image, or this repo's own
+        # harness/ folder only in the harness repo itself; then the job setup from that tree.
+        name: Harness (pinned image, or this repo's harness/)
+        id: harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ job.workflow_repository == github.repository }}
+          IMAGE_INPUT: ${{ inputs.harness-image }}
+        run: |
+          set -euo pipefail
+          central=0
+          if [ "$SAME_REPO" = "true" ]; then central=1; fi
+          if [ -n "$IMAGE_INPUT" ] && [ "$central" != 1 ]; then
+            echo "::error title=harness::the harness-image input is only for the harness repo's own runs"; exit 3
+          fi
+          if [[ ! "$HARNESS_SETTINGS" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$HARNESS_SETTINGS" == *..* ]]; then
+            echo "::error title=harness::settings-dir must be a plain folder path in the repo, not $HARNESS_SETTINGS"; exit 3
+          fi
+          if [ -n "$HARNESS_IMAGE" ]; then
+            if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+              docker pull -q "$HARNESS_IMAGE" >/dev/null
+            fi
+            cid=$(docker create "$HARNESS_IMAGE")
+            docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
+            docker rm "$cid" >/dev/null
+            home="$RUNNER_TEMP/harness"
+          elif [ "$central" = 1 ]; then
+            home="$GITHUB_WORKSPACE/harness"
+          else
+            echo "::error title=harness::this harness commit has no pinned image: a product repo must call a harness release (vX.Y.Z), not a branch or a main commit"; exit 3
+          fi
+          test -f "$home/VERSION" || { echo "::error title=harness::no harness tree at $home: a product repo must call a harness release (vX.Y.Z), not a branch"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=$central"; } >> "$GITHUB_ENV"
+          { echo "home=$home"; echo "settings=$HARNESS_SETTINGS"; echo "central=$central"; } >> "$GITHUB_OUTPUT"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL="$central" bash "$home/bin/setup-job.sh" ${HARNESS_NO_APP:+--no-app}
+      - name: Gitleaks over every commit of every branch and tag, and over the current tree
+        run: |
+          set -euo pipefail
+          # Unredacted reports, in a private folder outside the checkout: the grouping step tells one
+          # secret from another by its value, in memory. They are deleted in the next step and never
+          # uploaded or printed (no --verbose). Like PR-04, gitleaks:allow comments and the repo's
+          # ignore file except nothing.
+          raw="$RUNNER_TEMP/full-scan-raw"
+          mkdir -p "$raw" "$RUNNER_TEMP/gitleaks-noignore" harness-out/full-scan
+          chmod 700 "$raw"
+          noallow=(--ignore-gitleaks-allow --gitleaks-ignore-path /noignore)
+          echo "Refs: $(git for-each-ref refs/remotes | wc -l) branches, $(git tag | wc -l) tags, $(git rev-list --all --count) commits"
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$raw":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            git /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml --log-opts="--all" "${noallow[@]}" \
+            --report-format json --report-path /out/history.json --exit-code 0 --no-banner
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -v "$raw":/out -v "$RUNNER_TEMP/gitleaks-noignore":/noignore:ro "$GITLEAKS_IMAGE" \
+            dir /repo --config /harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml "${noallow[@]}" \
+            --report-format json --report-path /out/head.json --exit-code 0 --no-banner
+          baseline=()
+          if [ -f "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json" ]; then
+            baseline=(--baseline "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json")
+          fi
+          python -m harnesslib.fullscan secrets --history "$raw/history.json" --head "$raw/head.json" --repo . \
+            "${baseline[@]}" --out harness-out/full-scan/secrets.json
+      - name: Delete the unredacted reports
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/full-scan-raw" 2>/dev/null || sudo rm -rf "$RUNNER_TEMP/full-scan-raw"
+      - &upload
+        name: Upload scan files
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: full-scan-part-${{ github.job }}
+          path: |
+            harness-out/results/
+            harness-out/findings/
+            harness-out/raw/
+            harness-out/full-scan/
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
+
+  # ------------------------------------------------------------------ b. Semgrep, whole tree (PR-02, PR-02-HX, PR-05)
+  semgrep:
+    name: Semgrep, whole tree (community packs, harness and ABP rules)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - name: Start results
+        run: for c in PR-02 PR-02-HX PR-05; do python -m harnesslib start "$c"; done
+      - name: Semgrep (the gate's rules and flags, no baseline commit)
+        run: |
+          mkdir -p harness-out/semgrep harness-out/raw
+          extra=()
+          python -m harnesslib semgrep-rules || exit 3
+          if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
+          excl=$(python -m harnesslib semgrep-excludes) || exit 3
+          if [ -n "$excl" ]; then extra+=("$excl"); fi
+          docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$PWD/harness-out/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
+            'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
+             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --disable-nosem "$@"' \
+            semgrep "${extra[@]}"
+      - name: Record PR-02, PR-02-HX and PR-05 (every finding, the dated baseline marked)
+        if: always()
+        run: |
+          python -m harnesslib.fullscan cmd parse-semgrep --report harness-out/semgrep/semgrep.json --baseline "$(python -m harnesslib path baseline:semgrep)"
+          cp harness-out/semgrep/semgrep.json harness-out/raw/semgrep.json 2>/dev/null || true
+      - *upload
+
+  # ------------------------------------------------------------------ b. NuGet Audit, analysers, security tests (PR-01, PR-01-MED, PR-01-CA, PR-06-SEC)
+  dotnet:
+    name: NuGet Audit (with transitive), analysers and security tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - name: Start results
+        run: for c in PR-01 PR-01-MED PR-01-CA PR-06-SEC; do python -m harnesslib start "$c"; done
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      - name: The app's global.json SDK (when it has one)
+        id: sdk
+        run: if [ -f "$APP_GLOBAL_JSON" ]; then echo "file=$APP_GLOBAL_JSON" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.sdk.outputs.file != ''
+        continue-on-error: true          # an old or missing SDK pin is PR-09's finding; 10.0.x is the fallback
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: ${{ steps.sdk.outputs.file }}
+      - name: NuGet Audit settings from suppressions.yml
+        run: python -m harnesslib nuget-props --out "$RUNNER_TEMP/harness-nuget-audit.props"
+      - name: Restore with NuGet Audit (all mode) and list vulnerable packages with transitive ones
+        id: restore
+        run: |
+          set +e
+          out="$GITHUB_WORKSPACE/harness-out"
+          cd "$APP_ROOT"
+          dotnet restore "$APP_SOLUTION" -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low -p:NoWarn= -p:WarningsNotAsErrors= \
+            2>&1 | tee "$out/restore.log"
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          dotnet list "$APP_SOLUTION" package --vulnerable --include-transitive --format json > "$out/vulnerable.json" 2> "$out/vulnerable.err"
+          echo "dotnet list package --vulnerable: exit $?"
+      - name: Record PR-01, PR-01-MED
+        if: always()
+        env:
+          RESTORE_EXIT: ${{ steps.restore.outputs.exit }}
+        run: |
+          code=1; [ "$RESTORE_EXIT" = "0" ] && code=0
+          python -m harnesslib.fullscan cmd parse-dotnet --phase restore --log harness-out/restore.log --exit-code "$code" --vulnerable harness-out/vulnerable.json
+      - name: Build with the security analysers
+        id: build
+        run: |
+          set +e
+          out="$GITHUB_WORKSPACE/harness-out"
+          cd "$APP_ROOT"
+          dotnet build "$APP_SOLUTION" -c Release -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=false 2>&1 | tee "$out/build.log"
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Record PR-01-CA
+        if: always()
+        env:
+          BUILD_EXIT: ${{ steps.build.outputs.exit }}
+        run: |
+          code=1; [ "$BUILD_EXIT" = "0" ] && code=0
+          python -m harnesslib.fullscan cmd parse-dotnet --phase build --log harness-out/build.log --exit-code "$code"
+      - name: Build and run each security test project
+        if: always()
+        run: |
+          set +e
+          out="$GITHUB_WORKSPACE/harness-out"
+          python -m harnesslib test-projects --kind security --from-root > "$out/security-projects.txt"
+          mapfile -t projects < "$out/security-projects.txt"
+          echo "Security test projects (in $APP_ROOT): ${projects[*]:-none}"
+          cd "$APP_ROOT"
+          for proj in "${projects[@]}"; do
+            dotnet test "$proj" -c Release -p:NuGetAudit=false \
+              --logger "trx;LogFileName=$(basename "$proj" .csproj).trx" --results-directory "$out/trx-security" < /dev/null
+          done
+          true
+      - name: Record PR-06-SEC
+        if: always()
+        run: python -m harnesslib.fullscan cmd parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
+      - *upload
+
+  # ------------------------------------------------------------------ b. Checkov and the Bicep guard (PR-07, PR-07-BASICAUTH)
+  iac:
+    name: Checkov and Bicep guard, whole infra folder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - name: Start results
+        run: for c in PR-07 PR-07-BASICAUTH; do python -m harnesslib start "$c"; done
+      - name: What to scan (app.yml infra_dir; none records PR-07 as not configured)
+        id: scope
+        run: echo "dir=$(python -m harnesslib iac-scope)" >> "$GITHUB_OUTPUT"
+      - name: Checkov (with the harness custom checks)
+        if: steps.scope.outputs.dir != 'none'
+        env:
+          CUSTOM: /harness/github/pr-gate/PR-07-checkov/custom-checks
+          CANARY: /harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep
+        run: |
+          mkdir -p harness-out/checkov harness-out/raw
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov-canary.json"
+          python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
+          docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
+          cp harness-out/checkov/checkov.json harness-out/raw/checkov.json
+      - name: Record PR-07
+        if: always() && steps.scope.outputs.dir != 'none'
+        run: python -m harnesslib.fullscan cmd parse-checkov --report harness-out/checkov/checkov.json --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
+      - name: Basic-auth publishing guard (PR-07-BASICAUTH)
+        if: always()
+        run: python -m harnesslib.fullscan cmd bicep-guard
+      - *upload
+
+  # ------------------------------------------------------------------ b. key files, workflows, suppressions, SDK (PR-04-KEYS, WF-01, HX-SUPPRESS, PR-09)
+  repo:
+    name: Key files, workflow hardening, suppression audit and SDK currency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - name: Key container files (PR-04-KEYS)
+        if: always()
+        run: python -m harnesslib.fullscan cmd keyfiles
+      - name: Workflow hardening (WF-01)
+        if: always()
+        run: python -m harnesslib.fullscan cmd wf-guard
+      - name: Suppression audit (HX-SUPPRESS)
+        if: always()
+        run: python -m harnesslib.fullscan cmd suppression-audit
+      - name: .NET SDK currency (PR-09)
+        if: always()
+        run: python -m harnesslib.fullscan cmd currency --check PR-09
+      - *upload
+
+  # ------------------------------------------------------------------ the report
+  report:
+    name: Full security scan report
+    if: always()
+    needs: [history, semgrep, dotnet, iac, repo]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *setup-python
+      - *harness
+      - name: Collect the scan files
+        continue-on-error: true          # a missing job shows in the report as "could not run"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: full-scan-part-*
+          merge-multiple: true
+          path: harness-out/all
+      - name: Report (job summary, report.md, findings.csv)
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          baseline=()
+          if [ -f "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json" ]; then
+            baseline=(--baseline "$HARNESS_SETTINGS/baselines/history-secrets.baseline.json")
+          fi
+          python -m harnesslib.fullscan report --results harness-out/all/results --findings harness-out/all/findings \
+            --raw harness-out/all/raw --secrets harness-out/all/full-scan/secrets.json "${baseline[@]}" \
+            --out harness-out/report --ref "$REF_NAME"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: full-scan-report
+          path: harness-out/report/
+          if-no-files-found: ignore
+          retention-days: 90
+          overwrite: true
