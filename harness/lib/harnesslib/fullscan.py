@@ -349,6 +349,50 @@ def _raw_severities(raw_dir: Path) -> dict[str, str]:
     return sev
 
 
+def _loc_only(pos) -> dict:
+    return {k: pos[k] for k in ("line", "col") if isinstance(pos, dict) and isinstance(pos.get(k), int)}
+
+
+def raw_semgrep(data: dict) -> dict:
+    """The Semgrep report as the run artefact keeps it (3.3.0 fix M7): rule, file, place and severity.
+    The matched text (extra.lines, extra.metavars, a message that interpolates them, extra.fix) is
+    dropped: a p/secrets match would otherwise put the secret in a download every reader can get."""
+    out = []
+    for r in (data or {}).get("results") or []:
+        if not isinstance(r, dict):
+            continue
+        ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
+        out.append({"check_id": str(r.get("check_id", "")), "path": str(r.get("path", "")),
+                    "start": _loc_only(r.get("start")), "end": _loc_only(r.get("end")),
+                    "extra": {"severity": str(ex.get("severity", ""))}})
+    errors = [{"type": str(e.get("type", "")) if isinstance(e.get("type"), str) else "error", "level": str(e.get("level", ""))}
+              for e in (data or {}).get("errors") or [] if isinstance(e, dict)]
+    return {"results": out, "errors": errors, "version": str((data or {}).get("version", ""))}
+
+
+def raw_checkov(data):
+    """The Checkov report without the scanned source (code_block), for the same reason."""
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in ("code_block", "evaluations")}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+    return strip(data)
+
+
+def cmd_raw(a) -> int:
+    src = Path(a.report)
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0      # no report: nothing to keep (the Record step already says why)
+    keep = raw_semgrep(data) if a.kind == "semgrep" else raw_checkov(data)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(keep, indent=1), encoding="utf-8")
+    return 0
+
+
 def _severity(check: str, f: dict, raw: dict[str, str]) -> str:
     s = str(f.get("severity") or "").lower()
     s = {"moderate": "medium", "informational": "low", "info": "low"}.get(s, s)
@@ -669,6 +713,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", required=True)
     s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
     s.set_defaults(fn=cmd_history_baseline)
+    s = sub.add_parser("raw", help="keep a scanner report for the artefact without the matched text")
+    s.add_argument("--kind", required=True, choices=["semgrep", "checkov"])
+    s.add_argument("--report", required=True)
+    s.add_argument("--out", required=True)
+    s.set_defaults(fn=cmd_raw)
     s = sub.add_parser("report", help="job summary, report.md and findings.csv")
     s.add_argument("--results", required=True)
     s.add_argument("--findings", required=True)

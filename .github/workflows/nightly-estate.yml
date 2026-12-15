@@ -134,8 +134,11 @@ jobs:
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
               # A private harness package: the job token needs packages: read and the package
               # must grant this repo access (harness/README.md#central-harness).
-              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-              docker pull -q "$HARNESS_IMAGE" >/dev/null
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
             fi
             cid=$(docker create "$HARNESS_IMAGE")
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
@@ -423,8 +426,11 @@ jobs:
           set -euo pipefail
           if [ -n "$HARNESS_IMAGE" ]; then
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
-              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-              docker pull -q "$HARNESS_IMAGE" >/dev/null
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
             fi
             cid=$(docker create "$HARNESS_IMAGE")
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"

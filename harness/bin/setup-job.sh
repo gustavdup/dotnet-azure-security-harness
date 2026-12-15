@@ -11,6 +11,17 @@ set -euo pipefail
 # the workflows also set both at the top). harness/README.md#trust-boundaries.
 export PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
 { echo "PYTHONSAFEPATH=1"; echo "PYTHONNOUSERSITE=1"; } >> "$GITHUB_ENV"
+# The harness writes its reports, results and state under harness-out/ and harness-state/. A
+# checkout that already has either (committed to the repo) could hand a Record step a report this
+# run never wrote: remove it and fail the job, before any scanner or Record step (3.3.0 fix I3).
+# The Record steps that still run (if: always()) then find no report, so nothing reads as a pass.
+for d in harness-out harness-state; do
+  if [ -e "$GITHUB_WORKSPACE/$d" ] || [ -L "$GITHUB_WORKSPACE/$d" ]; then
+    rm -rf "${GITHUB_WORKSPACE:?}/$d"
+    echo "::error title=harness::the checkout already has $d/ (is it committed to the repo?). The harness writes its own there; remove it from the repo. Nothing in this job is recorded until then."
+    exit 3
+  fi
+done
 python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$HARNESS_HOME/requirements.txt"
 mkdir -p "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/archive"
 {

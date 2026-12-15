@@ -12,7 +12,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR 
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]   # 3.2.1 draft mode
+    types: [opened, synchronize, reopened, ready_for_review]   # draft mode
     branches: [main]
   push:
     branches: [main]
@@ -47,6 +47,8 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GITHUB_REPOSITORY" > harness/SOURCE
+          # A throwaway Docker config, removed when the step ends (3.3.0 fix M4).
+          export DOCKER_CONFIG="$(mktemp -d)"; trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build -q --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             -t "$image:ci-$SHA" harness
@@ -70,7 +72,7 @@ jobs:
       harness-image: ${{ needs.build.outputs.ref }}
       settings-dir: .harness
       selftest: true           # the harness's own suites and actionlint (HX-SELFTEST, HX-ACTIONLINT)
-      draft-quick-checks: true # 3.2.1: drafts run the quick checks only
+      draft-quick-checks: true # drafts run the quick checks only ("Draft verdict")
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
 

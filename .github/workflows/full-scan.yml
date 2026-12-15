@@ -86,8 +86,11 @@ jobs:
           fi
           if [ -n "$HARNESS_IMAGE" ]; then
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
-              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-              docker pull -q "$HARNESS_IMAGE" >/dev/null
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
             fi
             cid=$(docker create "$HARNESS_IMAGE")
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
@@ -175,7 +178,8 @@ jobs:
         if: always()
         run: |
           python -m harnesslib.fullscan cmd parse-semgrep --report harness-out/semgrep/semgrep.json --baseline "$(python -m harnesslib path baseline:semgrep)"
-          cp harness-out/semgrep/semgrep.json harness-out/raw/semgrep.json 2>/dev/null || true
+          # The artefact keeps rule, file, line and severity only: never the matched text (3.3.0 fix M7).
+          python -m harnesslib.fullscan raw --kind semgrep --report harness-out/semgrep/semgrep.json --out harness-out/raw/semgrep.json
       - *upload
 
   # ------------------------------------------------------------------ b. NuGet Audit, analysers, security tests (PR-01, PR-01-MED, PR-01-CA, PR-06-SEC)
@@ -294,7 +298,7 @@ jobs:
           python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
-          cp harness-out/checkov/checkov.json harness-out/raw/checkov.json
+          python -m harnesslib.fullscan raw --kind checkov --report harness-out/checkov/checkov.json --out harness-out/raw/checkov.json
       - name: Record PR-07
         if: always() && steps.scope.outputs.dir != 'none'
         run: python -m harnesslib.fullscan cmd parse-checkov --report harness-out/checkov/checkov.json --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"

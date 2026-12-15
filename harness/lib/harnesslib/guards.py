@@ -303,6 +303,23 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
     return out
 
 
+# Scopes that let a job report a check run or a commit status, so a check named "Final verdict"
+# (the required check) without a job of that name: through the API, with the job token, which
+# belongs to the same GitHub Actions app the ruleset binds the check to (3.3.0 fix I2).
+CHECK_WRITE_SCOPES = ("checks", "statuses")
+
+
+def _check_write_problems(path: str, jname, perms) -> list:
+    if isinstance(perms, str) and perms.strip().lower() == "write-all":
+        what = "permissions: write-all"
+    elif isinstance(perms, dict) and any(str(perms.get(s, "")).strip().lower() == "write" for s in CHECK_WRITE_SCOPES):
+        what = ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
+    else:
+        return []
+    return [_P("wf-check-write", path, f"{path}:{jname}: {what} lets the job report a check or status named "
+               f"'Final verdict' (the required check) through the API; no workflow job may hold it")]
+
+
 def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
                        verdict_template: dict | None = None) -> Outcome:
     if harness_source:
@@ -328,6 +345,7 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
         for jname, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
+            problems += _check_write_problems(path, jname, job.get("permissions"))
             if "uses" in job:  # reusable workflow call
                 ref = str(job["uses"])
                 if not ref.startswith("./") and not _SHA.match(ref):
@@ -381,6 +399,7 @@ WF_RULES = (
     ("wf-harness-image", "sets harness-image"),
     ("wf-harness-missing", "no workflow calls"),
     ("wf-top-permissions", "top-level permissions must be"),
+    ("wf-check-write", "lets the job report a check or status named"),
     ("wf-reusable-unpinned", "reusable workflow not pinned"),
     ("wf-timeout", "no timeout-minutes"),
     ("wf-runner", "self-hosted or VNet runner"),
