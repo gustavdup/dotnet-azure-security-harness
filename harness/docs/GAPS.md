@@ -70,7 +70,7 @@ Cut from the 3.3 plan to keep it a solid release with no new features. Revisit i
 
 | Item | Why deferred |
 |---|---|
-| Pull request comment history (new comment only when the result changes, older ones minimised, "earlier runs" list) | Complex, and `minimizeComment` with the job token is unverified on private repos. 3.2.1 draft mode cuts pushes and comments; one comment edited in place is enough for now. |
+| Pull request comment history as separate comments (new comment only when the result changes, older ones minimised) | `minimizeComment` with the job token is unverified on private repos. 3.3 keeps the history inside the single comment instead ("Run history" section). |
 | Neutral "harness warnings" check run (optional caller job with `checks: write`) | Extra permission surface; the 3.3 warnings headline, label and annotations already show the warning state. |
 | 4-hour security inbox collector | The nightly sends one `vuln_alert` row per Dependabot alert since 3.2.0, and KEV deadlines are 2 days. 3.3 adds the Dependabot security pull request rows to the nightly instead. |
 | Triage comment on Dependabot pull requests | The Dependabot pull request body already shows the advisory and severity. |

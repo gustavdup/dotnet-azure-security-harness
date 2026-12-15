@@ -37,9 +37,9 @@ Every item is tested before release on real pull requests in the test app (harne
 - **Pass with warnings.** Headline "PASSED WITH n WARNINGS: nothing blocks yet", the warnings table open, one `::warning` annotation per warned check on the verdict job, the yellow label `harness: warnings` (repo-baseline already creates it), and a `warnings` column on the verdict row in Azure.
 - **Table.** Columns Check, Protects against, Mode, Result; groups Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions; harness internals collapsed unless failing.
 - **Clearer fix text.** Every BLOCK and WARN row says what is wrong in plain words and the next step; review every entry in fix-hints.yml against a real failure from the drills.
-- One comment, edited in place, as today. Comment history and a neutral check run are deferred (GAPS.md).
+- **Run history inside the one comment.** The comment stays a single comment edited in place. It gains a collapsed "Run history" section, one line per run: time, commit, mode (draft quick checks or full), result, findings new since the previous run and findings fixed. The headline always shows the latest run. A cancelled or superseded run adds no line and never overwrites a newer run (the marker carries the run id). Important with 3.2.1 drafts: a pull request goes through several draft runs and full runs, and people and coding agents need to see what changed. No new comment per run and no `minimizeComment`. A neutral check run stays deferred (GAPS.md).
 
-**Test plan:** a pull request with a warned check shows the headline, label and annotation; a blocked pull request shows the grouped table; each drill's comment is read for plain-language fix text.
+**Test plan:** a pull request with a warned check shows the headline, label and annotation; one pull request taken through two draft pushes, ready for review, a failing full run and a fix shows one comment with five history lines and correct new and fixed findings; a cancelled run adds no line; a blocked pull request shows the grouped table; each drill's comment is read for plain-language fix text.
 
 ### Three dashboards and the data they need (2, 10)
 
