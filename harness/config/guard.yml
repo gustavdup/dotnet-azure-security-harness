@@ -8,9 +8,14 @@ version: 1
 # (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
 harness_anonymous_allowlist: []
 
-# PR-04-KEYS: key material by file name (ABP-08). .pem only counts when it holds a private key.
-key_file_extensions: [".pfx", ".p12", ".key", ".publishsettings", ".jks"]
+# PR-04-KEYS: key material by file name (ABP-08). The one list of key file types: the Gitleaks
+# rule abp-key-container-file (PR-04) must match key_file_extensions exactly (a harness test
+# checks it). Two more types are checked by content, in PR-04-KEYS only (so key_file_allowlist
+# can let a public one through): .pem with a private key marker, and .snk (strong-name key) that
+# holds a private key (a PRIVATEKEYBLOB; a public-only .snk from `sn -p` is allowed).
+key_file_extensions: [".pfx", ".p12", ".jks", ".keystore", ".key", ".publishsettings"]
 pem_private_key_marker: "PRIVATE KEY-----"
+content_checked_key_extensions: [".pem", ".snk"]
 key_file_allowlist: []                 # repo paths, each with a suppression id in a comment
 
 # PR-01-CA: analyser rule ids counted as security findings.

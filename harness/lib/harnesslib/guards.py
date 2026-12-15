@@ -378,7 +378,7 @@ def with_dependabot_sync(o: Outcome, problems: list[str]) -> Outcome:
 # Scanner ignore files that would take findings out of a check without a suppressions.yml entry.
 IGNORE_FILES = {
     ".gitleaksignore": "PR-04 (Gitleaks); secrets are never excepted",
-    ".semgrepignore": "PR-02 and PR-05 (Semgrep)",
+    ".semgrepignore": "PR-02, PR-02-HX and PR-05 (Semgrep)",
     ".checkov.yaml": "PR-07 (Checkov)",
     ".checkov.yml": "PR-07 (Checkov)",
 }

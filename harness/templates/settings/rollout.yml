@@ -23,9 +23,12 @@ gates:
   PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
   PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
   PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
+  # The harness's own Semgrep rules (harness-*, not ABP): few false positives, so they block from
+  # day one, separately from PR-02's community packs and their backlog window (harness/README.md#rollout-dates).
+  PR-02-HX:  { mode: block, owner: "[Security owner]", note: "Harness Semgrep rules (SQL built from strings into EF Core raw SQL)" }
   PR-03:     { mode: block, owner: "[Dev lead]", note: "Dependency review (Tier 1)" }
   PR-04:     { mode: block, owner: "[Security owner]", note: "Gitleaks; secrets are never excepted" }
-  PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key container files (.pfx, .p12, .key, .pem, .publishsettings)" }
+  PR-04-KEYS: { mode: block, owner: "[Security owner]", note: "Key files (guard.yml key_file_extensions; .pem and .snk with a private key)" }
   PR-05:     { mode: block-new, backlog_blocks_from: 2026-12-28, owner: "[Security owner]", note: "ABP guard rules (Semgrep custom)" }
   PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit unit tests (every test project that is not a security test project)" }
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests T01 to T04 and yours (app.yml security_test_projects)" }
