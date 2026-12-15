@@ -35,6 +35,14 @@ on:
         description: The settings folder in the calling repo (app.yml, rollout.yml, suppressions.yml, owners.yml, ...)
         type: string
         default: .harness
+      draft-quick-checks:
+        description: >-
+          3.2.1 draft mode. true (the caller template): a draft pull request runs the quick checks only
+          (secrets and key files, Semgrep, workflow and policy guards) and its verdict is never a pass;
+          marking it ready for review runs the full gate. The caller must list ready_for_review in its
+          pull_request types. false (older callers): every pull request runs the full gate.
+        type: boolean
+        default: false
       selftest:
         description: Only for the harness repo (gate.yml sets it). Runs the harness's own test suites and actionlint. Product repos leave it unset, so the job is skipped there.
         type: boolean
@@ -282,6 +290,9 @@ jobs:
   # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests)
   build-test:
     name: Build, NuGet Audit, analysers and tests
+    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # from the event payload, never from repo content, and a draft verdict is never a pass.
+    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -467,6 +478,9 @@ jobs:
   # red build job or a cancelled one must never stop the security tests. See harness/github/pr-gate/PR-06-SEC-security-tests/README.md.
   security-tests:
     name: Security tests (T01-T04 and yours)
+    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # from the event payload, never from repo content, and a draft verdict is never a pass.
+    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -573,6 +587,9 @@ jobs:
   # ------------------------------------------------------------------ PR-07, PR-07-BASICAUTH
   iac:
     name: Checkov and Bicep guard (infra/)
+    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # from the event payload, never from repo content, and a draft verdict is never a pass.
+    if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -714,7 +731,7 @@ jobs:
     # Skipped in product repos (3.2.0): there it only started, pulled the image and did nothing
     # (HX-SELFTEST is `requires: central`). In the harness repo gate.yml sets the input; if a change
     # drops it, the verdict still expects HX-SELFTEST there and blocks on the missing result.
-    if: inputs.selftest
+    if: inputs.selftest && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -807,7 +824,7 @@ jobs:
   # ------------------------------------------------------------------ PR-03 (Tier 1)
   dependency-review:
     name: Dependency review (needs Code Security, skipped when off)
-    if: vars.HARNESS_CODE_SECURITY == 'true' && github.event_name == 'pull_request'
+    if: vars.HARNESS_CODE_SECURITY == 'true' && github.event_name == 'pull_request' && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -906,6 +923,8 @@ jobs:
       - name: Aggregate
         env:
           EVENT: ${{ github.event_name }}
+          # Draft mode, from the event payload: the skipped jobs show "not run: draft", never PASS.
+          DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
           # One variable per job, passed as one --digest each: no job's output can add or replace
           # another job's entry, and the verdict refuses a value that is not that job's format.
           D_SECRETS: ${{ needs.secrets.outputs.results-digest }}
@@ -918,10 +937,11 @@ jobs:
           D_DEPENDENCY_REVIEW: ${{ needs.dependency-review.outputs.results-digest }}
         run: |
           set +e
+          draft=(); [ "$DRAFT" = "true" ] && draft=(--draft)
           python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings \
             --digest "secrets=$D_SECRETS" --digest "semgrep=$D_SEMGREP" --digest "build-test=$D_BUILD_TEST" \
             --digest "security-tests=$D_SECURITY_TESTS" --digest "iac=$D_IAC" --digest "policy=$D_POLICY" \
-            --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary
+            --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary "${draft[@]}"
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - name: Fix-it summary on this check (what blocks, where, how to fix)
         # The same text as the sticky pull request comment, shown where the red X is: the job
@@ -969,7 +989,8 @@ jobs:
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:
     name: PR comment (fix-it summary)
-    if: always() && github.event_name == 'pull_request' 
+    # Draft mode: no comment on a draft (the fix-it summary is on the verdict check).
+    if: always() && github.event_name == 'pull_request' && !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)
     needs: [verdict]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -998,6 +1019,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the 3.2.1 draft nudge counts runs on it (env, never in run:)
+          PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
         run: |
           python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"

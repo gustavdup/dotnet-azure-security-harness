@@ -13,7 +13,8 @@ from pathlib import Path
 from . import harness_version
 from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
 
-ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED"}
+ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED",
+        "NOT_RUN": "not run: draft"}
 
 
 def _cell(s) -> str:
@@ -53,12 +54,15 @@ def not_running_table(rows: list[dict]) -> list[str]:
 
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
-            "CONFIG_ERROR": "CONFIGURATION ERROR"}[v.overall]
+            "CONFIG_ERROR": "CONFIGURATION ERROR",
+            "DRAFT": "DRAFT: quick checks only, not a pass"}[v.overall]
     lines = [f"## Harness verdict ({v.workflow}): {head}", ""]
     lines.append(f"Harness {v.harness_version or '-'}. Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
+    if v.overall == "DRAFT" or any(r.outcome == "NOT_RUN" for r in v.rows):
+        lines += ["**Draft: quick checks only. Full checks run when marked ready for review.** Checks marked \"not run: draft\" did not run; this verdict is never a pass.", ""]
     if v.upcoming_blocks:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
                   f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]

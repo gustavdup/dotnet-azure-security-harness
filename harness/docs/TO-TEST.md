@@ -35,6 +35,7 @@ Updated for 3.2.0 (December 2026).
 | 18 | **Local secret hook on Windows** (Git for Windows, and the MSBuild snippet in Visual Studio) | Tested on macOS and Linux, and the snippet with the .NET SDK on Linux | On a Windows clone: build once, check `git config core.hooksPath`, stage a fake key and commit |
 | 19 | **Full security scan on a real app** with a long history and many branches | Run on this repo only (about 75 commits) | Run it on the product repo; check the run time, the branch and tag columns and the counts against the first default-branch gate run |
 | 20 | **Items marked "verify while building"** | Could not be tested read-only | See [ROADMAP-3.3.md](ROADMAP-3.3.md), section "Verify while building" |
+| 21 | **Draft mode on a real pull request** (3.2.1) | Proven with unit tests and reproducers (a pull_request simulation) only | On the product repo with the 3.2.1 callers: a draft with a planted secret (blocked in the draft), a draft with a failing unit test (not run in the draft, caught when marked ready, cannot merge), and the billed minutes of a draft run against a full run |
 
 ## Proven since the first list
 
