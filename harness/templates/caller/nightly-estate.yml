@@ -1,10 +1,10 @@
-# Security harness: the nightly estate sweep (00:00 UTC), run by the central harness at a pinned
+# Security harness: the nightly estate sweep (00:23 UTC), run by the central harness at a pinned
 # release. Copy to .github/workflows/nightly-estate.yml; same pin as pr-gate.yml.
 name: nightly-estate
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "23 0 * * *"   # off the hour (3.2.0); any minute works
   workflow_dispatch:
 
 permissions: {}

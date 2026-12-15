@@ -1,5 +1,6 @@
 # nightly-estate: the full sweep of the team's OWN estate (harness/README.md#what-runs-when, as changed on
-# 14 Dec 2026). 00:00 UTC = 02:00 SAST. It never blocks a pull request.
+# 14 Dec 2026). 00:23 UTC = 02:23 SAST (off the hour: GitHub delays or drops scheduled runs at the
+# start of an hour under load). It never blocks a pull request.
 #
 #   EST-01        KEV full sweep (reuses the advisory-watch KEV adapter and the watch's state)
 #   EST-02        .NET SDK and runtime currency (global.json and every TargetFramework)
@@ -32,7 +33,7 @@ name: nightly-estate
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "23 0 * * *"
   workflow_dispatch:
   # A product repo calls this from its own .github/workflows/nightly-estate.yml (harness/templates/caller/).
   workflow_call:

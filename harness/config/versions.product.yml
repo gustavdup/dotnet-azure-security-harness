@@ -1,12 +1,11 @@
 # HX-VERSIONS inventory for a product repo's run (the harness came from a released image). The
 # harness repo itself uses harness/versions.yml (every action, image and package the harness runs).
 # A product repo tracks what it pins itself: the harness release in its callers (bumped by its
-# github-actions Dependabot job) and the app's .NET SDK. "@harness" is the approved harness source
-# (owner/repo, from the image).
+# github-actions Dependabot job). "@harness" is the approved harness source (owner/repo, from the
+# image). The app's .NET SDK is not listed (3.2.0): EST-02 checks it every night and PR-09 on every
+# pull request, so a row here only repeated the same finding as a second alert.
 version: 1
 
 components:
   - { id: "@harness", name: "Security harness (central release)", type: harness, pinned_in: workflows,
       updated_by: github-actions, latest_from: { github_release: "@harness" } }
-  - { id: dotnet-sdk, name: .NET SDK (global.json), type: runtime, pinned_in: "app:global_json", updated_by: manual,
-      latest_from: dotnet, reason: "Dependabot does not update global.json; EST-02 and PR-09 check it too" }

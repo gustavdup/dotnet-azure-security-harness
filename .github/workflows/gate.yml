@@ -64,6 +64,7 @@ jobs:
     with:
       harness-image: ${{ needs.build.outputs.ref }}
       settings-dir: .harness
+      selftest: true           # the harness's own suites and actionlint (HX-SELFTEST, HX-ACTIONLINT)
     secrets:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
 

@@ -730,8 +730,9 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         # A locked rule's finding, once enforced, is never backlog: the dated baseline does not cover it.
         kind = "backlog" if (not diff_aware and fp in baseline and state != "enforced") else "new"
         buckets[check][kind].append(item)
-        # Rule id only, plus the message of the harness's own ABP rules. Never the matched lines.
-        msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check == "PR-05" else "")
+        # Rule id only, plus the rule message for PR-05 (ABP guard) and PR-02-HX (3.2.0: the PR-02-HX
+        # cell showed only the rule id). Never the matched lines.
+        msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check in ("PR-05", "PR-02-HX") else "")
         f = {"file": r.get("path"), "line": (r.get("start") or {}).get("line"), "rule": rule, "fingerprint": fp,
              "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]}
         if sfp:

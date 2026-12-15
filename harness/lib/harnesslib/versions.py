@@ -866,6 +866,67 @@ def caller_branch_rows(lk: Lookups, repo: Path, repo_name: str) -> list[dict]:
             for f, msg in caller_branch_problems(repo, branch)]
 
 
+_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+_VCOMMENT = re.compile(r"^v?(\d+\.\d+\.\d+)$")
+
+
+def tag_commit(lk: Lookups, source: str, tag: str) -> tuple[str | None, str]:
+    """(commit sha, problem) for a tag in the harness source repo; an annotated tag is followed to
+    its commit. problem is '' when found, 'missing' for a tag that does not exist, else the error."""
+    code, body = lk.gh_get(f"/repos/{source}/git/ref/tags/{tag}")
+    if code == 404:
+        return None, "missing"
+    if code != 200 or not isinstance(body, dict):
+        return None, f"HTTP {code}"
+    obj = body.get("object") or {}
+    for _ in range(3):  # a tag of a tag is possible; follow a few levels
+        if obj.get("type") == "commit":
+            return str(obj.get("sha") or ""), ""
+        if obj.get("type") != "tag":
+            return None, f"tag points to a {obj.get('type')}"
+        code, body = lk.gh_get(f"/repos/{source}/git/tags/{obj.get('sha')}")
+        if code != 200 or not isinstance(body, dict):
+            return None, f"HTTP {code}"
+        obj = body.get("object") or {}
+    return None, "tag chain too long"
+
+
+def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
+    """WARN rows for HX-VERSIONS (3.2.0): a caller pins the harness by a commit that is not the
+    commit of the release its version comment names. WF-01 accepts any 40-hex commit of the
+    approved source at pull request time; this nightly check says when it is not a release."""
+    pins: dict[tuple[str, str], str] = {}
+    prefix = f"{source.lower()}/.github/workflows/"
+    for f in _workflow_files(repo):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for m in _USES.finditer(text):
+            if m.group("ref").lower().startswith(prefix) and _SHA40.match(m.group("sha")):
+                pins.setdefault((m.group("sha"), (m.group("comment") or "").strip()), f.relative_to(repo).as_posix())
+    rows, seen = [], {}
+    for (sha, comment), rel in sorted(pins.items(), key=lambda kv: kv[1]):
+        vm = _VCOMMENT.match(comment)
+        base = {"id": "harness-pin", "name": rel, "file": rel}
+        if not vm:
+            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} without a '# vX.Y.Z' comment: "
+                                                          "cannot tell whether it is a release"})
+            continue
+        tag = f"v{vm.group(1)}"
+        if tag not in seen:
+            try:
+                seen[tag] = tag_commit(lk, source, tag)
+            except Exception as exc:  # noqa: BLE001 - a lookup problem must not hide the rest of HX-VERSIONS
+                seen[tag] = (None, type(exc).__name__)
+        commit, problem = seen[tag]
+        if problem == "missing":
+            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', but {source} has no tag {tag}"})
+        elif problem:
+            rows.append({**base, "state": "INFRA", "note": f"could not read tag {tag} of {source}: {problem}"})
+        elif commit != sha:
+            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', which is not the "
+                                                          f"{tag} release commit ({commit[:12]}): pin the release commit"})
+    return rows
+
+
 def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None,
                 updates_path: Path | None = None, harness_source: str = "", home: Path | None = None) -> tuple[Outcome, Report]:
     """harness_source set: a product repo's run. The inventory is the product's own pins
@@ -926,7 +987,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         rep.tokens = token_rows(lk.token_probe, tokens, now, int(cfg.get("token_warn_days", 14)))
 
     if harness_source:
-        rep.callers = caller_branch_rows(lk, repo, repo_name)
+        rep.callers = caller_branch_rows(lk, repo, repo_name) + caller_pin_rows(lk, repo, harness_source)
 
     rows = rep.components + rep.jobs + rep.tokens + rep.callers
     fails = [r for r in rows if r["state"] == "FAIL"]

@@ -40,7 +40,8 @@ def test_payload_from_result_matches_schema(config_dir):
         assert p["page"] == (status == "FAIL")
 
 
-def test_routes(routes):
+def test_routes(routes, monkeypatch):
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")  # a product repo
     assert N.route_for(pay(), routes, "nightly-estate", "schedule") == "teams"
     assert N.route_for(pay(severity="low"), routes, "nightly-estate", "schedule") == "summary"
     assert N.route_for(pay(status="PASS", severity="info"), routes, "nightly-estate", "schedule") == "summary"
@@ -52,6 +53,16 @@ def test_routes(routes):
     assert N.route_for(msrc, routes, "advisory-watch", "schedule") == "teams"         # non-KEV never wakes anyone
     status = pay(check_id="advisory-watch", source="msrc", status="INFRA", dedup_key="advisory-watch:msrc:status:1")
     assert N.route_for(status, routes, "advisory-watch", "schedule") == "summary"
+
+
+def test_harness_repo_never_pages(routes, monkeypatch):
+    # 3.2.0: the harness repo's own watch reads the same feeds as the product repos; a KEV match
+    # there goes to Teams, never a second page.
+    kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
+    monkeypatch.setenv("HARNESS_CENTRAL", "1")
+    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "teams"
+    monkeypatch.setenv("HARNESS_CENTRAL", "0")
+    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
 
 
 def _run(routes, tmp_path, payloads, env=None, poster=None, azure_poster=None, state=None, event="schedule"):
