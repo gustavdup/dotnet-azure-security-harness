@@ -72,8 +72,12 @@ jobs:
 
   verdict:
     # The one required status check. It passes only when the harness verdict passed; the fix-it
-    # summary is on "harness / verdict".
-    name: verdict
+    # summary is on "harness / verdict". On a draft pull request (draft-quick-checks) the harness
+    # verdict is draft-pass or draft-fail and this job reports as "Draft: quick checks" instead
+    # (green or red), so the required `verdict` shows as expected until the full run after ready
+    # for review. The name and the exit code read the same output: only "pass" turns `verdict` green.
+    # WF-01 accepts exactly this job (name expression included).
+    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft: quick checks' || 'verdict' }}"
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
@@ -85,8 +89,15 @@ jobs:
           RESULT: ${{ needs.harness.outputs.verdict }}
           SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
           NOTES: ${{ needs.harness.outputs.fixit-notes }}
+          DRAFT_MESSAGE: ${{ needs.harness.outputs.draft-message }}
         run: |
+          case "$RESULT" in draft-*) printf '**%s**\n\n' "$DRAFT_MESSAGE" >> "$GITHUB_STEP_SUMMARY" ;; esac
           printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
+          case "$RESULT" in
+            pass) echo "harness verdict: pass"; exit 0 ;;
+            draft-pass) echo "::notice title=Draft: quick checks::$DRAFT_MESSAGE"; exit 0 ;;
+            draft-fail) echo "::error title=Draft: quick checks::$DRAFT_MESSAGE"; exit 1 ;;
+          esac
           echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
-          [ "$RESULT" = "pass" ]
+          exit 1
