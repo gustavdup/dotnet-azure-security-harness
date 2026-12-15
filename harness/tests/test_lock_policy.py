@@ -55,11 +55,10 @@ def test_lock_table_is_one_table_with_the_agreed_members():
     assert (P.LOCKED | P.NEW_ALWAYS_BLOCKS | P.PERMANENT_WARN_OK) <= known
 
 
-@pytest.mark.parametrize("cid", sorted(P.LOCKED))
-@pytest.mark.parametrize("mode", ["warn-until:2027-01-10", "block-new", "warn"])
+# Mode warn on the secrets checks has its own error (test_secrets_warn_stays_a_configuration_error).
+@pytest.mark.parametrize("cid,mode", [(c, m) for c in sorted(P.LOCKED) for m in ("warn-until:2027-01-10", "block-new", "warn")
+                                      if not (m == "warn" and c in P.NEVER_WARN_ONLY)])
 def test_locked_check_in_another_mode_is_a_configuration_error(tmp_path, cid, mode):
-    if mode == "warn" and cid in P.NEVER_WARN_ONLY:
-        pytest.skip("mode warn on the secrets checks has its own error (below)")
     msg = refused(tmp_path, {cid: {"mode": mode, "note": "x"}})
     assert f"{cid}: asks {mode}" in msg and f"{cid} always blocks" in msg
     assert f"Write `{cid}: {{ mode: block }}`" in msg and "harness/README.md#rollout-dates" in msg
