@@ -1,7 +1,7 @@
-"""G4: paging-rules.yml (advisory watch) and alert-routes.yml (notify step) must say the same thing.
-
-Only KEV pages. A page_when rule that the notify step would never honour is dead config, and a
-critical internet-facing advisory goes to the teams route with the same escalation in both files.
+"""G4: one alert routing file (3.3.0). alert-routes.yml holds the notify step's routes (`github`) and
+the advisory watch's paging rules (`advisory_watch`, merged from paging-rules.yml), and the two
+sections agree: only KEV pages, and a critical internet-facing advisory goes to the teams route
+with its escalation, recorded once.
 """
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ HARNESS = Path(__file__).resolve().parents[1]
 AW = HARNESS / "github" / "advisory-watch"
 sys.path.insert(0, str(AW))
 
-from advisory_watch.rules import parse_rules  # noqa: E402
+from advisory_watch.rules import load_rules  # noqa: E402
 
 from harnesslib import notify as N  # noqa: E402
 
@@ -22,13 +22,9 @@ ROUTES = [HARNESS / "config" / "alert-routes.yml", HARNESS / "templates" / "sett
 KEV_FEEDS = {"cisa_kev"}
 
 
-@pytest.fixture(scope="module")
-def rules():
-    return parse_rules(yaml.safe_load((AW / "paging-rules.yml").read_text()))
-
-
 @pytest.mark.parametrize("path", ROUTES, ids=["config", "template"])
-def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path, rules):
+def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path):
+    rules = load_rules(path)
     routes = N.load_routes(path)
     assert "advisory-watch" in routes.page_allowed_checks
     for r in rules.page_when:
@@ -42,13 +38,25 @@ def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path, rules):
 
 
 @pytest.mark.parametrize("path", ROUTES, ids=["config", "template"])
-def test_notify_escalation_matches_paging_rules(path, rules):
-    raw = (yaml.safe_load(path.read_text())["github"]).get("notify_escalation") or []
-    want = {r["name"]: (r.get("route", "teams"), r.get("escalate_if_open_hours")) for r in rules.notify_when}
-    have = {e["name"]: (e["route"], e["escalate_if_open_hours"]) for e in raw}
-    assert have == want == {"critical-internet-facing": ("teams", 24)}
-    ids = {i["id"] for i in yaml.safe_load(path.read_text())["not_wake_up"]}
-    assert {e["item"] for e in raw} <= ids
+def test_escalation_is_recorded_once_in_advisory_watch(path):
+    """3.3.0: the escalation lives in advisory_watch.notify_when only (github.notify_escalation was
+    a copy kept in step by a test); its item is a not_wake_up entry."""
+    raw = yaml.safe_load(path.read_text())
+    assert "notify_escalation" not in raw["github"]
+    rules = load_rules(path)
+    have = {r["name"]: (r.get("route", "teams"), r.get("escalate_if_open_hours"), r.get("item")) for r in rules.notify_when}
+    assert have == {"critical-internet-facing": ("teams", 24, "N-9")}
+    ids = {i["id"] for i in raw["not_wake_up"]}
+    assert {r["item"] for r in rules.notify_when} <= ids
+
+
+def test_config_and_template_paging_rules_are_the_same():
+    assert yaml.safe_load(ROUTES[0].read_text())["advisory_watch"] == yaml.safe_load(ROUTES[1].read_text())["advisory_watch"]
+
+
+def test_the_old_paging_rules_file_is_gone_and_nothing_names_it_as_current():
+    assert not (AW / "paging-rules.yml").exists()
+    assert "paging_rules" not in yaml.safe_load((AW / "config.yml").read_text())
 
 
 def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
@@ -60,3 +68,13 @@ def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
     assert N.route_for(p, routes, "advisory-watch", "schedule") == "teams"
     kev = {**p, "source": "cisa_kev"}
     assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+
+
+def test_notify_escalation_is_refused(tmp_path):
+    """3.3.0: github.notify_escalation (a copy of advisory_watch.notify_when) is a configuration error."""
+    raw = yaml.safe_load(ROUTES[0].read_text())
+    raw["github"]["notify_escalation"] = [{"name": "critical-internet-facing", "route": "teams", "escalate_if_open_hours": 24}]
+    f = tmp_path / "alert-routes.yml"
+    f.write_text(yaml.safe_dump(raw))
+    with pytest.raises(N.P.PolicyError, match="notify_escalation was merged into advisory_watch.notify_when"):
+        N.load_routes(f)
