@@ -73,6 +73,11 @@ env:
   HARNESS_IMAGE: ${{ inputs.harness-image || '' }} # harness-image
   # The calling repo's settings folder (app.yml, rollout.yml, suppressions.yml, ...).
   HARNESS_SETTINGS: ${{ inputs.settings-dir || '.harness' }}
+  # Python never imports from the working folder (a pull request's root harnesslib/, json.py or
+  # pip/) nor from the user site: harness/README.md#trust-boundaries. Set here so it holds before the
+  # first Python call of every job; the harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
   HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
   HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
   # Scanner images: pinned by multi-arch index digest in harness/images/<tool>/Dockerfile (one
@@ -1035,6 +1040,7 @@ jobs:
           name: harness-findings-dependency-review
           path: harness-out/findings/harness-findings-dependency-review
       - name: Aggregate
+        working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
           EVENT: ${{ github.event_name }}
           # Draft mode, from the event payload: the skipped jobs show "not run: draft", never PASS.
@@ -1052,7 +1058,8 @@ jobs:
         run: |
           set +e
           draft=(); [ "$DRAFT" = "true" ] && draft=(--draft)
-          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir harness-out/archive --findings harness-out/findings \
+          o="$GITHUB_WORKSPACE/harness-out"
+          python -m harnesslib aggregate --workflow pr-gate --event "$EVENT" --out-dir "$o/archive" --findings "$o/findings" \
             --digest "secrets=$D_SECRETS" --digest "semgrep=$D_SEMGREP" --digest "build-test=$D_BUILD_TEST" \
             --digest "security-tests=$D_SECURITY_TESTS" --digest "iac=$D_IAC" --digest "policy=$D_POLICY" \
             --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary "${draft[@]}"
@@ -1062,6 +1069,7 @@ jobs:
         # summary of this check run, one annotation per blocking check, the full report collapsed
         # under it. Display only: the next step's exit code is the verdict.
         if: always()
+        working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
           GH_TOKEN: ${{ github.token }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
@@ -1069,14 +1077,15 @@ jobs:
         id: fixit
         run: |
           summary="$GITHUB_STEP_SUMMARY"
-          GITHUB_STEP_SUMMARY=harness-out/fixit.md python -m harnesslib verdict-output --verdict harness-out/archive/verdict.json \
-            --report harness-out/archive/report.md --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" > harness-out/fixit-notes.txt || true
-          cat harness-out/fixit.md >> "$summary" 2>/dev/null || true
-          cat harness-out/fixit-notes.txt
+          o="$GITHUB_WORKSPACE/harness-out"
+          GITHUB_STEP_SUMMARY="$o/fixit.md" python -m harnesslib verdict-output --verdict "$o/archive/verdict.json" \
+            --report "$o/archive/report.md" --author "$PR_AUTHOR" --head-repo "$HEAD_REPO" > "$o/fixit-notes.txt" || true
+          cat "$o/fixit.md" >> "$summary" 2>/dev/null || true
+          cat "$o/fixit-notes.txt"
           # The same summary and annotations for the caller's required "Final verdict" job (outputs).
           eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-          { echo "summary<<$eof"; head -c 600000 harness-out/fixit.md 2>/dev/null; echo; echo "$eof"
-            echo "notes<<$eof"; grep -E '^::(error|warning|notice) ' harness-out/fixit-notes.txt | head -50; echo "$eof"; } >> "$GITHUB_OUTPUT"
+          { echo "summary<<$eof"; head -c 600000 "$o/fixit.md" 2>/dev/null; echo; echo "$eof"
+            echo "notes<<$eof"; grep -E '^::(error|warning|notice) ' "$o/fixit-notes.txt" | head -50; echo "$eof"; } >> "$GITHUB_OUTPUT"
       - name: Run archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1092,6 +1101,7 @@ jobs:
           overwrite: true
       - name: Verdict
         id: final
+        working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         env:
           # The same event-payload flag as the Aggregate step: never from repo content.
           DRAFT: ${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}
@@ -1099,7 +1109,7 @@ jobs:
           if [ "$DRAFT" = "true" ]; then
             # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft
             # verdict" (green or red), and the required "Final verdict" waits for the full run after ready for review.
-            out=$(python -m harnesslib.draftstatus --verdict harness-out/archive/verdict.json --exit "${VERDICT_EXIT:-3}") || out=""
+            out=$(python -m harnesslib.draftstatus --verdict "$GITHUB_WORKSPACE/harness-out/archive/verdict.json" --exit "${VERDICT_EXIT:-3}") || out=""
             printf '%s\n' "$out" | grep -E '^(result|problems|message)=' >> "$GITHUB_OUTPUT" || echo "result=draft-fail" >> "$GITHUB_OUTPUT"
             printf '%s\n' "$out" | grep -qx 'result=draft-pass'
             exit $?
@@ -1128,7 +1138,11 @@ jobs:
     env:
       HARNESS_NO_APP: "1"              # sparse checkout: no app files here
     steps:
+      # No checkout with a pinned harness image (every product repo, and the harness repo's own gate):
+      # this job holds a token that writes to the pull request, and reads only the run archive and
+      # the harness tree. Without an image (the harness repo's own harness/), only that folder.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HARNESS_IMAGE == ''
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -1152,8 +1166,9 @@ jobs:
           # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
           VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # the commit people pushed, for the run history
+        working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
         run: |
-          python -m harnesslib pr-comment --verdict harness-out/archive/verdict.json --pr "$PR_NUMBER" \
+          python -m harnesslib pr-comment --verdict "$GITHUB_WORKSPACE/harness-out/archive/verdict.json" --pr "$PR_NUMBER" \
             --author "$PR_AUTHOR" --head-repo "$HEAD_REPO"
 
   # ------------------------------------------------------------------ notify (main only)
