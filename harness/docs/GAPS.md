@@ -164,6 +164,13 @@ Design notes:
 - Extends what HX-VERSIONS already does for package ecosystems.
 - Endpoint detection is the hard part (needs ABP routing conventions). Everything else is S/M effort; endpoints M.
 
-### Copilot for the fix, not the detection
+### Decided shape (not scheduled)
+
+- **Own workflow**, "Harness coverage check", not part of the nightly: different cadence and permissions (`issues: write`, `models: read`).
+- **Triggers:** push to main touching structural files (`*.csproj`, `*.sln*`, `package.json`, `Dockerfile`, `infra/**`, `.github/workflows/**`, controllers and app services), weekly as a backstop, and manual. Not on PRs.
+- **AI analysis per new drift item** (GitHub Models from Actions, no Copilot seat): what changed and in which commit or PR, whether an existing check partly covers it or nothing does, why, and a plan (extend check X, add a new check, write a security test, or accept with reason and expiry). Confirm GitHub Models availability on the plan and that sending code snippets is acceptable.
+- **Where it goes:** one GitHub issue per drift item (label `harness-coverage`, the markdown plan as the issue body; durable, searchable, closes when fixed) plus one Azure row with the issue link for the "Harness health" dashboard, and on "Action needed" when risky.
+
+### Copilot for the fix, not the detection (optional, later)
 
 When a gap is found, the nightly opens one issue per gap (label `harness-coverage`, max about 3 a night) and assigns it to the Copilot coding agent, which drafts a PR: Dependabot entry, `app.yml` / `test_globs` fix, or, most valuable, the missing security test for a new endpoint. The PR goes through the normal gate and code-owner review and is never auto-merged. Needs a paid Copilot plan (Pro+, Business or Enterprise) and uses Actions minutes. Same pattern as Copilot fix PRs for nightly security findings.
