@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import harness_version
+from . import harness_version, mdsafe
 from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED",
@@ -18,7 +18,8 @@ ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**
 
 
 def _cell(s) -> str:
-    return str(s if s is not None else "").replace("|", "/").replace("\n", " ")[:300]
+    """Untrusted text for a table cell or list item: escaped, one line (mdsafe.text; review I4)."""
+    return mdsafe.text(s, 300)
 
 
 TIER_TEXT = {
@@ -56,8 +57,8 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
             "CONFIG_ERROR": "CONFIGURATION ERROR",
             "DRAFT": "Draft: quick checks passed"}[v.overall]
-    lines = [f"## Harness verdict ({v.workflow}): {head}", ""]
-    lines.append(f"Harness {v.harness_version or '-'}. Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
+    lines = [f"## Harness verdict ({_cell(v.workflow)}): {head}", ""]
+    lines.append(f"Harness {_cell(v.harness_version or '-')}. Event {mdsafe.code(v.event)}, run {mdsafe.code(v.run_id or '-')}, commit {mdsafe.code((v.commit or '-')[:12])}, policy date {_cell(v.today or '-')} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
@@ -72,23 +73,23 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     if v.rows:
         lines += ["| Check | Result | Mode | Passed/Total | New | Backlog | Owner | Reason |", "|---|---|---|---|---|---|---|---|"]
         for r in v.rows:
-            lines.append(f"| {r.check_id} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | "
+            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | "
                          f"{r.passed}/{r.total} | {r.new_findings} | {r.backlog_findings} | {_cell(r.owner)} | "
                          f"{_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(v.rows)
     if v.warn_gates:
         lines += ["**Gates in warn mode** (they block on the date shown, 00:00 SAST):", ""]
-        lines += [f"- {g['check_id']}: {g['mode']}" + (f", {g['days_left']} days left" if g.get('days_left') is not None else "") + f", owner {g['owner']}" for g in v.warn_gates] + [""]
+        lines += [f"- {_cell(g['check_id'])}: {_cell(g['mode'])}" + (f", {_cell(g['days_left'])} days left" if g.get('days_left') is not None else "") + f", owner {_cell(g['owner'])}" for g in v.warn_gates] + [""]
     if v.expiring_soon:
         lines += ["**Suppressions expiring within 14 days:**", ""]
-        lines += [f"- {s['id']} ({s['check']} {s['finding']}) expires {s['expires']} ({s['days_left']} days), owner {s['owner']}"
+        lines += [f"- {_cell(s['id'])} ({_cell(s['check'])} {_cell(s['finding'])}) expires {_cell(s['expires'])} ({_cell(s['days_left'])} days), owner {_cell(s['owner'])}"
                   for s in v.expiring_soon] + [""]
     if v.not_configured:
         lines += [f"**Not running in this repo ({len(v.not_configured)})** (left out of the overall status):", ""]
         lines += not_running_table([asdict(r) for r in v.rows])
     if v.unexpected:
-        lines += [f"Result files not expected by checks.yml (ignored): {', '.join(v.unexpected)}", ""]
+        lines += [f"Result files not expected by checks.yml (ignored): {', '.join(_cell(u) for u in v.unexpected)}", ""]
     lines.append("A skip is not a pass. INFRA means the check could not finish; it is never treated as PASS. "
                  "See harness/README.md for how to read this report and the response cards.")
     if dashboard_note:
@@ -100,7 +101,7 @@ def _finding_text(f: dict) -> str:
     where = f.get("file") or ""
     if where and f.get("line"):
         where += f":{f['line']}"
-    return (f"`{_cell(where)}` " if where else "") + _cell(f.get("message", ""))
+    return (f"{mdsafe.code(where)} " if where else "") + _cell(f.get("message", ""))
 
 
 def _findings_md(rows: list[Row]) -> list[str]:
@@ -110,10 +111,10 @@ def _findings_md(rows: list[Row]) -> list[str]:
         if not r.findings or r.outcome == "PASS":
             continue
         word = {"BLOCK": "blocking", "WARN": "warn only", "INFRA": "could not finish"}.get(r.outcome, r.outcome)
-        out += [f"**{r.check_id} findings ({word}):**", ""]
+        out += [f"**{_cell(r.check_id)} findings ({word}):**", ""]
         out += [f"- {_finding_text(f)}" for f in r.findings]
         if r.new_findings + r.backlog_findings > len(r.findings):
-            out.append(f"- ... {r.new_findings + r.backlog_findings - len(r.findings)} more; see the {r.check_id} job log")
+            out.append(f"- ... {r.new_findings + r.backlog_findings - len(r.findings)} more; see the {_cell(r.check_id)} job log")
         out.append("")
     return out
 
@@ -177,12 +178,12 @@ def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 5
 
 def job_markdown(js: JobStatus, job: str) -> str:
     word = {0: "green", 1: "FAIL: a check would block the verdict", 2: "INFRA: a check could not finish", 3: "CONFIGURATION ERROR"}
-    lines = [f"### {job}: {word.get(js.exit_code, js.exit_code)}", ""]
+    lines = [f"### {_cell(job)}: {word.get(js.exit_code, js.exit_code)}", ""]
     lines += [f"- {_cell(e)}" for e in js.errors]
     if js.rows:
         lines += ["| Check | Result | Mode | Passed/Total | New | Backlog | Reason |", "|---|---|---|---|---|---|---|"]
         for r in js.rows:
-            lines.append(f"| {r.check_id} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | {r.passed}/{r.total} | "
+            lines.append(f"| {_cell(r.check_id)} {_cell(r.name)} | {ICON.get(r.outcome, r.outcome)} | {_cell(r.mode)} | {r.passed}/{r.total} | "
                          f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(js.rows)
