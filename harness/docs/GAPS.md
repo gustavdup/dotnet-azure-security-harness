@@ -6,6 +6,7 @@ Gap analysis of the security harness (this repo) against the original planning b
 - Harness state checked: v3.1.2 plus merged 3.1.3 PRs #65, #67, #68 (#66 open). Product install: a test product repo pinned to v3.1.2.
 - Decision: these gaps are **not** being built now. Pick them up after 3.1.3.
 - The reference repo is for ideas only. Never copy its code, names or fixtures.
+- The lists this analysis checked now live in this folder, with the section D corrections applied: [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md), [TO-TEST.md](TO-TEST.md).
 
 ## Summary
 
@@ -51,14 +52,14 @@ The core of the brief is covered: PR gate, daily checks, secrets, SAST, SCA, IaC
 |---|---|---|---|
 | 1 | 3.1.3 unfinished | Merge #66, docs PR, VERSION/CHANGELOG, tag, re-pin test app, re-drill `.snk`, PR-02-HX, tamper comment | Now (in progress) |
 | 2 | Private mode never proven | Private harness + private product repo, no Code Security; test Actions access and GHCR package access for callers | Before hand-over |
-| 3 | TODO / TO-CONFIGURE / TO-TEST lists only in a temp folder | Move to `harness/docs/` with the corrections in section D | Before hand-over |
+| 3 | TODO / TO-CONFIGURE / TO-TEST lists only in a temp folder | Done in 3.2.0: [TODO.md](TODO.md), [TO-CONFIGURE.md](TO-CONFIGURE.md), [TO-TEST.md](TO-TEST.md), with the corrections in section D | Done |
 | 4 | No npm/yarn gate | Low priority for the target team: front end is ASP.NET Zero MVC (yarn only installs browser libraries into `wwwroot/lib`, no SPA). Dependabot npm alerts and security updates cover it for now. If an Angular/React/Blazor app is added, build PR-01-JS (`yarn npm audit`, block High/Critical in runtime packages, warn on build-only, same suppression model) | Later |
 | 5 | Teams and W-5 unwired | Owner supplies webhook; add `productionUrls` to `setup.sh`; test once | Later |
-| 6 | No full-history secret scan | One-off scan documented at install; weekly workflow later | Later |
+| 6 | No full-history secret scan | Done in 3.2.0: the manual Full security scan (every branch and tag, plus the whole-tree code checks), run at install (SETUP-GUIDE 1.6). Never scheduled | Done |
 | 7 | Planned guard rules ABP-07, FN-01, FN-02 never built | Semgrep / Checkov custom rules reporting to PR-02-HX / PR-07 | Later |
 | 8 | No GitHub 2FA or access-drift check | Add to repo-baseline verify and EST-07 (collaborators, deploy keys, webhooks, apps, runners) | Later |
 | 9 | No deploy hooks, SBOM, EST-05 | Start with publish-folder Gitleaks, hash and tag; then SBOM | Later |
-| 10 | Thin test examples, no local hook | Low-privilege, lockout and destination-guard example tests; optional pre-commit Gitleaks; review checklist | Later |
+| 10 | Thin test examples, no local hook | Local pre-commit Gitleaks hook done in 3.2.0 (`harness/bin/install-hooks.sh`). Still open: low-privilege, lockout and destination-guard example tests; review checklist | Later |
 
 Other later items: sign-in / VPN / impossible-travel alert rules (needs Entra ID P1), firewall diff with real config, Defender.
 

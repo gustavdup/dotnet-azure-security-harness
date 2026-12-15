@@ -1,16 +1,28 @@
-# Paging rules for advisory-watch. A match pages when ANY rule below holds.
+# Paging rules for advisory-watch. A match pages when ANY page_when rule holds.
 # Every other match goes to Teams. Low-confidence matches never page, whatever
 # these rules say (also enforced in code and in the payload schema).
+#
+# Only KEV pages (exploited in the wild). <settings>/alert-routes.yml github.page_allowed_sources
+# lists the KEV sources the notify step accepts a page from; a page_when rule that is not KEV
+# would never take effect there, so a test fails when the two files disagree.
 version: 1
 
 page_when:
   - name: kev-any-component           # P-6: exploited in the wild, in something we run
     kev: true
+    feeds: [cisa_kev]
     confidence: high
-  - name: critical-internet-facing    # P-6: critical advisory, reachable from the internet
+
+# Not a page: these go to the teams route (Teams, and e-mail on ag-harness-notify) and are
+# escalated when still open after escalate_if_open_hours (an Azure alert rule). Must agree with
+# alert-routes.yml github.notify_escalation (same rule name, route and hours; tested).
+notify_when:
+  - name: critical-internet-facing    # critical advisory, reachable from the internet, not KEV
     severity: [critical]
     internet_facing: true
     confidence: high
+    route: teams
+    escalate_if_open_hours: 24
 
 # Confidence when the product is named exactly but a version cannot be compared
 # (manifest version "unknown", or the feed gives no range). "high" lets a KEV

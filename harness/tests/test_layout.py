@@ -122,6 +122,7 @@ def test_setup_names_the_federated_credential_per_repo_and_environment():
 
 _FAKE_AZ = r'''#!/usr/bin/env bash
 echo "az $*" >> "$SHIM_LOG"
+n=0; for a in "$@"; do case "$a" in @*) [ -f "${a#@}" ] && n=$((n+1)) && cp "${a#@}" "$SHIM_LOG.params.$$.$n" ;; esac; done
 case "$*" in
   "account show -o none") exit 0 ;;
   "account show"*tenantId*) echo 11111111-1111-1111-1111-111111111111 ;;
@@ -130,6 +131,8 @@ case "$*" in
   "rest --method get"*) [ -n "${FAKE_ENTRA_FAIL:-}" ] && exit 1; printf '%b' "${FAKE_ENTRA_EXPORTS:-}" ;;
   "resource list"*scheduledQueryRules*) printf '%b' "${FAKE_OTHER_W4:-}" ;;
   "identity show"*clientId*) echo cid-123 ;;
+  "identity federated-credential list"*) printf '%b' "${FAKE_FICS:-}" ;;
+  "deployment group show"*schemaVersion*) echo "${FAKE_SCHEMA-2}" ;;
   "deployment group show"*dcrEndpoint*) echo https://dce.example.invalid ;;
   "deployment group show"*dcrImmutableId*) echo dcr-imm ;;
   "deployment group show"*) echo /subscriptions/x/ag ;;
@@ -189,9 +192,10 @@ def _setup(tmp_path, *args, extra="", env=None):
 def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
     """3.1.2 counted 10 rules plus the missed-run rules whatever the answers (install finding 15)."""
     p, _, _ = _setup(tmp_path, "--dry-run")
-    assert "10 alert rules x USD 0.50 + 2 hourly missed-run rules x USD 0.50 = USD 6.00" in p.stdout, p.stdout + p.stderr
-    p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\n")
-    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 = USD 1.00" in p.stdout
+    # 3.2.0: the open-finding rule at the chosen frequency, two hourly overdue rules.
+    assert "11 alert rules x USD 0.50 + 2 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n= USD 7.50" in p.stdout, p.stdout + p.stderr
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\nSECURITY_ALERT_RULES='no'\n")
+    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n= USD 1.00" in p.stdout
     assert "AzureActivity (W-3, W-4, N-5, N-6): no" in p.stdout and "could never fire" in p.stdout
     # The workspace already gets the Activity Log from another setting: the rules stay.
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\n", env={"FAKE_SUB_EXPORTS": f"other\\t{_WS}\\n"})
@@ -252,3 +256,88 @@ def test_setup_refuses_when_exports_cannot_be_read(tmp_path):
     # Exports off: nothing is written, so an unreadable listing does not stop the deploy (rules are skipped).
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n", env={"FAKE_SUB_FAIL": "1"})
     assert p.returncode == 0 and "REFUSED" not in p.stdout and "could not list the subscription diagnostic settings" in p.stdout
+
+
+def test_setup_keeps_harness_rows_a_year_and_leaves_azure_activity_alone(tmp_path):
+    p, _, _ = _setup(tmp_path, "--dry-run")
+    assert "HarnessResults_CL (schema 2, kept 365 days)" in p.stdout and "harness rows kept 365 days" in p.stdout
+    assert "30 days default retention" in p.stdout  # the workspace default stays RETENTION_DAYS
+    assert "AzureActivity retention: not changed (workspace default)" in p.stdout
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="HARNESS_TABLE_RETENTION_DAYS='90'\nHARNESS_ACTIVITY_RETENTION_DAYS='180'\n")
+    assert "kept 90 days" in p.stdout and "AzureActivity retention: 180 days" in p.stdout
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="HARNESS_ACTIVITY_RETENTION_DAYS='5'\n")
+    assert p.returncode != 0 and "HARNESS_ACTIVITY_RETENTION_DAYS must be empty or 30 to 730" in p.stderr
+
+
+def _params(tmp_path, key: str) -> list[dict]:
+    """Deployment parameter files (setup.sh deletes them on exit; the fake az keeps a copy)."""
+    out = []
+    for f in sorted(tmp_path.glob("calls.log.params.*")):
+        p = json.loads(f.read_text()).get("parameters") or {}
+        if key in p:
+            out.append({k: v["value"] for k, v in p.items()})
+    return out
+
+
+def test_setup_passes_retention_and_security_rules_to_the_results_template(tmp_path):
+    p, _, _ = _setup(tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    r = _params(tmp_path, "missedRunRulesEnabled")[-1]
+    assert r["retentionDays"] == 365 and r["activityRetentionDays"] == 0 and r["securityRulesEnabled"] is True
+    for f in tmp_path.glob("calls.log.params.*"):
+        f.unlink()
+    p, _, _ = _setup(tmp_path, extra="SECURITY_ALERT_RULES='no'\nHARNESS_TABLE_RETENTION_DAYS='120'\n")
+    r = _params(tmp_path, "missedRunRulesEnabled")[-1]
+    assert r["retentionDays"] == 120 and r["securityRulesEnabled"] is False
+
+
+def test_setup_sets_the_schema_variable_after_the_results_deploy(tmp_path):
+    fics = "repo:owner/app:environment:harness-main\\nrepo:Other@12/second@34:environment:harness-main\\ncustom:thing\\n"
+    p, calls, _ = _setup(tmp_path, "--dry-run", env={"FAKE_FICS": fics})
+    assert "HARNESS_AZURE_SCHEMA=2 (after D succeeds)" in p.stdout
+    assert "HARNESS_AZURE_SCHEMA=2 also on the other connected repos: Other/second" in p.stdout
+    assert "gh variable set" not in calls
+    p, calls, _ = _setup(tmp_path, env={"FAKE_FICS": fics})
+    assert p.returncode == 0, p.stdout + p.stderr
+    lines = calls.splitlines()
+    results = max(i for i, c in enumerate(lines) if "deployment group create" in c and "-n harness-results" in c)
+    sets = [i for i, c in enumerate(lines) if c.startswith("gh variable set HARNESS_AZURE_SCHEMA")]
+    assert [lines[i] for i in sets] == ["gh variable set HARNESS_AZURE_SCHEMA --repo owner/app --body 2",
+                                        "gh variable set HARNESS_AZURE_SCHEMA --repo Other/second --body 2"]
+    assert all(i > results for i in sets)
+    # A results deployment from before 3.2.0 (no schemaVersion output): never marked schema 2.
+    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/third", env={"FAKE_SCHEMA": ""})
+    assert p.returncode == 0 and "HARNESS_AZURE_SCHEMA: not set (harness-results is at schema 1)" in p.stdout
+    assert "HARNESS_AZURE_SCHEMA" not in calls
+    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/third")
+    assert "gh variable set HARNESS_AZURE_SCHEMA --repo owner/third --body 2" in calls
+
+
+def test_results_template_declares_schema_2():
+    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    for col in ("event", "pr_number", "duration_s", "conclusion", "age_days", "kev", "fix_version", "pr_state", "due",
+                "warnings", "package", "ecosystem", "ghsa", "cve", "dependency_scope", "update_error", "issue_number",
+                "workflow_file", "attempt", "update_group"):
+        assert f"{{ name: '{col}', type: '" in text, col
+    for rt in ("security_pr", "vuln_alert", "inbox_snapshot", "workflow_run", "pr_run", "pr_check", "finding_issue"):
+        assert rt in text, rt
+    assert "output schemaVersion int = 2" in text
+    # The main-branch verdict rule reads push check rows only; missed-run rules read check rows only.
+    import re
+    verdict = re.search(r"name: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)
+    assert 'RecordType == "check"' in verdict and '(isempty(event) or event == "push")' in verdict
+    for name in ("harness-watch-missed", "harness-nightly-missed"):
+        q = re.search(rf"name: '{name}'.*?query: '(.*?)'\n", text, re.S).group(1)
+        assert 'RecordType == "check"' in q
+    alert_open = re.search(r"name: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
+    assert 'route == "teams"' in alert_open and 'severity in ("critical", "high")' in alert_open
+    assert "totalRetentionInDays: retentionDays" in text and "param retentionDays int = 365" in text
+
+
+def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
+    """Before 3.2.0 RETENTION_DAYS set HarnessResults_CL's retention; shrinking it would delete rows."""
+    p, _, _ = _setup(tmp_path, "--dry-run", extra="RETENTION_DAYS='730'\n")
+    assert "kept 730 days" in p.stdout
+    p, _, _ = _setup(tmp_path, "--only", "missed-run-rules", extra="RETENTION_DAYS='500'\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert _params(tmp_path, "missedRunRulesEnabled")[-1]["retentionDays"] == 500

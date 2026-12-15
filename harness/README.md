@@ -16,6 +16,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST), and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match `harness/github/advisory-watch/stack-manifest.yml` | No |
 | `nightly-estate` | 00:00 UTC (02:00 SAST), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on `verdict` |
+| `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 The watch cadence is one value: the cron line in `.github/workflows/advisory-watch.yml`. If you
@@ -330,6 +331,58 @@ The baseline covers PR-02, PR-02-HX and PR-05 findings; a finding in it is backl
 `block-new` until `backlog_blocks_from`), anything else is new. Set `expires` in `rollout.yml`;
 an expired baseline fails HX-POLICY. Commit the file in a reviewed pull request.
 
+The easiest way to size every gate at once, before switching on, is the Full security scan
+below: its report has the counts per check and severity, and its artifact holds
+`semgrep.baseline.json` from the same scan.
+
+<a id="full-security-scan"></a>
+### Full security scan
+
+A manual workflow over the whole repo (`.github/workflows/full-scan.yml`, called by the product
+repo's `.github/workflows/full-scan.yml` from `harness/templates/caller/full-scan.yml`). Run it once
+at install, before you set the rollout dates, and whenever you want a whole-repo picture:
+Actions > **full-scan** > **Run workflow** on the default branch. It never blocks anything, is
+never a required check and never runs on a schedule. It needs no secrets and no Azure.
+
+1. **Secrets in all history.** A full clone (every branch and tag; pull request refs are not
+   included) scanned by Gitleaks with the PR-04 rules, plus the current tree. Findings are grouped by
+   secret, so one key committed in five places is one row: its type, where it was first seen, the
+   first commit (date and short SHA), the branches and tags that hold it, whether the current code
+   still holds it, and what to do: **Rotate now, then remove from code** when it is still there,
+   otherwise **Rotate if still valid; history rewrite optional**. Values are never shown: the
+   unredacted Gitleaks reports stay on the runner, are read in memory and deleted in the job.
+2. **Every current-code check over the whole tree**, not only changed files: Semgrep (community
+   packs, harness rules, ABP guard), NuGet Audit with transitive packages, the analysers, key files,
+   Checkov and the Bicep guard, the security tests, workflow hardening, the suppression audit and SDK
+   currency. The same scanner images and harnesslib commands as `pr-gate`, with every finding kept
+   (the pull request comment keeps 200 per check). Findings in a dated baseline are marked.
+
+**The report** is the `Full security scan report` job's summary: a one-line headline ("3 secrets in
+history: 1 still in current code (urgent); 42 code findings: 2 high, ..."), a short "Do this first"
+list, the secrets table, findings grouped by severity with what to do, a table per area with the
+gate's mode today (use it to set `rollout.yml`), then every finding collapsed. The
+`full-scan-report` artifact holds `report.md` (all of it), `findings.csv`,
+`history-secrets.baseline.json` and, when Semgrep found anything, `semgrep.baseline.json`. The
+report job fails only when a scan could not run (it names it); findings never fail it.
+
+**Hiding reviewed history findings.** After each old secret is rotated (or judged not valid),
+record it so later runs hide it: copy `history-secrets.baseline.json` from the run's artifact to
+`.harness/baselines/history-secrets.baseline.json`, or build it from the run's `secrets.json`
+(artifact `full-scan-part-history`, folder `full-scan/`) with the harness release tree (`$H`):
+
+```bash
+PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib.fullscan history-baseline \
+  --secrets full-scan/secrets.json --out .harness/baselines/history-secrets.baseline.json --merge
+```
+
+Commit it in a pull request reviewed by the security owner (CODEOWNERS owns
+`.harness/baselines/`). It holds Gitleaks fingerprints (commit, file, rule, line), never a value or a
+hash of one. A secret in the baseline that is still in the current code is still shown.
+
+The scan jobs run the app's build and tests, and their results are not sealed: no verdict reads
+them. Rewriting history to remove an old secret is optional and disruptive (every clone must be
+re-cloned); rotating the secret is what makes it harmless.
+
 <a id="alert-routes"></a>
 
 ## 6. Alert owners and routes
@@ -352,7 +405,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-3 | App Service or Function deploy or config change by a non-pipeline identity | `harness-w3-app-change-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
 | W-4 | Diagnostic settings or monitoring changed or deleted | `harness-w4-diagnostic-settings-changed` | [Security owner] | Restore from Bicep, then find who changed it. Treat as an incident until explained. |
 | W-5 | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | KEV match on an internet-facing component | advisory-watch and EST-01, through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | KEV match on a component we run or ship (only KEV pages) | advisory-watch, EST-01, and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 
 ### Not wake-up (Teams and e-mail, working hours)
 
@@ -366,12 +419,17 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | N-6 | Key Vault access policy or RBAC change (Sev 1, daytime) | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | N-7 | Advisory match that is not in KEV | [Security owner]; [Network owner] for Fortinet | Read the advisory. Record affected or not affected. |
 | N-8 | Role assignment at subscription scope, new app registration or consent grant | [Entra admin] | Confirm with the actor the same working day. |
+| N-9 | Critical advisory on an internet-facing component, not in KEV (`paging-rules.yml` `notify_when`) | [Security owner]; [Network owner] for Fortinet | Record affected or not the same working day. Escalated if still open after 24 hours. |
+| N-10 | Dependabot alert overdue (EST-07: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update | [Security owner] | Apply the fix or a suppression (capped by severity), or change the parent package Dependabot could not move. |
 
 ### How the GitHub side routes
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources, only with `page=true`.
+- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources (`cisa_kev`, `EST-01`,
+  `dependabot-kev`), only with `page=true`. A critical advisory on an internet-facing component
+  that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
+  hours (`notify_when` in `paging-rules.yml`, `notify_escalation` in `alert-routes.yml`).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule `harness-w6-kev-page`
   turns that row into an SMS and voice page through `ag-harness-page` (with escalation).
 - `teams`: Teams post plus a `HarnessResults_CL` row.
@@ -573,7 +631,11 @@ in the harness repo):
 - **Vulnerability reporting does not depend on Dependabot pull requests.**
   - NuGet Audit (PR-01) blocks a pull request that brings in a package with a known High or
     Critical vulnerability.
-  - EST-07 reports open Dependabot alerts every night.
+  - EST-07 reports open Dependabot alerts every night, each with a due date from first detection
+    (KEV 2 days or the KEV due date, critical 7, high 30, medium 90; `estate.yml` `deadlines`). It
+    fails when an alert is overdue or when Dependabot could not make its security update; open
+    critical, high and KEV alerts not yet due are listed the first night without failing. The
+    per-alert list is in the run archive (`dependabot-alerts.json`).
   - Dependabot alerts are raised whether or not any update pull request is open.
 
 **Installing the harness in your repo.** Check that `.github/dependabot.yml` covers your projects.
@@ -863,6 +925,47 @@ repo `OWNER/APP`, cloned side by side.
    variables, the `harness-main` environment). The Azure federated credential is the product
    repo's own: `harness/azure/setup.sh` names it `github-<owner>-<repo>-<env>`, and
    `repo-baseline oidc --repo OWNER/APP` prints its subject.
+7. Optional: the local secret hook (next section), so a secret is caught on the developer's machine
+   before it is ever pushed.
+
+<a id="local-secret-hook"></a>
+### Local secret hook
+
+A Git pre-commit hook that runs Gitleaks on the staged changes, with the same rules as PR-04. A
+secret caught there never leaves the machine, so it never needs rotating. It is a convenience: the
+pull request gate stays the enforcement, and the hook never blocks when Gitleaks is missing or
+fails (it prints how to install it and lets the commit through).
+
+- **Install** from the release tree, like `repo-baseline init`:
+  ```sh
+  ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
+  ```
+  It writes `.githooks/` in the product repo: `pre-commit` (POSIX sh, runs under Git for Windows),
+  `gitleaks.toml` (a copy of the harness's `harness/github/pr-gate/PR-04-gitleaks/gitleaks.toml`
+  with the version in its header), `githooks.targets` and a `.gitattributes` that keeps LF line
+  endings. It turns the hook on in that clone (`git config core.hooksPath .githooks`), and with
+  `--msbuild` adds the import below to `Directory.Build.targets` (or prints it when the file exists).
+  Commit `.githooks/` in a pull request. Re-run the script after each harness upgrade, so the copied
+  rules follow the gate.
+- **Every other clone** turns it on with its first local build, through the import in the root
+  `Directory.Build.targets`:
+  ```xml
+  <Import Project="$(MSBuildThisFileDirectory).githooks/githooks.targets" Condition="Exists('$(MSBuildThisFileDirectory).githooks/githooks.targets')" />
+  ```
+  The target sets `core.hooksPath` only on a developer build (not when `CI`, `GITHUB_ACTIONS` or
+  `TF_BUILD` is set, not in a design-time build), only when `core.hooksPath` is not set already and
+  the clone has no `.git/hooks/pre-commit` of its own. It never fails a build and says nothing unless
+  it changed the setting. Without the import: `git config core.hooksPath .githooks` once per clone.
+- **What it shows:** file, line and rule for each finding; the value is always redacted. Like the
+  gate it ignores `gitleaks:allow` comments. Gitleaks 8 still reads a `.gitleaksignore` at the top of
+  the repo, so the hook warns about one (the gate fails HX-SUPPRESS on it).
+- **Each developer** needs Gitleaks 8.19 or later: `brew install gitleaks`, `winget install --id
+  Gitleaks.Gitleaks`, or a release binary. The hook prints a Docker one-liner as well.
+- **Skipping:** `git commit --no-verify` skips it for one commit, and `-p:HarnessGitHooks=false` keeps a
+  build from turning it on. To keep it off in one clone: `git config core.hooksPath .git/hooks`. The
+  push is still checked by PR-04.
+- **Ownership:** the hook runs on every developer's machine, so `/.githooks/` is in the CODEOWNERS
+  block `repo-baseline init` writes (from 3.2.0; re-run init or add the line by hand).
 
 <a id="changing-the-harness"></a>
 ### Changing the harness
@@ -881,9 +984,9 @@ The example releases 3.1.3.
 2. Run the `release` workflow on `main` with that version (`3.1.3`). It builds `harness/Dockerfile` (the
    harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.3`,
    checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/v3.1.3` cut from that `main` commit, set `HARNESS_IMAGE` in the four
+3. On a branch `release/v3.1.3` cut from that `main` commit, set `HARNESS_IMAGE` in the
    reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
-   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest>`
+   dependabot-auto-merge, full-scan; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest>`
    (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.3` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.

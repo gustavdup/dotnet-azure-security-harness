@@ -208,6 +208,7 @@ secret can be read by any workflow on any branch that names it.
 | `ESTATE_READER_TOKEN` | Secret | same | Optional: a separate token for the alerts | EST-07 uses it first when set |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
+| `HARNESS_AZURE_SCHEMA` | Variable | Variables | Set by part 2 (2.10) after the 3.2.0 results template is deployed | Which rows the Azure Monitor sink may send (empty: only 3.1.x rows) |
 
 One token serves every reader (optional but recommended; full table in
 `harness/README.md#versions-and-updates`, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
@@ -390,12 +391,20 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 **Where:** `.harness/rollout.yml`. **Who:** dev lead and security owner agree.
 
-1. Open the pull request (1.9) and read the counts per gate in the verdict summary. The first
-   run on an existing app usually finds a backlog. Semgrep (PR-02, PR-02-HX, PR-05) scans only
-   the files a pull request changes, so the setup pull request does not show the Semgrep backlog
-   in existing code: the first push to the default branch scans everything and can turn
-   `verdict` red there. Size that backlog before you merge, with the full-scan command in
-   `harness/README.md#sizing-the-backlog`, and set the dates (or a baseline) from it.
+1. Run the Full security scan once and use its results to set the dates. The setup pull request
+   does not show the backlog: Semgrep (PR-02, PR-02-HX, PR-05) scans only the files a pull request
+   changes, so the first push to the default branch scans everything and can turn `verdict` red
+   there on day one. The Full security scan sizes every gate over the whole tree first, and finds
+   secrets in old commits that need rotating (`harness/README.md#full-security-scan`):
+   - copy `harness/templates/caller/full-scan.yml` with the other callers (1.1 copies every file
+     in `caller/`) and merge it to the default branch (a manual workflow can only be run from
+     there; you can merge it in its own small pull request first);
+   - Actions > **full-scan** > **Run workflow** on the default branch (about 10 to 20 minutes);
+   - read the `Full security scan report` summary: rotate any secret marked "still in current
+     code" now, then use the "By area" counts to pick each gate's mode and date. The
+     `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline
+     (`harness/README.md#sizing-the-backlog`).
+   Then open the pull request (1.9) and check that its counts match.
 2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
@@ -493,6 +502,33 @@ Exposure monitors (N-3, Teams only):
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
 
+### 1.12 Local secret hook (optional)
+
+**Where:** your machine, in the app repo. **Who:** any developer, reviewed by the dev lead and
+security owner (CODEOWNERS owns `/.githooks/`).
+
+A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
+caught before it is pushed (`harness/README.md#local-secret-hook`). The pull request gate stays
+the enforcement.
+
+1. From the app checkout, with the harness release tree cloned next to it (1.1):
+   ```sh
+   ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
+   ```
+   It writes `.githooks/` (the hook, a copy of the PR-04 Gitleaks config, the MSBuild snippet),
+   turns the hook on in this clone, and adds the import to `Directory.Build.targets` (or prints the
+   line to add when the file exists).
+2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
+   `Directory.Build.targets` in a pull request.
+3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
+   Gitleaks.Gitleaks`). Their next local build turns the hook on; without Gitleaks the hook prints
+   how to install it and lets the commit through.
+4. After each harness upgrade, run step 1 again so the copied rules match the gate.
+
+**Check:** stage a file with `"SecurityKey": "<any 8+ characters>"` and run `git commit`. The commit
+is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.
+Unstage it afterwards.
+
 ---
 
 ## 2. Azure
@@ -547,7 +583,8 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | Missed-run rules off | 2 hourly rules fewer (created disabled; turn them on later, 2.2) |
 
 The script's plan prints the cost of exactly the rules it is about to create.
-| Log Analytics retention | 30 days included in the ingestion price; longer costs extra |
+| Security rules (3.2.0, `SECURITY_ALERT_RULES`) | 3 rules: critical or high finding opened (at the chosen frequency), item overdue and KEV item overdue (hourly, USD 0.50 each) |
+| Log Analytics retention | 31 days included in the ingestion price. Harness rows are kept 365 days by default (`HARNESS_TABLE_RETENTION_DAYS`): about USD 0.10 per GB a month beyond 31 days (VERIFY for your region), cents for the harness, which writes well under 1 GB a year per repo. The workspace default (`RETENTION_DAYS`, AzureActivity and AuditLogs) stays 30 unless you change it; `HARNESS_ACTIVITY_RETENTION_DAYS` sets AzureActivity on its own |
 | Log Analytics ingestion | small for the harness rows; AuditLogs and AzureActivity depend on the tenant |
 | SMS and voice | a few cents per message; Logic App runs a few cents a month |
 
@@ -828,12 +865,15 @@ Contributor on the subscription; it is done once per subscription.
      --assignee-principal-type ServicePrincipal --role "Monitoring Metrics Publisher" --scope $DCR_ID
    ```
 
-This creates the custom table `HarnessResults_CL` (30 days retention by default), the data
+This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
 dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and four alert rules on the harness rows: W-6 KEV page and verdict failed on
 main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours) and
 nightly missed (no run in 26 hours), hourly. The missed-run rules resolve themselves when the
-next run arrives.
+next run arrives. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
+finding opened by the nightly or the watch (notify), an item past its due date (notify, hourly)
+and an actively exploited (KEV) item past its due date (page, hourly). The template's
+`schemaVersion` output is 2: set it as `HARNESS_AZURE_SCHEMA` in 2.10.
 
 **Check:** portal > Monitor > **Dashboards with Grafana** > `security-harness` opens with the
 tiles at the top (3.1). From the command line:
@@ -880,7 +920,13 @@ gh variable set AZURE_TENANT_ID --repo $REPO --body "$(az account show --subscri
 gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUB"
 gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo $REPO --body "$DCR_ENDPOINT"
 gh variable set AZURE_MONITOR_DCR_ID --repo $REPO --body "$DCR_IMMUTABLE_ID"   # dcr-..., not the resource id
+gh variable set HARNESS_AZURE_SCHEMA --repo $REPO --body 2   # only once the 3.2.0 results template is deployed
 ```
+
+`HARNESS_AZURE_SCHEMA` tells the workflows which rows the table accepts: the ingestion API drops
+columns the DCR does not declare, so 3.2.0 rows (pull request runs, Dependabot alerts and pull
+requests, finding issues) are sent only when it is 2 or more. `setup.sh` sets it on every repo
+with a federated credential on the identity, after the results deploy succeeds.
 
 These are identifiers, not secrets. If you ever delete and recreate the DCR, its immutable id
 changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again.
@@ -1298,7 +1344,7 @@ Without Azure: change the UptimeRobot SMS contact.
 | History for the dashboard | Actions cache `harness-history-<workflow>-*` (one entry per workflow; each dashboard reads all three) | 30 days of records; the cache itself is evicted after 7 days unused |
 | Alert state and pending retries | Actions cache `harness-notify-<workflow>-*` | Same |
 | Watch state | Actions cache `advisory-watch-state-*` | Same |
-| Everything, long term | `HarnessResults_CL` in Log Analytics | 30 days (the `retentionDays` parameter; 30 are included in the price) |
+| Everything, long term | `HarnessResults_CL` in Log Analytics | 365 days (`HARNESS_TABLE_RETENTION_DAYS`, the `retentionDays` parameter; 31 are included in the price) |
 | Azure alert history | Monitor > Alerts | 30 days (Azure default, VERIFY) |
 
 ---
@@ -1447,6 +1493,7 @@ Part 5, Fire drill
 | `AZURE_SUBSCRIPTION_ID` | Variable | Repo | For Azure | same | Subscription id |
 | `AZURE_MONITOR_DCR_ENDPOINT` | Variable | Repo | For Azure | same | `dcrEndpoint` output |
 | `AZURE_MONITOR_DCR_ID` | Variable | Repo | For Azure | same | `dcrImmutableId` output |
+| `HARNESS_AZURE_SCHEMA` | Variable | Repo | For Azure (3.2.0) | same | `schemaVersion` output (2) |
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |

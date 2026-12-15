@@ -112,14 +112,21 @@ refused rather than guessed (the Fortinet adapter converts that one phrase).
 
 ## Paging rules
 
-From `paging-rules.yml`. A match **pages** when any rule holds:
+From `paging-rules.yml`. Only KEV pages. A match **pages** when any `page_when` rule holds:
 
 | Rule | Condition |
 |---|---|
-| `kev-any-component` | The advisory is in CISA KEV, and the match is high confidence |
-| `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence |
+| `kev-any-component` | The advisory is in CISA KEV (feed `cisa_kev`), and the match is high confidence |
 
-Every other match goes to **Teams**. Low-confidence matches never page, whatever
+`notify_when` rules never page. A match that holds one goes to **Teams** (and e-mail on
+`ag-harness-notify`), and is escalated when still open after the hours given:
+
+| Rule | Condition | Escalation |
+|---|---|---|
+| `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours |
+
+`alert-routes.yml` (`github.page_allowed_sources`, `github.notify_escalation`) must say the same;
+a test fails when the two files disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
 the rules file says; this is enforced in the code and in the payload schema
 (`page: true` requires `confidence: high` and `status: FAIL`).
 

@@ -220,7 +220,8 @@ expect_default_subject_template = true
 # access to the repo for its review to count.
 owners = ["@CHANGE-ME-org/security-owners"]
 # The workflows, the build files (restore and build run them before PR-01 and PR-01-CA are
-# recorded) and the harness settings folder (.harness/ in a product repo). init writes these (with
+# recorded), the local secret hook (.githooks/, harness/bin/install-hooks.sh) and the harness settings
+# folder (.harness/ in a product repo). init writes these (with
 # the settings folder it was given); add your own infra folder, or "**/*.csproj", if you want
 # them owned too. CODEOWNERS is case-sensitive, hence three NuGet.Config casings.
 paths = [
@@ -235,6 +236,7 @@ paths = [
   "nuget.config",
   "**/*.props",
   "**/*.targets",
+  "/.githooks/",
   "/.harness/",
 ]
 

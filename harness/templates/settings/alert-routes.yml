@@ -35,8 +35,8 @@ wake_up:
     owner: "[On call]"
     first_step: "Check the last deployment. Roll back if it is recent."
   - id: W-6
-    name: "KEV match on an internet-facing component (for example the FortiGate) (P-6)"
-    source: "advisory-watch and nightly EST-01, through the notify step (route page)"
+    name: "KEV match on a component we run or ship (for example the FortiGate, or an app package with a Dependabot alert) (P-6)"
+    source: "advisory-watch, nightly EST-01, and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
     owner: "[Network owner] for Fortinet, else [Security owner]"
     first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
 
@@ -49,6 +49,8 @@ not_wake_up:
   - { id: N-5, name: "Role assignment at resource group scope", owner: "[Entra admin]", first_step: "Confirm with the actor; remove if not approved." }
   - { id: N-6, name: "Key Vault access policy or RBAC change (Sev 1, daytime)", owner: "[Security owner]", first_step: "Confirm with the actor the same day; revert if not approved." }
   - { id: N-7, name: "Advisory match that is not in KEV", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory. Record affected or not affected." }
+  - { id: N-9, name: "Critical advisory on an internet-facing component, not in KEV (paging-rules.yml notify_when critical-internet-facing)", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory and record affected or not the same working day. Escalated if still open after 24 hours." }
+  - { id: N-10, name: "Dependabot alert overdue (EST-07 deadline: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update", owner: "[Security owner]", first_step: "Open the alert, apply the fix or the suppression (suppressions.yml, capped by severity), or change the parent package Dependabot could not move." }
   - { id: N-8, name: "Role assignment at subscription scope, new app registration or consent grant", owner: "[Entra admin]", first_step: "Confirm with the actor the same working day." }
 
 # GitHub side: how the notify step routes each payload.
@@ -60,8 +62,16 @@ not_wake_up:
 github:
   # Only these checks may ever page, and only with page=true (FAIL, high confidence).
   page_allowed_checks: [advisory-watch, EST-01]
-  # A page is only valid for these advisory sources (KEV = exploited in the wild).
-  page_allowed_sources: [cisa_kev, EST-01]
+  # A page is only valid for these sources, all KEV (exploited in the wild): cisa_kev (advisory
+  # watch), EST-01 (nightly KEV sweep) and dependabot-kev (an app Dependabot alert whose CVE is in
+  # KEV; sent by the security inbox collector, whose check id is added to page_allowed_checks with
+  # it). Only KEV pages: harness/github/advisory-watch/paging-rules.yml page_when must agree (tested).
+  page_allowed_sources: [cisa_kev, EST-01, dependabot-kev]
+  # Never a page: a critical advisory on an internet-facing component (not KEV) goes to the teams
+  # route and is escalated when still open after escalate_if_open_hours (an Azure alert rule).
+  # Must match paging-rules.yml notify_when (same name, route and hours; tested).
+  notify_escalation:
+    - { name: critical-internet-facing, route: teams, escalate_if_open_hours: 24, item: N-9 }
   severity_route:
     critical: teams
     high: teams
