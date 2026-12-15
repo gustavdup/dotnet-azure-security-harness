@@ -914,19 +914,126 @@ jobs:
           persist-credentials: false
       - *setup-python
       - *harness
-      - name: Collect result files
-        # One folder per job artifact (no merging): a check counts only from the artifact of the job
-        # that owns it (checks.yml `job`), and each artifact must match its job's digest output.
+      # One download per job artifact, by name, each into its own folder (harness-results-<job>/,
+      # harness-findings-<job>/). A `pattern:` download extracts a single matching artifact flat
+      # into the path (no subfolder), so the layout would depend on how many jobs uploaded: the
+      # verdict refuses a results layout that is not one folder per job (HX-RESULTS), and findings
+      # are attributed only through these folder names, never through names a job chose.
+      # A job that was skipped (a draft, a tier switched off) has no artifact: its download is
+      # skipped, and its checks show as not run. A job that ran but uploaded nothing: the download
+      # fails (continue-on-error) and its checks are missing results, which block.
+      - name: Collect result files from secrets
+        if: always() && needs.secrets.result != 'skipped'
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: harness-results-*
-          path: harness-out/results
-      - name: Collect findings (display only)
-        continue-on-error: true          # findings only add detail to the report; they never decide
+          name: harness-results-secrets
+          path: harness-out/results/harness-results-secrets
+      - name: Collect result files from semgrep
+        if: always() && needs.semgrep.result != 'skipped'
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: harness-findings-*
-          path: harness-out/findings
+          name: harness-results-semgrep
+          path: harness-out/results/harness-results-semgrep
+      - name: Collect result files from build-test
+        if: always() && needs.build-test.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-build-test
+          path: harness-out/results/harness-results-build-test
+      - name: Collect result files from security-tests
+        if: always() && needs.security-tests.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-security-tests
+          path: harness-out/results/harness-results-security-tests
+      - name: Collect result files from iac
+        if: always() && needs.iac.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-iac
+          path: harness-out/results/harness-results-iac
+      - name: Collect result files from policy
+        if: always() && needs.policy.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-policy
+          path: harness-out/results/harness-results-policy
+      - name: Collect result files from selftest
+        if: always() && needs.selftest.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-selftest
+          path: harness-out/results/harness-results-selftest
+      - name: Collect result files from dependency-review
+        if: always() && needs.dependency-review.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-results-dependency-review
+          path: harness-out/results/harness-results-dependency-review
+      - name: Collect findings (display only) from secrets
+        if: always() && needs.secrets.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-secrets
+          path: harness-out/findings/harness-findings-secrets
+      - name: Collect findings (display only) from semgrep
+        if: always() && needs.semgrep.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-semgrep
+          path: harness-out/findings/harness-findings-semgrep
+      - name: Collect findings (display only) from build-test
+        if: always() && needs.build-test.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-build-test
+          path: harness-out/findings/harness-findings-build-test
+      - name: Collect findings (display only) from security-tests
+        if: always() && needs.security-tests.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-security-tests
+          path: harness-out/findings/harness-findings-security-tests
+      - name: Collect findings (display only) from iac
+        if: always() && needs.iac.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-iac
+          path: harness-out/findings/harness-findings-iac
+      - name: Collect findings (display only) from policy
+        if: always() && needs.policy.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-policy
+          path: harness-out/findings/harness-findings-policy
+      - name: Collect findings (display only) from selftest
+        if: always() && needs.selftest.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-selftest
+          path: harness-out/findings/harness-findings-selftest
+      - name: Collect findings (display only) from dependency-review
+        if: always() && needs.dependency-review.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harness-findings-dependency-review
+          path: harness-out/findings/harness-findings-dependency-review
       - name: Aggregate
         env:
           EVENT: ${{ github.event_name }}
