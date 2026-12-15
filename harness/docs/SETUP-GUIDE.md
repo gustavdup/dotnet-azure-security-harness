@@ -29,6 +29,48 @@ Examples use the harness repository `OWNER/dotnet-security-harness` and a produc
 Without Azure: no SMS, no voice, no escalation, no Entra or RBAC alerts. A GitHub page is a Teams
 post marked `[PAGE]`, and someone has to be watching Teams.
 
+What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
+
+<!-- generated:check-table from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->
+| Check | Protects against | When | <sub>Tool and id</sub> |
+| --- | --- | --- | --- |
+| **Secrets** | | | |
+| Secrets in code | Passwords, keys and tokens committed to the repository | Pull requests | <sub>Gitleaks, `PR-04`</sub> |
+| Private key files | Certificate and private key files (.pfx, .p12, .key and similar) committed to the repository | Pull requests | <sub>Harness file check, `PR-04-KEYS`</sub> |
+| **Dependencies** | | | |
+| Vulnerable packages (High, Critical) | Shipping a NuGet package with a known High or Critical vulnerability | Pull requests | <sub>NuGet Audit, `PR-01`</sub> |
+| Vulnerable packages (Moderate) | Shipping a NuGet package with a known Moderate vulnerability | Pull requests | <sub>NuGet Audit, `PR-01-MED`</sub> |
+| New dependencies review | A pull request adding a dependency with a known vulnerability | Pull requests (needs GitHub Code Security) | <sub>GitHub dependency review, `PR-03`</sub> |
+| Known exploited vulnerabilities | Running software with a vulnerability attackers are exploiting now (CISA KEV) | Nightly | <sub>CISA KEV, `EST-01`</sub> |
+| .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
+| Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
+| Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| **Code** | | | |
+| Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
+| Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
+| Code security scan (harness rules) | High-confidence unsafe patterns such as raw SQL built from strings in EF Core | Pull requests | <sub>Semgrep, `PR-02-HX`</sub> |
+| ABP framework rules | ABP application services that anyone can call without an authorization check | Pull requests | <sub>Semgrep, `PR-05`</sub> |
+| **Tests** | | | |
+| Unit tests | Merging code that breaks the unit tests | Pull requests (optional) | <sub>xUnit, `PR-06`</sub> |
+| Security tests | Endpoints open without login, data leaking between tenants, template secrets in config and unsafe production settings | Pull requests | <sub>xUnit, `PR-06-SEC`</sub> |
+| **Infrastructure** | | | |
+| Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
+| Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| **Pipeline and exceptions** | | | |
+| .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
+| Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
+| Workflow hygiene | Unpinned actions, broad token permissions and other risky workflow settings | Pull requests | <sub>Workflow check, `WF-02`</sub> |
+| Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
+| Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
+| Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
+| Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
+| Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
+| Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+<!-- end generated:check-table -->
+
 ### 0.2 People and roles
 
 | Role | Needed for | Typical person |
@@ -109,8 +151,8 @@ them with yours.
    ```
    Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.1.3`.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
-   `verdict` job in `pr-gate.yml` as it is: WF-01 requires exactly one job named `verdict`,
-   shaped like the template's.
+   `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
+   requires exactly one such job, shaped like the template's.
    The callers trigger on `main` (`branches: [main]  # your default branch ...` in `pr-gate.yml`,
    `codeql.yml` and `dependabot-auto-merge.yml`). If the repo's default branch is not `main`,
    those lines must name it, or the gate never runs and nothing turns red. `repo-baseline init`
@@ -307,7 +349,7 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve
    ```
 3. Read the plan. It lists every API call: the default branch ruleset (`~DEFAULT_BRANCH`) with
-   `verdict` as the required check, bound to the GitHub Actions app (`integration_id` 15368), and
+   "Final verdict" as the required check, bound to the GitHub Actions app (`integration_id` 15368), and
    code-owner review; Dependabot alerts and security updates; Actions permissions (read-only
    token, SHA pinning, allowed actions including the harness workflows); environments `dev`,
    `prod` and `harness-main`; the tier variables `HARNESS_SECRET_PROTECTION` and
@@ -330,7 +372,7 @@ a repo admin (that is what `BASELINE_TOKEN` gives the nightly).
 
 **Order: dry run now, apply after the merge.** Do steps 1 to 3 now. Run step 4 (`--apply`) and
 the check above only after the harness pull request (1.9) is merged. The ruleset requires
-`verdict` from the moment it is applied, and with Code Security a finished CodeQL analysis too;
+"Final verdict" from the moment it is applied, and with Code Security a finished CodeQL analysis too;
 applied earlier, the setup pull request itself cannot merge without an admin bypass. Steps 1.4
 to 1.6 do not need the ruleset.
 
@@ -356,7 +398,7 @@ to 1.6 do not need the ruleset.
    2. Settings > General > Pull Requests > tick **Allow auto-merge**, and set
       `allow_auto_merge = true` under `[repo]` in `.harness/baseline.toml`, so GH-BASELINE does
       not report drift.
-   3. Make sure `verdict` is a required check on the default branch (1.8). The workflow refuses
+   3. Make sure "Final verdict" is a required check on the default branch (1.8). The workflow refuses
       to turn on auto-merge without it.
    Leave "Allow auto-merge" off while every job is off.
 
@@ -368,7 +410,7 @@ A harness upgrade is the Dependabot pull request that bumps the SHA in the calle
 github-actions update job runs weekly with a 7-day cooldown, so it opens about a week or two after
 a release (bump the SHA and `# vX.Y.Z` by hand to go sooner). Read the harness `CHANGELOG.md`
 section "Upgrading" for that release: some releases need hand edits the bump does not make (a
-template comment, a new settings key, an Azure deploy first). Then let `verdict` gate it like any
+template comment, a new settings key, an Azure deploy first). Then let "Final verdict" gate it like any
 other change.
 
 ### 1.5 Tier switches
@@ -394,7 +436,7 @@ pull request to the default branch (no `paths` filter). Opt out with
 `require_code_scanning = false` under `[branch_ruleset]`.
 
 **Check:** on the next pull request, the `CodeQL (C#, build-mode none)` and
-`Dependency review (needs Code Security, skipped when off)` jobs run instead of showing as skipped,
+`New dependencies review (needs GitHub Code Security)` jobs run instead of showing as skipped,
 and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 ### 1.6 Rollout dates
@@ -403,7 +445,7 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 1. Run the Full security scan once and use its results to set the dates. The setup pull request
    does not show the backlog: Semgrep (PR-02, PR-02-HX, PR-05) scans only the files a pull request
-   changes, so the first push to the default branch scans everything and can turn `verdict` red
+   changes, so the first push to the default branch scans everything and can turn "Final verdict" red
    there on day one. The Full security scan sizes every gate over the whole tree first, and finds
    secrets in old commits that need rotating (`harness/README.md#full-security-scan`):
    - copy `harness/templates/caller/full-scan.yml` with the other callers (1.1 copies every file
@@ -436,33 +478,35 @@ quieter.
 **Check:** the run summary says the state was seeded with no alerts sent. The next scheduled run
 (within 4 hours) shows "0 new" unless something new was published.
 
-### 1.8 Make `verdict` the required check
+### 1.8 Make "Final verdict" the required check
 
 repo-baseline (1.3) does this. To check or do it by hand:
 
 **Where:** Settings > Rules > Rulesets > the `baseline-default-branch` ruleset >
 "Require status checks to pass". **Who:** repo admin.
 
-1. Add `verdict`, with source **GitHub Actions**. Only `verdict`. The individual jobs are its
-   inputs. Bound to GitHub Actions, a `verdict` status from another app or the commit status API
-   does not satisfy it.
+1. Add `Final verdict` (exactly, with the capital F and the space), with source **GitHub
+   Actions**. Only "Final verdict"; not "Draft verdict", which a draft reports. The individual
+   jobs are its inputs. Bound to GitHub Actions, a "Final verdict" status from another app or the
+   commit status API does not satisfy it.
 2. Tick "Require branches to be up to date before merging".
 
-`verdict` is the small job in your `pr-gate.yml` caller. It passes only when the harness verdict
-passed; the full fix-it summary is on the `harness / verdict` check. Each scan job also shows its
+"Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
+passed; the full fix-it summary is on the `Security checks / Results and fix-it summary` check. Each scan job also shows its
 own result in the pull request's checks list. A job is red when one of its checks would block the
 verdict, or could not finish. It stays green, with a warning, when the check's gate is still in
 warn mode. Findings show as annotations on the files. These job results help the author see what
-failed. Do not make them required: `verdict` applies the same rules and also fails on missing
+failed. Do not make them required: "Final verdict" applies the same rules and also fails on missing
 results, skipped tests and INFRA.
 
-**Check:** open any pull request. The merge box lists `verdict` as required.
+**Check:** open any pull request. The merge box lists "Final verdict" as required.
 
 ### 1.9 Open the pull request
 
 1. Push the branch and open a pull request to the default branch.
-2. Wait for `pr-gate`. A red job in the checks list tells you which check failed. Read the
-   `harness / verdict` summary for the full list.
+2. Wait for the "Security gate (pull requests and main)" run. A red job in the checks list tells
+   you which check failed. Read the
+   `Security checks / Results and fix-it summary` summary for the full list.
 3. Fix or suppress anything that blocks (only `.harness/suppressions.yml` entries count; see
    `harness/README.md#suppressions`), or set the rollout dates (1.6). Merge.
 
@@ -547,9 +591,13 @@ A draft pull request runs the **quick checks** only: secrets and key files (PR-0
 Semgrep (PR-02, PR-02-HX, PR-05), and the workflow and policy guards (PR-09, WF-01, WF-02,
 HX-SUPPRESS, HX-POLICY, HX-RESULTS). The build, NuGet Audit, analysers, unit and security tests,
 Checkov, dependency review and CodeQL wait. Their rows read "not run:
-draft", and the `verdict` check stays red on a draft on purpose: "Draft: quick checks only. Full
-checks run when marked ready for review." Marking the pull request ready (`gh pr ready`) runs the
-full gate on its head commit; every later push to it runs the full gate too. The one pull
+draft". The required check does not run on a draft (3.3): the caller's verdict job reports
+as **Draft verdict** instead, green when the quick checks pass and red when they find
+something, with one plain line: "Draft: quick checks passed. The full security checks run when you
+mark this pull request ready for review (gh pr ready). Merging needs the full checks." (or "Draft:
+N problems found, see below."). The required "Final verdict" shows as "Expected, waiting for status",
+which never counts as passed. Marking the pull request ready (`gh pr ready`) runs the full gate on
+its head commit, which reports "Final verdict"; every later push to it runs the full gate too. The one pull
 request comment is updated on drafts as well: the draft headline, the quick-check results with
 their fixes, and the checks not run, so a coding agent can read what to fix.
 
@@ -565,15 +613,27 @@ suggests converting it to a draft while iterating.
 | Mistake | What happens |
 | --- | --- |
 | Forget to open as a draft | Every push runs the full gate: more Actions minutes, same safety |
-| Forget to mark ready | `verdict` stays red; the pull request cannot merge until it is marked ready and the full gate passes |
+| Forget to mark ready | "Final verdict" stays "expected"; the pull request cannot merge until it is marked ready and the full gate passes |
 | Mark ready too early | The full gate runs; convert back with `gh pr ready --undo` to iterate cheaply |
 | A caller without `ready_for_review` | Marking ready starts no run; push a commit (or update the caller) to run the full gate |
 
 Forgetting costs minutes, never safety: a draft verdict is never a pass, and the draft flag comes
-from GitHub's event payload, not from anything in the pull request.
+from GitHub's event payload, not from anything in the pull request. The job's name and its exit
+code read the same harness output, so only a full run's pass can turn "Final verdict" green, and WF-01
+holds the caller's verdict job (its name expression included) to the template.
 
-**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped, and
-`verdict` red with the draft message. Mark it ready: a new run with every job.
+**Check:** open a draft pull request: the run shows the quick-check jobs, the rest skipped,
+"Draft verdict" green (or red with the problems), and in the merge box "Final verdict" expected,
+waiting for status. Mark it ready: a new run with every job, and "Final verdict" reports.
+
+**Upgrading from 3.2.1:** copy the `verdict` job from the 3.3 caller template (its `name:` is now an
+expression that gives "Final verdict" or "Draft verdict"). WF-01 fails an older verdict job as
+"differs from the template job". The required check changes from `verdict` to "Final verdict", so
+the ruleset changes too. In one short window: (1) run `repo-baseline plan` then `apply` with the 3.3
+`baseline.toml` (`required_status_checks = ["Final verdict"]`); (2) merge the pull request that
+copies the 3.3 callers and bumps the pin, which reports "Final verdict". Pull requests opened
+before that still report `verdict` and stay blocked until they merge the default branch: that
+fails closed.
 
 ---
 
@@ -1257,11 +1317,11 @@ Never use a real secret or a real password: make values up.
 
 **Where:** GitHub and your machine. **Who:** any developer.
 
-1. Start from the default branch with the harness installed and `verdict` green.
+1. Start from the default branch with the harness installed and "Final verdict" green.
 2. For each plant below, create a branch (`git switch -c drill/pr-04`), make the change, push,
    and open a pull request. One plant per pull request shows each gate on its own; one pull
    request with every plant shows them all at once.
-3. Read the `harness / verdict` summary and the pull request comment. Close the pull request and
+3. Read the `Security checks / Results and fix-it summary` summary and the pull request comment. Close the pull request and
    delete the branch.
 
 Expected result per plant (each one alone on top of the default branch):
@@ -1278,7 +1338,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
 | Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.1.3` | WF-01 (a tag is not a commit SHA) |
-| Second `verdict` job | Add another job named `verdict` to any workflow | WF-01 |
+| Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is
 the rollout working. PR-04, PR-04-KEYS and HX-SUPPRESS always block.
@@ -1300,11 +1360,11 @@ Try each of these on top of the matching plant above; each must still block:
 | `PR-04: { mode: warn, ... }` in `.harness/rollout.yml` | The verdict fails with a configuration error (`CONFIG_ERROR`, "mode warn is not allowed for secrets checks") |
 
 In the pull request's checks list, the job that owns each failing check turns red (for example
-"Secrets (Gitleaks, key files)" for PR-04, "SDK currency and workflow hardening" for PR-09, WF-01
-and HX-SUPPRESS), and `verdict` fails. Each failed test is listed by name under PR-06 or
+"Secrets and private keys in code" for PR-04, "Pipeline safety and .NET version" for PR-09, WF-01
+and HX-SUPPRESS), and "Final verdict" fails. Each failed test is listed by name under PR-06 or
 PR-06-SEC in the verdict summary, and as an annotation on its job.
 
-What a pass on the default branch looks like: `verdict` green, every job green; checks still in
+What a pass on the default branch looks like: "Final verdict" green, every job green; checks still in
 warn mode show WARN with their dates; checks that do not apply show NOT_CONFIGURED with the
 reason (for example PR-07 with `infra_dir: none`).
 
@@ -1334,7 +1394,7 @@ developer.
 2. Run only that feed:
    ```sh
    (cd $AW && python3.12 -m advisory_watch --config /tmp/drill/config.yml --manifest "$PWD/stack-manifest.yml" \
-     --rules "$PWD/paging-rules.yml" --state-dir /tmp/drill/state --feed cisa_kev --sink stdout \
+     --rules "$PWD/../../config/alert-routes.yml" --state-dir /tmp/drill/state --feed cisa_kev --sink stdout \
      --result-file /tmp/drill/aw.result)
    cat /tmp/drill/aw.result
    ```
@@ -1355,7 +1415,7 @@ its default branch, run the watch by hand, then revert.
    example `created: 2026-11-01`, `expires: 2026-11-30`).
 2. Open a pull request.
 
-**Expected:** `verdict` fails with HX-POLICY BLOCK "expired", and PR-01 still fails because the
+**Expected:** "Final verdict" fails with HX-POLICY BLOCK "expired", and PR-01 still fails because the
 expired entry no longer covers the advisory. Move both dates so that `expires` is in the future
 (still at most 30 days after `created`): PR-01 passes and the summary lists the suppression.
 Close the pull request.
@@ -1504,7 +1564,7 @@ failures are not being sent (they go to `summary` only) and that the watch was s
 You skipped 1.7. The first watch run saw every existing advisory as new. Run the watch once
 with "Seed the state" ticked; future runs only send new advisories.
 
-### 7.7 `verdict` fails with "missing result"
+### 7.7 "Final verdict" fails with "missing result"
 
 A job did not upload its result files, often because it was cancelled or timed out. Re-run the
 failed jobs. If the same check is always missing, the job's `harness-results-*` artefact upload
@@ -1556,8 +1616,8 @@ Part 1, GitHub
 - [ ] Reader token expiry dates noted; GitHub App considered for the team
 - [ ] Tier variables set to match what was bought
 - [ ] Rollout dates set from the real backlog counts
-- [ ] Harness pull request merged, `verdict` green on the default branch
-- [ ] `verdict` is the only required check
+- [ ] Harness pull request merged, "Final verdict" green on the default branch
+- [ ] "Final verdict" is the only required check
 - [ ] advisory-watch seeded by hand
 - [ ] Teams Workflows webhook created by the channel owner
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)

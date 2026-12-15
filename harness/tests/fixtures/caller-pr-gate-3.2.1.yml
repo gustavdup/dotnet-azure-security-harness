@@ -1,0 +1,57 @@
+# FIXTURE: the 3.2.1 caller template, kept to test an old caller against the new pr-gate outputs.
+# Security harness: the pull request gate, run by the central harness at a pinned release.
+# Copy to .github/workflows/pr-gate.yml. Replace OWNER and the SHA with the release you install
+# (harness README "Installing in a product repo"); Dependabot then bumps the SHA and the comment.
+# WF-01 fails a call to a branch, a tag or any other source. The `verdict` job below is the only
+# required status check; the fix-it summary is on "harness / verdict".
+# `branches:` names the default branch. Not main? Run `repo-baseline init` (it sets it from the
+# repo) or change it by hand; HX-VERSIONS warns when the callers miss the default branch.
+name: pr-gate
+
+on:
+  pull_request:
+    # ready_for_review: a draft runs the quick checks only (draft-quick-checks below); marking it
+    # ready runs the full gate on its head commit. Work in drafts, mark ready to merge (3.2.1).
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]  # your default branch (repo-baseline init sets it)
+  push:
+    branches: [main]  # your default branch (repo-baseline init sets it)
+
+permissions: {}
+
+jobs:
+  harness:
+    # The most the harness jobs may ask for; each job asks for less.
+    permissions:
+      contents: read
+      actions: read            # job log links in the fix-it summary
+      pull-requests: write     # the sticky fix-it comment
+      id-token: write          # notify on main: Azure Monitor with OIDC (environment harness-main)
+      packages: read           # pull the harness image when the package is private
+    uses: OWNER/dotnet-security-harness/.github/workflows/pr-gate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    with:
+      settings-dir: .harness
+      draft-quick-checks: true # 3.2.1: drafts run the quick checks only; their verdict is never a pass
+    secrets:
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+
+  verdict:
+    # The one required status check. It passes only when the harness verdict passed; the fix-it
+    # summary is on "harness / verdict".
+    name: verdict
+    if: always()
+    needs: [harness]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Harness verdict (fix-it summary in the job summary)
+        env:
+          RESULT: ${{ needs.harness.outputs.verdict }}
+          SUMMARY: ${{ needs.harness.outputs.fixit-summary }}
+          NOTES: ${{ needs.harness.outputs.fixit-notes }}
+        run: |
+          printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$NOTES" | grep -E '^::(error|warning|notice) ' || true
+          echo "harness verdict: ${RESULT:-did not finish} (full run: the harness / verdict check)"
+          [ "$RESULT" = "pass" ]

@@ -12,6 +12,8 @@ from advisory_watch.manifest import load_manifest, load_yaml
 from advisory_watch.rules import parse_rules
 
 ROOT = Path(__file__).resolve().parent.parent
+# The paging rules live in the harness's alert-routes.yml (section advisory_watch) since 3.3.0.
+ALERT_ROUTES = ROOT.parents[1] / "config" / "alert-routes.yml"
 FIX = Path(__file__).resolve().parent / "fixtures"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
@@ -80,7 +82,7 @@ def components():
 
 @pytest.fixture
 def rules():
-    return parse_rules(load_yaml(ROOT / "paging-rules.yml"))
+    return parse_rules(load_yaml(ALERT_ROUTES)["advisory_watch"])
 
 
 def comp(components, cid):

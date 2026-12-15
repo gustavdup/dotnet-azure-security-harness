@@ -1,4 +1,4 @@
-"""updates.yml: auto-merge decisions (never major, never docker, never without verdict) and the Semgrep rule source."""
+"""updates.yml: auto-merge decisions (never major, never docker, never without the required "Final verdict") and the Semgrep rule source."""
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHIPPED = REPO / "harness" / "config" / "updates.yml"
 BOT = "dependabot[bot]"
 PATCH, MINOR, MAJOR = "version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"
-GATED = {"verdict"}
+GATED = {"Final verdict"}
 
 
 # The NuGet directory as shipped (the app root, harness/config/app.yml).
@@ -105,6 +105,19 @@ def test_never_without_verdict_as_a_required_check(tmp_path):
     assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, None).allow
 
 
+def test_only_final_verdict_counts_as_the_gate(tmp_path):
+    """3.3: the required check is "Final verdict" (exact name). A base branch whose ruleset still
+    requires the old `verdict`, or only the draft check, or a look-alike, is not gated: refuse."""
+    cfg = _cfg(tmp_path, nuget="patch-and-minor")
+    assert U.REQUIRED_CHECK == "Final verdict"
+    for checks in ({"verdict"}, {"Draft verdict"}, {"Draft: quick checks"}, {"Verdict"}, {"final verdict"},
+                   {"Final verdict "}, {"Final Verdict"}, {"Security checks / Results and fix-it summary"},
+                   {"verdict", "Draft verdict", "CodeQL"}):
+        d = U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, checks)
+        assert not d.allow and "'Final verdict' is not a required status check" in d.reason, (checks, d)
+    assert U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {"Final verdict", "CodeQL"}).allow
+
+
 def test_job_matching_by_directory(tmp_path):
     cfg = _cfg(tmp_path, pip_tools="patch")
     assert U.decide(cfg, BOT, "pip", "/harness/github/advisory-watch", PATCH, GATED).allow
@@ -118,15 +131,15 @@ def test_required_checks_from_rulesets_and_protection():
     def gh(path):
         if "/rules/branches/" in path:
             return 200, [{"type": "pull_request"}, {"type": "required_status_checks", "parameters": {
-                "required_status_checks": [{"context": "verdict"}]}}]
+                "required_status_checks": [{"context": "Final verdict"}]}}]
         return 404, None
-    assert U.required_checks(gh, "o/r", "main") == {"verdict"}
+    assert U.required_checks(gh, "o/r", "main") == {"Final verdict"}
 
     def gh2(path):
         if "/branches/main" in path and "/rules/" not in path:
-            return 200, {"protection": {"required_status_checks": {"contexts": ["verdict"]}}}
+            return 200, {"protection": {"required_status_checks": {"contexts": ["Final verdict"]}}}
         return 200, []
-    assert U.required_checks(gh2, "o/r", "main") == {"verdict"}
+    assert U.required_checks(gh2, "o/r", "main") == {"Final verdict"}
     assert U.required_checks(lambda p: (403, None), "o/r", "main") is None
 
 
@@ -239,7 +252,7 @@ def test_schedule_defaults_when_absent(tmp_path):
     p.write_text("version: 1\njobs: {}\n")
     s = U.load_updates(p).schedule
     assert (s.interval, s.day, s.time, s.cooldown_days, s.open_pull_requests_limit) == ("weekly", "monday", "06:00", 7, 5)
-    assert s.app_open_pull_requests_limit is None and s.app_limit() == 5   # a 3.1.x updates.yml: the shared limit
+    assert s.app_open_pull_requests_limit is None and s.app_limit() == 3   # 3.3.0: never the shared limit
 
 
 # ---------------------------------------------------------------- auto-merge of grouped pull requests
@@ -375,24 +388,75 @@ def test_product_template_files_agree():
     assert cfg.schedule.interval == "weekly" and cfg.schedule.app_limit() == 3
 
 
-def test_313_shapes_still_pass_wf01_with_old_and_new_updates_yml(tmp_path):
-    """An installed product repo keeps its 3.1.3 dependabot.yml: WF-01 must not fail in 3.2.x,
-    whether it keeps its 3.1.3 updates.yml or takes the 3.2.0 one."""
+def test_313_app_group_shape_is_refused_with_the_groups_to_write(tmp_path):
+    """3.3.0: an app entry still in the 3.1.x three-group shape (accepted in 3.2.x only) is a
+    configuration error naming the groups to write, with old or new updates.yml. Harness jobs keep
+    that shape."""
     d = tmp_path / "dependabot.yml"
     d.write_text(yaml.safe_dump(_v313_dependabot()))
     old = tmp_path / "updates.yml"
     old.write_text(V313_UPDATES)
-    assert U.sync_problems(old, d) == []
-    assert U.sync_problems(TEMPLATE_UPDATES, d) == []
-    # version updates on in 3.1.x: limit 5 (the shared limit) is still accepted, and so is 3
+    for upd in (old, TEMPLATE_UPDATES):
+        problems = U.sync_problems(upd, d)
+        assert len(problems) == 2, problems                   # nuget and npm; github-actions is fine
+        nuget = next(x for x in problems if "(job nuget)" in x)
+        npm = next(x for x in problems if "(job npm)" in x)
+        for x in (nuget, npm):
+            assert U.REMOVED_SHAPE in x and "refused from 3.3.0" in x and "harness/templates/dependabot/dependabot.yml" in x
+        assert "nuget-security, nuget-abp, nuget-microsoft, nuget-test-tools, nuget-minor-patch" in nuget
+        assert "npm-security-prod, npm-security-dev, npm-minor-patch" in npm
+
+
+def test_313_app_group_shape_goes_to_wf01_so_no_baseline_hides_it(tmp_path):
+    from harnesslib import guards as G
+    from harnesslib.scanners import Outcome
+    d = tmp_path / "dependabot.yml"
+    d.write_text(yaml.safe_dump(_v313_dependabot()))
+    problems = U.sync_problems(TEMPLATE_UPDATES, d)
+    both = G.with_dependabot_sync(Outcome("PASS", "ok", 5, 5), problems)
+    keys = {G.wf_baseline_key(f) for f in both.findings}
+    out = G.split_workflow_outcome(both, baseline=keys)        # even with every finding in the WF-02 baseline
+    assert out["WF-01"].status == "FAIL" and out["WF-01"].new_findings == 2
+    assert out["WF-02"].status == "PASS"
+
+
+def test_app_open_pull_requests_limit_from_313_is_refused(tmp_path):
+    """A 3.1.x updates.yml (no app_open_pull_requests_limit) with version updates on: 3.2.x accepted
+    the shared limit (5) for an app job; 3.3.0 wants 3 and says the 5 is the 3.1.x value."""
     data = yaml.safe_load(V313_UPDATES)
     data["jobs"]["nuget"]["app_version_updates"] = "weekly"
+    old = tmp_path / "updates.yml"
     old.write_text(yaml.safe_dump(data))
-    for lim in (5, 3):
-        d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=lim)))
-        assert U.sync_problems(old, d) == [], lim
-    d.write_text(yaml.safe_dump(_v313_dependabot(limit_nuget=10)))
-    assert any("open-pull-requests-limit is 10, updates.yml says 5" in x for x in U.sync_problems(old, d))
+    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    nuget = next(u for u in dep["updates"] if u["package-ecosystem"] == "nuget")
+    d = tmp_path / "dependabot.yml"
+    nuget["open-pull-requests-limit"] = 3
+    d.write_text(yaml.safe_dump(dep))
+    assert not any("open-pull-requests-limit" in x for x in U.sync_problems(old, d))
+    nuget["open-pull-requests-limit"] = 5
+    d.write_text(yaml.safe_dump(dep))
+    msg = next(x for x in U.sync_problems(old, d) if "open-pull-requests-limit" in x)
+    assert "open-pull-requests-limit is 5, updates.yml says 3" in msg and "refused from 3.3.0" in msg
+    assert "Set `open-pull-requests-limit: 3`" in msg and "app_open_pull_requests_limit" in msg
+    nuget["open-pull-requests-limit"] = 10
+    d.write_text(yaml.safe_dump(dep))
+    msg = next(x for x in U.sync_problems(old, d) if "open-pull-requests-limit" in x)
+    assert "updates.yml says 3" in msg and "3.1.x" not in msg
+
+
+def test_app_limit_set_explicitly_is_the_only_value(tmp_path):
+    data = yaml.safe_load(V313_UPDATES)
+    data["jobs"]["nuget"]["app_version_updates"] = "weekly"
+    data["schedule"]["app_open_pull_requests_limit"] = 5
+    u = tmp_path / "updates.yml"
+    u.write_text(yaml.safe_dump(data))
+    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    nuget = next(x for x in dep["updates"] if x["package-ecosystem"] == "nuget")
+    d = tmp_path / "dependabot.yml"
+    for lim, ok in ((5, True), (3, False)):
+        nuget["open-pull-requests-limit"] = lim
+        d.write_text(yaml.safe_dump(dep))
+        assert (not any("open-pull-requests-limit" in x for x in U.sync_problems(u, d))) == ok, lim
 
 
 def test_a_mixed_or_extra_group_is_refused(tmp_path):
@@ -405,7 +469,7 @@ def test_a_mixed_or_extra_group_is_refused(tmp_path):
     d.write_text(yaml.safe_dump(data))
     text = "\n".join(U.sync_problems(TEMPLATE_UPDATES, d))
     assert "group npm-major is not one of npm-security-prod, npm-security-dev, npm-minor-patch" in text
-    assert "3.1.x shape npm-security, npm-minor-patch, npm-major is also accepted" in text
+    assert "3.1.x" not in text            # a mixed shape is a plain mismatch, not the removed shape
     assert "group nuget-everything is not one of" in text
     # a wrong dependency-type is a mismatch, not a new shape
     npm["groups"].pop("npm-major")

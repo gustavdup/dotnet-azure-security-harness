@@ -132,11 +132,18 @@ MAX_ALERTS = 2000   # pages of 100; more than this is reported as truncated, nev
 
 def deadlines(cfg: dict) -> tuple[dict, list[str]]:
     """Days per class from estate.yml github_alerts.deadlines (defaults DEADLINE_DAYS). The 3.1.x key
-    max_age_days_high (one limit for High and Critical) still works for this release, as the
-    critical and high deadlines, with a note to move to `deadlines`."""
-    days, notes = dict(DEADLINE_DAYS), []
+    max_age_days_high (accepted in 3.2.x only) is a configuration error from 3.3.0, with the line to
+    write instead. The notes list stays for callers; it is always empty."""
+    days = dict(DEADLINE_DAYS)
     raw = cfg.get("deadlines")
     old = cfg.get("max_age_days_high")
+    if old is not None:
+        valid = isinstance(old, int) and not isinstance(old, bool) and 1 <= old <= 365
+        keep = raw.get("high", DEADLINE_DAYS["high"]) if isinstance(raw, dict) else (old if valid else DEADLINE_DAYS["high"])
+        raise DeadlineError(
+            f"estate.yml github_alerts.max_age_days_high ({old!r}) was removed in 3.3.0 (accepted in 3.2.x only). "
+            f"Delete it and write `deadlines: {{kev: 2, critical: 7, high: {keep}, medium: 90}}` under github_alerts "
+            "(harness/templates/settings/estate.yml)")
     if raw is not None and not isinstance(raw, dict):
         raise DeadlineError("estate.yml github_alerts.deadlines must be a mapping (kev, critical, high, medium)")
     if isinstance(raw, dict):
@@ -144,13 +151,7 @@ def deadlines(cfg: dict) -> tuple[dict, list[str]]:
             if k not in days:
                 raise DeadlineError(f"estate.yml github_alerts.deadlines.{k} is not one of {', '.join(days)}")
             days[k] = _days(v, f"deadlines.{k}")
-        if old is not None:
-            notes.append("estate.yml github_alerts.max_age_days_high is ignored because `deadlines` is set; remove it")
-    elif old is not None:
-        days["critical"] = days["high"] = old = _days(old, "max_age_days_high")
-        notes.append(f"estate.yml github_alerts.max_age_days_high ({int(old)}) is deprecated: it sets the critical and high "
-                     "deadlines for this release only. Replace it with `deadlines: {kev: 2, critical: 7, high: 30, medium: 90}`")
-    return days, notes
+    return days, []
 
 
 def kev_due_dates(kev_json) -> dict[str, date]:

@@ -448,7 +448,8 @@ def cmd_semgrep_baseline(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out}: {len(data['fingerprints'])} fingerprints. Set rollout.yml baselines.semgrep.file to it and "
-          f"an expires date; the baseline covers PR-02, PR-02-HX and PR-05 backlog findings.")
+          f"an expires date; the baseline covers PR-02 and PR-05 backlog findings. PR-02-HX findings are never backlog: "
+          f"an exception is a PR-02-HX suppression (python -m harnesslib locked-findings).")
     return 0
 
 
@@ -867,7 +868,7 @@ def _product_source() -> str:
 
 
 def cmd_verdict_output(a):
-    """The fix-it summary on the `verdict` check run (job summary and annotations). Never decides."""
+    """The fix-it summary for the caller's "Final verdict" check (job summary and annotations). Never decides."""
     from . import prcomment
     _, notes = prcomment.check_output(Path(a.verdict), CENTRAL / "fix-hints.yml", Path(a.report) if a.report else None,
                                       head_repo=a.head_repo or "", author=a.author or "")
@@ -900,8 +901,6 @@ def cmd_aggregate(a):
     print(md)
     for u in v.upcoming_blocks:
         print(report.annotation("warning", A.upcoming_text(u), title=f"blocks soon: {u['check_id']}"))
-    for n in v.rollout_notes:
-        print(report.annotation("warning", n, title="rollout.yml value forced"))
     return v.exit_code
 
 
@@ -940,10 +939,14 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
 
 def _dashboard_rows(v: dict) -> list[dict]:
     """Rows for the Azure dashboard tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
+    # 3.3: warnings (schema 2 column) on each check row of a passed verdict: the number of warned
+    # checks, so the dashboards can show "passed with warnings" as its own state. 0 on any other verdict.
+    warn = (sum(1 for r in v.get("rows") or [] if r.get("outcome") == "WARN") if v.get("overall") == "PASS" else 0)
+    extra = {"warnings": warn} if notify.schema_level() >= 2 else {}
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
              "backlog_findings": r["backlog_findings"], "overall": v["overall"],
-             "harness_version": _hv(v)} for r in v.get("rows") or []]
+             "harness_version": _hv(v), **extra} for r in v.get("rows") or []]
     rows += [{"RecordType": "warn_gate", "check_id": g["check_id"], "mode": g["mode"], "flip_date": g["flip_date"],
               "days_left": g["days_left"], "owner": g["owner"]} for g in v.get("warn_gates") or []]
     rows += [{"RecordType": "suppression_expiring", "check_id": s["check"], "suppression_id": s["id"], "finding": s["finding"],

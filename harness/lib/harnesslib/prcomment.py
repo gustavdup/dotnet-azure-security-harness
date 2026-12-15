@@ -2,11 +2,13 @@
 
 One sticky comment per pull request, found by the hidden marker MARKER and edited in place. It
 is rendered from the verdict job's verdict.json only (rows, findings, warn gates), so it never
-decides anything: the `verdict` check does.
+decides anything: the "Final verdict" check (the caller's `verdict` job) does.
 
-Content: the verdict line; a table of the blocking checks (what is wrong in plain language, where,
-how to fix it, with a link to the job log); the checks that could not run (INFRA); then the warn
-only and passed checks, collapsed. Fix text comes from harness/config/fix-hints.yml.
+Content: the verdict line ("PASSED WITH n WARNINGS" when checks warned); a table of the blocking
+checks (what is wrong in plain language, where, how to fix it, with a link to the job log); the
+checks that could not run (INFRA); the warnings (open on a pass); every check grouped (Check,
+Protects against, Mode, Result). Fix text comes from harness/config/fix-hints.yml. Below the latest
+run, the earlier runs of the pull request, one collapsed dropdown each (3.3, "run history").
 
 Safety:
 - No secret values. Gitleaks findings show the rule and file:line only. A test's assertion
@@ -29,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import doclinks, report
+from . import doclinks, draftstatus, report
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
@@ -41,23 +43,48 @@ GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
 # pr-gate job names (the `name:` of each job) per check id. A test keeps this in step with
 # .github/workflows/pr-gate.yml (the `job-status --check` arguments of each job).
 CHECK_JOB = {
-    "PR-04": "Secrets (Gitleaks, key files)", "PR-04-KEYS": "Secrets (Gitleaks, key files)",
-    "PR-02": "Semgrep CE and ABP guard", "PR-02-HX": "Semgrep CE and ABP guard", "PR-05": "Semgrep CE and ABP guard",
-    "PR-01": "Build, NuGet Audit, analysers and tests", "PR-01-CA": "Build, NuGet Audit, analysers and tests",
-    "PR-01-MED": "Build, NuGet Audit, analysers and tests", "PR-06": "Build, NuGet Audit, analysers and tests",
-    "PR-06-SEC": "Security tests (T01-T04 and yours)",
-    "PR-07": "Checkov and Bicep guard (infra/)", "PR-07-BASICAUTH": "Checkov and Bicep guard (infra/)",
-    "PR-09": "SDK currency and workflow hardening", "WF-01": "SDK currency and workflow hardening",
-    "WF-02": "SDK currency and workflow hardening", "HX-SUPPRESS": "SDK currency and workflow hardening",
-    "PR-03": "Dependency review (needs Code Security, skipped when off)",
-    "HX-SELFTEST": "Harness self-test",
-    "HX-ACTIONLINT": "Harness self-test",
-    "HX-POLICY": "verdict", "HX-RESULTS": "verdict",
+    "PR-04": "Secrets and private keys in code", "PR-04-KEYS": "Secrets and private keys in code",
+    "PR-02": "Code security scan (injection, unsafe patterns)", "PR-02-HX": "Code security scan (injection, unsafe patterns)", "PR-05": "Code security scan (injection, unsafe patterns)",
+    "PR-01": "Build, vulnerable packages and unit tests", "PR-01-CA": "Build, vulnerable packages and unit tests",
+    "PR-01-MED": "Build, vulnerable packages and unit tests", "PR-06": "Build, vulnerable packages and unit tests",
+    "PR-06-SEC": "Security tests (access, tenants, secrets)",
+    "PR-07": "Azure infrastructure settings", "PR-07-BASICAUTH": "Azure infrastructure settings",
+    "PR-09": "Pipeline safety and .NET version", "WF-01": "Pipeline safety and .NET version",
+    "WF-02": "Pipeline safety and .NET version", "HX-SUPPRESS": "Pipeline safety and .NET version",
+    "PR-03": "New dependencies review (needs GitHub Code Security)",
+    "HX-SELFTEST": "Harness self-test (this repo only)",
+    "HX-ACTIONLINT": "Harness self-test (this repo only)",
+    "HX-POLICY": "Results and fix-it summary", "HX-RESULTS": "Results and fix-it summary",
 }
 TEST_CHECKS = ("PR-06", "PR-06-SEC")
+
+# The grouped check table (3.3). checks.yml `group`, `title`, `protects`, `tool` and `internal` are
+# used when present; these are the fallbacks for a checks.yml without them (and a check id not in it).
+GROUPS = ("Secrets", "Dependencies", "Code", "Tests", "Infrastructure", "Pipeline and exceptions")
+DEFAULT_GROUP = {
+    "PR-04": "Secrets", "PR-04-KEYS": "Secrets",
+    "PR-01": "Dependencies", "PR-01-MED": "Dependencies", "PR-03": "Dependencies", "PR-09": "Dependencies",
+    "PR-01-CA": "Code", "PR-02": "Code", "PR-02-HX": "Code", "PR-05": "Code",
+    "PR-06": "Tests", "PR-06-SEC": "Tests",
+    "PR-07": "Infrastructure", "PR-07-BASICAUTH": "Infrastructure",
+    "WF-01": "Pipeline and exceptions", "WF-02": "Pipeline and exceptions", "HX-SUPPRESS": "Pipeline and exceptions",
+    "HX-POLICY": "Pipeline and exceptions",
+    "HX-RESULTS": "Pipeline and exceptions",
+}
+# The aggregator's own rows (not in checks.yml).
+DEFAULT_TITLE = {"HX-POLICY": "Harness settings valid", "HX-RESULTS": "Result files readable and unchanged"}
+DEFAULT_PROTECTS = {"HX-POLICY": "Expired or invalid suppressions, baselines and rollout settings",
+                    "HX-RESULTS": "Scan results lost or changed between the scan jobs and the verdict"}
+# Harness internals (checks.yml `internal`; this set when it is absent): collapsed unless one fails.
+DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "AW-HEARTBEAT", "HX-VERSIONS"})
+# Checks whose mode cannot be changed (policy.FORCE_BLOCK and the aggregator's own checks).
+ALWAYS_BLOCKS = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-POLICY", "HX-RESULTS"})
+WARN_LABEL = "harness: warnings"
+WARN_LABEL_COLOR = "fbca04"  # yellow, as repo-baseline's baseline.toml
 TAMPER_REASON = "results_changed_after_seal"  # aggregate.RESULTS_TAMPERED
 UNTRUSTED = ("results_not_trusted", "results_not_verified")  # aggregate.UNTRUSTED_REASON values
 TEST_FALLBACK = "See the test's message; fix the code or the test."
+FOOTER = "This comment is updated on every push. Anyone with Copilot can also use \"Explain error\" on a failed job."
 
 
 # --------------------------------------------------------------------------- hints
@@ -174,6 +201,54 @@ class Context:
     fixed: dict = field(default_factory=dict)
     # 3.2.1: gate runs of this pull request's workflow in the last hour (None: not counted).
     recent_runs: int | None = None
+    # 3.3: the pushed commit this run checked (HEAD_SHA), and the pull request's head when the
+    # comment is written ('' when unknown). They differ when a newer push is running or was cancelled.
+    head_sha: str = ""
+    current_head: str = ""
+    # 3.3: check id -> checks.yml entry (title, protects, tool, group, internal); {} uses the fallbacks.
+    checks: dict = field(default_factory=dict)
+    # 3.3: "Since the run before" line for the latest run in the comment ('' for none).
+    since: str = ""
+
+
+def load_checks(path: Path | None) -> dict:
+    """check id -> its display fields (title, protects, tool, group, internal) from the checks.yml
+    registry (policy.load_registry). {} when it cannot be read: the comment then uses the fallbacks."""
+    from . import policy
+    try:
+        reg = policy.load_registry(Path(path)) if path else None
+    except (OSError, ValueError, yaml.YAMLError, policy.PolicyError):
+        return {}
+    out: dict = {}
+    for checks in (reg.workflows.values() if reg else ()):
+        for c in checks:
+            # The registry's title falls back to the id: then the comment's own fallbacks apply.
+            out.setdefault(c.id, {"title": c.title if c.title and c.title != c.id else "", "protects": c.protects,
+                                  "tool": c.tool, "group": c.group, "internal": c.internal})
+    return out
+
+
+def _meta(r: dict, ctx: Context) -> dict:
+    """title, protects, tool, group and internal for a verdict row: the row's own fields, then
+    checks.yml, then the fallbacks (the check name, the id-to-group map)."""
+    cid = r["check_id"]
+    c = ctx.checks.get(cid) or {}
+
+    def pick(key):
+        v = r.get(key)
+        return v if v not in (None, "") else c.get(key)
+    group = str(pick("group") or DEFAULT_GROUP.get(cid) or "Other")
+    internal = pick("internal")
+    return {"title": str(pick("title") or DEFAULT_TITLE.get(cid) or r.get("name") or cid), "protects": str(pick("protects") or DEFAULT_PROTECTS.get(cid) or ""),
+            "tool": str(pick("tool") or ""), "group": _group_label(group),
+            "internal": bool(internal) if internal is not None else cid in DEFAULT_INTERNAL}
+
+
+def _group_label(g: str) -> str:
+    for known in GROUPS:
+        if g.strip().lower() == known.lower():
+            return known
+    return g.strip() or "Other"
 
 
 def _job_link(check: str, ctx: Context, text: str = "") -> str:
@@ -236,7 +311,77 @@ def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bo
 
 
 def _check_label(r: dict, ctx: Context) -> str:
-    return f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 80)}"
+    """The plain title, linked to the job log, with the check id in small text."""
+    m = _meta(r, ctx)
+    return f"{_job_link(r['check_id'], ctx, esc(m['title'], 80))} <sub>{esc(r['check_id'], 20)}</sub>"
+
+
+def _mode_text(r: dict) -> str:
+    """Plain mode text from the verdict row's mode (policy.Gate.mode_text)."""
+    mode = str(r.get("mode") or "")
+    forced = " (forced)" if "forced" in mode else ""
+    if r["check_id"] in ALWAYS_BLOCKS:
+        return "Always blocks"
+    m = re.search(r"\d{4}-\d{2}-\d{2}", mode)
+    if mode.startswith("warn-until") and m:
+        return f"Warns until {m.group(0)}{forced}"
+    if mode.startswith("warn"):
+        return f"Warn only{forced}"
+    if mode.startswith("block-new"):
+        return (f"Blocks new findings; existing ones from {m.group(0)}" if m else "Blocks new findings") + forced
+    if mode.startswith("block"):
+        return f"Blocks{forced}"
+    if mode.startswith("off"):
+        return "Off"
+    return esc(mode or "-", 60)
+
+
+def _count(r: dict) -> int:
+    return max(len(r.get("findings") or []), int(r.get("new_findings") or 0) + int(r.get("backlog_findings") or 0))
+
+
+def _result_text(r: dict) -> str:
+    o, n = r.get("outcome"), _count(r)
+    if o == "PASS":
+        return "Passed"
+    if o == "WARN":
+        return f"Warning ({n})" if n else "Warning"
+    if o == "BLOCK":
+        return f"**Blocked ({n})**" if n else "**Blocked**"
+    if o == "INFRA":
+        return "**Could not run**"
+    if o == "NOT_RUN":
+        return "Not run: draft" if r.get("reason") == "draft" else "**Not run**"
+    if o == "NOT_CONFIGURED":
+        return "Not running in this repo"
+    return esc(o or "?", 30)
+
+
+def grouped_table(rows: list[dict], ctx: Context) -> list[str]:
+    """Every check, grouped (Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and
+    exceptions): Check, Protects against, Mode, Result. Harness internals go in a collapsed list
+    under it, unless one of them blocks or could not run."""
+    def line(r):
+        m = _meta(r, ctx)
+        small = " · ".join(x for x in (esc(r["check_id"], 20), esc(m["tool"], 40)) if x)
+        return f"| {esc(m['title'], 90)}<br><sub>{small}</sub> | {esc(m['protects'], 200)} | {_mode_text(r)} | {_result_text(r)} |"
+    failing = ("BLOCK", "INFRA")
+    shown = [r for r in rows if not _meta(r, ctx)["internal"] or r.get("outcome") in failing]
+    internal = [r for r in rows if r not in shown]
+    order = list(GROUPS) + sorted({_meta(r, ctx)["group"] for r in shown} - set(GROUPS))
+    out = ["| Check | Protects against | Mode | Result |", "|---|---|---|---|"]
+    for g in order:
+        members = [r for r in shown if _meta(r, ctx)["group"] == g]
+        if members:
+            out.append(f"| **{esc(g, 40)}** | | | |")
+            out += [line(r) for r in members]
+    out.append("")
+    if internal:
+        ok = sum(1 for r in internal if r.get("outcome") == "PASS")
+        out += [f"<details><summary>Harness internals ({len(internal)}, {ok} passed)</summary>", "",
+                "| Check | Protects against | Mode | Result |", "|---|---|---|---|"] + [line(r) for r in internal]
+        out += ["", "</details>", ""]
+    return out
 
 
 PACKAGE_CHECKS = ("PR-01", "PR-01-MED", "PR-03")
@@ -370,6 +515,20 @@ def _block_date(r: dict, warn_gates: list) -> str:
     return f"blocks from {m.group(0)}" if m else "warn only"
 
 
+def _int(x, default: int) -> int:
+    try:
+        return int(x)
+    except (TypeError, ValueError):
+        return default
+
+
+def warned(verdict: dict | None) -> int:
+    """Number of warned checks when the verdict passed with warnings, else 0."""
+    if not verdict or verdict.get("overall") != "PASS":
+        return 0
+    return sum(1 for r in verdict.get("rows") or [] if isinstance(r, dict) and r.get("outcome") == "WARN")
+
+
 def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines = [MARKER]
     if not verdict:
@@ -388,39 +547,42 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     passed = [r for r in rows if r.get("outcome") == "PASS"]
     not_running = [r for r in rows if r.get("outcome") == "NOT_CONFIGURED"]
     overall = verdict.get("overall", "")
+    n_warn = warned(verdict)
     head = {
-        "PASS": "PASS: nothing blocks this pull request",
+        "PASS": (f"PASSED WITH {n_warn} WARNING{'S' if n_warn != 1 else ''}: nothing blocks yet" if n_warn else
+                 "PASS: nothing blocks this pull request"),
         "FAIL": ("FAIL: the harness's results were changed by code in this pull request" if tampered else
                  f"FAIL: {len(block) + len(untrusted)} check{'s' if len(block) + len(untrusted) != 1 else ''} "
                  f"block{'' if len(block) + len(untrusted) != 1 else 's'} this pull request"),
         "INFRA": f"INFRA: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run (not a pass)",
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
-        "DRAFT": "DRAFT: quick checks only (not a pass)",
     }.get(overall, esc(overall or "unknown"))
+    not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
+    if overall == "DRAFT" or not_run:
+        # 3.3 draft wording (draftstatus, the "Draft verdict" check): headline, then the next step.
+        draft_msg = draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2]
+        head = esc(draft_msg.split(". ", 1)[0], 120)
     lines += [f"### Security harness: {head}", ""]
     if overall != "DRAFT" and ctx.recent_runs is not None and ctx.recent_runs >= NUDGE_RUNS:
         lines += [NUDGE_TEXT.format(n=int(ctx.recent_runs)), ""]
-    not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
     if overall == "DRAFT" or not_run:
-        lines += ["Draft: quick checks only. Full checks run when marked ready for review. Mark the pull request ready for review (`gh pr ready`) to run them; "
-                  "quick-check failures below still need fixing.", ""]
+        lines += [draftstatus.NEXT_STEP + (" The problems below still need fixing." if overall != "DRAFT" else ""), ""]
         if not_run:
             lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
-    commit = str(verdict.get("commit") or "")[:12]
+    commit = str(ctx.head_sha or verdict.get("commit") or "")[:7]
     meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
     links = [f"[run summary]({ctx.run_url})" if ctx.run_url else "", f"[how to read this]({ctx.readme_url})"]
     lines += [", ".join(m for m in meta if m) + ". " + " · ".join(x for x in links if x), ""]
+    if ctx.head_sha and ctx.current_head and ctx.current_head != ctx.head_sha:
+        lines += [f"These results are for an older commit ({esc(ctx.head_sha[:7], 7)}); a newer run is in progress or was cancelled.", ""]
+    if ctx.since:
+        lines += [ctx.since, ""]
     if ctx.dependabot and (block or infra):
         lines += ["This is a Dependabot update. The findings below come with the new package versions.", ""]
     upcoming = [u for u in verdict.get("upcoming_blocks") or [] if isinstance(u, dict)]
     if upcoming:
         lines += [f"**Blocks soon:** {esc(_upcoming_text(u), 300)}." for u in upcoming[:5]]
         lines += [f"Fix them before then, or move the date in rollout.yml with a reviewed change ([rollout dates]({ctx.rollout_url})).", ""]
-    notes = [str(n) for n in verdict.get("rollout_notes") or []]
-    if notes:
-        # Mode text for gates the lock table forced (3.2.0: shown, not an error).
-        lines += [f"**Mode forced:** {esc(n, 300)}." for n in notes[:5]]
-        lines += [f"Change rollout.yml; 3.3.0 refuses these values ([rollout dates]({ctx.rollout_url})).", ""]
     if overall == "CONFIG_ERROR":
         lines += [f"- {esc(e)}" for e in verdict.get("errors") or []] + [""]
     if tampered:
@@ -457,7 +619,8 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
                     lines.append(f"  - +{len(found) - 5} more in the {_job_link(r['check_id'], ctx)} log")
         lines.append("")
     if warn:
-        lines += [f"<details><summary>Warn only ({len(warn)}): these do not block yet</summary>", "",
+        # Open when the pull request passed with warnings: they are the news (3.3).
+        lines += [f"<details{' open' if n_warn else ''}><summary>Warnings ({len(warn)}): these do not block yet</summary>", "",
                   "| Check | When it blocks | What is wrong | Where | Fix |", "|---|---|---|---|---|"]
         for r in warn:
             for i, row in enumerate(_row_lines(r, hints, ctx)):
@@ -468,15 +631,317 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         lines += [f"<details><summary>Not running in this repo ({len(not_running)})</summary>", ""]
         lines += report.not_running_table(not_running)
         lines += ["</details>", ""]
-    if passed:
-        lines += [f"<details><summary>Passed ({len(passed)})</summary>", "", "| Check | What it checks |", "|---|---|"]
-        lines += [f"| {esc(r['check_id'], 20)} | {esc(r.get('name', ''), 80)} |" for r in passed]
-        lines += ["", "</details>", ""]
-    lines.append("This comment is updated on every push. Anyone with Copilot can also use \"Explain error\" on a failed job.")
+    if rows:
+        lines += [f"**All checks** ({len(passed)} passed of {len(rows)})", ""] + grouped_table(rows, ctx)
+    lines.append(FOOTER)
     body = "\n".join(lines) + "\n"
     if len(body) > MAX_BODY:
         body = body[:MAX_BODY - 200] + f"\n\n(cut to fit; see the [run summary]({ctx.run_url}))\n"
     return body
+
+
+# --------------------------------------------------------------------------- run history (3.3)
+#
+# The one comment holds the latest run in full, then each earlier run as its own collapsed
+# <details>, newest first. Each run carries a hidden state line: base64 of compact JSON (run id,
+# attempt, time, commit, mode, result, new and fixed counts; the latest also its finding
+# fingerprints and the checks that ran). Base64 keeps finding text and "-->" out of the HTML comment;
+# fingerprints are truncated hashes, never finding text. A state that does not parse means "no
+# history", never an error.
+
+STATE_TAG = "<!-- harness-state "
+RUN_TAG = "<!-- harness-run "
+HISTORY_TAG = "<!-- harness-history -->"
+NOTES_TAG = "<!-- harness-notes -->"
+COMMENT_LIMIT = 65536          # GitHub's limit for a comment body, in characters
+COMMENT_BUDGET = 64000         # what this code fills, leaving room for the notes
+MAX_KEYS = 200                 # finding fingerprints kept for change detection
+RAN = ("PASS", "WARN", "BLOCK")
+_STATE_RE = re.compile(r"<!-- harness-state ([A-Za-z0-9_=-]+) -->")
+_RUN_RE = re.compile(r"<!-- harness-run ([A-Za-z0-9_=-]+) -->")
+TRIM_NOTE = ("Older runs show their summary line only: one comment holds at most 65,536 characters. "
+             "Each run's full report stays in its run summary.")
+
+
+def _b64(d: dict) -> str:
+    import base64
+    return base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":"), sort_keys=True).encode()).decode()
+
+
+def _unb64(s: str) -> dict | None:
+    import base64
+    try:
+        d = json.loads(base64.urlsafe_b64decode(s.encode()).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _fp(*parts) -> str:
+    import hashlib
+    return hashlib.sha256("\x1f".join(str(p or "") for p in parts).encode("utf-8")).hexdigest()[:12]
+
+
+def fingerprints(verdict: dict | None) -> tuple[list[str], list[str]]:
+    """(finding fingerprints, ids of the checks that ran) for change detection. A finding is a
+    blocking or warned item: check, rule, test, package, advisory and file, never the line (an edit
+    above it would read as fixed plus new). Repeats count separately (key#2). A check that did not
+    run (draft, not configured, could not run, missing or untrusted result) is left out, so a draft
+    after a full run does not read as everything fixed."""
+    keys, ran = [], []
+    for r in (verdict or {}).get("rows") or []:
+        if not isinstance(r, dict) or not r.get("check_id"):
+            continue
+        if r.get("outcome") not in RAN or r.get("status") == "MISSING" or r.get("reason") in UNTRUSTED + ("missing_result",):
+            continue
+        cid = r["check_id"]
+        ran.append(cid)
+        if r.get("outcome") == "PASS":
+            continue
+        found = [normalise(f) for f in r.get("findings") or [] if isinstance(f, dict)]
+        base = ([_fp(cid, f.get("rule"), f.get("test"), f.get("package"), (GHSA.search(str(f.get("advisory") or "")) or [""])[0],
+                     f.get("file"), "" if f.get("rule") or f.get("test") or f.get("package") else f.get("message")) for f in found]
+                or ["~" + _fp(cid, "check", r.get("reason"))[1:]])
+        seen: dict = {}
+        for k in base:
+            seen[k] = seen.get(k, 0) + 1
+            keys.append(f"{cid}:{k}" + (f"#{seen[k]}" if seen[k] > 1 else ""))
+    return keys[:MAX_KEYS], ran
+
+
+def changes(prev: dict | None, keys: list[str], ran: list[str]) -> tuple[int, int, int] | None:
+    """(new, fixed, checks not compared) since the previous run, over the checks that ran in both.
+    None when there is no previous run to compare with."""
+    if not prev or not isinstance(prev.get("keys"), list) or not isinstance(prev.get("ran"), list):
+        return None
+    both = set(ran) & {str(x) for x in prev["ran"]}
+    # A check known only as a whole on one side ("~" key: a row without findings) and by its
+    # findings on the other cannot be compared finding by finding: left out.
+    def level(ks):
+        out: dict = {}
+        for k in ks:
+            c, _, h = str(k).partition(":")
+            out.setdefault(c, set()).add(h.startswith("~"))
+        return out
+    a, b = level(keys), level(prev["keys"])
+    mixed = {c for c in both if c in a and c in b and a[c] != b[c]}
+    both -= mixed
+    cur = {k for k in keys if k.split(":", 1)[0] in both}
+    old = {str(k) for k in prev["keys"] if str(k).split(":", 1)[0] in both}
+    return len(cur - old), len(old - cur), len(mixed)
+
+
+def run_mode(verdict: dict | None) -> str:
+    rows = (verdict or {}).get("rows") or []
+    if (verdict or {}).get("overall") == "DRAFT" or any(isinstance(r, dict) and r.get("outcome") == "NOT_RUN" for r in rows):
+        return "draft"
+    return "full"
+
+
+def run_result(verdict: dict | None) -> str:
+    """The result in a few words, for a run's summary line."""
+    if not verdict:
+        return "no verdict"
+    rows = [r for r in verdict.get("rows") or [] if isinstance(r, dict)]
+    blocking = sum(1 for r in rows if r.get("outcome") == "BLOCK")
+    infra = sum(1 for r in rows if r.get("outcome") == "INFRA")
+    o, n = verdict.get("overall", ""), warned(verdict)
+    if o == "PASS":
+        return f"passed with {n} warning{'s' if n != 1 else ''}" if n else "passed"
+    if o == "FAIL":
+        return f"blocked ({blocking} check{'s' if blocking != 1 else ''})"
+    if o == "INFRA":
+        return f"could not run ({infra} check{'s' if infra != 1 else ''})"
+    if o == "DRAFT":
+        return "quick checks passed"
+    if o == "CONFIG_ERROR":
+        return "configuration error"
+    return esc(o or "unknown", 30)
+
+
+def _when(ts: str) -> str:
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return (d.astimezone(timezone.utc) if d.tzinfo else d).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def summary_line(st: dict) -> str:
+    """time, commit, mode, result, and new and fixed findings since the run before."""
+    mode = "draft (quick checks)" if st.get("mode") == "draft" else "full checks"
+    parts = [_when(st.get("time", "")), f"commit {esc(str(st.get('commit') or '')[:7], 12)}" if st.get("commit") else "",
+             mode, esc(st.get("result", ""), 80)]
+    if st.get("new") is None:
+        parts.append("first run" if st.get("first", True) else "not compared")
+    else:
+        parts.append(f"{int(st.get('new') or 0)} new, {int(st.get('fixed') or 0)} fixed" + _nc(st))
+    return " · ".join(p for p in parts if p)
+
+
+def since_line(st: dict) -> str:
+    if st.get("new") is None:
+        return ""
+    return (f"Since the run before: {int(st['new'])} new finding{'s' if st['new'] != 1 else ''}, "
+            f"{int(st.get('fixed') or 0)} fixed (checks that ran in both runs){_nc(st)}.")
+
+
+def _nc(st: dict) -> str:
+    n = int(st.get("nc") or 0)
+    return f"; {n} check{'s' if n != 1 else ''} not compared (findings unavailable)" if n else ""
+
+
+@dataclass
+class Parsed:
+    """An existing comment: the latest run's state and content, and the earlier runs as stored."""
+    state: dict | None = None
+    content: str = ""
+    entries: list = field(default_factory=list)  # [(state dict, entry text)] newest first
+
+
+def parse(body: str) -> Parsed:
+    """Read a comment written by this module. A comment from before 3.3 (no state) has no history;
+    its content is dropped, because its run id is unknown."""
+    out = Parsed()
+    body = str(body or "")
+    m = _STATE_RE.search(body)
+    if not m:
+        return out
+    out.state = _unb64(m.group(1))
+    if out.state is None:
+        return out
+    head, _, hist = body[m.end():].partition(HISTORY_TAG)
+    out.content = head.strip("\n")
+    hist = hist.partition(NOTES_TAG)[0]
+    chunks = hist.split(RUN_TAG)[1:]
+    for c in chunks:
+        m2 = _RUN_RE.match(RUN_TAG + c)
+        st = _unb64(m2.group(1)) if m2 else None
+        if st is None:
+            continue
+        out.entries.append((st, (RUN_TAG + c)[m2.end():].strip("\n")))
+    return out
+
+
+def _run_id(st: dict | None) -> tuple[int, int]:
+    try:
+        return int((st or {}).get("run") or 0), int((st or {}).get("attempt") or 0)
+    except (TypeError, ValueError):
+        return 0, 0
+
+
+def _entry_full(st: dict, content: str) -> str:
+    """An earlier run as a collapsed dropdown holding its content as it was."""
+    lines = content.strip("\n").splitlines()
+    if lines and lines[0].startswith("### Security harness:"):
+        lines = lines[1:]  # the summary line says the result
+    lines = [x for x in lines if not x.startswith("This comment is updated on every push")]
+    text = "\n".join(lines).replace("<details open>", "<details>").strip("\n")
+    return f"<details><summary>{summary_line(st)}</summary>\n\n{text}\n\n</details>"
+
+
+def _entry_short(st: dict) -> str:
+    link = f" · [run]({st['url']})" if str(st.get("url") or "").startswith("https://") else ""
+    return f"- {summary_line(st)}{link}"
+
+
+def compose(latest_state: dict, latest_content: str, entries: list) -> str:
+    """The comment: the marker, the latest run in full, then the earlier runs newest first. Past
+    COMMENT_BUDGET the oldest runs keep only their summary line (with a note); runs that do not fit
+    even as one line are left out (with a note). Entries are (state, text) as parse() returns them."""
+    head_tag = f"{MARKER}\n{STATE_TAG}{_b64(latest_state)} -->\n"
+    content = latest_content.strip("\n")
+    if len(head_tag) + len(content) > COMMENT_BUDGET - 2000:
+        # The latest run alone near the limit: cut it (the run summary has it all), keep room for the history.
+        content = content[:COMMENT_BUDGET - 2000 - len(head_tag)] + "\n\n(cut to fit; see the run summary)"
+    top = f"{head_tag}{content}\n"
+    if not entries:
+        return top
+    head = f"\n{HISTORY_TAG}\n**Earlier runs** ({len(entries)}, newest first)\n\n"
+    room = COMMENT_BUDGET - len(top) - len(head) - len(TRIM_NOTE) - 200
+    parts, trimmed, dropped = [], False, 0
+    for st, text in entries:
+        full = f"{RUN_TAG}{_b64(_bare(st))} -->\n{text}\n\n"
+        if not trimmed and not st.get("short") and len(full) <= room:
+            parts.append(full)
+            room -= len(full)
+            continue
+        if not st.get("short"):
+            trimmed = True
+        st2 = {**st, "short": True}
+        short = f"{RUN_TAG}{_b64(_bare(st2))} -->\n{_entry_short(st2)}\n\n"
+        if len(short) <= room:
+            parts.append(short)
+            room -= len(short)
+        else:
+            dropped += 1
+    notes = []
+    if trimmed or any(st.get("short") for st, _ in entries):
+        notes.append(TRIM_NOTE)
+    if dropped:
+        notes.append(f"_Not shown: the {dropped} oldest run{'s' if dropped != 1 else ''} (size limit)._")
+    body = top + head + "".join(parts).rstrip("\n") + (f"\n\n{NOTES_TAG}\n" + "\n\n".join(notes) if notes else "") + "\n"
+    return body if len(body) <= COMMENT_LIMIT else body[:COMMENT_LIMIT - 100] + "\n\n(cut to fit)\n"
+
+
+def new_state(verdict: dict | None, prev: dict | None, run_id: str, attempt: str, url: str, now: datetime | None = None,
+              head_sha: str = "") -> dict:
+    keys, ran = fingerprints(verdict)
+    ch = changes(prev, keys, ran)
+    ts = str((verdict or {}).get("generated_at") or "") or (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"v": 1, "run": str(run_id or ""), "attempt": str(attempt or "1"), "time": ts,
+            "commit": str(head_sha or (verdict or {}).get("commit") or "")[:40], "mode": run_mode(verdict), "result": run_result(verdict),
+            "new": ch[0] if ch else None, "fixed": ch[1] if ch else None, "nc": ch[2] if ch else 0, "url": url, "keys": keys, "ran": ran,
+            "verdict": bool(verdict)}
+
+
+@dataclass
+class Plan:
+    """What to write: skip (with the reason), or the new body."""
+    skip: str = ""
+    body: str = ""
+    state: dict | None = None
+
+
+def plan(existing: str | None, verdict: dict | None, render_latest, run_id: str, attempt: str, url: str,
+         verdict_job: str = "", now: datetime | None = None, head_sha: str = "") -> Plan:
+    """The cancelled-run and newer-run rules, then the new comment.
+
+    - The verdict job was cancelled (a newer push superseded this run): write nothing.
+    - The comment already shows a newer run (higher run id, or the same run at a later attempt):
+      write nothing. The marker carries the run id.
+    - The same run and attempt (the comment job re-ran): replace the latest in place.
+    - Otherwise the latest run in the comment moves into the history, unless it had no verdict
+      (a crashed run is shown while it is the latest, never kept as an earlier run).
+    render_latest(state) returns the latest run's content (without the marker)."""
+    if verdict_job == "cancelled":
+        return Plan(skip="the verdict job was cancelled (a newer push superseded this run); the comment is left as it is")
+    p = parse(existing or "")
+    mine = _run_id({"run": run_id, "attempt": attempt})
+    theirs = _run_id(p.state)
+    if p.state and theirs > mine:
+        return Plan(skip=f"the comment already shows a newer run ({theirs[0]} attempt {theirs[1]}); this run ({mine[0]}) adds nothing")
+    entries = list(p.entries)
+    same = bool(p.state) and theirs[0] == mine[0]
+    if same:
+        # The same run again (a re-run attempt): replaced in place; it keeps its new and fixed counts.
+        base = None
+    else:
+        base = p.state if (p.state or {}).get("verdict") else None
+        if base:
+            entries.insert(0, (_bare(p.state), _entry_full(p.state, p.content)))
+    st = new_state(verdict, base, run_id, attempt, url, now, head_sha=head_sha if re.fullmatch(r"[0-9a-f]{40}", head_sha or "") else "")
+    if not verdict:
+        st["new"] = st["fixed"] = None
+    if same and verdict:
+        st["new"], st["fixed"], st["nc"] = p.state.get("new"), p.state.get("fixed"), p.state.get("nc", 0)
+    st["first"] = (p.state is None or (same and bool(p.state.get("first")))) and not entries
+    return Plan(body=compose(st, render_latest(st), entries), state=st)
+
+
+def _bare(st: dict) -> dict:
+    """A run's state without the fingerprints (only the latest run needs them)."""
+    return {k: v for k, v in st.items() if k not in ("keys", "ran")}
 
 
 # --------------------------------------------------------------------------- GitHub
@@ -534,6 +999,17 @@ def recent_runs(api, repo: str, run_id: str, branch: str, now: datetime | None =
         return None
 
 
+def pr_head(api, repo: str, pr: int | None) -> str:
+    """The pull request's head commit now ('' when it cannot be read): a newer push since this run
+    started shows the "older commit" line."""
+    try:
+        st, data = api("GET", f"/repos/{repo}/pulls/{int(pr)}") if pr else (0, None)
+        sha = ((data or {}).get("head") or {}).get("sha") if st == 200 and isinstance(data, dict) else ""
+        return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+    except Exception:  # noqa: BLE001 - a hint line never breaks the comment
+        return ""
+
+
 def job_urls(api, repo: str, run_id: str, attempt: str) -> dict:
     """Job name -> log URL for this run attempt (needs actions: read). {} when unavailable."""
     out: dict = {}
@@ -551,51 +1027,84 @@ def job_urls(api, repo: str, run_id: str, attempt: str) -> dict:
     return out
 
 
-def find_sticky(api, repo: str, pr: int) -> tuple[int, int | None]:
-    """(status, id of our comment or None). Only a comment by the Actions bot that holds the marker."""
+def find_sticky(api, repo: str, pr: int) -> tuple[int, int | None, str]:
+    """(status, id of our comment or None, its body). Only a comment by the Actions bot that holds the marker."""
     page = 1
     while page <= 30:
         st, data = api("GET", f"/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}")
         if st != 200 or not isinstance(data, list):
-            return st, None
+            return st, None, ""
         for c in data:
             if MARKER in str(c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN:
-                return 200, c.get("id")
+                return 200, c.get("id"), str(c.get("body") or "")
         if len(data) < 100:
-            return 200, None
+            return 200, None, ""
         page += 1
-    return 200, None
+    return 200, None, ""
 
 
 @dataclass
 class Posted:
-    action: str  # created | updated | summary_only
+    action: str  # created | updated | summary_only | skipped | error
     status: int = 0
     note: str = ""
 
 
-def upsert(api, repo: str, pr: int, body: str) -> Posted:
-    st, cid = find_sticky(api, repo, pr)
+def upsert(api, repo: str, pr: int, make_body) -> tuple[Posted, str]:
+    """Post or edit the one comment. make_body(existing body or None) returns a Plan. Returns
+    (what happened, the body written or '')."""
+    st, cid, existing = find_sticky(api, repo, pr)
     if st in (401, 403, 404):
-        return Posted("summary_only", st, "cannot read the pull request comments with this token")
+        return Posted("summary_only", st, "cannot read the pull request comments with this token"), ""
     if st != 200:
-        return Posted("error", st, "could not list comments")
+        return Posted("error", st, "could not list comments"), ""
+    pl = make_body(existing if cid else None)
+    if pl.skip:
+        return Posted("skipped", 0, pl.skip), ""
     if cid:
-        st, _ = api("PATCH", f"/repos/{repo}/issues/comments/{cid}", {"body": body})
+        st, _ = api("PATCH", f"/repos/{repo}/issues/comments/{cid}", {"body": pl.body})
         action = "updated"
     else:
-        st, _ = api("POST", f"/repos/{repo}/issues/{pr}/comments", {"body": body})
+        st, _ = api("POST", f"/repos/{repo}/issues/{pr}/comments", {"body": pl.body})
         action = "created"
     if st in (200, 201):
-        return Posted(action, st)
+        return Posted(action, st), pl.body
     if st in (401, 403, 404):
-        return Posted("summary_only", st, "the token cannot write comments (read-only token)")
-    return Posted("error", st, f"comment {action[:-1]} failed")
+        return Posted("summary_only", st, "the token cannot write comments (read-only token)"), ""
+    return Posted("error", st, f"comment {action[:-1]} failed"), ""
+
+
+def sync_label(api, repo: str, pr: int, want: bool) -> str:
+    """Add the `harness: warnings` label when the pull request passed with warnings, remove it
+    otherwise (only when it is there). Returns what it did; never raises. repo-baseline creates the
+    label in the repo; GitHub creates a missing one (grey) when a token with write access adds it."""
+    try:
+        st, data = api("GET", f"/repos/{repo}/issues/{pr}/labels?per_page=100")
+        if st != 200 or not isinstance(data, list):
+            return f"label not read ({st})"
+        has = any(isinstance(x, dict) and x.get("name") == WARN_LABEL for x in data)
+        if want and not has:
+            made = ""
+            st, _ = api("GET", f"/repos/{repo}/labels/{urllib.parse.quote(WARN_LABEL, safe='')}")
+            if st == 404:
+                # Not in the repo (repo-baseline not applied yet): create it yellow, as baseline.toml does.
+                st, _ = api("POST", f"/repos/{repo}/labels", {"name": WARN_LABEL, "color": WARN_LABEL_COLOR,
+                                                                "description": "Harness verdict passed with warnings"})
+                made = "; label created in the repo" if st in (200, 201) else f"; label not created in the repo ({st})"
+            st, _ = api("POST", f"/repos/{repo}/issues/{pr}/labels", {"labels": [WARN_LABEL]})
+            return ("label added" if st in (200, 201) else f"label not added ({st})") + made
+        if not want and has:
+            st, _ = api("DELETE", f"/repos/{repo}/issues/{pr}/labels/{urllib.parse.quote(WARN_LABEL, safe='')}")
+            return "label removed" if st in (200, 204) else f"label not removed ({st})"
+        return "label unchanged"
+    except Exception as exc:  # noqa: BLE001 - a label never breaks the comment
+        return f"label error ({type(exc).__name__})"
 
 
 def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: str, env=os.environ, api=None,
-        out: Path | None = None) -> tuple[int, str, Posted]:
-    """Render, write the job summary, then post or update the comment. Returns (exit code, body, posted)."""
+        out: Path | None = None, checks_path: Path | None = None) -> tuple[int, str, Posted]:
+    """Render, write the job summary, then post or update the comment (with the run history) and
+    the warnings label. Returns (exit code, body, posted)."""
     repo = env.get("GITHUB_REPOSITORY", "")
     server = env.get("GITHUB_SERVER_URL", "https://github.com")
     run_id, attempt = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", "1")
@@ -613,17 +1122,29 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
         verdict = None
     fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
     ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
-                  dependabot=author == "dependabot[bot]", fork=fork)
+                  dependabot=author == "dependabot[bot]", fork=fork,
+                  checks=load_checks(checks_path or Path(hints_path).with_name("checks.yml")))
     _docs(ctx, verdict, server, repo)
+    hs = env.get("HEAD_SHA", "")
+    ctx.head_sha = hs if re.fullmatch(r"[0-9a-f]{40}", hs or "") else ""
     if repo and run_id and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
         ctx.recent_runs = recent_runs(api, repo, run_id, env.get("HEAD_REF", ""), pr=pr, action=env.get("PR_ACTION", ""))
+        ctx.current_head = pr_head(api, repo, pr)
     ctx.fixed = fixed_versions(api, verdict)
     body = render(verdict, hints, ctx)
-    if out:
-        Path(out).write_text(body, encoding="utf-8")
+    verdict_job = env.get("VERDICT_JOB_RESULT", "")
+
+    def make(existing):
+        def latest(st):
+            ctx.since = since_line(st)
+            return render(verdict, hints, ctx).replace(MARKER, "", 1).strip("\n").replace(
+                FOOTER, FOOTER.replace("on every push.", "on every push; earlier runs are listed below.", 1))
+        return plan(existing, verdict, latest, run_id, attempt, ctx.run_url, verdict_job=verdict_job,
+                    head_sha=env.get("HEAD_SHA", ""))
+
     summary = env.get("GITHUB_STEP_SUMMARY")
-    if summary:
+    if summary and verdict_job != "cancelled":
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(body.replace(MARKER, "", 1))
     if fork:
@@ -631,7 +1152,15 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
     elif not (repo and pr):
         posted = Posted("summary_only", 0, "no repository or pull request number")
     else:
-        posted = upsert(api, repo, pr, body)
+        posted, written = upsert(api, repo, pr, make)
+        body = written or body
+        if posted.action in ("created", "updated") and verdict is not None:
+            note = sync_label(api, repo, pr, warned(verdict) > 0)
+            print(f"pr-comment: {note}")
+            if "not" in note or "error" in note:
+                warnings.append(f"the {WARN_LABEL} label could not be changed: {note}")
+    if out:
+        Path(out).write_text(body, encoding="utf-8")
     for w in warnings + ([posted.note] if posted.action == "summary_only" else []):
         print(f"::warning title=pr-comment::{w}")
     print(f"pr-comment: {posted.action} {posted.status or ''} {posted.note}".strip())
@@ -639,7 +1168,7 @@ def run(verdict_path: Path, hints_path: Path, pr: int, author: str, head_repo: s
 
 
 def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None = None, env=os.environ, api=None,
-                 head_repo: str = "", author: str = "") -> tuple[str, list[str]]:
+                 head_repo: str = "", author: str = "", checks_path: Path | None = None) -> tuple[str, list[str]]:
     """The same fix-it summary as the comment, for the `verdict` check run itself: written to the
     verdict job's summary (shown on the check run page) with the full report collapsed under it,
     plus one annotation per blocking or failed check (shown next to the red X). Never posts and
@@ -659,7 +1188,8 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         verdict = None
     fork = bool(head_repo) and bool(repo) and head_repo.lower() != repo.lower()
     ctx = Context(run_url=f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else "",
-                  dependabot=author == "dependabot[bot]", fork=fork)
+                  dependabot=author == "dependabot[bot]", fork=fork,
+                  checks=load_checks(checks_path or Path(hints_path).with_name("checks.yml")))
     _docs(ctx, verdict, server, repo)
     if repo and run_id and token and not fork:
         ctx.job_urls = job_urls(api, repo, run_id, attempt)
@@ -680,12 +1210,23 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
         if h.fix and h.level == "reason":
             msg += ". Fix: " + re.sub(r"\{[a-z_]+\}", "", h.fix)
         notes.append(report.annotation("error", msg[:900], title=f"verdict: {r.get('check_id')}"))
+    for r in (verdict or {}).get("rows") or []:
+        # 3.3: one warning per warned check, so a pass with warnings does not look like a clean pass.
+        if not isinstance(r, dict) or r.get("outcome") != "WARN":
+            continue
+        n = _count(r)
+        when = _block_date(r, (verdict or {}).get("warn_gates") or [])
+        title = _meta(r, ctx)["title"]
+        msg = (f"{r.get('check_id')} {title} warns: {n} finding{'s' if n != 1 else ''}; {when}. "
+               f"It does not block yet; see the warnings table in the summary.") if n else (
+               f"{r.get('check_id')} {title} warns ({r.get('reason', '')}); {when}. It does not block yet.")
+        notes.append(report.annotation("warning", msg[:900], title=f"verdict: {r.get('check_id')} warns"))
     if verdict is None:
         notes.append(report.annotation("error", "The verdict report is missing (cancelled or crashed). This is not a pass.",
                                        title="verdict"))
     elif verdict.get("overall") == "DRAFT":
-        notes.append(report.annotation("notice", "Draft: quick checks only. Full checks run when marked ready for review "
-                                       "(gh pr ready). A draft verdict is never a pass.", title="verdict: draft"))
+        notes.append(report.annotation("notice", draftstatus.status(verdict, _int(verdict.get("exit_code"), draftstatus.EXIT_DRAFT if verdict.get("overall") == "DRAFT" else 3))[2],
+                                       title=draftstatus.DRAFT_CHECK_NAME))
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:

@@ -1,7 +1,9 @@
 # Security harness: the advisory watch (every 4 hours), run by the central harness at a pinned
 # release. Copy to .github/workflows/advisory-watch.yml; same pin as pr-gate.yml. The stack it
 # matches is .harness/stack-manifest.yml.
-name: advisory-watch
+name: New advisories watch (every 4 hours)
+# The run title in the Actions list: the event that started the run.
+run-name: "New advisories watch (${{ github.event_name }})"
 
 on:
   schedule:

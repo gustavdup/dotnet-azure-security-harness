@@ -55,7 +55,7 @@ def not_running_table(rows: list[dict]) -> list[str]:
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
             "CONFIG_ERROR": "CONFIGURATION ERROR",
-            "DRAFT": "DRAFT: quick checks only, not a pass"}[v.overall]
+            "DRAFT": "Draft: quick checks passed"}[v.overall]
     lines = [f"## Harness verdict ({v.workflow}): {head}", ""]
     lines.append(f"Harness {v.harness_version or '-'}. Event `{v.event}`, run `{v.run_id or '-'}`, commit `{(v.commit or '-')[:12]}`, policy date {v.today or '-'} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
@@ -67,10 +67,6 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines += [f"**Blocks soon** (within {FLIP_NOTICE_DAYS} days; change the date in rollout.yml by a reviewed "
                   f"change, or fix the findings first: harness/README.md#rollout-dates):", ""]
         lines += [f"- {_cell(upcoming_text(u))}" for u in v.upcoming_blocks] + [""]
-    if v.rollout_notes:
-        lines += ["**Rollout settings forced by the lock table** (the gate runs with the forced mode; change "
-                  "rollout.yml, 3.3.0 refuses these values: harness/README.md#rollout-dates):", ""]
-        lines += [f"- {_cell(n)}" for n in v.rollout_notes] + [""]
     if v.errors:
         lines += ["**Configuration or result-file errors:**", ""] + [f"- {_cell(e)}" for e in v.errors] + [""]
     if v.rows:
@@ -190,7 +186,7 @@ def job_markdown(js: JobStatus, job: str) -> str:
                          f"{r.new_findings} | {r.backlog_findings} | {_cell(r.reason)}{(': ' + _cell(r.detail)) if r.detail and r.outcome != 'PASS' else ''} |")
         lines.append("")
     lines += _findings_md(js.rows)
-    lines.append(f"The `verdict` job applies the same rules to every check and is the only required check. Harness {harness_version()}.")
+    lines.append(f"The \"Final verdict\" check applies the same rules to every check and is the only required check. Harness {harness_version()}.")
     return "\n".join(lines) + "\n"
 
 

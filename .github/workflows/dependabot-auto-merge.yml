@@ -3,11 +3,11 @@
 # harness/config/updates.yml, the `config` job reads the file and nothing else runs.
 #
 # When a job's setting allows the update type, `merge` runs `gh pr merge --auto --squash`. GitHub
-# then merges only after every required check passes (`verdict`, the PR gate) and the approvals
+# then merges only after every required check passes ("Final verdict", the PR gate) and the approvals
 # the ruleset asks for. The 7-day cooldown in dependabot.yml means the release is a week old.
 # Never auto-merged, enforced in harnesslib/updates.py and tested: semver-major, an unknown update
 # type, the docker ecosystem (scanner images), a pull request not opened by Dependabot, and any
-# base branch where `verdict` is not a required status check. Dependabot pull requests are grouped
+# base branch where "Final verdict" is not a required status check. Dependabot pull requests are grouped
 # (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
 # a group keeps the whole pull request waiting, and a <job>-major group is never taken.
 #
@@ -20,7 +20,9 @@
 # Needs the repo setting "Allow auto-merge" (SETUP-GUIDE 1.4) only when a job is switched on.
 # The decision code and settings come from the BASE commit, so a pull request cannot switch
 # auto-merge on for itself.
-name: dependabot-auto-merge
+name: Dependabot auto-merge (optional)
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
+run-name: "Dependabot auto-merge: PR #${{ github.event.pull_request.number }}"
 
 on:
   pull_request:

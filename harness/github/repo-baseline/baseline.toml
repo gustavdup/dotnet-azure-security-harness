@@ -41,7 +41,7 @@ check_id = "GH-BASELINE"
 [repo]
 # "Allow auto-merge". Keep false while every update job in harness/config/updates.yml has
 # auto_merge = off (the default). Set true only when the team switches auto-merge on for an
-# update job; `verdict` must then be a required check (branch_ruleset below), or a Dependabot
+# update job; "Final verdict" must then be a required check (branch_ruleset below), or a Dependabot
 # pull request would merge without the gate. The auto-merge workflow refuses in that case.
 allow_auto_merge = false
 
@@ -101,11 +101,11 @@ require_last_push_approval = true
 require_code_owner_review = true
 require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
-# "verdict" job in pr-gate. Keep this list short. A check that never reports
+# "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
-required_status_checks = ["verdict"]
+required_status_checks = ["Final verdict"]
 # The app the required checks must come from: 15368 is GitHub Actions. Without it any app, or any
-# token that can post commit statuses, could report "verdict" (0 = any source; not recommended).
+# token that can post commit statuses, could report "Final verdict" (0 = any source; not recommended).
 status_checks_integration_id = 15368
 # Branch must be up to date with main before merging. Costs a rebase now and
 # then; with three people that is rare.

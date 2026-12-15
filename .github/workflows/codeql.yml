@@ -8,7 +8,9 @@
 # GitHub holds a merge while the analysis runs, so keep this workflow on every pull request to the
 # default branch: no paths filter. CodeQL is not one of the verdict's inputs because a separate
 # workflow's result cannot be read reliably from inside pr-gate.
-name: codeql
+name: CodeQL code scan
+# The run title in the Actions list: the pull request number or the event, never PR titles or branch names.
+run-name: "${{ github.event_name == 'pull_request' && format('CodeQL code scan: PR #{0}', github.event.pull_request.number) || format('CodeQL code scan: {0} ({1})', github.ref_name, github.event_name) }}"
 
 on:
   pull_request:

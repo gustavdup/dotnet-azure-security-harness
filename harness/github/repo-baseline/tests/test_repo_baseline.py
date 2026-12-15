@@ -123,11 +123,11 @@ class PayloadTests(unittest.TestCase):
         self.assertTrue(pr["require_last_push_approval"])
         self.assertEqual(pr["allowed_merge_methods"], ["squash", "rebase"])
         checks = body["rules"][1]["parameters"]["required_status_checks"]
-        self.assertEqual(checks, [{"context": "verdict", "integration_id": 15368}])
+        self.assertEqual(checks, [{"context": "Final verdict", "integration_id": 15368}])
 
     def test_branch_ruleset_options(self):
         cfg = base_cfg(branch_ruleset={"require_linear_history": False, "require_signed_commits": True,
-                                       "required_status_checks": ["build", "verdict"]})
+                                       "required_status_checks": ["build", "Final verdict"]})
         body = P.branch_ruleset_payload(cfg)
         types = [r["type"] for r in body["rules"]]
         self.assertNotIn("required_linear_history", types)
@@ -136,18 +136,18 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(len(body["rules"][1]["parameters"]["required_status_checks"]), 2)
 
     def test_required_check_is_bound_to_github_actions(self):
-        """A "verdict" status from another app or the commit status API must not satisfy the rule."""
+        """A "Final verdict" status from another app or the commit status API must not satisfy the rule."""
         rule = P.branch_ruleset_payload(base_cfg())["rules"][1]
         self.assertEqual(V.compare_rule(rule, copy.deepcopy(rule)), [])
         unbound = copy.deepcopy(rule)
-        unbound["parameters"]["required_status_checks"] = [{"context": "verdict"}]
+        unbound["parameters"]["required_status_checks"] = [{"context": "Final verdict"}]
         self.assertTrue(any("any app" in d for d in V.compare_rule(rule, unbound)))
         other = copy.deepcopy(rule)
-        other["parameters"]["required_status_checks"] = [{"context": "verdict", "integration_id": 1}]
+        other["parameters"]["required_status_checks"] = [{"context": "Final verdict", "integration_id": 1}]
         self.assertTrue(any("source 1" in d for d in V.compare_rule(rule, other)))
         anyapp = base_cfg(branch_ruleset={"status_checks_integration_id": 0})
         checks = P.branch_ruleset_payload(anyapp)["rules"][1]["parameters"]["required_status_checks"]
-        self.assertEqual(checks, [{"context": "verdict"}])
+        self.assertEqual(checks, [{"context": "Final verdict"}])
 
     def test_code_scanning_rule(self):
         """Code scanning merge protection: CodeQL, security alerts high or higher, errors. Only when
@@ -659,6 +659,16 @@ class VerifyTests(unittest.TestCase):
         routes = compliant_routes(cfg)
         routes["repos/o/r/rulesets/1"].data["rules"][1]["parameters"]["required_status_checks"] = [
             {"context": "something-else"}]
+        rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
+        self.assertEqual({r.id: r.status for r in rows}["ruleset.branch.required_status_checks"], "FAIL")
+
+    def test_old_verdict_context_is_drift(self):
+        """3.3: a ruleset that still requires the old `verdict` (bound to GitHub Actions) is drift from
+        "Final verdict"; verify fails it and apply would change it."""
+        cfg = self.cfg()
+        routes = compliant_routes(cfg)
+        routes["repos/o/r/rulesets/1"].data["rules"][1]["parameters"]["required_status_checks"] = [
+            {"context": "verdict", "integration_id": 15368}]
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual({r.id: r.status for r in rows}["ruleset.branch.required_status_checks"], "FAIL")
 
