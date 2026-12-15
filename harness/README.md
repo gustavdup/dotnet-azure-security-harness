@@ -44,13 +44,13 @@ checks (`harnesslib job-status`), so the job that found the problem is red:
 
 | Job | Checks |
 | --- | --- |
-| Secrets (Gitleaks, key files) | PR-04, PR-04-KEYS |
-| Semgrep CE and ABP guard | PR-02 (community packs), PR-02-HX (harness rules), PR-05 |
-| Build, NuGet Audit, analysers and tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
-| Security tests (T01-T04 and yours) | PR-06-SEC |
-| Checkov and Bicep guard (infra/) | PR-07, PR-07-BASICAUTH |
-| SDK currency and workflow hardening | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
-| Dependency review (needs Code Security, skipped when off) | PR-03 (Tier 1 only) |
+| Secrets and private keys in code | PR-04, PR-04-KEYS |
+| Code security scan (injection, unsafe patterns) | PR-02 (community packs), PR-02-HX (harness rules), PR-05 |
+| Build, vulnerable packages and unit tests | PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests) |
+| Security tests (access, tenants, secrets) | PR-06-SEC |
+| Azure infrastructure settings | PR-07, PR-07-BASICAUTH |
+| Pipeline safety and .NET version | PR-09, WF-01 (gate integrity), WF-02 (workflow hygiene), HX-SUPPRESS |
+| New dependencies review (needs GitHub Code Security) | PR-03 (Tier 1 only) |
 
 On a **draft** pull request (3.2.1, callers with `draft-quick-checks: true`) only the secrets,
 Semgrep and workflow and policy jobs run; the other checks read "not run: draft" and the verdict
@@ -66,7 +66,7 @@ GitHub shows at most 10 errors and 10 warnings per step (the harness caps a job 
 summary and the verdict summary hold the full list. Annotations name the rule, the file
 and the test. They never quote the matched code or a test's assertion message.
 
-**The pull request comment.** After the verdict, the `PR comment (fix-it summary)` job posts one
+**The pull request comment.** After the verdict, the `Post results to the pull request` job posts one
 comment on the pull request and edits it on every push (it finds its own comment by the hidden
 marker `<!-- harness-verdict -->`). It starts with the verdict, then a table of the blocking
 checks: what is wrong in plain language, where (file and line, at most 10 per check, then "+N
@@ -554,7 +554,7 @@ the T01 allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example for
 agrees. T01 is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
-in their own job "Security tests (T01-T04 and yours)". A security test failing is a real finding,
+in their own job "Security tests (access, tenants, secrets)". A security test failing is a real finding,
 not a flaky test: T01 (anonymous endpoints), T02 (tenant filter), T03 (ABP defaults), T04
 (production exposure). Skipped tests also fail: skip is not pass. To add a security test, put it
 in any test project whose name ends in `.SecurityTests`, or add your pattern to
@@ -873,7 +873,7 @@ version and source, for example `3.1.3 (OWNER/dotnet-security-harness)`; anythin
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
-`harness / verdict` (with the fix-it summary). The caller template adds a small job named
+`Security checks / Results and fix-it summary` (with the fix-it summary). The caller template adds a small job named
 `verdict` that passes only when that verdict passed (output `verdict` of the reusable workflow),
 so the required status check stays `verdict` in every repo, as in `baseline.toml`. This repo runs
 the gate the same way, from `.github/workflows/gate.yml`: `pr-gate.yml` has no triggers of its
