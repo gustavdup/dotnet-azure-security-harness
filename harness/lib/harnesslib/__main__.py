@@ -342,7 +342,13 @@ def cmd_keyfiles(a):
             return (REPO / f).read_text(encoding="utf-8", errors="replace")[:200000]
         except OSError:
             return ""
-    o = scanners.scan_key_files(files, read, guard["key_file_extensions"], guard["pem_private_key_marker"], guard.get("key_file_allowlist") or [])
+    def read_bytes(f):
+        try:
+            return (REPO / f).read_bytes()[:200000]
+        except OSError:
+            return b""
+    o = scanners.scan_key_files(files, read, guard["key_file_extensions"], guard["pem_private_key_marker"], guard.get("key_file_allowlist") or [],
+                                read_bytes, tuple(guard.get("content_checked_key_extensions") or (".pem", ".snk")))
     return _finish("PR-04-KEYS", o)
 
 
@@ -359,6 +365,30 @@ def cmd_parse_semgrep(a):
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow)
     for cid, o in outs.items():
         _finish(cid, o)
+    if not a.diff_aware and Path(a.report).is_file():
+        # A full scan (a push to the default branch): every finding's fingerprint, uncapped, in the
+        # baseline file format, so the run archive holds a ready backlog baseline
+        # (findings/harness-findings-semgrep/semgrep.baseline.json). Display only; never read back.
+        try:
+            FINDINGS.mkdir(parents=True, exist_ok=True)
+            (FINDINGS / "semgrep.baseline.json").write_text(json.dumps(scanners.semgrep_baseline(Path(a.report)), indent=1) + "\n",
+                                                             encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"::warning title=semgrep baseline::fingerprint file not written: {str(exc)[:200]}")
+    return 0
+
+
+def cmd_semgrep_baseline(a):
+    """Write a dated-baseline file from a Semgrep JSON report of a full scan (harness/README.md#rollout-dates)."""
+    data = scanners.semgrep_baseline(Path(a.report))
+    out = Path(a.out)
+    if out.exists() and a.merge:
+        old = json.loads(out.read_text(encoding="utf-8")).get("fingerprints") or []
+        data["fingerprints"] = sorted(set(old) | set(data["fingerprints"]))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+    print(f"wrote {out}: {len(data['fingerprints'])} fingerprints. Set rollout.yml baselines.semgrep.file to it and "
+          f"an expires date; the baseline covers PR-02, PR-02-HX and PR-05 backlog findings.")
     return 0
 
 
@@ -843,6 +873,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("keyfiles"); s.set_defaults(fn=cmd_keyfiles)
     s = sub.add_parser("parse-semgrep"); s.add_argument("--report", required=True); s.add_argument("--diff-aware", action="store_true")
     s.add_argument("--baseline"); s.set_defaults(fn=cmd_parse_semgrep)
+    s = sub.add_parser("semgrep-baseline", help="write a dated-baseline fingerprint file from a full-scan Semgrep JSON report")
+    s.add_argument("--report", required=True); s.add_argument("--out", required=True)
+    s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
+    s.set_defaults(fn=cmd_semgrep_baseline)
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
     s.add_argument("--dir", help="the folder Checkov scanned (-d), for repo-relative finding paths; default app.yml infra_dir")
     s.set_defaults(fn=cmd_parse_checkov)

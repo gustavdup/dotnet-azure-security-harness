@@ -40,7 +40,7 @@ GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
 # .github/workflows/pr-gate.yml (the `job-status --check` arguments of each job).
 CHECK_JOB = {
     "PR-04": "Secrets (Gitleaks, key files)", "PR-04-KEYS": "Secrets (Gitleaks, key files)",
-    "PR-02": "Semgrep CE and ABP guard", "PR-05": "Semgrep CE and ABP guard",
+    "PR-02": "Semgrep CE and ABP guard", "PR-02-HX": "Semgrep CE and ABP guard", "PR-05": "Semgrep CE and ABP guard",
     "PR-01": "Build, NuGet Audit, analysers and tests", "PR-01-CA": "Build, NuGet Audit, analysers and tests",
     "PR-01-MED": "Build, NuGet Audit, analysers and tests", "PR-06": "Build, NuGet Audit, analysers and tests",
     "PR-06-SEC": "Security tests (T01-T04 and yours)",

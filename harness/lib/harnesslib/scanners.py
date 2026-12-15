@@ -375,21 +375,37 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
 # --------------------------------------------------------------------------- key files
 
 
-def scan_key_files(files: list[str], read_text, extensions: list[str], pem_marker: str, allowlist: list[str]) -> Outcome:
-    """PR-04-KEYS over the tracked file list (git ls-files). read_text(path) returns text or ''."""
+def snk_kind(data: bytes) -> str:
+    """"public" for a strong-name public key (a PUBLICKEYBLOB, bType 0x06 with RSA1 at byte 8, or the
+    `sn -p` file: a 12-byte header, then that blob, RSA1 at byte 20); "private" for anything else,
+    a PRIVATEKEYBLOB (bType 0x07, RSA2) included. Fail closed: what is not clearly public is a key."""
+    if len(data) >= 12 and data[0] == 0x06 and data[8:12] == b"RSA1" and b"RSA2" not in data:
+        return "public"
+    if len(data) >= 24 and data[12] == 0x06 and data[20:24] == b"RSA1" and b"RSA2" not in data:
+        return "public"
+    return "private"
+
+
+def scan_key_files(files: list[str], read_text, extensions: list[str], pem_marker: str, allowlist: list[str],
+                   read_bytes=None, content_checked: tuple = (".pem", ".snk")) -> Outcome:
+    """PR-04-KEYS over the tracked file list (git ls-files). read_text(path) returns text or '';
+    read_bytes(path) returns bytes or b'' (a .snk is binary)."""
     exts = tuple(e.lower() for e in extensions)
-    hits = []
+    hits: list[tuple[str, str, str]] = []
     for f in files:
         if f in allowlist:
             continue
         low = f.lower()
         if low.endswith(exts):
-            hits.append(f)
-        elif low.endswith(".pem") and pem_marker in (read_text(f) or ""):
-            hits.append(f)
+            hits.append((f, "key-file", "key material committed: rotate and remove"))
+        elif ".pem" in content_checked and low.endswith(".pem") and pem_marker in (read_text(f) or ""):
+            hits.append((f, "pem-private-key", "PEM file with a private key: rotate and remove"))
+        elif ".snk" in content_checked and low.endswith(".snk") and snk_kind(read_bytes(f) if read_bytes else b"") == "private":
+            hits.append((f, "snk-private-key", "strong-name key file with the private key: rotate and remove"))
     if hits:
-        return Outcome("FAIL", "key_material_committed", 0, 1, new_findings=len(hits), detail="rotate and remove: " + _short(hits),
-                       findings=[{"file": f, "line": None, "message": "key material committed: rotate and remove"} for f in hits])
+        return Outcome("FAIL", "key_material_committed", 0, 1, new_findings=len(hits),
+                       detail="rotate and remove: " + _short(h[0] for h in hits),
+                       findings=[{"file": f, "line": None, "rule": rule, "message": msg} for f, rule, msg in hits])
     return Outcome("PASS", "ok", 1, 1)
 
 
@@ -419,8 +435,38 @@ def fingerprint(rule: str, path: str, lines: str) -> str:
     return hashlib.sha256(f"{rule}|{path}|{norm}".encode()).hexdigest()[:24]
 
 
+SEMGREP_CHECKS = ("PR-02", "PR-02-HX", "PR-05")
+
+
+def semgrep_check(rule: str) -> str:
+    """The check a Semgrep rule reports to: PR-05 for the ABP guard rules (harness-abp-*), PR-02-HX
+    for the harness's other own rules (harness-*: high confidence, own rollout mode, default block),
+    PR-02 for the registry packs (p/csharp, p/secrets) and a product's own extra rules."""
+    if rule.startswith("harness-abp-"):
+        return "PR-05"
+    if rule.startswith("harness-"):
+        return "PR-02-HX"
+    return "PR-02"
+
+
+def _semgrep_fp(r: dict) -> tuple[str, str]:
+    rule = str(r.get("check_id", "")).rsplit(".", 1)[-1]
+    return rule, fingerprint(rule, str(r.get("path")), (r.get("extra") or {}).get("lines", ""))
+
+
+def semgrep_baseline(report: Path, note: str = "") -> dict:
+    """A dated-baseline file (rollout.yml baselines.semgrep) holding every finding of a Semgrep JSON
+    report: {"note", "fingerprints"}. Run it on a full scan (no --baseline-commit) of the default
+    branch; harnesslib semgrep-baseline writes it (harness/README.md#rollout-dates)."""
+    data = json.loads(Path(report).read_text(encoding="utf-8"))
+    fps = sorted({_semgrep_fp(r)[1] for r in data.get("results") or []})
+    return {"note": note or "Semgrep backlog fingerprints (harnesslib.scanners.fingerprint). Expiry in rollout.yml baselines.semgrep.",
+            "fingerprints": fps}
+
+
 def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str]) -> dict[str, Outcome]:
-    """PR-02 (registry packs + harness SAST rules) and PR-05 (harness-abp-* guard rules).
+    """PR-02 (registry packs and a product's own rules), PR-02-HX (the harness's own SAST rules,
+    harness-* other than harness-abp-*) and PR-05 (harness-abp-* guard rules).
 
     diff_aware: the scan used --baseline-commit, so every reported finding is new.
     Otherwise findings whose fingerprint is in the dated baseline are backlog.
@@ -430,22 +476,22 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         results = data["results"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         o = Outcome("INFRA", "semgrep_report_unreadable", detail=str(exc)[:200])
-        return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
+        return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     fatal = [e for e in data.get("errors") or [] if str(e.get("level", "")).lower() == "error"
              and "rule" in str(e.get("type", "")).lower()]
     if fatal:
         o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
-        return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
+        return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     scanned = (data.get("paths") or {}).get("scanned")
     if not diff_aware and isinstance(scanned, list) and not scanned:
         # A full scan that read no file is no pass (an ignore file or exclude took everything out).
         o = Outcome("INFRA", "semgrep_nothing_scanned", detail="Semgrep scanned 0 files")
-        return {"PR-02": o, "PR-05": Outcome(o.status, o.reason, detail=o.detail)}
-    buckets = {"PR-02": {"new": [], "backlog": []}, "PR-05": {"new": [], "backlog": []}}
-    found: dict[str, list[dict]] = {"PR-02": [], "PR-05": []}
+        return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
+    buckets = {c: {"new": [], "backlog": []} for c in SEMGREP_CHECKS}
+    found: dict[str, list[dict]] = {c: [] for c in SEMGREP_CHECKS}
     for r in results:
-        rule = str(r.get("check_id", "")).rsplit(".", 1)[-1]
-        check = "PR-05" if rule.startswith("harness-abp-") else "PR-02"
+        rule, fp = _semgrep_fp(r)
+        check = semgrep_check(rule)
         mv = (r.get("extra") or {}).get("metavars") or {}
         cls = (mv.get("$CLASS") or {}).get("abstract_content", "")
         method = (mv.get("$METHOD") or {}).get("abstract_content", "")
@@ -457,13 +503,12 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         if check == "PR-05" and _allowed(cls, method, allow):
             continue
         item = f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')}"
-        fp = fingerprint(rule, str(r.get("path")), (r.get("extra") or {}).get("lines", ""))
         kind = "backlog" if (not diff_aware and fp in baseline) else "new"
         buckets[check][kind].append(item)
         # Rule id only, plus the message of the harness's own ABP rules. Never the matched lines.
         msg = rule + (f": {(r.get('extra') or {}).get('message', '')}" if check == "PR-05" else "")
         found[check].append({"file": r.get("path"), "line": (r.get("start") or {}).get("line"), "rule": rule,
-                             "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]})
+                             "fingerprint": fp, "message": ("(backlog) " if kind == "backlog" else "") + msg[:250]})
     out = {}
     for check, b in buckets.items():
         if b["new"] or b["backlog"]:

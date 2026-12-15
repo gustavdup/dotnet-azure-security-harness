@@ -28,11 +28,14 @@ rules:
   abp-connection-string-password-first: "Rotate the database password. Keep the connection string without a password in the repo; use managed identity or Key Vault."
   abp-storage-account-key: "Rotate the storage account key in Azure, then use managed identity or a Key Vault reference."
   abp-key-container-file: "Remove the key file from the repo and rotate the key or certificate it holds. Store it in Key Vault."
+  key-file: "Remove the key file from the repo and rotate the key or certificate it holds. Store it in Key Vault."
+  pem-private-key: "Remove the PEM file and rotate the private key it holds. Store it in Key Vault."
+  snk-private-key: "Remove the .snk and make a new strong-name key pair (sn -k) kept outside the repo. Commit only the public key (sn -p key.snk public.snk) and delay-sign, or sign in a trusted pipeline. A public-only .snk passes."
   pkcs12-file: "Remove the key file from the repo and rotate the key or certificate it holds. Store it in Key Vault."
   "*-api-key": "Revoke the key at the provider, issue a new one and keep it in a GitHub secret or Key Vault."
   generic-api-key: "Treat it as leaked: revoke it at the source, then keep the new value in Key Vault or a GitHub secret."
 
-  # Semgrep (PR-02, PR-05)
+  # Semgrep (PR-02, PR-02-HX, PR-05)
   "harness-abp-*": "Add [AbpAuthorize(...)] to the method or class. If it must be anonymous, add it to the T01 allowlist (app.yml anonymous_allowlist_file) with a reason."
   harness-efcore-raw-sql-concatenation: "Use FromSqlInterpolated or parameters (SqlParameter) instead of building SQL text from strings."
   csharp-sqli: "Pass user input as a parameter (SqlParameter, FromSqlInterpolated), never by building the SQL string."
@@ -83,6 +86,7 @@ checks:
   PR-01-CA: { what: "A .NET security analyser flagged this code.", fix: "Read the rule message and fix the code." }
   PR-01-MED: { what: "A package has a known Moderate vulnerability.", fix: "Upgrade the package, or add a dated suppression." }
   PR-02: { what: "Semgrep found a security issue in the changed code.", fix: "Read the rule and fix the code at that line." }
+  PR-02-HX: { what: "A harness Semgrep rule (high confidence) found a security issue, for example SQL built from strings.", fix: "Read the rule and fix the code at that line." }
   PR-03: { what: "Dependency review rejected a dependency change.", fix: "Open the {job} log for the package and advisory." }
   PR-04: { what: "A secret is committed.", fix: "Treat it as leaked: rotate it at the source today, then remove it and use Key Vault or a GitHub secret. Secrets cannot be suppressed." }
   PR-04-KEYS: { what: "A key or certificate file is committed.", fix: "Remove the file and rotate the key it holds. Store keys in Key Vault." }
