@@ -646,9 +646,10 @@ def test_setup_teardown_deletes_the_group_only_when_setup_created_it(tmp_path):
 
 def test_setup_refuses_names_that_could_change_a_query(tmp_path):
     for key, bad in (("DCR_NAME", "x' || name!='"), ("IDENTITY_NAME", "id x"), ("DASHBOARD_NAME", "a'b"),
-                     ("SUBSCRIPTION_ID", "0000 --help"), ("AG_PAGE_NAME", "ag'"), ("RULE_NAMES", "other")):
+                     ("SUBSCRIPTION_ID", "0000 --help"), ("AG_PAGE_NAME", "ag x"), ("RULE_NAMES", "other")):
         for args in (("--dry-run",), ("--add-repo", "owner/x"), ("--only", "missed-run-rules"), ("--adopt",), ("--teardown",)):
-            p, calls, _ = _setup(tmp_path, *args, extra=f"{key}='{bad}'\n".replace("''", "'"))
+            # load_config strips one pair of outer quotes: a quote inside the value stays.
+            p, calls, _ = _setup(tmp_path, *args, extra=f"{key}='{bad}'\n")
             assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (key, args, p.stderr)
             assert "deployment" not in calls and "delete" not in calls
 

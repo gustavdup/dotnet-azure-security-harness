@@ -676,10 +676,18 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes
 
 `--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
 exports (only when they send to this install's workspace), the escalation identity's subscription
-role, then the workspace (permanently) and the resource group (with the identity in it). With an
-existing workspace it deletes only the harness resources: those tagged `harness-install=<stem>`,
-and for an install from before 3.2.0 (no tags) the old `harness-*`, `ag-harness-*`,
-`la-harness-*` names. `--keep-github` leaves the five GitHub
+role, then the workspace (permanently) and the resource group (with the identity in it), but the
+group only when setup created it (tag `managed-by=harness-setup`, or `harness=setup` before
+3.2.0). In a group setup did not create, or with an existing workspace, it deletes only the
+harness resources: those tagged `harness-install=<stem>`, and for an install from before 3.2.0
+(no tags) the old `harness-*`, `ag-harness-*`, `la-harness-*`, `wt-harness-*` names of the
+harness resource types only. `--teardown --dry-run` prints the plan and deletes nothing.
+
+Retention is never lowered: setup reads the workspace and `HarnessResults_CL` retention and keeps
+the current value when `setup.env` asks for less (shrinking deletes older rows). Pass
+`--lower-retention` to shrink it on purpose. `--adopt` records the current retention in
+`setup.env`. Every name and id in `setup.env` is checked against a strict pattern when it is
+loaded; an invalid one stops the run with the key to fix. `--keep-github` leaves the five GitHub
 variables. `--only dashboard` deploys just the Grafana dashboard (3.1), for example after changing
 it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the two
 missed-run rules after 2.11 passes (2.1).
