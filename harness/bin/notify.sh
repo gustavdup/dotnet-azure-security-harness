@@ -13,9 +13,9 @@ if [ -n "$verdict" ]; then args+=(--verdict "$verdict"); fi
 if [ -n "$payloads" ]; then args+=(--payloads "$payloads"); fi
 # Dashboard rows always come from this run's verdict, even when its rows are not sent as payloads.
 if [ -f harness-out/archive/verdict.json ]; then args+=(--rows-verdict harness-out/archive/verdict.json); fi
-python -m harnesslib notify "${args[@]}"
+python -P -m harnesslib notify "${args[@]}"
 echo "code=$?" >> "${GITHUB_OUTPUT:-/dev/null}"
-python -m harnesslib history --verdict harness-out/archive/verdict.json --archive harness-out/archive \
+python -P -m harnesslib history --verdict harness-out/archive/verdict.json --archive harness-out/archive \
   --history "harness-state/history/${wf}.json"
-python "$HARNESS_HOME/report/build_dashboard.py" --results harness-out/results \
+python -P "$HARNESS_HOME/report/build_dashboard.py" --results harness-out/results \
   --history "harness-state/history/*.json" --out harness-out/dashboard/dashboard.html
