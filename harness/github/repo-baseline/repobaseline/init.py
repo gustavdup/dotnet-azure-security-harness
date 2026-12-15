@@ -368,6 +368,35 @@ def harness_source_from(tree: Path) -> str:
     return m.group(1) if m else ""
 
 
+# The callers' trigger lines for the default branch, as in harness/templates/caller/*.yml.
+CALLER_BRANCH_LINE = re.compile(r"^(?P<lead>\s*branches:\s*)\[[^\]\n]*\](?P<mark>\s*# your default branch\b.*)$", re.M)
+BRANCH_CALLERS = ("pr-gate.yml", "codeql.yml", "dependabot-auto-merge.yml")
+
+
+def default_branch(runner, owner_name: str, repo: str) -> str:
+    """The repo's default branch from GitHub; '' if it cannot be read."""
+    meta = runner.get(f"repos/{owner_name}/{repo}")
+    return str((meta.data or {}).get("default_branch") or "") if meta.ok else ""
+
+
+def set_caller_branches(repo_root: Path, branch: str) -> tuple[list[Path], list[str]]:
+    """Point the copied callers' marked `branches:` lines at the default branch. Returns (files
+    changed, callers still to copy). A branch name that needs YAML quoting is written quoted."""
+    changed, missing = [], []
+    value = branch if re.fullmatch(r"[A-Za-z0-9._/-]+", branch) else '"' + branch.replace('"', '\\"') + '"'
+    for name in BRANCH_CALLERS:
+        f = Path(repo_root) / ".github" / "workflows" / name
+        if not f.is_file():
+            missing.append(name)
+            continue
+        text = f.read_text(encoding="utf-8")
+        new = CALLER_BRANCH_LINE.sub(lambda m: f"{m.group('lead')}[{value}]{m.group('mark')}", text)
+        if new != text:
+            f.write_text(new, encoding="utf-8")
+            changed.append(f)
+    return changed, missing
+
+
 def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path: Path, runner,
         answers: Answers | None, yes: bool, inp=input, harness_source: str = "") -> tuple[int, Path | None]:
     """Returns (exit code, path of the written baseline.toml or None)."""
@@ -395,4 +424,14 @@ def run(owner: str, repo: str, repo_root: Path, settings_rel: str, template_path
     for p in write_all(repo_root, settings_rel, Path(template_path).read_text(encoding="utf-8"), answers, vis,
                        harness_source):
         print(f"wrote {p}")
+    branch = default_branch(runner, owner, repo)
+    if branch:
+        changed, missing = set_caller_branches(repo_root, branch)
+        for p in changed:
+            print(f"wrote {p} (branches: [{branch}], the default branch)")
+        if missing:
+            print(f"default branch: {branch}. When you copy {', '.join(missing)} from harness/templates/caller/, set "
+                  f"its `branches: [main]` lines to [{branch}] (or run init again after copying).")
+    else:
+        print("WARNING: could not read the default branch; check the callers' `branches:` lines by hand.")
     return 0, repo_root / settings_rel / "baseline.toml"

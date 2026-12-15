@@ -10,6 +10,8 @@ HX-VERSIONS (nightly-estate, rollout mode block-new):
     or updates.yml and dependabot.yml disagree (jobs, schedule, the three groups per job);
 - backlog findings (they warn):
     a component more than `behind_warn_days` behind the oldest newer release;
+    a product repo's caller (pr-gate, codeql, dependabot-auto-merge) whose triggers leave out the
+    repo's default branch (`branches: [main]` on a repo whose default branch is not main);
     a Dependabot pull request, single or grouped, open longer than `pr_open_warn_days`
     (default from the schedule: daily 7, weekly 14, monthly 35 days);
     a reader token that expires within `token_warn_days`;
@@ -572,6 +574,7 @@ class Report:
     components: list[dict] = field(default_factory=list)
     jobs: list[dict] = field(default_factory=list)
     tokens: list[dict] = field(default_factory=list)
+    callers: list[dict] = field(default_factory=list)      # product repo: callers that miss the default branch (WARN)
     inventory: list[str] = field(default_factory=list)
     summary: dict = field(default_factory=dict)
 
@@ -788,6 +791,59 @@ def _schedules(dependabot_yml: Path, cfg_updates: U.UpdatesConfig) -> dict[str, 
     return out
 
 
+BRANCH_CALLED = ("pr-gate.yml", "codeql.yml", "dependabot-auto-merge.yml")
+
+
+def caller_branch_problems(repo: Path, branch: str) -> list[tuple[str, str]]:
+    """(file, problem) for each workflow that calls the harness pr-gate, codeql or dependabot-auto-merge
+    and whose pull_request or push trigger leaves out the default branch: with `branches: [main]` on a
+    repo whose default branch is master, the gate never runs and nothing turns red. No `branches:`
+    filter means every branch."""
+    import fnmatch
+    out = []
+    for f in sorted((Path(repo) / ".github" / "workflows").glob("*.y*ml")):
+        try:
+            doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        calls = [str(j.get("uses", "")) for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)]
+        if not any(u.partition("@")[0].rsplit("/", 1)[-1] in BRANCH_CALLED and "/.github/workflows/" in u for u in calls):
+            continue
+        on = doc.get("on", doc.get(True))
+        if not isinstance(on, dict):
+            continue
+        rel = str(f.relative_to(repo))
+        for event in ("pull_request", "push"):
+            if event not in on or not isinstance(on[event], dict):
+                continue
+            pats = on[event].get("branches")
+            ignore = on[event].get("branches-ignore")
+            if pats is not None:
+                pats = [pats] if isinstance(pats, str) else list(pats)
+                if not any(fnmatch.fnmatchcase(branch, str(x)) for x in pats):
+                    out.append((rel, f"{event} runs on {pats}, not the default branch {branch}: set branches: [{branch}]"))
+            elif ignore is not None:
+                ignore = [ignore] if isinstance(ignore, str) else list(ignore)
+                if any(fnmatch.fnmatchcase(branch, str(x)) for x in ignore):
+                    out.append((rel, f"{event} ignores the default branch {branch} (branches-ignore)"))
+    return out
+
+
+def caller_branch_rows(lk: Lookups, repo: Path, repo_name: str) -> list[dict]:
+    """WARN rows for HX-VERSIONS: callers whose triggers miss the repo's default branch (read from GitHub)."""
+    try:
+        code, body = lk.gh_get(f"/repos/{repo_name}")
+    except Exception:  # noqa: BLE001 - a lookup problem here must not hide the rest of HX-VERSIONS
+        return []
+    branch = str((body or {}).get("default_branch") or "") if code == 200 and isinstance(body, dict) else ""
+    if not branch:
+        return []
+    return [{"id": "caller-branches", "name": f, "state": "WARN", "note": msg, "file": f}
+            for f, msg in caller_branch_problems(repo, branch)]
+
+
 def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dict, tokens: dict[str, str] | None = None,
                 updates_path: Path | None = None, harness_source: str = "", home: Path | None = None) -> tuple[Outcome, Report]:
     """harness_source set: a product repo's run. The inventory is the product's own pins
@@ -847,7 +903,10 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
     if tokens and lk.token_probe:
         rep.tokens = token_rows(lk.token_probe, tokens, now, int(cfg.get("token_warn_days", 14)))
 
-    rows = rep.components + rep.jobs + rep.tokens
+    if harness_source:
+        rep.callers = caller_branch_rows(lk, repo, repo_name)
+
+    rows = rep.components + rep.jobs + rep.tokens + rep.callers
     fails = [r for r in rows if r["state"] == "FAIL"]
     warns = [r for r in rows if r["state"] == "WARN"]
     infra = [r for r in rows if r["state"] == "INFRA"]

@@ -198,6 +198,30 @@ class CliTests(unittest.TestCase):
             self.assertEqual((code, written), (3, None))
             self.assertFalse((Path(d) / ".harness").exists())
 
+    def test_the_callers_follow_the_default_branch(self):
+        """3.1.1: init reads the default branch and sets the callers' marked `branches:` lines."""
+        tpl = Path(__file__).resolve().parents[3] / "templates" / "caller"
+        with tempfile.TemporaryDirectory() as d:
+            wf = Path(d) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            for name in ("pr-gate.yml", "codeql.yml"):
+                (wf / name).write_text((tpl / name).read_text())
+            routes = org_routes()
+            routes["repos/acme/app"] = Response(200, {"visibility": "private", "owner": {"type": "Organization"},
+                                                      "default_branch": "master"})
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                code, _ = I.run("acme", "app", Path(d), ".harness", TEMPLATE, Fake(routes), answers(), True)
+            self.assertEqual(code, 0)
+            gate = (wf / "pr-gate.yml").read_text()
+            self.assertEqual(gate.count("branches: [master]  # your default branch"), 2)
+            self.assertNotIn("branches: [main]", gate + (wf / "codeql.yml").read_text())
+            self.assertIn("dependabot-auto-merge.yml", out.getvalue())     # not copied yet: told what to set
+            # Idempotent, and a repo on main keeps main.
+            self.assertEqual(I.set_caller_branches(Path(d), "master"), ([], ["dependabot-auto-merge.yml"]))
+            I.set_caller_branches(Path(d), "main")
+            self.assertEqual((wf / "pr-gate.yml").read_text(), (tpl / "pr-gate.yml").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

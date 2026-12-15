@@ -415,7 +415,7 @@ pip install --require-hashes -r harness/requirements.txt -r harness/requirements
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (for example 3.1.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (for example 3.1.1). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
@@ -601,7 +601,7 @@ own reusable workflows and pinned third-party ones are not affected. Exactly one
 `verdict` (job id or `name:`), the caller's, and it must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `3.1.0 (OWNER/dotnet-security-harness)`; anything else (for
+version and source, for example `3.1.1 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -662,18 +662,22 @@ public and neither step is needed.
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v3.1.0, the harness at `OWNER/dotnet-security-harness` and the product
+The examples use release v3.1.1, the harness at `OWNER/dotnet-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v3.1.0 -R OWNER/dotnet-security-harness        # the image digest is in the notes
-   git clone --branch v3.1.0 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.1.1 -R OWNER/dotnet-security-harness        # the image digest is in the notes
+   git clone --branch v3.1.1 https://github.com/OWNER/dotnet-security-harness
    git -C dotnet-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace `OWNER` and `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v3.1.0`. Dependabot then bumps both.
+   tag, for example `@<40-char sha> # v3.1.1`. Dependabot then bumps both.
+   The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
+   branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
+   (step 5) sets them from the repo, and HX-VERSIONS warns when a caller leaves the default
+   branch out.
 3. Copy `harness/templates/settings/` to `.harness/` and `harness/templates/dependabot/dependabot.yml`
    to `.github/dependabot.yml`. Set `.harness/app.yml` (where the solution, `global.json`, infra
    and test projects are; `infra_dir: none` when the repo has no Bicep) and the dates in
@@ -711,15 +715,15 @@ product repo, gated by its own `verdict`.
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
 
-The example releases 3.1.0.
+The example releases 3.1.1.
 
-1. Merge the change with `harness/VERSION` (`3.1.0`) and a `harness/CHANGELOG.md` entry.
-2. Run the `release` workflow on `main` with that version (`3.1.0`). It builds `harness/Dockerfile` (the
-   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.0`,
+1. Merge the change with `harness/VERSION` (`3.1.1`) and a `harness/CHANGELOG.md` entry.
+2. Run the `release` workflow on `main` with that version (`3.1.1`). It builds `harness/Dockerfile` (the
+   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.1`,
    checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/v3.1.0` cut from that `main` commit, set `HARNESS_IMAGE` in the four
+3. On a branch `release/v3.1.1` cut from that `main` commit, set `HARNESS_IMAGE` in the four
    reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
-   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.0@sha256:<digest>`
-   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.0` and create the GitHub release with the digest in its notes.
+   dependabot-auto-merge; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.1@sha256:<digest>`
+   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.1` and create the GitHub release with the digest in its notes.
    This step is done by a person with a token that may change workflow files: a workflow's own
    `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.
