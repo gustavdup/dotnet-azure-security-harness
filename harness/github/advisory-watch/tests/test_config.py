@@ -107,13 +107,23 @@ def test_no_section_and_no_default_is_a_configuration_error(tmp_path):
         load_rules(tmp_path / "alert-routes.yml")
 
 
-def test_cli_reads_rules_from_alert_routes_and_notes_the_old_file(tmp_path, capsys):
-    """--rules pointing at a 3.2.x paging-rules.yml still runs (3.3.x), with the note on stderr."""
+def test_cli_reads_rules_from_alert_routes_and_notes_the_old_file(tmp_path, capsys, monkeypatch):
+    """--rules pointing at a 3.2.x paging-rules.yml still runs (3.3.x), with the note on stderr.
+    No HTTP client is built (it imports ssl, which the socket guard breaks): the rules are read first."""
+    import advisory_watch.cli as cli
+
+    class Stop(Exception):
+        pass
+
+    def no_http(**_):
+        raise Stop
+    monkeypatch.setattr(cli, "Http", no_http)
     cfg = tmp_path / "c.yml"
     cfg.write_text("feeds: {cisa_kev: {enabled: false}}\nsinks: [{type: stdout}]\n")
     (tmp_path / "stack-manifest.yml").write_text((ROOT / "stack-manifest.yml").read_text())
     (tmp_path / "paging-rules.yml").write_text(LEGACY)
-    main(["--config", str(cfg), "--rules", str(tmp_path / "paging-rules.yml"), "--state-dir", str(tmp_path / "s")])
+    with pytest.raises(Stop):
+        main(["--config", str(cfg), "--rules", str(tmp_path / "paging-rules.yml"), "--state-dir", str(tmp_path / "s")])
     assert "paging-rules.yml is read for 3.3.x only" in capsys.readouterr().err
 
 
