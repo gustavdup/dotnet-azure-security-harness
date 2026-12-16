@@ -562,10 +562,14 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch` and `EST-01`, only for KEV sources (`cisa_kev`, `EST-01`,
-  `dependabot-kev`), only with `page=true`. A critical advisory on an internet-facing component
+- `page`: only for `advisory-watch`, `EST-01` and `EST-07`, only for KEV sources (`cisa_kev`,
+  `EST-01`, `dependabot-kev`), only with `page=true`. EST-07 sends `dependabot-kev` the first night
+  it sees an app Dependabot alert whose CVE is in KEV (one page per alert; later nights go to the
+  summary only), not when the alert is overdue. No page when the KEV catalogue cannot be read
+  (EST-07 is then INFRA `kev_join_unavailable`). A critical advisory on an internet-facing component
   that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
-  hours (`advisory_watch.notify_when` in `alert-routes.yml`, the one place since 3.3.0).
+  hours (`advisory_watch.notify_when` in `alert-routes.yml`, the one place since 3.3.0). "Open"
+  means no decision in `<settings>/advisory-decisions.yml` (see the advisory watch README).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule `harness-w6-kev-page`
   turns that row into an SMS and voice page through `ag-harness-page` (with escalation).
 - `teams`: Teams post plus a `HarnessResults_CL` row.

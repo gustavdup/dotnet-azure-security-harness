@@ -135,6 +135,15 @@ code: a `page_when` rule without `kev: true` is a configuration error. A match *
 |---|---|---|
 | `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours |
 
+"Open" means no decision yet in `<settings>/advisory-decisions.yml` (advisory id, component id,
+`affected` or `not_affected`, owner, date; template in `harness/templates/settings/`). From the run
+that first sees such a match, every run writes it to `advisory-open-items.json` in the run archive
+with a fixed `due` (first seen plus the hours above). The notify step sends it to
+`HarnessResults_CL` as an `advisory_item` row (state Open), so the Azure overdue rule escalates it
+once `due` passes. A decision sends it once more as Resolved and ends the tracking. The item stays
+open after the advisory leaves the feed's window, and a baseline never absorbs it. A malformed
+decisions file is a configuration error (INFRA), never read as "no decisions".
+
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
 the rules file says; this is enforced in the code and in the payload schema
@@ -211,7 +220,13 @@ because its `seen` mixed alerted and absorbed matches.
 
 - The dedup key is `check_id:feed:advisory_id:component_id`. A match is marked
   seen only after every sink on its route accepted it, so a Teams outage means
-  a retry next hour, not a lost alert.
+  a retry next hour, not a lost alert. In CI the watch's own sink is the file
+  the notify step reads, so the workflow saves the watch state only when notify
+  delivered everything (Teams, and Azure Monitor when it is on). A failed Azure
+  login or Logs Ingestion call leaves the state unsaved and the run red; the
+  next run finds the same matches and sends them again (a KEV page included).
+- A match that was alerted is sent again when its level rises: low confidence
+  to high, or not paging to paging (for example after a manifest fix).
 - A feed counts as unseeded until its first successful run, so a feed that was
   INFRA during a baseline is still baselined (with `--baseline-if-missing`)
   when it recovers, instead of flooding.
@@ -266,6 +281,14 @@ are not wanted. Locally, `--baseline` with a throwaway `--state-dir` shows what
 the baseline would record.
 
 ## Known limits
+
+- **Lookback windows.** GitHub Advisory Database (30 days `updated`), NVD (7
+  days), MSRC (45 days) and dotnet/announcements (newest 50 issues) read a
+  window. When the manifest changes (a component, package or version), each of
+  these feeds reads a long history once on its next good run (GHSA without the
+  window, NVD 119 days, MSRC 400 days, 100 announcements), so a new component
+  or a corrected version is checked against older advisories too. The summary
+  says `full_history: true` for that run.
 
 - **Prototype language.** The original design assumed PowerShell 7 for harness glue and "no
   Python toolchain". This was built in Python 3.12 on request; the team should

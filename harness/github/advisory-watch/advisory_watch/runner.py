@@ -11,6 +11,8 @@ first good run) holds back the flood but never the knowledge (3.3.0 review I5):
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -24,11 +26,14 @@ from .manifest import ConfigError
 from .matching import match_all
 from .models import Component, Match, severity_rank
 from .rules import Rules, notify_rule, should_page
+from .tracking import ITEMS_SCHEMA
 from .sinks import Sink, SinkError
 from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
 
 EXIT_OK, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+LEVEL_RANK = {"low": 0, "high": 1, "page": 2}   # an alerted match is re-sent when its level rises
+CVE_INDEX_MAX = 5000                            # CVEs remembered per component for the KEV join
 NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; the summary JSON lists all
 
 
@@ -40,6 +45,9 @@ class RunOptions:
     feeds: dict = field(default_factory=dict)  # feed_id -> {enabled, options...}
     only_feeds: list[str] | None = None
     result_file: Path | None = None
+    # I13: (advisory_id, component_id) -> decision, from advisory-decisions.yml (tracking.load_decisions)
+    decisions: dict = field(default_factory=dict)
+    open_items_file: Path | None = None   # where the tracked items go for the notify step
 
 
 def _log(msg: str) -> None:
@@ -67,7 +75,8 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
     if page:
         extra += f" Pages under rule '{rule}'."
     elif notify and notify.get("escalate_if_open_hours"):
-        extra += f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}')."
+        extra += (f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
+                  " record a decision (affected or not_affected) in advisory-decisions.yml to close it.")
     if adv.severity is None:
         extra += " The feed gives no severity; medium assumed."
     return P.make(
@@ -160,6 +169,58 @@ def run(
     any_infra = False
 
     absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
+    alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
+    cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
+    kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
+    tracked = state.data.setdefault("tracked", {})   # I13: seen key -> open item that must escalate
+    manifest_hash = hashlib.sha256(json.dumps(
+        [{"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
+          "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
+          "channel": c.dotnet_channel, "keywords": c.keywords} for c in components],
+        sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+    def consider(feed_id: str, m: Match, feed_baseline: bool) -> str | None:
+        """One match: "new" (alert queued), "seeded" (absorbed by a baseline) or None (nothing to do).
+        A match alerted before is sent again only when its level rose (low -> high -> page: 3.3.0
+        review I10); KEV and paging matches are never absorbed (I5)."""
+        key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
+        page, rule = should_page(m, rules)
+        level = "page" if page else ("high" if m.confidence == "high" else "low")
+        levels = state.feed(feed_id).setdefault("levels", {})
+        prev = levels.get(key, "page")   # a key without a level is never re-sent
+        nrule = None if page else notify_rule(m, rules)
+        hours = int((nrule or {}).get("escalate_if_open_hours") or 0)
+        if hours and (m.advisory.advisory_id, m.component.id) not in opts.decisions and key not in tracked:
+            # Tracked from the first run that sees it, alerted before or not (I13). due is fixed here.
+            due = (now + timedelta(hours=hours)).replace(microsecond=0)
+            tracked[key] = {"check_id": check, "feed": feed_id, "advisory_id": m.advisory.advisory_id,
+                            "component_id": m.component.id, "severity": m.severity, "title": m.advisory.title[:200],
+                            "url": m.advisory.url or None, "rule": (nrule or {}).get("name", "unnamed rule"),
+                            "first_seen": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                            "due": due.isoformat().replace("+00:00", "Z")}
+        upgrade = False
+        if state.is_seen(feed_id, key):
+            if LEVEL_RANK[level] <= LEVEL_RANK[prev]:
+                return None
+            upgrade = True
+        undecided = bool(hours) and (m.advisory.advisory_id, m.component.id) not in opts.decisions
+        must_alert = bool(m.advisory.kev) or page or undecided   # an undecided escalating match is never absorbed
+        if not upgrade and not must_alert and state.is_baseline_seen(feed_id, key):
+            if feed_baseline or LEVEL_RANK[level] <= LEVEL_RANK[prev]:
+                return None
+            upgrade = True
+        if feed_baseline and not must_alert and not upgrade:
+            state.mark_baseline(feed_id, key)
+            levels[key] = level
+            absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
+            return "seeded"
+        p = _match_payload(m, check, page, rule, run_url, nrule)
+        if upgrade:
+            p["dedup_key"] = f"{key}:{level}"   # a new key, so notify does not fold it into the open alert
+            p["summary"] = (f"Now {level} (was {prev}). " + p["summary"])[:1500]
+        alert_meta[id(p)] = (key, level)
+        alerts.append((p, "page" if page else "teams", feed_id))
+        return "new"
 
     for feed_id, cfg in opts.feeds.items():
         if opts.only_feeds and feed_id not in opts.only_feeds:
@@ -189,7 +250,9 @@ def run(
         fs["last_attempt"] = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         cache = copy.deepcopy(fs.get("cache") or {})
-        ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {}, now=now)
+        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash and not feed_baseline
+        ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {},
+                           now=now, full_history=full_history)
         try:
             result = adapter.fetch(ctx)
         except Exception as exc:  # fail closed: any error is INFRA for this feed only
@@ -217,24 +280,17 @@ def run(
         new = 0
         seeded = 0
         for m in matches:
-            key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
-            if state.is_seen(feed_id, key):
-                continue
-            page, rule = should_page(m, rules)
-            # KEV and paging matches are never absorbed, by any kind of baseline (and one absorbed
-            # earlier alerts once it becomes KEV).
-            must_alert = bool(m.advisory.kev) or page
-            if not must_alert and state.is_baseline_seen(feed_id, key):
-                continue
-            if feed_baseline and not must_alert:
-                state.mark_baseline(feed_id, key)
-                absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
-                seeded += 1
-                continue
-            alerts.append((_match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules)),
-                           "page" if page else "teams", feed_id))
-            new += 1
+            got = consider(feed_id, m, feed_baseline)
+            new += got == "new"
+            seeded += got == "seeded"
+            if m.confidence == "high" and not m.advisory.kev:
+                idx = cve_index.setdefault(m.component.id, {})
+                for cve in m.advisory.cves:
+                    idx.setdefault(str(cve).upper(), f"{feed_id} {m.advisory.advisory_id}")
+        if feed_id == "cisa_kev":
+            kev_run = (result.advisories, feed_baseline, {(m.advisory.advisory_id, m.component.id) for m in matches})
         fs["cache"] = cache
+        fs["manifest_hash"] = manifest_hash
         if feed_baseline:
             fs["baselined_at"] = utcnow_iso()
         status = "FAIL" if new else "PASS"
@@ -247,6 +303,7 @@ def run(
             "matches_high": sum(1 for m in matches if m.confidence == "high"),
             "new_alerts": new,
             "baseline_seeded": seeded,
+            "full_history": full_history,
             "notes": result.notes,
         }
         summary["feeds"][feed_id] = info
@@ -259,6 +316,33 @@ def run(
                 run_url,
             )
         )
+
+    # KEV join on CVE (3.3.0 review I11): a KEV entry whose CVE already matched a component through
+    # another feed (this run or an earlier one) is a KEV match for that component, whatever CISA's
+    # product spelling. It alerts (and pages) like any KEV match.
+    for cid in list(cve_index):
+        idx = cve_index[cid]
+        if len(idx) > CVE_INDEX_MAX:
+            cve_index[cid] = dict(list(idx.items())[-CVE_INDEX_MAX:])
+    if kev_run is not None:
+        kev_advs, kev_baseline, direct = kev_run
+        joined = 0
+        by_id = {c.id: c for c in components}
+        for adv in kev_advs:
+            for cid, idx in cve_index.items():
+                comp = by_id.get(cid)
+                if comp is None or (adv.advisory_id, cid) in direct:
+                    continue
+                hit = next((c for c in adv.cves if str(c).upper() in idx), None)
+                if hit:
+                    m = Match(adv, comp, "high", f"CVE {hit} already matched through {idx[str(hit).upper()]}", "critical")
+                    joined += consider("cisa_kev", m, kev_baseline) == "new"
+        info = summary["feeds"].get("cisa_kev")
+        if info is not None:
+            info["cve_join_alerts"] = joined
+            info["new_alerts"] = info.get("new_alerts", 0) + joined
+            if joined and info.get("status") == "PASS":
+                info["status"] = "FAIL"
 
     # A baseline run names what it absorbed, and a lost state also says what it could not compare.
     infra_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "INFRA")
@@ -309,17 +393,38 @@ def run(
         outcome = _deliver(sinks, p, route)
         if not any(s.accepts(route) for s in sinks):
             _log(f"no sink takes route {route!r}; {p['dedup_key']} was not sent anywhere")
+            outcome = "failed"   # nothing took it: never "seen" (3.3.0 review, scope 1 note)
         if outcome == "failed":
             delivery_failed += 1
         if p["status"] == "FAIL":
             if outcome == "ok":
-                state.mark_seen(feed_id, p["dedup_key"])
+                key, level = alert_meta.get(id(p), (p["dedup_key"], "page"))
+                state.mark_seen(feed_id, key)
+                state.feed(feed_id).setdefault("levels", {})[key] = level
                 summary["alerts"] += 1
                 summary["pages"] += int(p["page"])
             elif outcome == "deferred":
                 deferred += 1  # left unseen, sent on a later run; not INFRA
     for p in statuses:
         _deliver(sinks, p, "status")
+    # I13: every tracked item goes to the notify step each run, Open until a decision exists, then
+    # Resolved once (same dedup_key and due) and dropped from the state.
+    items = []
+    for key, t in sorted(tracked.items()):
+        dec = opts.decisions.get((t["advisory_id"], t["component_id"]))
+        item = {**t, "dedup_key": key, "state": "Resolved" if dec else "Open",
+                "summary": (f"Decided {dec['decision']} by {dec['owner']} on {dec['date']}." if dec
+                            else f"No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
+        items.append(item)
+    for item in items:
+        if item["state"] == "Resolved":
+            del tracked[item["dedup_key"]]
+    summary["open_items"] = sum(1 for i in items if i["state"] == "Open")
+    summary["resolved_items"] = sum(1 for i in items if i["state"] == "Resolved")
+    if opts.open_items_file is not None:
+        opts.open_items_file.parent.mkdir(parents=True, exist_ok=True)
+        opts.open_items_file.write_text(json.dumps({"schema": ITEMS_SCHEMA, "items": items}, indent=1, sort_keys=True) + "\n",
+                                        encoding="utf-8")
     summary["delivery_failed"] = delivery_failed
     summary["deferred"] = deferred
     summary["state_reset"] = bool(state_reset_reason)

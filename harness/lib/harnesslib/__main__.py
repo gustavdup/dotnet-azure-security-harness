@@ -723,7 +723,7 @@ def cmd_estate(a):
         def run():
             state = json.loads(Path(a.aw_state).read_text(encoding="utf-8")) if a.aw_state and Path(a.aw_state).exists() else None
             from advisory_watch.feeds.cisa_kev import URL
-            return estate.kev_sweep(http_json(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
+            return estate.kev_sweep(estate.fetch_kev(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
     elif a.check == "EST-07":
         def run():
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
@@ -731,17 +731,23 @@ def cmd_estate(a):
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
             from advisory_watch.feeds.cisa_kev import URL
             try:
-                kev = http_json(URL)
-            except Exception as exc:  # the KEV join is extra: without it alerts are classed by severity
-                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}); alerts classed by severity only", file=sys.stderr)
+                kev = estate.fetch_kev(URL)
+            except Exception as exc:  # EST-07 is INFRA kev_join_unavailable when alerts are open
+                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}: {exc})"[:300], file=sys.stderr)
                 kev = None
             rep: dict = {}
             o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
                                      {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
-                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader))
+                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
+                                     kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)))
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+            if a.pages_out:   # D5: a KEV-listed Dependabot alert pages the first night, not when overdue
+                from advisory_watch.payload import run_url_from_env
+                pages = estate.kev_alert_pages(rep, run_url_from_env())
+                Path(a.pages_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.pages_out).write_text("".join(json.dumps(p, sort_keys=True) + "\n" for p in pages), encoding="utf-8")
             n = (rep.get("summary") or {}).get("not_yet_due_critical_high")
             if n:
                 # Seen on the run page the first night; does not change the check's outcome.
@@ -1108,9 +1114,20 @@ def cmd_notify(a):
         rows += arows
         if note:
             print(f"::notice::{note}")
+    # I13: open advisory items (advisory_item rows with a due), so overdueBase escalates undecided N-9
+    # matches. Only the watch's own archive file; a bad file is a named INFRA, never a partial set.
+    items_bad = False
+    items = Path(a.archive) / "advisory-open-items.json"
+    if notify.schema_level() >= 2 and items.exists():
+        from advisory_watch.tracking import read_open_items
+        try:
+            rows += read_open_items(items)
+        except (OSError, ValueError) as exc:
+            print(f"::error::advisory_items_unreadable: {exc}"[:500])
+            items_bad = True
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
-    return run.exit_code
+    return 2 if items_bad else run.exit_code
 
 
 def cmd_heartbeat(a):
@@ -1213,6 +1230,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
+    s.add_argument("--pages-out", help="EST-07: write a page payload per KEV-listed Dependabot alert here (JSONL, for notify)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
     s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)
