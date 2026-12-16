@@ -80,6 +80,7 @@ APPLIED = {
     "PR-01-CA": "security analyser warnings, and the pragma, SuppressMessage, NoWarn or severity line that silences them "
                 "(finding: CAxxxx, or CAxxxx:path/in/repo)",
     "PR-05": "methods that may be called without a login; the login allowlist file mirrors them (finding: Namespace.Class.Method)",
+    "PR-04-KEYS": "a key file guard.yml key_file_allowlist lets through, one per line (finding: the file's repo path)",
 }
 # PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
 # edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
@@ -252,8 +253,11 @@ def gate_problem(g: Gate, today: date) -> str:
         elif cid == "WF-01":
             fix += ("; it no longer carries to WF-02: list `WF-02: { mode: block-new }` and baseline the "
                     "existing findings (harnesslib wf-baseline)")
-        elif cid in SECRET_CHECKS or cid == "PR-04-KEYS":
+        elif cid in SECRET_CHECKS:
             fix += "; a leaked secret is rotated, never excepted"
+        elif cid == "PR-04-KEYS":
+            fix += ("; a committed key is rotated and removed. A file that holds no secret is allowed by path: a "
+                    "guard.yml key_file_allowlist line with a PR-04-KEYS suppression")
         return f"{cid}: asks {asked}; {fix}"
     if cid in NEW_ALWAYS_BLOCKS:
         if g.kind in ("block", "block-new"):
@@ -405,6 +409,10 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             if problem:
                 out.errors.append(f"{where}: {problem}")
                 continue
+        if s.check == "PR-04-KEYS" and not s.approved_by:
+            # A locked check: an exception is approved by someone other than the owner, as for PR-02-HX.
+            out.errors.append(f"{where}: a PR-04-KEYS suppression needs approved_by (someone other than the owner)")
+            continue
         if s.check in FINGERPRINT_CHECKS:
             problem = fingerprint_suppression_problem(s)
             if problem:
@@ -420,10 +428,12 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             # A text compare: role names ("[Dev lead]", "[Security owner]") count as different even
             # when owners.yml maps both to the same person (harness/README.md#suppressions).
             out.errors.append(f"{where}: approver must not be the owner")
+            continue   # 3.3.0 final fix R1-M3: an invalid entry is never active, whoever reads `active`
         life = max_life_days(s.check, s.severity)
         if life is not None and (s.expires - s.created).days > life:
             what = f"a {s.check}" if s.check in MAX_LIFE_DAYS_BY_CHECK else f"a {s.severity}"
             out.errors.append(f"{where}: {what} exception may last at most {life} days ({s.created} to {s.expires})")
+            continue
         if s.expires < today:
             out.errors.append(f"{where} ({s.check} {s.finding}) expired on {s.expires}; owner {s.owner}")
             continue
@@ -457,8 +467,22 @@ def method_finding_problem(finding: str) -> str:
     return ""
 
 
+def key_path_finding_problem(finding: str) -> str:
+    """'' when a PR-04-KEYS suppression's finding is one repo-relative file path."""
+    f = finding.strip()
+    if not f or f.startswith("/") or "\\" in f or ".." in f.split("/") or "*" in f or any(ord(c) < 32 for c in f):
+        return f"a PR-04-KEYS suppression names one repo-relative file (no leading /, no .., no *), not {finding[:60]!r}"
+    return ""
+
+
 # check -> finding validator ('' when the finding is well formed).
-FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem}
+FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem, "PR-04-KEYS": key_path_finding_problem}
+
+
+def key_files_allowed(active) -> dict[str, str]:
+    """Repo path -> suppression id, from the active PR-04-KEYS suppressions. A key_file_allowlist line
+    lets a file through only when one of these names it (3.3.0 final fix R1-M2, as M33 for PR-05)."""
+    return {s.finding.strip(): s.id for s in active if s.check == "PR-04-KEYS"}
 
 
 def fingerprint_suppression_problem(s: Suppression) -> str:

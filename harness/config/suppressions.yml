@@ -13,7 +13,16 @@
 # - Only these checks take suppressions, because only for these does the harness apply them:
 #     PR-01, PR-01-MED  needs nuget_advisory_url: generated into NuGetAuditSuppress (harnesslib
 #                       nuget-props), so an expired entry stops suppressing the advisory.
+#     PR-01-CA          finding is one analyser rule, CAxxxx, or CAxxxx:path/in/repo for one file. It
+#                       covers the warning and the pragma, SuppressMessage, NoWarn or severity line.
+#     PR-02-HX          finding is the 24-character fingerprint `harnesslib locked-findings` prints
+#                       (one finding of a locked rule). Needs approved_by and compensating_control;
+#                       severity high (at most 30 days) or critical (7 days).
 #     PR-03             finding is a GHSA id, passed to the dependency review action's allow-ghsas.
+#     PR-04-KEYS        finding is the repo path of one key file that holds no secret; the same path
+#                       is listed in guard.yml key_file_allowlist. Needs approved_by.
+#     PR-05             finding is one method, Namespace.Class.Method, that may be called without a
+#                       login (up to 365 days); the login allowlist file mirrors it.
 #     PR-07             finding is a Checkov check id (CKV_AZURE_35), or CHECK_ID:resource for one
 #                       resource (CKV_AZURE_35:Microsoft.Storage/storageAccounts.storage). It covers
 #                       failed checks and `checkov:skip` comments.

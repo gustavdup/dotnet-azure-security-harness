@@ -95,6 +95,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -233,6 +234,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -318,6 +320,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     env:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
@@ -509,6 +512,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     env:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
@@ -618,6 +622,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -687,6 +692,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -760,6 +766,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -853,6 +860,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       results-digest: ${{ steps.digest.outputs.sha }}
@@ -920,6 +928,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
       actions: read                    # job log links in the fix-it summary (jobs API)
     env:
@@ -1165,6 +1174,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       actions: read                    # job log links (jobs API)
       pull-requests: write             # create or edit the one sticky comment
     env:
@@ -1224,6 +1234,7 @@ jobs:
     timeout-minutes: 10
     environment: harness-main          # deployment branches: main only, so the OIDC subject is environment-bound
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
       id-token: write                  # azure/login with OIDC, only when the Azure variables are set
     env:

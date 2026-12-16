@@ -12,6 +12,7 @@ jobs:
   harness:
     permissions:
       contents: read
+      packages: read           # the called jobs ask for it (pull the harness image)
     uses: ./.github/workflows/full-scan.yml
     with:
       settings-dir: .harness

@@ -6,5 +6,7 @@ version: 1
 # (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
 harness_anonymous_allowlist: []
 
-# PR-04-KEYS: repo paths of key files that are allowed, each with a suppression id in a comment.
+# PR-04-KEYS: repo paths of key files that hold no secret and may stay. A line counts only while an
+# active PR-04-KEYS suppression names the same path (suppressions.yml: owner, approver, reason,
+# expiry); a line without one fails HX-SUPPRESS.
 key_file_allowlist: []

@@ -142,6 +142,38 @@ def _central_for(config_dir: Path) -> Path:
     return config_dir if (config_dir / "checks.yml").exists() else paths.central_config()
 
 
+def settings_problems(config_dir: Path, f, today: date) -> list[str]:
+    """The settings files only the scheduled workflows read, loaded with the loaders that read them,
+    on every run (3.3.0 final fix R1-I5, R3-3, F4-7): alert-routes.yml (notify's routes and the advisory
+    watch's paging rules), advisory-decisions.yml and the stack manifest. A file they cannot load
+    fails HX-POLICY on the pull request that breaks it, instead of stopping every alert after the
+    merge. f(name) is the settings file the run uses (the product's, else the harness default)."""
+    from . import notify, paths   # notify puts the advisory watch package on sys.path
+    from advisory_watch import manifest as aw_manifest
+    from advisory_watch import rules as aw_rules
+    from advisory_watch import tracking as aw_tracking
+    out: list[str] = []
+    routes = f("alert-routes.yml")
+    loaders = [
+        ("alert-routes.yml", lambda: notify.load_routes(routes)),
+        ("alert-routes.yml advisory_watch", lambda: aw_rules.load_rules(routes)),
+        ("advisory-decisions.yml", lambda: aw_tracking.load_decisions(f("advisory-decisions.yml"), today)),
+    ]
+    own = Path(config_dir) / "stack-manifest.yml"
+    if own.exists():
+        loaders.append(("stack-manifest.yml", lambda: aw_manifest.load_manifest(own)))
+    elif not paths.is_central():
+        out.append(f"{own.name} is missing from the settings folder: the advisory watch and EST-01 match the repo's own "
+                   "stack (copy harness/templates/settings/stack-manifest.yml)")
+    for name, load in loaders:
+        try:
+            load()
+        except Exception as exc:  # noqa: BLE001 - any loader failure is a settings error, never a pass
+            msg = str(exc).strip() or type(exc).__name__
+            out.append(msg if msg.startswith(name.split()[0]) else f"{name}: {msg}")
+    return out
+
+
 def aggregate(
     results_dir: Path,
     config_dir: Path,
@@ -179,7 +211,7 @@ def aggregate(
         return v
 
     stale_skips = [f"skip allowlist entry for {cid} expired on {d}" for cid, d in registry.skip_allowlist.items() if d < today]
-    v.policy_errors = sup.errors + baseline_errors + stale_skips
+    v.policy_errors = sup.errors + baseline_errors + stale_skips + settings_problems(config_dir, f, today)
     v.expiring_soon = sup.expiring_soon
 
     owners = registry.owners(workflow)
