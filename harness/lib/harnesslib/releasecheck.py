@@ -1,0 +1,501 @@
+"""Release checks for the harness repo (fix-330 I6, M9; harness/README.md#releasing-the-harness).
+
+A release is three steps. Only step 2 is done by hand, and only the repo admin can do it (the v*
+tag ruleset):
+
+1. `release` workflow, step `build`, on main: `preflight` here, then build, push, SBOM and attest
+   the image built from main commit X. The run uploads the image reference as the artifact
+   `release-image-<version>`.
+2. The owner cuts the release commit T on X (harness/bin/pin-image.sh) and pushes the tag vX.Y.Z only.
+3. `release` workflow, step `publish`, on main: `verify` here, then the GitHub release.
+
+`verify` is also how a product repo's owner checks a release (harness/README.md#verifying-a-harness-release):
+
+  python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/dotnet-security-harness --git .
+
+Every row is PASS, FAIL, ERROR (could not check; never a pass) or NOT_CONFIGURED (only the
+attestation row, only when harness/config/release.yml says attestation: unavailable). The exit code
+is 0 only when no row is FAIL or ERROR.
+
+What `verify` checks for tag vV:
+- version: the tag is vX.Y.Z; harness/VERSION at the tag is X.Y.Z; CHANGELOG has its heading;
+- lineage: the tagged commit T has exactly one parent X, and X is on main (an ancestor of the
+  main ref);
+- reviewed: X reached main through a pull request (GitHub lists a pull request merged into main
+  whose merge commit is X) and "Final verdict" from GitHub Actions passed on its head commit. A
+  required approval is the branch ruleset's job, not checked here (a test repo may ask for none);
+- pins: X..T changes only the `# harness-image` lines, in every workflow that carries one (at
+  least MIN_PINNED), all to the same ghcr.io/<repo>:<version>@sha256:<digest>;
+- built: a successful `release` run on main for commit X uploaded that same reference;
+- attested: `gh attestation verify` of that reference for build provenance and for the CycloneDX
+  SBOM, signed by this repo's release.yml from refs/heads/main at source commit X.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+PASS, FAIL, ERROR, NOT_CONFIGURED = "PASS", "FAIL", "ERROR", "NOT_CONFIGURED"
+VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+TAG = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+)$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}$")
+MIN_PINNED = 5          # pr-gate, nightly-estate, advisory-watch, dependabot-auto-merge, full-scan
+REQUIRED_CHECK = "Final verdict"
+ACTIONS_APP_ID = 15368  # GitHub Actions: the app that reports the gate's "Final verdict"
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
+CONFIG_PATH = "harness/config/release.yml"
+SBOM_PREDICATE = "https://cyclonedx.org/bom"
+PIN_LOOSE = re.compile(r"^\s*HARNESS_IMAGE:.*#\s*harness-image\s*$")
+PIN_OLD = re.compile(r"^  HARNESS_IMAGE: .* # harness-image$")
+PIN_NEW = re.compile(r"^  HARNESS_IMAGE: '([^']+)' # harness-image$")
+
+
+@dataclass
+class Row:
+    check: str
+    outcome: str
+    detail: str
+
+
+@dataclass
+class ReleaseConfig:
+    attestation: str          # required | unavailable
+    reason: str
+
+
+def artifact_name(version: str) -> str:
+    return f"release-image-{version}"
+
+
+def image_name(repo: str) -> str:
+    return f"ghcr.io/{repo.lower()}"
+
+
+def parse_config(text: str | None) -> ReleaseConfig:
+    """harness/config/release.yml. A missing file means the default (attestation required); anything
+    unreadable or an unknown value raises ValueError (the caller reports ERROR)."""
+    if text is None:
+        return ReleaseConfig("required", "")
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{CONFIG_PATH}: top level must be a mapping")
+    unknown = set(data) - {"attestation", "attestation_unavailable_reason"}
+    if unknown:
+        raise ValueError(f"{CONFIG_PATH}: unknown keys {sorted(unknown)}")
+    mode = str(data.get("attestation", "required")).strip()
+    reason = str(data.get("attestation_unavailable_reason") or "").strip()
+    if mode not in ("required", "unavailable"):
+        raise ValueError(f"{CONFIG_PATH}: attestation must be required or unavailable, not {mode!r}")
+    if mode == "unavailable" and len(reason) < 10:
+        raise ValueError(f"{CONFIG_PATH}: attestation: unavailable needs attestation_unavailable_reason (a sentence)")
+    if mode == "required" and reason:
+        raise ValueError(f"{CONFIG_PATH}: attestation_unavailable_reason is set but attestation is required")
+    if any(c in reason for c in "\n\r`<>|[]"):
+        raise ValueError(f"{CONFIG_PATH}: attestation_unavailable_reason must be one plain line")
+    return ReleaseConfig(mode, reason)
+
+
+# --------------------------------------------------------------------------- git
+
+
+class Git:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True, check=check)
+
+    def commit(self, rev: str) -> str | None:
+        r = self.run("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False)
+        out = r.stdout.strip()
+        return out if r.returncode == 0 and SHA.match(out) else None
+
+    def parents(self, sha: str) -> list[str]:
+        return self.run("rev-list", "--parents", "-n", "1", sha).stdout.split()[1:]
+
+    def is_ancestor(self, a: str, b: str) -> bool:
+        r = self.run("merge-base", "--is-ancestor", a, b, check=False)
+        if r.returncode not in (0, 1):
+            raise RuntimeError(f"git merge-base failed: {r.stderr.strip()[:200]}")
+        return r.returncode == 0
+
+    def show(self, sha: str, path: str) -> str | None:
+        r = self.run("show", f"{sha}:{path}", check=False)
+        return r.stdout if r.returncode == 0 else None
+
+    def changed(self, a: str, b: str) -> list[str]:
+        return [p for p in self.run("diff", "--no-renames", "--name-only", a, b).stdout.splitlines() if p]
+
+    def diff_lines(self, a: str, b: str, path: str) -> tuple[list[str], list[str]]:
+        out = self.run("diff", "--no-renames", "-U0", a, b, "--", path).stdout
+        minus, plus = [], []
+        for ln in out.splitlines():
+            if ln.startswith(("---", "+++")):
+                continue
+            if ln.startswith("-"):
+                minus.append(ln[1:])
+            elif ln.startswith("+"):
+                plus.append(ln[1:])
+        return minus, plus
+
+    def workflow_files(self, sha: str) -> list[str]:
+        out = self.run("ls-tree", "--name-only", sha, ".github/workflows/").stdout
+        return [p for p in out.splitlines() if p.endswith((".yml", ".yaml"))]
+
+
+# --------------------------------------------------------------------------- single checks
+
+
+def check_version(git: Git, sha: str, version: str) -> Row:
+    if not VERSION.match(version):
+        return Row("version", FAIL, f"version must be X.Y.Z, not {version!r}")
+    have = (git.show(sha, "harness/VERSION") or "").strip()
+    if have != version:
+        return Row("version", FAIL, f"harness/VERSION at {sha[:12]} is {have or 'missing'}, not {version}")
+    log = git.show(sha, "harness/CHANGELOG.md") or ""
+    if not re.search(rf"^## {re.escape(version)} ", log, re.M):
+        return Row("version", FAIL, f"harness/CHANGELOG.md at {sha[:12]} has no '## {version} ' heading")
+    return Row("version", PASS, f"harness/VERSION and CHANGELOG at {sha[:12]} are {version}")
+
+
+def check_on_main(git: Git, sha: str, main_ref: str) -> Row:
+    if git.commit(main_ref) is None:
+        return Row("on main", ERROR, f"no {main_ref} in the clone (fetch it with full history)")
+    if not git.is_ancestor(sha, main_ref):
+        return Row("on main", FAIL, f"{sha[:12]} is not on main ({main_ref})")
+    return Row("on main", PASS, f"{sha[:12]} is on main")
+
+
+def check_reviewed(gh_get, repo: str, sha: str, main_branch: str = "main") -> Row:
+    """X reached main through a merged pull request whose head passed "Final verdict" (GitHub Actions)."""
+    code, pulls = gh_get(f"/repos/{repo}/commits/{sha}/pulls?per_page=100")
+    if code != 200 or not isinstance(pulls, list):
+        return Row("reviewed", ERROR, f"could not list the pull requests of {sha[:12]} (HTTP {code})")
+    merged = [p for p in pulls if isinstance(p, dict) and p.get("merged_at") and p.get("merge_commit_sha") == sha
+              and ((p.get("base") or {}).get("ref") == main_branch)]
+    if not merged:
+        return Row("reviewed", FAIL, f"{sha[:12]} was not made by merging a pull request into {main_branch} "
+                                     "(pushed straight to main, or a commit of a branch)")
+    pr = merged[0]
+    head = str((pr.get("head") or {}).get("sha") or "")
+    if not SHA.match(head):
+        return Row("reviewed", ERROR, f"pull request #{pr.get('number')} has no head commit")
+    q = urllib.parse.quote(REQUIRED_CHECK)
+    code, body = gh_get(f"/repos/{repo}/commits/{head}/check-runs?check_name={q}&per_page=100")
+    if code != 200 or not isinstance(body, dict):
+        return Row("reviewed", ERROR, f"could not read '{REQUIRED_CHECK}' on pull request #{pr.get('number')} (HTTP {code})")
+    runs = [r for r in body.get("check_runs") or [] if isinstance(r, dict) and r.get("name") == REQUIRED_CHECK
+            and (r.get("app") or {}).get("id") == ACTIONS_APP_ID and r.get("status") == "completed"]
+    if not runs:
+        return Row("reviewed", FAIL, f"no completed '{REQUIRED_CHECK}' from GitHub Actions on pull request #{pr.get('number')}")
+    latest = max(runs, key=lambda r: str(r.get("completed_at") or ""))
+    if latest.get("conclusion") != "success":
+        return Row("reviewed", FAIL, f"'{REQUIRED_CHECK}' on pull request #{pr.get('number')} is {latest.get('conclusion')}")
+    return Row("reviewed", PASS, f"merged through pull request #{pr.get('number')}; '{REQUIRED_CHECK}' passed on its head")
+
+
+def check_pins(git: Git, parent: str, tagged: str, repo: str, version: str) -> tuple[Row, str]:
+    """X..T changes only the # harness-image lines, in every workflow that has one, all to one ref."""
+    marked = [p for p in git.workflow_files(parent) if any(PIN_LOOSE.match(ln) for ln in (git.show(parent, p) or "").splitlines())]
+    changed = git.changed(parent, tagged)
+    other = sorted(set(changed) - set(marked))
+    if other:
+        return Row("pins", FAIL, f"the release commit changes more than the image pins: {', '.join(other[:10])}"), ""
+    missing = sorted(set(marked) - set(changed))
+    if missing:
+        return Row("pins", FAIL, f"not pinned: {', '.join(missing)}"), ""
+    if len(marked) < MIN_PINNED:
+        return Row("pins", FAIL, f"only {len(marked)} workflows carry the # harness-image line; expected at least {MIN_PINNED}"), ""
+    refs = set()
+    for p in marked:
+        minus, plus = git.diff_lines(parent, tagged, p)
+        if len(minus) != 1 or len(plus) != 1 or not PIN_OLD.match(minus[0]) or not PIN_NEW.match(plus[0]):
+            return Row("pins", FAIL, f"{p}: the change is not exactly the one HARNESS_IMAGE line"), ""
+        refs.add(PIN_NEW.match(plus[0]).group(1))
+    if len(refs) != 1:
+        return Row("pins", FAIL, f"the workflows pin {len(refs)} different images"), ""
+    ref = refs.pop()
+    want = re.compile(rf"^{re.escape(image_name(repo))}:{re.escape(version)}@sha256:[0-9a-f]{{64}}$")
+    if not want.match(ref):
+        return Row("pins", FAIL, f"the pin {ref} is not {image_name(repo)}:{version}@sha256:<digest>"), ""
+    return Row("pins", PASS, f"{len(marked)} workflows pin {ref}; nothing else changed"), ref
+
+
+def check_built(gh_get, download, repo: str, sha: str, version: str, ref: str, main_branch: str = "main") -> Row:
+    """A successful release run on main for commit X uploaded this exact image reference."""
+    code, body = gh_get(f"/repos/{repo}/actions/workflows/release.yml/runs?head_sha={sha}&status=success&per_page=100")
+    if code != 200 or not isinstance(body, dict):
+        return Row("built", ERROR, f"could not list release runs for {sha[:12]} (HTTP {code})")
+    runs = [r for r in body.get("workflow_runs") or [] if isinstance(r, dict) and r.get("head_sha") == sha
+            and r.get("head_branch") == main_branch and r.get("path") == RELEASE_WORKFLOW
+            and r.get("event") == "workflow_dispatch" and r.get("conclusion") == "success"]
+    found: dict[str, int] = {}
+    for r in runs:
+        got = download(int(r["id"]), artifact_name(version))
+        if got:
+            found[got.strip()] = int(r["id"])
+    if not found:
+        return Row("built", FAIL, f"no successful release run on {main_branch} for {sha[:12]} recorded an image for {version} "
+                                  f"(artifact {artifact_name(version)}; it expires after 90 days)")
+    if len(found) > 1:
+        return Row("built", FAIL, f"release runs for {sha[:12]} recorded {len(found)} different images")
+    (built, run_id), = found.items()
+    if built != ref:
+        return Row("built", FAIL, f"the tag pins {ref}, but release run {run_id} built {built}")
+    return Row("built", PASS, f"release run {run_id} built {ref} from {sha[:12]}")
+
+
+def check_attested(cfg: ReleaseConfig, run, repo: str, sha: str, ref: str) -> Row:
+    if cfg.attestation == "unavailable":
+        return Row("attested", NOT_CONFIGURED, f"not attested: {cfg.reason}")
+    base = ["gh", "attestation", "verify", f"oci://{ref}", "--repo", repo,
+            "--signer-workflow", f"{repo}/{RELEASE_WORKFLOW}", "--source-digest", sha,
+            "--source-ref", "refs/heads/main", "--deny-self-hosted-runners", "--format", "json"]
+    for what, extra in (("build provenance", []), ("SBOM", ["--predicate-type", SBOM_PREDICATE])):
+        rc, out = run(base + extra)
+        if rc != 0:
+            return Row("attested", FAIL, f"{what} attestation does not verify: {out.strip()[-300:]}")
+        try:
+            ok = isinstance(json.loads(out), list) and len(json.loads(out)) > 0
+        except ValueError:
+            ok = False
+        if not ok:
+            return Row("attested", FAIL, f"{what} attestation: gh printed no verified attestation")
+    return Row("attested", PASS, f"build provenance and SBOM verified: release.yml on main, source {sha[:12]}")
+
+
+def image_tag_state(head, repo: str, version: str) -> Row:
+    """M9: :X.Y.Z must not exist yet. head(image, tag) returns an HTTP status (0 when unreachable)."""
+    code = head(repo.lower(), version)
+    if code == 404:
+        return Row("image tag free", PASS, f"{image_name(repo)}:{version} does not exist yet")
+    if code == 200:
+        return Row("image tag free", FAIL, f"{image_name(repo)}:{version} exists already; a version is pushed once "
+                                           "(release a new patch version)")
+    return Row("image tag free", ERROR, f"could not tell whether {image_name(repo)}:{version} exists (HTTP {code})")
+
+
+def tag_absent(git_ls_remote, repo: str, version: str) -> Row:
+    rc = git_ls_remote(repo, f"refs/tags/v{version}")
+    if rc == 2:
+        return Row("tag free", PASS, f"no tag v{version} yet")
+    if rc == 0:
+        return Row("tag free", FAIL, f"tag v{version} exists already")
+    return Row("tag free", ERROR, f"could not list the tags (git ls-remote exit {rc})")
+
+
+# --------------------------------------------------------------------------- the two runs
+
+
+def preflight(git: Git, gh_get, head, ls_remote, repo: str, sha: str, version: str, main_ref: str) -> list[Row]:
+    """Step 1, before the build: X is a reviewed commit on main and nothing for this version exists."""
+    rows = [check_version(git, sha, version), check_on_main(git, sha, main_ref), check_reviewed(gh_get, repo, sha),
+            tag_absent(ls_remote, repo, version), image_tag_state(head, repo, version)]
+    try:
+        cfg = parse_config(git.show(sha, CONFIG_PATH))
+        rows.append(Row("config", PASS, f"attestation: {cfg.attestation}"))
+    except ValueError as exc:
+        rows.append(Row("config", FAIL, str(exc)))
+    return rows
+
+
+def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str) -> tuple[list[Row], str]:
+    """(rows, pinned image reference or '')."""
+    m = TAG.match(tag)
+    if not m:
+        return [Row("tag", FAIL, f"{tag!r} is not vX.Y.Z")], ""
+    version = m.group(1)
+    tagged = git.commit(f"refs/tags/{tag}")
+    if tagged is None:
+        return [Row("tag", ERROR, f"no tag {tag} in the clone (git fetch --tags)")], ""
+    parents = git.parents(tagged)
+    if len(parents) != 1:
+        return [Row("lineage", FAIL, f"the tagged commit {tagged[:12]} has {len(parents)} parents; a release commit has one")], ""
+    parent = parents[0]
+    rows = [Row("lineage", PASS, f"{tag} = {tagged[:12]}, release commit on {parent[:12]}"),
+            check_version(git, tagged, version), check_on_main(git, parent, main_ref), check_reviewed(gh_get, repo, parent)]
+    pins, ref = check_pins(git, parent, tagged, repo, version)
+    rows.append(pins)
+    try:
+        cfg = parse_config(git.show(tagged, CONFIG_PATH))
+    except ValueError as exc:
+        rows.append(Row("config", FAIL, str(exc)))
+        return rows, ""
+    if not ref:
+        rows.append(Row("built", ERROR, "no single pinned image to check"))
+        rows.append(Row("attested", ERROR, "no single pinned image to check"))
+        return rows, ""
+    rows.append(check_built(gh_get, download, repo, parent, version, ref))
+    rows.append(check_attested(cfg, run, repo, parent, ref))
+    return rows, ref
+
+
+def exit_code(rows: list[Row]) -> int:
+    for r in rows:
+        if r.outcome == NOT_CONFIGURED and r.check != "attested":
+            return 1
+    return 1 if any(r.outcome in (FAIL, ERROR) for r in rows) or not rows else 0
+
+
+def render(rows: list[Row]) -> str:
+    return "\n".join(f"{r.outcome:<15} {r.check:<15} {r.detail}" for r in rows)
+
+
+def markdown(rows: list[Row], title: str) -> str:
+    def esc(s: str) -> str:
+        s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ")
+        return re.sub(r"([\\`*_\[\]|#!])", r"\\\1", s)
+    out = [f"### {esc(title)}", "", "| Result | Check | Detail |", "|---|---|---|"]
+    out += [f"| {r.outcome} | {esc(r.check)} | {esc(r.detail)} |" for r in rows]
+    return "\n".join(out) + "\n"
+
+
+# --------------------------------------------------------------------------- live helpers
+
+
+def _token() -> str:
+    return (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+
+
+def live_gh_get(path: str):
+    token = _token()
+    req = urllib.request.Request("https://api.github.com" + path, headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        **({"Authorization": f"Bearer {token}"} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return 0, None
+
+
+def live_head(image: str, tag: str) -> int:
+    """HTTP status of the registry manifest for ghcr.io/<image>:<tag> (anonymous pull token, or the
+    job token for a private package). 404 only when the registry says the manifest is unknown."""
+    token = _token()
+    try:
+        treq = urllib.request.Request(f"https://ghcr.io/token?scope=repository:{image}:pull")
+        if token:
+            import base64
+            treq.add_header("Authorization", "Basic " + base64.b64encode(f"{os.environ.get('GITHUB_ACTOR') or 'x'}:{token}".encode()).decode())
+        with urllib.request.urlopen(treq, timeout=30) as r:  # noqa: S310
+            bearer = json.loads(r.read().decode("utf-8")).get("token", "")
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return 0
+    accept = ", ".join(["application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
+                        "application/vnd.docker.distribution.manifest.list.v2+json",
+                        "application/vnd.docker.distribution.manifest.v2+json"])
+    req = urllib.request.Request(f"https://ghcr.io/v2/{image}/manifests/{tag}", method="HEAD",
+                                 headers={"Authorization": f"Bearer {bearer}", "Accept": accept})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            return r.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except (urllib.error.URLError, TimeoutError):
+        return 0
+
+
+def live_ls_remote(repo: str, ref: str) -> int:
+    return subprocess.run(["git", "ls-remote", "--exit-code", "--tags", f"https://github.com/{repo}", ref],
+                          capture_output=True, text=True).returncode
+
+
+def live_run(cmd: list[str]) -> tuple[int, str]:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.returncode, (r.stdout if r.returncode == 0 else r.stderr + r.stdout)
+
+
+def live_download(repo: str, keep: Path | None = None):
+    """Download a release run's artifact and return its ref.txt. With keep, the files stay in
+    keep/<run id>/ (the publish step attaches the SBOM from there)."""
+    def read(d: Path, run_id: int, name: str) -> str | None:
+        r = subprocess.run(["gh", "run", "download", str(run_id), "-R", repo, "-n", name, "-D", str(d)],
+                           capture_output=True, text=True)
+        f = d / "ref.txt"
+        if r.returncode != 0 or not f.is_file():
+            return None
+        return f.read_text(encoding="utf-8").strip()[:300]
+
+    def download(run_id: int, name: str) -> str | None:
+        if keep is not None:
+            d = Path(keep) / str(run_id)
+            d.mkdir(parents=True, exist_ok=True)
+            return read(d, run_id, name)
+        with tempfile.TemporaryDirectory() as t:
+            return read(Path(t), run_id, name)
+    return download
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="harnesslib.releasecheck")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("preflight", help="step 1: the main commit may be released as this version")
+    p.add_argument("--version", required=True); p.add_argument("--sha", required=True)
+    v = sub.add_parser("verify", help="step 3 (and anyone): the vX.Y.Z tag is main plus the pins of an attested image")
+    v.add_argument("tag")
+    v.add_argument("--artifact-dir", help="keep the build run's artifact (image reference, SBOM) in this folder")
+    v.add_argument("--output", help="append ref=<pinned image> to this file ($GITHUB_OUTPUT) when every check passes")
+    c = sub.add_parser("config", help="print attestation=... and reason=... for $GITHUB_OUTPUT")
+    for s in (p, v, c):
+        s.add_argument("--git", default=".", help="a clone with main's full history and the tags")
+    for s in (p, v):
+        s.add_argument("--repo", required=True, help="OWNER/REPO of the harness")
+        s.add_argument("--main-ref", default="refs/remotes/origin/main")
+        s.add_argument("--summary", help="append a markdown table to this file ($GITHUB_STEP_SUMMARY)")
+    a = ap.parse_args(argv)
+    git = Git(Path(a.git))
+    if a.cmd == "config":
+        try:
+            cfg = parse_config(git.show("HEAD", CONFIG_PATH))
+        except ValueError as exc:
+            print(f"::error::{exc}", file=sys.stderr)
+            return 1
+        print(f"attestation={cfg.attestation}")
+        print(f"reason={cfg.reason}")
+        return 0
+    if not REPO.match(a.repo):
+        print(f"--repo must be OWNER/REPO, not {a.repo!r}", file=sys.stderr)
+        return 2
+    if a.cmd == "preflight":
+        if not SHA.match(a.sha):
+            print("--sha must be a full commit SHA", file=sys.stderr)
+            return 2
+        rows = preflight(git, live_gh_get, live_head, live_ls_remote, a.repo, a.sha, a.version, a.main_ref)
+        title = f"Release preflight {a.version} ({a.sha[:12]})"
+    else:
+        rows, ref = verify(git, live_gh_get, live_download(a.repo, Path(a.artifact_dir) if a.artifact_dir else None),
+                           live_run, a.repo, a.tag, a.main_ref)
+        title = f"Release check {a.tag}"
+        if a.output and exit_code(rows) == 0:
+            cfg = parse_config(git.show(git.commit(f"refs/tags/{a.tag}") or "", CONFIG_PATH))   # as verify read it
+            with open(a.output, "a", encoding="utf-8") as fh:
+                fh.write(f"ref={ref}\nattestation={cfg.attestation}\nreason={cfg.reason}\n")
+    print(render(rows))
+    if a.summary:
+        with open(a.summary, "a", encoding="utf-8") as fh:
+            fh.write(markdown(rows, title))
+    code = exit_code(rows)
+    print(f"{title}: {'OK' if code == 0 else 'NOT OK'}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

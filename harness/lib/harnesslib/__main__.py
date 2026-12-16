@@ -795,6 +795,11 @@ def cmd_automerge(a):
     req = updates.required_checks(gh_get, repo, a.base) if repo and a.base else None
     d = updates.decide(cfg, a.author, a.ecosystem, a.directory, a.update_type, req, dependency_group=a.dependency_group,
                        updated_dependencies_json=os.environ.get("UPDATED_DEPENDENCIES_JSON", ""))
+    if d.allow:
+        commits = updates.pr_commits(gh_get_page, repo, a.pr) if repo and a.pr else None
+        why = updates.foreign_commits(commits)
+        if why:
+            d = updates.Decision(False, why, d.job)
     print(f"allow={'true' if d.allow else 'false'}")
     print(f"auto-merge {'ON' if d.allow else 'not turned on'}: {d.reason}", file=sys.stderr)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -1191,6 +1196,7 @@ def main(argv=None) -> int:
     s.add_argument("--config-only", action="store_true"); s.add_argument("--author", default="")
     s.add_argument("--ecosystem", default=""); s.add_argument("--directory", default=""); s.add_argument("--update-type", default="")
     s.add_argument("--base", default="")
+    s.add_argument("--pr", default="", help="pull request number: every commit must be Dependabot's own")
     s.add_argument("--dependency-group", default="", help="fetch-metadata dependency-group; the updated-dependencies-json "
                    "is read from the UPDATED_DEPENDENCIES_JSON environment variable")
     s.set_defaults(fn=cmd_automerge)
