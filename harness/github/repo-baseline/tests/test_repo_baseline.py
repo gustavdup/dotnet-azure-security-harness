@@ -229,7 +229,9 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(sel, {"github_owned_allowed": True, "verified_allowed": True,
                                "patterns_allowed": ["azure/login@*"]})
         self.assertEqual(P.actions_permissions_payload(cfg), {"enabled": True, "allowed_actions": "selected"})
-        self.assertIsNone(P.selected_actions_payload(base_cfg(actions={"allowed_actions": "all"})))
+        self.assertIsNone(P.selected_actions_payload(base_cfg(actions={"allowed_actions": "local_only"})))
+        with self.assertRaises(C.ConfigError):   # 3.3.0 floor
+            base_cfg(actions={"allowed_actions": "all"})
 
     def test_fork_pr_private_vs_public(self):
         cfg = base_cfg()
@@ -516,6 +518,10 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
         f"{b}/actions/permissions/selected-actions": Response(200, P.selected_actions_payload(cfg)),
         f"{b}/actions/permissions/workflow": Response(200, P.workflow_permissions_payload(cfg)),
         f"{b}/actions/oidc/customization/sub": Response(200, {"use_default": True}),
+        f"{b}/code-scanning/analyses?tool_name=CodeQL&ref=refs/heads/main&per_page=1": Response(200, [
+            {"created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()}]),
+        f"{b}/actions/workflows?per_page=100": Response(200, {"workflows": [
+            {"path": ".github/workflows/codeql.yml", "state": "active"}]}),
         f"{b}/labels?per_page=100": Response(200, [{"name": x["name"]} for x in cfg["labels"]["required"]]),
     }
     path, body = P.fork_pr_endpoint_and_payload(cfg, c)
