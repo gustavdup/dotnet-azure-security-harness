@@ -1,25 +1,21 @@
 # ghcr-cleanup: housekeeping for this repo's image package (harness repo only, 3.2.0).
 # gate.yml pushes ghcr.io/<owner>/<repo>:ci-<commit> for every pull request commit; they are only
-# needed while the pull request is open. This deletes package versions whose tags are ALL
-# ci-<commit>, older than 30 days, never a version that also carries a release tag, never an
+# needed while the pull request is open. This LISTS the package versions whose tags are ALL
+# ci-<commit>, older than 30 days: never a version that also carries a release tag, never an
 # untagged version (it may belong to a multi-arch image) and never a digest that a v* release pins.
-# A dry run (the default, and every scheduled run unless the repo variable
-# HARNESS_GHCR_CLEANUP is `apply`) only lists what it would delete. Product repos do not need it.
+# The run stops when the release digests are not complete (a v* tag missing from the checkout, a
+# tag that pins no digest, tags that cannot be listed): harnesslib.ghcr, fix-330 M19.
 #
-# The job token can delete versions only when this repo has the Admin role on the package
-# (Package settings, Manage Actions access). A package that was published before this repo was
-# linked, or under another name, is not touched: delete it by hand in the package settings.
+# It never deletes (packages: read). Deleting needs the Admin role on the package, and a repo with
+# that role lets every workflow on every branch delete a release image. So the repo keeps the
+# Write role, and the package admin deletes from a laptop with their own token
+# (harness/README.md#ghcr-housekeeping).
 name: ghcr-cleanup
 
 on:
   schedule:
     - cron: "41 3 * * 0"   # Sundays 03:41 UTC
   workflow_dispatch:
-    inputs:
-      apply:
-        description: "Delete (otherwise list only)"
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -36,33 +32,23 @@ env:
 
 jobs:
   cleanup:
-    name: Delete old ci-<commit> images
+    name: List old ci-<commit> images
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read           # the release tags, to protect the digests they pin
-      packages: write          # delete package versions
+      packages: read           # list package versions; this workflow never deletes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Digests pinned by releases
-        run: |
-          : > "$RUNNER_TEMP/release-pins.txt"
-          for t in $(git tag --list 'v*'); do
-            for f in pr-gate nightly-estate advisory-watch dependabot-auto-merge full-scan; do
-              git show "$t:.github/workflows/$f.yml" 2>/dev/null | grep -E '^ *HARNESS_IMAGE:' >> "$RUNNER_TEMP/release-pins.txt" || true
-            done
-          done
-          echo "$(grep -c sha256 "$RUNNER_TEMP/release-pins.txt") pinned image lines from $(git tag --list 'v*' | wc -l) release tags"
-      - name: Delete (or list) old ci-<commit> versions
+          fetch-tags: true
+      - name: List old ci-<commit> versions (never deletes)
         env:
           GH_TOKEN: ${{ github.token }}
-          APPLY: ${{ inputs.apply == true || (github.event_name == 'schedule' && vars.HARNESS_GHCR_CLEANUP == 'apply') }}
         run: |
           owner="${GITHUB_REPOSITORY%%/*}"
           package="${GITHUB_REPOSITORY#*/}"
-          args=(--owner "$owner" --package "${package,,}" --min-age-days 30 --protect-file "$RUNNER_TEMP/release-pins.txt")
-          [ "$APPLY" = "true" ] && args+=(--apply)
-          PYTHONPATH=harness/lib python3 -m harnesslib.ghcr "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr --owner "$owner" --package "${package,,}" \
+            --repo "$GITHUB_REPOSITORY" --git . --min-age-days 30 | tee -a "$GITHUB_STEP_SUMMARY"
