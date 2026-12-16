@@ -53,6 +53,22 @@ def test_a_scanner_control_that_found_its_plant_is_ok(tmp_path, name, cid):
     assert status == "OK", (name, status, notes)
 
 
+# What each control's run left with the scanner stubbed to exit 2 (gate.py --stub-scanner, 3.3.1 P2 run).
+# nuget-control's is a BLOCK row (FAIL:restore_failed), which the old judge counted as BLOCKED.
+REAL_STUB_RUNS = [
+    ("semgrep-control", "PR-02-HX", "ERROR", "ERROR", "semgrep_report_unreadable"),
+    ("checkov-control", "PR-07", "ERROR", "ERROR", "checkov_report_unreadable"),
+    ("nuget-control", "PR-01", "BLOCK", "FAIL", "restore_failed"),
+    ("ca-control-finding", "PR-01-CA", "ERROR", "ERROR", "build_failed"),
+]
+
+
+@pytest.mark.parametrize("name, cid, row, status, reason", REAL_STUB_RUNS)
+def test_the_real_stub_scanner_runs_make_the_controls_wrong(tmp_path, name, cid, row, status, reason):
+    ctx = _ctx(tmp_path, {cid: row}, {cid: f"{status}:{reason}"}, {cid: (status, reason, 0, 0)})
+    assert G.judge(G.SCENARIOS[name][2], ctx)[0] == "WRONG"
+
+
 def test_a_control_that_fails_without_findings_is_wrong(tmp_path):
     want = G.SCENARIOS["semgrep-control"][2]
     status, _ = G.judge(want, _ctx(tmp_path, {"PR-02-HX": "BLOCK"}, {"PR-02-HX": "FAIL:new_findings"},

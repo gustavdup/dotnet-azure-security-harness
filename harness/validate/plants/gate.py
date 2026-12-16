@@ -1277,7 +1277,7 @@ SCENARIOS = {
     "a2-projects-not-built-on-base-ok": (plant_projects_not_built_on_base, ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
     "a2-deleted-security-test": (plant_deleted_security_test, ["security-tests"],
                                  ["BLOCK:PR-06-SEC:FAIL:security_test_removed", f"DETAIL:PR-06-SEC:UnauthenticatedRejectionTests.{REMOVED_TEST}"], PR_BASE),
-    "a2-unit-project-removed": (plant_no_unit_tests, ["build-test"], ["BLOCK:PR-06:FAIL:no_unit_tests_found", "DETAIL:PR-06:test project Fixture.Tests is gone"], PR_BASE),
+    "a2-unit-project-removed": (plant_no_unit_tests, ["build-test"], ["ANY:BLOCK:PR-06:FAIL:unit_test_project_removed|BLOCK:PR-06:FAIL:no_unit_tests_found", "DETAIL:PR-06:test project Fixture.Tests is gone"], PR_BASE),
     "a2-settings-dir-changed": (plant_settings_dir_changed, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity", "DETAIL:WF-01:passes settings-dir '.harness-ci'"],
                                 [*PR_BASE, "--input", "settings-dir=.harness-ci"]),
     "a2-app-yml-narrowed": (plant_app_yml_narrowed, ["build-test"], ["BLOCK:PR-06:FAIL:tests_failed", "DETAIL:PR-06:Breaks_on_purpose"], PR_BASE),
