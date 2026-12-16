@@ -271,7 +271,7 @@ def _semgrep(tmp_path, **extra):
     data.update(extra)
     rep = tmp_path / "semgrep.json"
     rep.write_text(json.dumps(data))
-    return S.parse_semgrep(rep, True, set(), set())
+    return S.parse_semgrep(rep, True, set(), set(), read_source=S.read_repo_file(tmp_path))
 
 
 @pytest.mark.parametrize("errors,skipped", [
@@ -291,9 +291,13 @@ def test_semgrep_not_scanned_is_infra(tmp_path, errors, skipped):
 
 
 def test_semgrep_partial_parse_and_chosen_skips_are_not_infra(tmp_path):
-    errors = [{"type": ["PartialParsing", [{"path": "src/Program.cs"}]], "level": "warn", "path": "src/Program.cs"}]
+    # 3.3.0 fix A2: a note only with a small unparsed span; a C# file an ignore pattern left out is INFRA
+    # (test_fix330_a2_gaps.py).
+    sp = {"start": {"line": 1, "col": 1}, "end": {"line": 1, "col": 29}}
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "Program.cs").write_text("public partial class Program\n")
+    errors = [{"type": ["PartialParsing", [{"path": "src/Program.cs"}]], "level": "warn", "path": "src/Program.cs", "spans": [sp]}]
     skipped = [{"path": "src/Program.cs", "reason": "analysis_failed_parser_or_internal_error"},
-               {"path": "test/T.cs", "reason": "semgrepignore_patterns_match"},
                {"path": "harness/x.cs", "reason": "cli_exclude_flags_match"},
                {"path": "big.json", "reason": "exceeded_size_limit"},
                {"path": "a.py", "reason": "wrong_language"}]

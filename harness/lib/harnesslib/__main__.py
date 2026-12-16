@@ -687,6 +687,17 @@ def cmd_semgrep_excludes(a):
     return 0
 
 
+def cmd_semgrep_ignorefile(a):
+    """Write the harness's own root .semgrepignore (over any file of the pull request). A root
+    .semgrepignore turns Semgrep's default ignore list off (test/, tests/, build/, vendor/, ...), so
+    every tracked C# file is scanned; this one ignores nothing (3.3.0 fix A2)."""
+    target = Path(a.dir) / ".semgrepignore"
+    if target.is_symlink():
+        target.unlink()
+    target.write_text(scanners.SEMGREP_IGNORE_TEXT, encoding="utf-8")
+    return 0
+
+
 def yaml_load(p: Path) -> dict:
     import yaml
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
@@ -1237,6 +1248,8 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_results_digest)
     s = sub.add_parser("semgrep-excludes", help="extra semgrep exclude arguments (the harness tree, in the harness repo only)")
     s.set_defaults(fn=cmd_semgrep_excludes)
+    s = sub.add_parser("semgrep-ignorefile", help="write the harness's root .semgrepignore (no default ignore list) into --dir")
+    s.add_argument("--dir", default="."); s.set_defaults(fn=cmd_semgrep_ignorefile)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")

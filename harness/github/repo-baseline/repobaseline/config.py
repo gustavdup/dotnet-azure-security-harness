@@ -11,8 +11,13 @@ TIERS = ("free", "ghas")
 PLANS = ("free", "pro", "team", "enterprise")
 VISIBILITIES = ("private", "public", "internal")
 PLACEHOLDER = "CHANGE-ME"
-# The GitHub Actions app: required checks are bound to it, so a status named "Final verdict" from another
-# app, or posted through the commit status API by any token with statuses: write, does not count.
+# The GitHub Actions app: required checks are bound to it, so a check named "Final verdict" from another
+# GitHub App does not count. It does NOT exclude a check run or a commit status posted with a workflow
+# job's own token (GITHUB_TOKEN with checks: write or statuses: write): both belong to this app and the
+# ruleset counts them (tested live in 3.3.0, fix A2). What stops that: WF-01 (wf-check-write) fails any
+# job holding those scopes, a failing real "Final verdict" blocks whatever else is posted, fork pull
+# requests get a read-only token, and code owner review of /.github/ (the floor below) is what stops a
+# pull request that switches the gate off and posts its own check.
 GITHUB_ACTIONS_APP_ID = 15368
 # The floor: protections the harness relies on, which no baseline.toml can switch off (3.3.0).
 # The gate's required check. Bound to GITHUB_ACTIONS_APP_ID, always.
@@ -353,6 +358,10 @@ def floor_problems(cfg: dict) -> list[str]:
         if br["require_code_owner_review"] is not True:
             errors.append("floor: branch_ruleset.require_code_owner_review must be true (only a single-maintainer "
                           "repo may turn it off, with single_maintainer = true and a reason)")
+        if br["require_last_push_approval"] is not True:
+            errors.append("floor: branch_ruleset.require_last_push_approval must be true (else a change pushed after "
+                          "the approval, a workflow under /.github/ included, merges unreviewed; only a "
+                          "single-maintainer repo may turn it off, with single_maintainer = true and a reason)")
     return errors
 
 
@@ -361,11 +370,12 @@ def single_maintainer_gap(cfg: dict) -> str:
     br = cfg["branch_ruleset"]
     if not br.get("single_maintainer"):
         return ""
-    if br["required_approvals"] >= 1 and br["require_code_owner_review"]:
+    if br["required_approvals"] >= 1 and br["require_code_owner_review"] and br["require_last_push_approval"]:
         return ""
     return (f"single_maintainer: required_approvals={br['required_approvals']}, "
-            f"require_code_owner_review={br['require_code_owner_review']}: below the floor "
-            f"(approvals >= 1, code owner review). Reason: {br['single_maintainer_reason'].strip()}")
+            f"require_code_owner_review={br['require_code_owner_review']}, "
+            f"require_last_push_approval={br['require_last_push_approval']}: below the floor "
+            f"(approvals >= 1, code owner review, last push approval). Reason: {br['single_maintainer_reason'].strip()}")
 
 
 def placeholders(cfg: dict) -> list[str]:
