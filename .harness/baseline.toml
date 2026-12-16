@@ -243,17 +243,6 @@ paths = [
   "/tools/repo-baseline/",
 ]
 
-[dependabot]
-schedule_interval = "weekly"
-schedule_day = "monday"
-schedule_time = "06:00"
-timezone = "Africa/Johannesburg"
-# Folder Dependabot scans for NuGet projects. The ASP.NET Zero and Boilerplate
-# templates keep the solution under aspnet-core/, so "/" may find nothing.
-# Set this to the folder holding the .sln. # VERIFY against the real repo layout
-nuget_directory = "/"
-open_pull_requests_limit = 10
-
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing
 # ones, verify fails on a missing one). List a label here to set its colour and description.

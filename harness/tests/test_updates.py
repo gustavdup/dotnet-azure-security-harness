@@ -375,7 +375,7 @@ def _v313_dependabot(limit_nuget=0):
     def entry(eco, dirs, job, limit):
         e = {"package-ecosystem": eco, "schedule": {"interval": "weekly", "day": "monday", "time": "06:00",
                                                     "timezone": "Africa/Johannesburg"},
-             "cooldown": {"default-days": 7}, "open-pull-requests-limit": limit, "groups": U.legacy_groups(job)}
+             "cooldown": {"default-days": 7}, "open-pull-requests-limit": limit, "groups": U.harness_groups(job)}
         e.update({"directories": dirs} if len(dirs) > 1 or "*" in dirs[0] else {"directory": dirs[0]})
         return e
     return {"version": 2, "updates": [entry("nuget", ["/"], "nuget", limit_nuget), entry("npm", ["**/*"], "npm", 0),

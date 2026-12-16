@@ -11,7 +11,7 @@ TEMPLATE = Path(__file__).resolve().parents[3] / "templates" / "dependabot" / "d
 
 
 def dependabot_yml(cfg: dict) -> str:
-    """The product dependabot.yml template (cfg is unused: the 3.1.x [dependabot] section is ignored)."""
+    """The product dependabot.yml template (harness/templates/dependabot; cfg is not used)."""
     return ("# From harness/templates/dependabot/dependabot.yml (repo-baseline generate). It must follow\n"
             "# .harness/updates.yml: WF-01 fails with the value to set when they disagree.\n"
             "# Copy to .github/dependabot.yml in the target repo.\n" + TEMPLATE.read_text(encoding="utf-8"))

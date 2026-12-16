@@ -142,7 +142,6 @@ DEFAULTS: dict = {
     # Who can sign in: verify checks that an organisation owner requires two-factor authentication.
     # A personal-account repo has no such setting; the row is NOT_CONFIGURED there, never PASS.
     "access": {"require_two_factor": True},
-    # [dependabot] (3.1.x) is no longer read: `generate` copies harness/templates/dependabot.
 }
 
 ENV_DEFAULTS: dict = {
@@ -242,6 +241,10 @@ def load_config(path: str | Path) -> dict:
         raise ConfigError(f"config file not found: {p}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"config file is not valid TOML: {p}: {exc}") from exc
+    if "dependabot" in raw:
+        # Removed in 3.2.0; refused from 3.3.0 (no section is silently ignored).
+        raise ConfigError(f"{p}: the [dependabot] section was removed in 3.2.0. Delete it: .github/dependabot.yml "
+                          "comes from harness/templates/dependabot/dependabot.yml and follows <settings>/updates.yml")
     rel = ((raw.get("labels") or {}).get("dependabot_file") or DEFAULTS["labels"]["dependabot_file"])
     # The repo the config belongs to first (.harness/baseline.toml -> that repo's .github/), so a
     # run from the harness checkout does not read the harness repo's own dependabot.yml.

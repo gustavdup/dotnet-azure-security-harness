@@ -246,7 +246,7 @@
      },
      "options": {
       "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
      }
     }
    ]
@@ -1177,77 +1177,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -1613,77 +1609,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -2031,77 +2023,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -2425,77 +2413,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -2615,7 +2599,7 @@
    "id": 14,
    "type": "table",
    "title": "Dependabot security pull requests waiting for approval",
-   "description": "From the nightly collector (security_pr rows). Verdict on head: the required \"Final verdict\" check on the pull request's newest commit (DRAFT for a draft run, OLD_CALLER for a caller from before 3.3.0). Click PR or Title for the pull request.",
+   "description": "From the nightly collector (security_pr rows). Verdict on head: the required \"Final verdict\" check on the pull request's newest commit (DRAFT for a draft run). Click PR or Title for the pull request.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -2783,77 +2767,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -3159,77 +3139,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -3535,77 +3511,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -3924,77 +3896,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -4264,77 +4232,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -4622,77 +4586,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -5066,77 +5026,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -5555,77 +5511,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }
@@ -5925,77 +5877,73 @@
          "color": "blue",
          "index": 32
         },
-        "OLD_CALLER": {
+        "RUNNING": {
          "color": "text",
          "index": 33
         },
-        "RUNNING": {
+        "NONE": {
          "color": "text",
          "index": 34
         },
-        "NONE": {
+        "CANCELLED": {
          "color": "text",
          "index": 35
         },
-        "CANCELLED": {
+        "SKIPPED": {
          "color": "text",
          "index": 36
         },
-        "SKIPPED": {
+        "NOT_RUN": {
          "color": "text",
          "index": 37
         },
-        "NOT_RUN": {
-         "color": "text",
-         "index": 38
-        },
         "OVERDUE": {
          "color": "red",
-         "index": 39
+         "index": 38
         },
         "APPROVED": {
          "color": "green",
-         "index": 40
+         "index": 39
         },
         "CHANGES_REQUESTED": {
          "color": "red",
-         "index": 41
+         "index": 40
         },
         "REVIEW_REQUIRED": {
          "color": "yellow",
-         "index": 42
+         "index": 41
         },
         "success": {
          "color": "green",
-         "index": 43
+         "index": 42
         },
         "failure": {
          "color": "red",
-         "index": 44
+         "index": 43
         },
         "Pending": {
          "color": "orange",
-         "index": 45
+         "index": 44
         },
         "Accepted": {
          "color": "green",
-         "index": 46
+         "index": 45
         },
         "Baseline": {
          "color": "text",
-         "index": 47
+         "index": 46
         },
         "BLOCKED": {
          "color": "red",
-         "index": 48
+         "index": 47
         },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 49
+         "index": 48
         },
         "BASELINE": {
          "color": "blue",
-         "index": 50,
+         "index": 49,
          "text": "baseline recorded"
         }
        }

@@ -478,8 +478,6 @@ def _gate_case(job_names, archive_overall="PASS", archive_rows=None, conclusion=
 def _shown(run) -> str:
     """The dashboard's Gate rule (PR_RUNS) for one row, in Python."""
     o, c, m, w = run["overall"], run.get("conclusion"), run.get("mode"), run.get("warnings") or 0
-    if o == "OLD_CALLER":
-        return "OLD_CALLER"
     if o == "PASS" and (c != "success" or m != "full"):
         return "ERROR"
     if o in ("FAIL", "DRAFT") and c == "success":
@@ -494,11 +492,12 @@ def test_only_a_successful_final_verdict_with_a_pass_archive_is_pass():
     assert _shown(run) == "ERROR"
 
 
-def test_old_verdict_job_is_old_caller_never_pass_and_not_a_failure():
+def test_old_verdict_job_is_missing_shown_as_error():
+    """3.3.0 fix G (L2): a caller from before 3.3.0 (outer job "verdict") has no own state any more."""
     run, checks = _gate_case(["verdict"])
-    assert run["overall"] == "OLD_CALLER" and run["mode"] is None and run["conclusion"] is None
-    assert _shown(run) == "OLD_CALLER" and checks == []
-    assert C._gate_job([{"name": "verdict"}]) == ("old", {"name": "verdict"})
+    assert run["overall"] == "MISSING" and run["mode"] is None and run["conclusion"] is None
+    assert _shown(run) == "ERROR" and checks == []
+    assert C._gate_job([{"name": "verdict"}]) == (None, None)
 
 
 def test_draft_verdict_job_is_never_pass_and_the_api_decides_the_mode():
@@ -522,7 +521,7 @@ def test_no_single_known_gate_job_is_missing(names):
 
 def test_verdict_on_head_from_the_gate_job():
     for names, want in (([("Final verdict", "success")], "PASS"), ([("Final verdict", "failure")], "FAIL"),
-                        ([("Draft verdict", "success")], "DRAFT"), ([("verdict", "success")], "OLD_CALLER"),
+                        ([("Draft verdict", "success")], "DRAFT"), ([("verdict", "success")], "MISSING"),
                         ([("harness / Secrets", "success")], "MISSING")):
         api = _pr_api()
         api.routes[f"/repos/{REPO}/actions/runs/900/attempts/1/jobs"] = {"jobs": [
@@ -536,11 +535,11 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     q = bd.PR_RUNS
-    order = ['overall == "OLD_CALLER", "OLD_CALLER"', 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"',
+    order = ['overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"',
              'overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR"', 'overall == "PASS", "PASS"']
     assert [q.index(x) for x in order] == sorted(q.index(x) for x in order)
-    assert ("OLD_CALLER", "text") in bd.GATE_SERIES and bd.STATUS_COLOURS["OLD_CALLER"] == "text"
-    assert 'Gate !in ("DRAFT", "OLD_CALLER")' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
+    assert "OLD_CALLER" not in str(bd.GATE_SERIES) and "OLD_CALLER" not in bd.STATUS_COLOURS
+    assert 'Gate != "DRAFT"' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
                                                             for p in bd.ACTIVITY_TILES if p["title"] == "Blocked runs %")
 
 

@@ -87,7 +87,7 @@ def test_warn_without_a_note_stays_an_error(tmp_path):
 
 
 def test_locked_check_in_block_mode_is_accepted(tmp_path):
-    g = rollout(tmp_path, {"EST-01": {"mode": "block"}}).gate("EST-01", TODAY)
+    g = rollout(tmp_path, {"EST-01": {"mode": "block"}}).gate("EST-01")
     assert g.kind == "block" and g.mode_text == "block" and not hasattr(g, "forced")
 
 
@@ -104,9 +104,9 @@ def test_every_refused_value_is_listed_in_one_error(tmp_path):
 @pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
 def test_new_always_blocks_takes_block_and_block_new_as_they_are(tmp_path, cid):
     r = rollout(tmp_path, {cid: {"mode": "block-new", "backlog_blocks_from": "2027-01-11"}})
-    g = r.gate(cid, TODAY)
+    g = r.gate(cid)
     assert g.kind == "block-new" and g.backlog_blocks_from == date(2027, 1, 11)
-    assert rollout(tmp_path, {cid: "block"}).gate(cid, TODAY).kind == "block"
+    assert rollout(tmp_path, {cid: "block"}).gate(cid).kind == "block"
 
 
 @pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
@@ -147,24 +147,24 @@ def test_warn_until_cap_is_counted_from_the_run_day(tmp_path):
 
 def test_warn_until_exactly_90_days_ahead_is_accepted(tmp_path):
     cap = TODAY + timedelta(days=90)
-    g = rollout(tmp_path, {"PR-02": {"mode": f"warn-until:{cap.isoformat()}", "note": "x"}}).gate("PR-02", TODAY)
+    g = rollout(tmp_path, {"PR-02": {"mode": f"warn-until:{cap.isoformat()}", "note": "x"}}).gate("PR-02")
     assert g.until == cap
     assert "PR-02" in refused(tmp_path, {"PR-02": {"mode": f"warn-until:{(cap + timedelta(days=1)).isoformat()}", "note": "x"}})
 
 
 def test_warn_until_in_the_past_is_accepted_and_blocks(tmp_path):
-    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2026-01-01", "note": "x"}}).gate("PR-02", TODAY)
+    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2026-01-01", "note": "x"}}).gate("PR-02")
     assert g.decide("FAIL", 1, 0, TODAY) == "block"
 
 
 def test_warn_until_within_90_days_is_accepted(tmp_path):
-    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2027-03-15", "note": "x"}}).gate("PR-02", TODAY)
+    g = rollout(tmp_path, {"PR-02": {"mode": "warn-until:2027-03-15", "note": "x"}}).gate("PR-02")
     assert g.until == date(2027, 3, 15) and g.mode_text == "warn-until:2027-03-15"
 
 
 @pytest.mark.parametrize("cid", sorted(P.PERMANENT_WARN_OK))
 def test_permanent_warn_allowed_for_the_short_list(tmp_path, cid):
-    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid, TODAY)
+    g = rollout(tmp_path, {cid: {"mode": "warn", "note": "why"}}).gate(cid)
     assert g.kind == "warn"
 
 
@@ -185,7 +185,7 @@ def test_default_other_than_block_is_refused(tmp_path, default):
 
 
 def test_wf02_unlisted_runs_block_new_so_its_baseline_works(tmp_path):
-    g = rollout(tmp_path, {"WF-01": "block"}).gate("WF-02", TODAY)
+    g = rollout(tmp_path, {"WF-01": "block"}).gate("WF-02")
     assert g.kind == "block-new"
     assert g.decide("FAIL", 1, 0, TODAY) == "block" and g.decide("FAIL", 0, 2, TODAY) == "warn"
 
@@ -200,7 +200,7 @@ def test_wf01_warn_mode_no_longer_carries_to_wf02(tmp_path, mode):
 
 def test_wf02_own_entry_is_used(tmp_path):
     r = rollout(tmp_path, {"WF-01": "block", "WF-02": "block"})
-    assert r.gate("WF-02", TODAY).kind == "block"
+    assert r.gate("WF-02").kind == "block"
 
 
 @pytest.mark.parametrize("gate", [{"mode": "block-new", "backlog_blocks_from": "2027-01-11"}, {"mode": "warn-until:2027-01-11", "note": "x"}])
@@ -208,12 +208,7 @@ def test_pr02hx_backlog_mode_is_refused_and_points_to_suppressions(tmp_path, gat
     msg = refused(tmp_path, {"PR-02-HX": gate})
     assert "`PR-02-HX: { mode: block }`" in msg and "harnesslib locked-findings" in msg
     assert "no longer covers PR-02-HX" in msg
-    assert rollout(tmp_path, {}).gate("PR-02-HX", TODAY).kind == "block"
-
-
-def test_rollout_never_has_notes_any_more(tmp_path):
-    r = rollout(tmp_path, {"PR-02": "block-new"})
-    assert r.notes(PR_IDS + ["HX-POLICY"], TODAY) == []
+    assert rollout(tmp_path, {}).gate("PR-02-HX").kind == "block"
 
 
 def test_shipped_rollout_files_are_accepted():
@@ -263,7 +258,7 @@ def test_verdict_refused_rollout_is_a_configuration_error(tmp_path):
     for part in ("PR-04: asks warn-until:2099-12-31", "WF-01: asks warn", "PR-02: asks warn-until:2030-01-01",
                  "`WF-02: { mode: block-new }`"):
         assert part in err, part
-    assert v.rollout_notes == []
+    assert "rollout_notes" not in v.to_json()
     from harnesslib import report
     md = report.markdown(v)
     assert "PR-04: asks warn-until:2099-12-31" in md and "forced" not in md

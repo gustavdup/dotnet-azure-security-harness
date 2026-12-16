@@ -1271,7 +1271,7 @@ never by threshold, so a word that is not listed stays uncoloured instead of gre
 | Dark red | critical |
 | Orange | ERROR, Acknowledged, Sev1, medium, pending |
 | Yellow | WARN, Sev2 |
-| Blue | BEHIND, Sev3, low |
+| Blue | BEHIND, BASELINE (shown as "baseline recorded"), Sev3, low |
 | Green | PASS, OK, Resolved, Closed, sent |
 | Grey | NOT_CONFIGURED, NOT_TRACKED, Sev4, skipped, cancelled |
 

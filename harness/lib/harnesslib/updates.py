@@ -283,9 +283,9 @@ def config_drift(cfg: UpdatesConfig, entries: list[tuple[str, list[str]]]) -> li
 REMOVED_SHAPE = "the 3.1.x group shape"
 
 
-def legacy_groups(job_id: str) -> dict[str, dict]:
-    """The 3.1.x shape: one security, one minor-and-patch and one major group. Still the shape of
-    every harness job; refused for app jobs from 3.3.0 (accepted in 3.2.x only)."""
+def harness_groups(job_id: str) -> dict[str, dict]:
+    """The harness jobs' shape: one security, one minor-and-patch and one major group. An app job in
+    this shape (its 3.1.x shape) is refused with a message naming the groups to write."""
     return {
         f"{job_id}-security": {"applies-to": "security-updates", "patterns": ["*"]},
         f"{job_id}-minor-patch": {"applies-to": "version-updates", "update-types": ["minor", "patch"], "patterns": ["*"]},
@@ -312,7 +312,7 @@ def expected_groups(job) -> dict[str, dict]:
       other: <job>-security, <job>-minor-patch.
     Version groups only take minor and patch: majors are not grouped (one pull request each)."""
     if isinstance(job, str) or job.kind != "app":
-        return legacy_groups(job if isinstance(job, str) else job.id)
+        return harness_groups(job if isinstance(job, str) else job.id)
     jid = job.id
     out: dict[str, dict] = {}
     if job.ecosystem == "npm":
@@ -398,7 +398,7 @@ def _group_problems(where: str, job: UpdateJob, groups: dict) -> list[str]:
     want_groups = expected_groups(job)
     if have == {n: _norm_group(g) for n, g in want_groups.items()}:
         return []
-    if job.kind == "app" and have == {n: _norm_group(g) for n, g in legacy_groups(job.id).items()}:
+    if job.kind == "app" and have == {n: _norm_group(g) for n, g in harness_groups(job.id).items()}:
         return [f"{where}: groups {', '.join(groups)} are {REMOVED_SHAPE} for app jobs, accepted in 3.2.x only and "
                 f"refused from 3.3.0. Replace them with {', '.join(want_groups)}: copy this entry's `groups` from "
                 f"harness/templates/dependabot/dependabot.yml (CHANGELOG 3.3.0)"]

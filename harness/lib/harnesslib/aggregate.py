@@ -94,9 +94,6 @@ class Verdict:
     # Gates and dated baselines that start blocking within FLIP_NOTICE_DAYS ("blocks soon"): the
     # comment, the report and an annotation warn before a date turns every pull request red.
     upcoming_blocks: list[dict] = field(default_factory=list)
-    # 3.2.x: rollout values the lock table forced. Always empty from 3.3.0 (a refused value is a
-    # configuration error); kept so the verdict JSON keeps its shape.
-    rollout_notes: list[str] = field(default_factory=list)
     tiers: dict = field(default_factory=dict)
     run_id: str = ""
     commit: str = ""
@@ -217,7 +214,7 @@ def aggregate(
     pending_locked: list[dict] = []
     for c in expected:
         r = results.get(c.id)
-        gate = rollout.gate(c.id, today)
+        gate = rollout.gate(c.id)
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
         if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
             # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
@@ -262,7 +259,7 @@ def aggregate(
     v.rows.append(Row(
         check_id=POLICY_CHECK, name="Suppressions, baselines and skip allowlist", owner="[Security owner]",
         card="gate-drift", status="FAIL" if v.policy_errors else "PASS", outcome=pol_outcome,
-        reason="; ".join(v.policy_errors)[:500] if v.policy_errors else "ok", mode=rollout.gate(POLICY_CHECK, today).mode_text,
+        reason="; ".join(v.policy_errors)[:500] if v.policy_errors else "ok", mode=rollout.gate(POLICY_CHECK).mode_text,
         passed=0 if v.policy_errors else 1, total=1, new_findings=len(v.policy_errors),
     ))
 
@@ -275,7 +272,7 @@ def aggregate(
         tampered = TAMPERED in rejected.values()
         v.rows.append(Row(check_id=RESULTS_CHECK, name="Result files readable and unchanged", owner="[Dev lead]",
                           card="gate-drift", status="FAIL", outcome="BLOCK",
-                          reason=RESULTS_TAMPERED if tampered else RESULTS_UNREADABLE, mode=rollout.gate(RESULTS_CHECK, today).mode_text,
+                          reason=RESULTS_TAMPERED if tampered else RESULTS_UNREADABLE, mode=rollout.gate(RESULTS_CHECK).mode_text,
                           detail="; ".join(v.errors)[:500],
                           findings=[{"file": None, "line": None, "message": e[:300]} for e in v.errors[:MAX_REPORT_FINDINGS]]))
         outcomes.append("BLOCK")
@@ -336,7 +333,7 @@ def upcoming_blocks(rows: list[Row], rollout: P.Rollout, registry: P.Registry, r
     out: list[dict] = []
     by_id = {r.check_id: r for r in rows}
     for c in registry.workflows.get("pr-gate", []):
-        g = rollout.gate(c.id, today)
+        g = rollout.gate(c.id)
         d = g.flip_date()
         if d is None or g.kind == "warn" or not 0 < (d - today).days <= days:
             continue

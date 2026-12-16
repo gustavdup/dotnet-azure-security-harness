@@ -258,9 +258,8 @@ paths = [
   "/.harness/",
 ]
 
-# [dependabot] (3.1.x) is gone: it disagreed with updates.yml. .github/dependabot.yml comes from
-# harness/templates/dependabot/dependabot.yml and follows <settings>/updates.yml (WF-01 checks).
-# An old [dependabot] section in a copy of this file is ignored.
+# .github/dependabot.yml comes from harness/templates/dependabot/dependabot.yml and follows
+# <settings>/updates.yml (WF-01 checks). A [dependabot] section here is refused (removed in 3.2.0).
 
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing

@@ -289,27 +289,27 @@ def pages(api, path: str, key: str | None = None, max_pages: int = 10):
 # ------------------------------------------------------------------------------ security_pr
 
 # The caller's outer gate job (3.3.0): its name says the mode, from the Actions API, never from the
-# archive. "Final verdict" is the required check; "Draft verdict" a draft run's; "verdict" a caller
-# from before 3.3.0 (shown as OLD_CALLER: grey, never a pass, not a failure).
-FINAL_CHECK, DRAFT_CHECK, OLD_CHECK = "Final verdict", "Draft verdict", "verdict"
+# archive. "Final verdict" is the required check; "Draft verdict" a draft run's. Anything else (a
+# caller from before 3.3.0 included) is MISSING: shown as ERROR, never a pass.
+FINAL_CHECK, DRAFT_CHECK = "Final verdict", "Draft verdict"
 
 
 def _gate_job(jobs) -> tuple[str | None, dict | None]:
-    """(mode, job): "full", "draft" or "old" from exactly one recognised outer job; else (None, None)
+    """(mode, job): "full" or "draft" from exactly one recognised outer job; else (None, None)
     (none ran, or several: never trusted)."""
-    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK, OLD_CHECK)}
+    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK)}
     found = [(n, js) for n, js in named.items() if js]
     if len(found) != 1 or len(found[0][1]) != 1:
         return None, None
     name, (job,) = found[0]
-    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft", OLD_CHECK: "old"}[name], job
+    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft"}[name], job
 
 
 def _verdict_on_head(api, repo: str, sha: str) -> str:
     """The "Final verdict" job's conclusion on the newest pr-gate run for this commit (the required
     check), from the Actions API (actions: read; checks: read is not granted to the nightly).
-    NONE: no pr-gate run for the commit; RUNNING: not finished; DRAFT: a draft run; OLD_CALLER: a
-    caller from before 3.3.0; MISSING: no outer gate job we recognise (never the run's conclusion)."""
+    NONE: no pr-gate run for the commit; RUNNING: not finished; DRAFT: a draft run; MISSING: no
+    outer gate job we recognise (never the run's conclusion)."""
     status, body, _ = api.get_page(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     if status != 200 or not isinstance(body, dict):
         return "UNKNOWN"
@@ -327,8 +327,6 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     mode, job = _gate_job(jobs)
     if mode == "draft":
         return "DRAFT"
-    if mode == "old":
-        return "OLD_CALLER"
     if job is None:
         return "MISSING"   # never the run's conclusion: a run can succeed without the required job
     return CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
@@ -534,15 +532,13 @@ def _gate_rows(repo: str, run: dict, w: dict, jobs, a: dict | None) -> list[dict
     api_mode, vjob = _gate_job(jobs)
     overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
     mode = api_mode if api_mode in ("full", "draft") else None
-    if api_mode == "old":
-        overall = "OLD_CALLER"
-    elif api_mode is None or (a and a["mode"] != api_mode):
+    if api_mode is None or (a and a["mode"] != api_mode):
         overall = "MISSING"                            # no outer job we know, or the archive disagrees
     conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
     rows = [{"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
              "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
              "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None}]
-    if overall in ("MISSING", "OLD_CALLER"):
+    if overall == "MISSING":
         return rows                                    # check rows only from an archive the API agrees with
     for c in (a or {}).get("checks", []):
         rows.append({"RecordType": PR_CHECK, **base, "check_id": c["check_id"], "outcome": c["outcome"],

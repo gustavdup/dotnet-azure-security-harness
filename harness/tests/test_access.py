@@ -403,7 +403,7 @@ def _rollout(tmp_path, gates, default="block"):
 
 
 def test_gate_unlisted_is_block_new_high_blocks_warn_warns(tmp_path):
-    g = _rollout(tmp_path, {}).gate("GH-ACCESS", TODAY)
+    g = _rollout(tmp_path, {}).gate("GH-ACCESS")
     assert g.kind == "block-new"
     assert g.decide("FAIL", 1, 0, TODAY) == "block"     # a new admin, write key, webhook, app or runner
     assert g.decide("FAIL", 0, 3, TODAY) == "warn"      # read collaborators only
@@ -414,10 +414,10 @@ def test_gate_rollout_entry_still_applies_with_the_usual_limits(tmp_path):
     """A rollout.yml entry overrides the default; the lock table's limits apply to it like any check:
     a value it does not allow is refused (configuration error), never quietly accepted."""
     from harnesslib import policy as P
-    assert _rollout(tmp_path, {"GH-ACCESS": "block"}).gate("GH-ACCESS", TODAY).decide("FAIL", 0, 1, TODAY) == "block"
+    assert _rollout(tmp_path, {"GH-ACCESS": "block"}).gate("GH-ACCESS").decide("FAIL", 0, 1, TODAY) == "block"
     from datetime import timedelta
     soon = (date.today() + timedelta(days=30)).isoformat()
-    g = _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"}).gate("GH-ACCESS", TODAY)
+    g = _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"}).gate("GH-ACCESS")
     assert g.kind == "warn-until"
     with pytest.raises(P.PolicyError):
         _rollout(tmp_path, {"GH-ACCESS": "warn-until:2099-01-01"})           # beyond the warn cap
