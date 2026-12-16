@@ -265,7 +265,8 @@ jobs:
           AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
         run: |
           # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
-          # stays green. It is red only on ERROR (feed down, delivery failed, Azure login failed: the
+          # stays green, and so does a new feed's first run (BASELINE, verdict 5). It is red only on
+          # ERROR (feed down, delivery failed, Azure login failed: the
           # watch state was then not saved) or a configuration error.
           if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ] \
              || { [ "$AZ_TOKEN" != "off" ] && [ "$AZ_TOKEN" != "success" ]; }; then

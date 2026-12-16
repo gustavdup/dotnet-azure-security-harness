@@ -202,7 +202,8 @@ of every check that did not pass (for example each failed security test under PR
 | **PASS** | The check ran and found nothing it blocks on. | Nothing. |
 | **BLOCK** (bold FAIL) | The check found something, and its gate is in blocking mode. | Fix it, or add a suppression (section 3). The response card for the check is in section 7. |
 | WARN | The check found something, but its gate is still in warn mode. The table shows the date it starts blocking. | Fix it before that date. |
-| **ERROR** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
+| **ERROR** | ERROR: could not run, not a pass. The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
+| BASELINE | A first run recorded what exists today and compared nothing (GH-ACCESS `baseline_recorded`, a new advisory feed's `baseline_absorbed`). Shown as "baseline recorded"; no Teams post, the nightly or watch stays green (verdict exit 5), never a pass. Any FAIL or ERROR of the same run is shown instead, and any other check reporting BASELINE blocks. A lost state is never a baseline: it is ERROR. | Review what was recorded (the row's detail and the run archive), then for GH-ACCESS commit `baseline_recorded_at` as the detail says. |
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
 The pull request's own copy of `harness/config/` and `.github/` decides how it is checked. So a
@@ -669,7 +670,8 @@ workflow, or put existing findings in older workflows in the dated baseline (sec
 **access-change** (GH-ACCESS, nightly, 3.3.0). Who and what can get into the repo changed since the
 last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
 webhooks (URL host only), GitHub Apps on the organisation, and self-hosted runners. The first run
-records a baseline (`baseline_recorded`, shown as ERROR, never a pass). After that, access that was
+records a baseline (BASELINE `baseline_recorded`, shown as "baseline recorded": no Teams post, the
+nightly stays green, never a pass, and any FAIL or ERROR of the same run is shown instead). After that, access that was
 not in the baseline is a finding every night until it is removed or accepted. High findings block the
 nightly: admin, maintain or write access, a write deploy key, a webhook, an app or a runner. Read or
 triage access and read-only keys only warn (GH-ACCESS is `block-new` unless rollout.yml lists it).

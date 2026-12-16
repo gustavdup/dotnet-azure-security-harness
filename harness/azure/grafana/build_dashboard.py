@@ -173,10 +173,15 @@ STATUS_COLOURS = {
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
     # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
     "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow",
+    # 3.3.0 (review A1): a first-run record, quiet; never green, never a pass
+    "BASELINE": "blue",
 }
-# Every stored word is shown as it is (3.3.0: ERROR is stored and shown; there is no display map).
+# Every stored word is shown as it is (3.3.0: ERROR is stored and shown). BASELINE alone has a
+# text: "baseline recorded" (a first run recorded what exists; not a pass).
+BASELINE_SHOWN = "baseline recorded"
 STATUS_MAPPINGS = [{"type": "value", "options": {
-    k: {"color": c, "index": i} for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
+    k: {"color": c, "index": i, **({"text": BASELINE_SHOWN} if k == "BASELINE" else {})}
+    for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
 LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
@@ -294,7 +299,7 @@ def stat(title: str, kql: str, grid: dict, description: str, link_title: str, wa
 
 
 # Series of a chart of check results: the stored outcome and its colour.
-OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("WARN", "yellow"),
+OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("BASELINE", "blue"), ("WARN", "yellow"),
                   ("NOT_CONFIGURED", "text")]
 
 
@@ -1244,6 +1249,7 @@ GLOSSARY = """\
 | --- | --- |
 | **PASS** | The check ran and found nothing that blocks. |
 | **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |
+| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |
 | **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |
 | **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date ("Flips on"). |
 | **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
@@ -1303,7 +1309,8 @@ VARIABLES = [
      "query": {"refId": "A", "datasource": DS, "queryType": "Azure Workspaces", "subscription": "$sub"}},
     la_var("repository", "Repository", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(repo) | distinct repo | order by repo asc"),
     la_var("workflow", "Workflow", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(workflow) | distinct workflow | order by workflow asc"),
-    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "ERROR", "NOT_CONFIGURED"], None, multi=True),
+    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "ERROR", "BASELINE", "NOT_CONFIGURED"], None, multi=True,
+               labels={"BASELINE": BASELINE_SHOWN}),
     custom_var("state", "State", ["Open", "Acknowledged", "Resolved", "All"], "Open"),
     custom_var("show", "Show", ["Needs attention", "All"], "Needs attention"),
 ]

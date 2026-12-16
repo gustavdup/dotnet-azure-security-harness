@@ -6,7 +6,11 @@ first good run) holds back the flood but never the knowledge (3.3.0 review I5):
 - a KEV match or a match that pages is never absorbed: it alerts as on any run;
 - every other new match is absorbed into the state's seen_baseline (never "seen", which holds
   alerted matches only, so EST-01 does not count it as recorded) and named in one Teams post;
-- the run is never a pass: ERROR with reason state_reset, baseline_run or baseline_absorbed.
+- the run is never a pass. A lost or unreadable state (state_reset) and a manual baseline
+  (baseline_run) are ERROR, with one Teams post naming what was absorbed. A new feed's first good run
+  (baseline_absorbed) is BASELINE (3.3.0, review A1): quiet, the absorbed list goes to the run
+  archive and the dashboard, not to Teams. Any new alert (FAIL) or ERROR of the same run wins over
+  BASELINE.
 """
 from __future__ import annotations
 
@@ -371,16 +375,17 @@ def run(
             lead = "A feed had its first good run."
         # First in the list, so the stable sort below keeps it ahead of equal-severity alerts: a
         # per-run post cap must never cut the one post that names what was absorbed.
+        quiet = not state_reset_reason and not opts.baseline   # a new feed's first run: BASELINE
         alerts.insert(
             0,
             (
                 _status_payload(
-                    check, "state", "ERROR", rules.error_escalation_severity, title,
+                    check, "state", "BASELINE" if quiet else "ERROR", "info" if quiet else rules.error_escalation_severity, title,
                     f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
                     "baseline_absorbed).",
                     run_url, "state-reset" if state_reset_reason else "baseline",
                 ),
-                "teams",
+                "status" if quiet else "teams",
                 "state",
             )
         )
@@ -442,12 +447,17 @@ def run(
     # A baseline of any kind is never a pass (it absorbed, or was asked to absorb, without alerting).
     baseline_reason = ("state_reset" if state_reset_reason else "baseline_run" if opts.baseline
                        else "baseline_absorbed" if absorbed else None)
-    if any_error or delivery_failed or baseline_reason or total == 0:
+    if any_error or delivery_failed or baseline_reason in ("state_reset", "baseline_run") or total == 0:
         code, overall = EXIT_ERROR, "ERROR"
+    elif summary["alerts"]:
+        code, overall = EXIT_OK, "FAIL"          # a new alert is never hidden by a baseline
+    elif baseline_reason:
+        code, overall = EXIT_OK, "BASELINE"      # baseline_absorbed: a new feed's first run, quiet
     else:
-        code, overall = EXIT_OK, ("FAIL" if summary["alerts"] else "PASS")
+        code, overall = EXIT_OK, "PASS"
     summary["overall"] = overall
-    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_error" if any_error
-                                           else baseline_reason or "no_feeds")
+    reason = (("baseline_absorbed" if baseline_reason else "ok") if code == EXIT_OK
+              else ("delivery_failed" if delivery_failed else "feed_error" if any_error
+                    else baseline_reason or "no_feeds"))
     write_result_file(opts.result_file, check_id=check, status=overall, reason=reason, passed=passed, total=total, new_findings=summary["alerts"])
     return code, summary

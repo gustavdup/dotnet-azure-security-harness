@@ -10,12 +10,15 @@ Rules (harness/README.md#reading-the-results):
 - NOT_RUN with REASON=not_configured (NOT_CONFIGURED) is allowed only for checks marked
   `optional` (the estate modules). It is left out of the overall status and listed by name.
   On a non-optional check it is a blocking failure: skip is not pass.
-- Any other NOT_RUN (for example baseline_created) is treated like ERROR: not a pass.
+- Any other NOT_RUN is treated like ERROR: not a pass.
+- BASELINE (a first run recorded a baseline) is quiet: listed, never a pass, never over a BLOCK or an
+  ERROR, and only for the checks and reasons in result.BASELINE_ALLOWED (anything else blocks).
 - A FAIL is turned into block or warn by the rollout mode of its gate.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
-Exit codes: 0 pass, 1 a blocking FAIL, 2 ERROR and no blocking FAIL, 3 configuration error.
+Exit codes: 0 pass, 1 a blocking FAIL, 2 ERROR and no blocking FAIL, 3 configuration error, 4 draft,
+5 baseline recorded (nothing else wrong; the scheduled workflows stay green, pr-gate never passes on it).
 
 `job_status()` applies the same rules to the checks of one scan job, so the job itself turns red
 when one of its checks would block the verdict (or could not finish). It calls `aggregate()` and
@@ -30,12 +33,14 @@ from pathlib import Path
 
 from . import harness_version
 from . import policy as P
-from .result import FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
+from .result import BASELINE_ALLOWED, FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
 EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
 # pass (it must not satisfy the required check). Its own exit code, never 0.
 EXIT_DRAFT = 4
+# 3.3.0 (review A1): a first run recorded a baseline and nothing blocks or errored. Never 0.
+EXIT_BASELINE = 5
 # The pr-gate jobs a draft runs (secrets and key files, Semgrep, workflow and policy guards). Every
 # other job's checks show "not run: draft".
 DRAFT_JOBS = frozenset({"secrets", "semgrep", "policy"})
@@ -57,7 +62,7 @@ class Row:
     owner: str
     card: str
     status: str  # raw status from the file, or MISSING
-    outcome: str  # PASS | WARN | BLOCK | ERROR | NOT_CONFIGURED | NOT_RUN (draft)
+    outcome: str  # PASS | WARN | BLOCK | ERROR | BASELINE | NOT_CONFIGURED | NOT_RUN (draft)
     reason: str
     mode: str
     passed: int = 0
@@ -78,7 +83,7 @@ class Verdict:
     event: str
     today: str
     exit_code: int
-    overall: str  # PASS | FAIL | ERROR | CONFIG_ERROR | DRAFT
+    overall: str  # PASS | FAIL | ERROR | BASELINE | CONFIG_ERROR | DRAFT
     rows: list[Row] = field(default_factory=list)
     not_configured: list[str] = field(default_factory=list)
     unexpected: list[str] = field(default_factory=list)
@@ -114,7 +119,11 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
             return "ERROR", "probe_run"
         return "PASS", r.reason or "ok"
     if s == "ERROR":
-        return "ERROR", r.reason or "infra"
+        return "ERROR", r.reason or "error"
+    if s == "BASELINE":
+        if r.reason in BASELINE_ALLOWED.get(c.id, ()):
+            return "BASELINE", r.reason
+        return "BLOCK", "baseline_not_allowed"   # only a listed first-run record may be quiet
     if s == "SKIPPED":
         exp = skip_allow.get(c.id)
         if exp and exp >= today:
@@ -277,6 +286,8 @@ def aggregate(
         v.exit_code, v.overall = EXIT_DRAFT, "DRAFT"
     elif "ERROR" in outcomes:
         v.exit_code, v.overall = EXIT_ERROR, "ERROR"
+    elif "BASELINE" in outcomes:
+        v.exit_code, v.overall = EXIT_BASELINE, "BASELINE"
     elif not any(o in ("PASS", "WARN") for o in outcomes):
         v.exit_code, v.overall = EXIT_ERROR, "ERROR"  # nothing enabled actually ran
     else:

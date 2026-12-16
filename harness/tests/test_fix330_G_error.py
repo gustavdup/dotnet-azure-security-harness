@@ -131,7 +131,7 @@ def test_dashboards_have_no_display_map():
     bd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     assert not hasattr(bd, "DISPLAY")
-    assert all("text" not in o for o in bd.STATUS_MAPPINGS[0]["options"].values())
+    assert [k for k, o in bd.STATUS_MAPPINGS[0]["options"].items() if "text" in o] == ["BASELINE"]   # PR 2: "baseline recorded"
     for f in (HARNESS / "azure" / "grafana").glob("dashboard-*.json"):
         assert "INFRA" not in f.read_text() and "stored as" not in f.read_text()
 

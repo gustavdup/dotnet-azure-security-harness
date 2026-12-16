@@ -12,10 +12,10 @@ from pathlib import Path
 
 from . import harness_version, mdsafe
 from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
-from .result import ERROR_TEXT
+from .result import BASELINE_TEXT, ERROR_TEXT
 
 ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "ERROR": "**ERROR**", "NOT_CONFIGURED": "NOT_CONFIGURED",
-        "NOT_RUN": "not run: draft"}
+        "NOT_RUN": "not run: draft", "BASELINE": BASELINE_TEXT}
 
 
 def _cell(s) -> str:
@@ -57,7 +57,8 @@ def not_running_table(rows: list[dict]) -> list[str]:
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
     head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "ERROR": ERROR_TEXT,
             "CONFIG_ERROR": "CONFIGURATION ERROR",
-            "DRAFT": "Draft: quick checks passed"}[v.overall]
+            "DRAFT": "Draft: quick checks passed",
+            "BASELINE": f"BASELINE: {BASELINE_TEXT} (a first run, not a pass)"}.get(v.overall, _cell(v.overall))
     lines = [f"## Harness verdict ({_cell(v.workflow)}): {head}", ""]
     lines.append(f"Harness {_cell(v.harness_version or '-')}. Event {mdsafe.code(v.event)}, run {mdsafe.code(v.run_id or '-')}, commit {mdsafe.code((v.commit or '-')[:12])}, policy date {_cell(v.today or '-')} (SAST). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
@@ -122,7 +123,7 @@ def _findings_md(rows: list[Row]) -> list[str]:
 
 # --------------------------------------------------------------------------- per-job status
 
-LEVEL = {"BLOCK": "error", "ERROR": "error", "WARN": "warning"}
+LEVEL = {"BLOCK": "error", "ERROR": "error", "WARN": "warning", "BASELINE": "notice"}
 
 
 def _esc_data(s: str) -> str:
@@ -155,12 +156,13 @@ def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 5
         if not level:
             continue
         what = {"BLOCK": "blocks the verdict", "ERROR": "could not run, not a pass",
+                "BASELINE": f"{BASELINE_TEXT} (first run), not a pass",
                 "WARN": f"warns only; {r.mode}" + (f", {r.days_left} days left" if r.days_left is not None else "")}[r.outcome]
         out.append(annotation(level, f"{r.check_id} {r.name}: {r.status} {r.reason}, {what}. {r.detail}".strip()[:900],
                               title=f"{r.check_id} {r.outcome}"))
     for r in js.rows:
         level = LEVEL.get(r.outcome)
-        if not level or r.outcome == "ERROR":
+        if not level or r.outcome in ("ERROR", "BASELINE"):
             continue
         # One annotation per place: GitHub shows only 10 errors and 10 warnings per step, so
         # findings at the same file and line (six production exposure cases failing in one startup check) share one.

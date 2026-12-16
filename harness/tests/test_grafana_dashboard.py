@@ -328,7 +328,7 @@ def test_outcome_chart_series_have_fixed_colours_and_error_label():
     assert p["fieldConfig"]["defaults"]["displayName"] == "${__field.labels.outcome}"
     colours = {o["matcher"]["options"]: o["properties"][0]["value"]["fixedColor"]
                for o in p["fieldConfig"]["overrides"][1:]}
-    assert colours == {"PASS": "green", "FAIL": "red", "BLOCK": "red", "ERROR": "orange", "WARN": "yellow",
+    assert colours == {"PASS": "green", "FAIL": "red", "BLOCK": "red", "ERROR": "orange", "BASELINE": "blue", "WARN": "yellow",
                        "NOT_CONFIGURED": "text"}
     q = p["targets"][0]["azureLogAnalytics"]["query"]
     assert "iff(outcome" not in q   # no mapping: the stored word is shown

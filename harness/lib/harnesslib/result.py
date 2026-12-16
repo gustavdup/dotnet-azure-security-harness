@@ -23,9 +23,15 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-STATUSES = ("PASS", "FAIL", "ERROR", "NOT_RUN", "SKIPPED")
+STATUSES = ("PASS", "FAIL", "ERROR", "BASELINE", "NOT_RUN", "SKIPPED")
 # What every report, comment, card and dashboard shows for ERROR (3.3.0: one word, stored and shown).
 ERROR_TEXT = "ERROR: could not run, not a pass"
+# BASELINE (3.3.0, review A1): a first run recorded what exists today and compared nothing. Quiet (no
+# Teams post, the nightly stays green), shown as "baseline recorded", never a pass for what it
+# recorded, and never over a FAIL or an ERROR. Only these checks may record one, and only with
+# these reasons; anything else claiming BASELINE blocks (aggregate._classify).
+BASELINE_TEXT = "baseline recorded"
+BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("baseline_absorbed",)}
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).

@@ -385,7 +385,9 @@ jobs:
           NOTIFY: ${{ steps.notify.outputs.code }}
         run: |
           echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
-          if [ "${VERDICT_EXIT:-3}" != "0" ]; then exit "${VERDICT_EXIT:-3}"; fi
+          # 5: a first run recorded a baseline (GH-ACCESS) and nothing else is wrong. Quiet: the job
+          # stays green, the verdict says BASELINE (never PASS) and the dashboard shows it.
+          if [ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]; then exit "${VERDICT_EXIT:-3}"; fi
           if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi
 
   # ------------------------------------------------------------------ EST-06 (3.3.0 fix M31)

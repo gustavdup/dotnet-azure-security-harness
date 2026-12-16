@@ -56,7 +56,7 @@ def test_malformed_state_with_marker_is_state_lost():
 
 def test_no_marker_keeps_first_run_baseline_and_says_to_commit_the_marker():
     o, _, _ = go(Gh(org_routes()), prev=None, accepted=_acc(marker=None))
-    assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded")
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded")
     assert f"baseline_recorded_at: {TODAY.isoformat()}" in o.detail
 
 
