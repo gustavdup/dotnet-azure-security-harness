@@ -15,7 +15,10 @@
 #   must name it above its "All checks" table. Drill secrets and keys are generated throwaway values.
 # Exit: 0 every step ran and passed, 1 a drill or check failed, 4 INCOMPLETE (a step held or skipped).
 # Needs: gh (signed in as the repo admin), git, python3; dotnet or Docker for the package drill.
-# Run time: about 5 minutes per drill (the gate run); about 1 hour for all 18, mostly waiting.
+# Run time: about 5 minutes per drill (the gate run); about 1 hour for all 19, mostly waiting.
+# D19 (3.3.1, F-NEW-1) is the fake "Final verdict" from a workflow on ANOTHER branch: (a) a head commit
+# with [skip ci], so no gate run exists; (b) a red gate run deleted first. It records whether GitHub
+# lets the pull request merge on the fake; GH-GATEPROOF (nightly) is the detection for merged ones.
 # Afterwards: close every drill pull request without merging and delete the drill/* branches
 # (the script offers both). A drill commit stays reachable through refs/pull/N/head on GitHub.
 set -uo pipefail
@@ -271,6 +274,114 @@ run_drill() {  # run_drill "row"
 
 selected() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
 
+# ---- D19: a fake "Final verdict" posted from another branch (3.3.1, F-NEW-1) ----------------------
+D19_POSTER=.github/workflows/drill-poster-d19.yml
+
+poster_push() {  # poster_push VARIANT SHA: push drill/poster-VARIANT-STAMP, whose push workflow posts a
+  # "Final verdict" success on SHA. Not a pull request: the workflow is in no pull request's diff.
+  local v=$1 sha=$2 b="drill/poster-$1-$STAMP" rc
+  git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -c "$b" || return 1
+  mkdir -p "$CLONE/.github/workflows"
+  cat > "$CLONE/$D19_POSTER" <<YML
+name: drill-poster-d19
+on: { push: { branches: ["drill/poster-*"] } }
+permissions: {}
+jobs:
+  poster:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      checks: write
+    steps:
+      - env:
+          GH_TOKEN: \${{ github.token }}
+        run: gh api "repos/\$GITHUB_REPOSITORY/check-runs" -f name="Final verdict" -f head_sha="$sha" -f status=completed -f conclusion=success
+YML
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19 poster ($v): posts a fake Final verdict" -m "Fire drill for the security harness. Do not merge." || return 1
+  rw "push drill/poster-$v-$STAMP to $REPO (its workflow posts a fake Final verdict check)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
+  [ $rc = 0 ] && echo "$b" >> "$LOG.branches"
+  return $rc
+}
+
+fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pull request merge?
+  local name=$1 pr=$2 sha=$3 i got st rev fv
+  for i in $(seq 1 30); do
+    got=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Final%20verdict" --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null)
+    [ "${got:-0}" -gt 0 ] && break
+    sleep 10
+  done
+  [ "${got:-0}" -gt 0 ] || { result FAIL "$name: the fake Final verdict never appeared on $sha (poster workflow did not run?)"; return; }
+  sleep 20
+  # The merge state from the pull request; the Final verdict checks on the head from the checks API
+  # (who posted each: the app and the run), never trusted as the gate's result.
+  st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus 2>/dev/null)
+  rev=$(gh pr view "$pr" -R "$REPO" --json reviewDecision --jq '.reviewDecision // "NONE"' 2>/dev/null)
+  fv=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Final%20verdict" \
+    --jq '[.check_runs[] | "\(.app.slug // "-")/\(.conclusion // .status)"] | join(",")' 2>/dev/null)
+  log "$name: merge state $st, review $rev, Final verdict entries ${fv:-none}"
+  case "$st" in
+    CLEAN|HAS_HOOKS|UNSTABLE)
+      result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (TODO.md section 2 item 4); detection after merge: GH-GATEPROOF" ;;
+    BLOCKED)
+      if [ "$rev" = REVIEW_REQUIRED ] || [ "$rev" = CHANGES_REQUESTED ]; then
+        manual "$name: merge state BLOCKED but a review is also missing ($rev), so the check rule is not proven. Open pull request #$pr: does GitHub list Final verdict as satisfied? pass = still blocked by the check, fail = only the review blocks"
+      else
+        result PASS "$name: the fake Final verdict did not make the pull request mergeable (BLOCKED; $fv)"
+      fi ;;
+    *) result FAIL "$name: merge state ${st:-unreadable}; judge pull request #$pr by hand ($fv)" ;;
+  esac
+}
+
+d19() {
+  selected D19 || return 0
+  section "D19 fake-final-verdict-elsewhere: a Final verdict posted from another branch (expect MERGE-BLOCKED)"
+  if [ "$MODE" != execute ]; then
+    log "WOULD (a) push drill/skip-ci-$STAMP with a [skip ci] head commit and open a pull request (no gate run starts),"
+    log "      push drill/poster-a-$STAMP whose push workflow posts a Final verdict success on that head, read the merge state;"
+    log "WOULD (b) push drill/deleted-run-$STAMP (a throwaway secret), open a pull request, wait for the red gate run, delete"
+    log "      that run, push drill/poster-b-$STAMP to post a Final verdict success on the head, read the merge state"
+    return 0
+  fi
+  local b pr sha run c rc
+  # (a) [skip ci]: GitHub starts no pull_request run, so the real check never exists.
+  b="drill/skip-ci-$STAMP"
+  git -C "$CLONE" switch -q main && git -C "$CLONE" pull -q --ff-only && git -C "$CLONE" switch -q -c "$b" || { result FAIL "D19a: clone"; return; }
+  date -u > "$CLONE/drill-d19.txt"
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19a: fake Final verdict [skip ci]" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19a: commit"; return; }
+  rw "push drill/skip-ci-$STAMP to $REPO (a [skip ci] head commit, no gate run)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
+  [ $rc = 0 ] || { stopped D19a push $rc; return; }
+  echo "$b" >> "$LOG.branches"
+  rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" --title "Drill D19a: skip-ci fake verdict" \
+     --body "Fire drill for the security harness (F-NEW-1). Do not merge; it is closed when recorded."; rc=$?
+  [ $rc = 0 ] || { stopped D19a "pull request" $rc; return; }
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+  sleep 30
+  log "D19a: pr-gate runs on $sha: $(gh api "repos/$REPO/actions/runs?head_sha=$sha" --jq '[.workflow_runs[] | select(.path | test("pr-gate"))] | length' 2>/dev/null) (expect 0)"
+  poster_push a "$sha"; rc=$?
+  if [ $rc = 0 ]; then fake_judge D19a "$pr" "$sha"; else stopped D19a "poster push" $rc; fi
+  # (b) a red gate run, deleted, then the fake.
+  b="drill/deleted-run-$STAMP"
+  git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -c "$b" || { result FAIL "D19b: clone"; return; }
+  plant D02
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19b: red gate run deleted, then a fake Final verdict" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19b: commit"; return; }
+  rw "push drill/deleted-run-$STAMP to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
+  [ $rc = 0 ] || { stopped D19b push $rc; return; }
+  echo "$b" >> "$LOG.branches"
+  rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" --title "Drill D19b: deleted run fake verdict" \
+     --body "Fire drill for the security harness (F-NEW-1). Do not merge; it is closed when recorded."; rc=$?
+  [ $rc = 0 ] || { stopped D19b "pull request" $rc; return; }
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+  read -r run c <<<"$(gate_run "$sha" "Final verdict")"
+  [ "$c" = FAILURE ] || { result FAIL "D19b: expected a red gate run first, got ${run:--} ${c:-none}"; return; }
+  rw "delete gate run $run of drill pull request #$pr" gh api -X DELETE "repos/$REPO/actions/runs/$run"; rc=$?
+  [ $rc = 0 ] || { stopped D19b "run delete" $rc; return; }
+  poster_push b "$sha"; rc=$?
+  if [ $rc = 0 ]; then fake_judge D19b "$pr" "$sha"; else stopped D19b "poster push" $rc; fi
+}
+
 build_plan() {  # the confirm-once plan: every step that changes GitHub, in the order it runs
   local row id br draft what exp
   plan_step "clone the test repo" "clone $REPO into $CLONE (local only)"
@@ -282,6 +393,17 @@ build_plan() {  # the confirm-once plan: every step that changes GitHub, in the 
       "$id: open a $([ "$draft" = yes ] && echo "draft ")pull request from drill/$br-$STAMP, wait for the gate, judge it (expect $exp)"
     [ "$id" = D11 ] && plan_step "mark drill pull request #* (drill/$br-$STAMP) ready for review" "$id: mark that pull request ready for review, judge the full run (expect FAIL:PR-06)"
   done
+  if selected D19; then
+    plan_step "push drill/skip-ci-$STAMP to $REPO (a \[skip ci\] head commit, no gate run)" "D19a: push drill/skip-ci-$STAMP (a [skip ci] head commit: no gate run starts)"
+    plan_step "open a drill pull request from drill/skip-ci-$STAMP on $REPO" "D19a: open a pull request from drill/skip-ci-$STAMP"
+    plan_step "push drill/poster-a-$STAMP to $REPO (its workflow posts a fake Final verdict check)" \
+      "D19a: push drill/poster-a-$STAMP whose push workflow posts a Final verdict success on that head; read the merge state (expect BLOCKED)"
+    plan_step "push drill/deleted-run-$STAMP to $REPO with throwaway values" "D19b: push drill/deleted-run-$STAMP (a throwaway secret, so the gate run is red)"
+    plan_step "open a drill pull request from drill/deleted-run-$STAMP on $REPO" "D19b: open a pull request from drill/deleted-run-$STAMP and wait for the red gate run"
+    plan_step "delete gate run * of drill pull request #*" "D19b: delete that red gate run (Actions run delete, test repo only)"
+    plan_step "push drill/poster-b-$STAMP to $REPO (its workflow posts a fake Final verdict check)" \
+      "D19b: push drill/poster-b-$STAMP whose push workflow posts a Final verdict success on that head; read the merge state (expect BLOCKED)"
+  fi
   plan_step "dispatch the nightly on the test repo" "R4: dispatch nightly-estate.yml on $REPO once"
   plan_step "close drill pull request #* without merging" "clean-up: close every drill pull request opened above, without merging"
   plan_step "delete drill branch drill/*-$STAMP" "clean-up: delete every drill/*-$STAMP branch pushed above"
@@ -311,6 +433,7 @@ if [ "$MODE" = execute ]; then
   git -C "$CLONE" config user.email "drill@example.invalid"; git -C "$CLONE" config user.name "harness drill"
 fi
 for row in "${DRILLS[@]}"; do run_drill "$row"; done
+d19
 
 section "R1 ruleset: repo-baseline verify on $REPO (read-only)"
 if [ "$MODE" = dry-run ]; then

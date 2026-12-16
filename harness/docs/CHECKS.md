@@ -42,6 +42,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Switched-off or ignored scanners | Scanner ignore files and NuGet Audit settings that hide findings | Pull requests | <sub>Suppression audit, `HX-SUPPRESS`</sub> |
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
 | Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
+| Merges went through the real security gate | A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run | Nightly | <sub>GitHub Actions runs, `GH-GATEPROOF`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
@@ -333,6 +334,16 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **When:** Nightly
 - **Detail:** Access drift (collaborators, deploy keys, webhooks, apps, runners)
 - **Owner:** [Security owner]; response card `access-change`
+
+### Merges went through the real security gate
+
+<sub>GitHub Actions runs, `GH-GATEPROOF`, Pipeline and exceptions</sub>
+
+**Protects against:** A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run.
+
+- **When:** Nightly
+- **Detail:** Every merge and main commit had a real gate run (Actions runs, not the check list)
+- **Owner:** [Security owner]; response card `gate-drift`
 
 ### Harness self-test
 

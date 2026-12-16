@@ -59,9 +59,10 @@ NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration erro
 # LOCKED: always block, whatever rollout.yml says. WF-01 is the gate-integrity part of the workflow
 # guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT, GH-BASELINE, EST-06 and EST-07 page or
 # guard the gate: a WARN outcome is never sent, so a warn mode there would silence them (EST-06 and
-# EST-07 locked in 3.3.1, R2-331-5).
+# EST-07 locked in 3.3.1, R2-331-5). GH-GATEPROOF (3.3.1, G1, F-NEW-1, F-NEW-2): a merge without a
+# real gate run is the gate being bypassed, never a warning.
 LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07"})
+                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF"})
 # Class (b), new findings always block: modes block or block-new only. GH-ACCESS (3.3.1, R2-331-5): a
 # new admin, write key, webhook, app or runner always blocks; only its warn-level entries (a read
 # collaborator, reported as backlog) may warn, so rollout.yml can never mute a new writer.
@@ -82,13 +83,22 @@ APPLIED = {
     "PR-01-MED": "NuGetAuditSuppress from nuget_advisory_url (harnesslib nuget-props)",
     "PR-03": "the dependency review action's allow-ghsas (finding: GHSA id)",
     "PR-07": "Checkov failed checks and checkov:skip comments (finding: CHECK_ID, or CHECK_ID:resource)",
-    "EST-07": "open GitHub alerts (finding: GHSA id)",
+    "EST-07": "GitHub alerts (finding: the GHSA id of a Dependabot alert, open or dismissed; code-scanning:<alert number> "
+              "for a dismissed code scanning alert; secret-scanning:<alert number> for a secret scanning alert resolved "
+              "other than as revoked)",
     "PR-02-HX": "Semgrep findings by fingerprint (finding: the 24-character fingerprint harnesslib locked-findings prints)",
     "PR-01-CA": "security analyser warnings, and the pragma, SuppressMessage, NoWarn or severity line that silences them "
                 "(finding: CAxxxx, or CAxxxx:path/in/repo)",
     "PR-05": "methods that may be called without a login; the login allowlist file mirrors them (finding: Namespace.Class.Method)",
     "PR-04-KEYS": "a key file guard.yml key_file_allowlist lets through, one per line (finding: the file's repo path)",
+    "PR-06-SEC": "security tests or security test projects allowed to disappear since the base commit "
+                 "(finding: Class.Method, or the project name)",
+    "PR-06": "unit test projects allowed to disappear since the base commit (finding: the project name)",
 }
+# Checks whose exceptions need approved_by, someone other than the owner (as PR-02-HX, which checks it
+# with its fingerprint rules). A removed security test or test project (3.3.1, G6, F-NEW-5, owner
+# decision 3) blocks unless someone else approved its removal.
+NEEDS_APPROVER = {"PR-04-KEYS", "PR-06-SEC", "PR-06"}
 # PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
 # edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
 # most 30 days (high) or 7 days (critical).
@@ -424,9 +434,10 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             if problem:
                 out.errors.append(f"{where}: {problem}")
                 continue
-        if s.check == "PR-04-KEYS" and not s.approved_by:
-            # A locked check: an exception is approved by someone other than the owner, as for PR-02-HX.
-            out.errors.append(f"{where}: a PR-04-KEYS suppression needs approved_by (someone other than the owner)")
+        if s.check in NEEDS_APPROVER and not s.approved_by:
+            # An exception approved by someone other than the owner, as for PR-02-HX (the owner check
+            # follows below for every entry).
+            out.errors.append(f"{where}: a {s.check} suppression needs approved_by (someone other than the owner)")
             continue
         if s.check in FINGERPRINT_CHECKS:
             problem = fingerprint_suppression_problem(s)

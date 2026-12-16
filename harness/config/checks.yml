@@ -116,6 +116,9 @@ workflows:
       - { id: GH-ACCESS, name: "Access drift (collaborators, deploy keys, webhooks, apps, runners)", owner: "[Security owner]", card: access-change,
           title: "Who can access the repos", group: "Pipeline and exceptions", tool: "GitHub access inventory", internal: false,
           protects: "A new admin, deploy key, webhook, app or self-hosted runner going unnoticed" }
+      - { id: GH-GATEPROOF, name: "Every merge and main commit had a real gate run (Actions runs, not the check list)", owner: "[Security owner]", card: gate-drift,
+          title: "Merges went through the real security gate", group: "Pipeline and exceptions", tool: "GitHub Actions runs", internal: false,
+          protects: "A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run" }
       - { id: AW-HEARTBEAT, name: "Advisory watch ran in the last 10 hours", owner: "[Dev lead]", card: watch-missed,
           title: "Advisory watch is running", group: "Pipeline and exceptions", tool: "Heartbeat", internal: true,
           protects: "New advisories going unnoticed because the advisory watch stopped" }

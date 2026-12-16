@@ -462,9 +462,9 @@ WF_RULES = (
     ("wf-action-unpinned", "is not pinned to a full commit SHA"),
     ("wf-persist-credentials", "without persist-credentials: false"),
     ("wf-yaml", "not valid YAML"),
+    # 3.3.1 (G8): a caller passes another settings-dir than the base commit's callers.
+    ("wf-settings-dir", "settings-dir"),
 )
-# Not in WF_RULES (fix-hints.yml has no entry for it yet): any rule outside WF_HYGIENE_RULES is WF-01.
-# wf-settings-dir (3.3.1, G8): a caller passes another settings-dir than the base commit's callers.
 
 
 # WF-02, workflow hygiene: rules whose problem weakens one workflow but not the gate itself. Every

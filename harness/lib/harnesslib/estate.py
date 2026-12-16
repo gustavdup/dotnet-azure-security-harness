@@ -609,8 +609,40 @@ def _lookback(cfg: dict) -> int:
     return _days(v, "closed_lookback_days")
 
 
+# A suppression's severity sets its longest life (policy.MAX_LIFE_DAYS), so an entry may not claim
+# less than the alert's own (3.3.1, F-NEW-4): `severity: low` on a critical alert would buy 180 days
+# instead of 7. A KEV alert counts as critical. Secret scanning alerts have no severity: not compared.
+_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def suppression_claims(active) -> dict[str, tuple[str, str]]:
+    """finding -> (severity, suppression id) of the active suppressions, for github_alerts. Two
+    entries for one finding: the higher severity is kept."""
+    out: dict[str, tuple[str, str]] = {}
+    for s in active:
+        key, claim = str(s.finding).strip(), (norm_severity(s.severity), str(s.id))
+        if key not in out or _RANK.get(claim[0], -1) > _RANK.get(out[key][0], -1):
+            out[key] = claim
+    return out
+
+
+def covers(suppressed, key: str, actual: str | None, notes: list[str] | None = None) -> bool:
+    """True when an active suppression covers this alert. suppressed is a set of findings (no
+    severity known) or suppression_claims(); an entry whose severity is lower than the alert's own
+    (actual) is not applied, and a note names it."""
+    if key not in suppressed:
+        return False
+    claim = suppressed.get(key) if isinstance(suppressed, dict) else None
+    if claim and actual in _RANK and claim[0] in _RANK and _RANK[claim[0]] < _RANK[actual]:
+        if notes is not None:
+            notes.append(f"suppression {claim[1]} says severity {claim[0]} but {key} is {actual}: not applied")
+        return False
+    return True
+
+
 def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due: dict | None,
-                          failed: dict[int, dict] | None, suppressed: set[str], repo_root: Path | None = None) -> list[dict]:
+                          failed: dict[int, dict] | None, suppressed, repo_root: Path | None = None,
+                          notes: list[str] | None = None) -> list[dict]:
     """One structured row per open Dependabot alert: ids, package, severity, KEV, first detection,
     due date, overdue, Dependabot's update error. Built from structured fields only (no advisory text).
     When the security update failed and Dependabot's error names no parent, the parent comes from the
@@ -643,7 +675,7 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
             "first_detected": first.strftime("%Y-%m-%dT%H:%M:%SZ"), "due": due.isoformat() if due else None,
             "days_left": (due - today).days if due else None, "overdue": bool(due and today > due),
             "fixed_version": patched,
-            "suppressed": ghsa in suppressed, "url": a.get("html_url") or None,
+            "suppressed": covers(suppressed, ghsa, "critical" if kev_hits else sev, notes), "url": a.get("html_url") or None,
         })
         f = (failed or {}).get(int(num)) if isinstance(num, int) else None
         rows[-1].update(update_error=(f or {}).get("error_type"), update_parent=(f or {}).get("parent"),
@@ -658,7 +690,7 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
     return rows
 
 
-def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
+def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed,
                   gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None,
                   kev_min_entries: int = 1000, repo_root: Path | None = None) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
@@ -681,6 +713,9 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     unless a live suppression covers it: the GHSA id for Dependabot, code-scanning:<number> or
     secret-scanning:<number> for the others. Dependabot low and code scanning below high are not
     counted, as for open alerts. Who closed it and the reason code are named, never the comment.
+    suppressed: the active suppressions' findings, or suppression_claims() (finding -> severity, id):
+    then an entry whose severity is lower than the alert's own (a KEV alert counts as critical) is
+    not applied and the detail names it (3.3.1, F-NEW-4).
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
     try:
@@ -719,7 +754,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         failed, why = failed_updates(gh_graphql, repo) if body else ({}, "")
         if failed is None:
             notes.append(f"failed Dependabot security updates could not be read ({why})")
-        rows = dependabot_alert_rows(body, now, days, kev_due, failed, suppressed, repo_root=root)
+        rows = dependabot_alert_rows(body, now, days, kev_due, failed, suppressed, repo_root=root, notes=notes)
         live = [r for r in rows if not r["suppressed"]]
         for r in sorted((r for r in live if r["overdue"]), key=lambda r: r["due"]):
             problems.append(f"Dependabot #{r['number']} {r['class']} {r['package']} {r['ghsa']} overdue since {r['due']}")
@@ -752,7 +787,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         if gone is None:
             infra.append(f"dismissed dependabot alerts: HTTP {code}")
         else:
-            for r, a in zip(dependabot_alert_rows(gone, now, days, kev_due, {}, suppressed), gone):
+            for r, a in zip(dependabot_alert_rows(gone, now, days, kev_due, {}, suppressed, notes=notes), gone):
                 if r["suppressed"] or r["class"] not in days:
                     continue
                 auto = a.get("state") == "auto_dismissed"
@@ -785,7 +820,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             else:
                 for a in gone:
                     sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
-                    if sev not in ("high", "critical") or f"code-scanning:{a.get('number')}" in suppressed:
+                    if sev not in ("high", "critical") or covers(suppressed, f"code-scanning:{a.get('number')}", sev, notes):
                         continue
                     rule = re.sub(r"[^A-Za-z0-9_./-]", "", str((a.get("rule") or {}).get("id") or "?"))[:80]
                     closed_problem("code scanning", a.get("number"), f"{sev} {rule}", _closed_at(a, ("dismissed_at",)),
@@ -807,7 +842,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                 for a in gone:
                     # Revoked is the fix the harness asks for (rotate the secret); every other resolution
                     # (false positive, used in tests, won't fix, pattern edited) needs a suppression.
-                    if a.get("resolution") == "revoked" or f"secret-scanning:{a.get('number')}" in suppressed:
+                    if a.get("resolution") == "revoked" or covers(suppressed, f"secret-scanning:{a.get('number')}", None):
                         continue
                     kind = re.sub(r"[^A-Za-z0-9 _.-]", "", str(a.get("secret_type") or "?"))[:60]
                     closed_problem("secret scanning", a.get("number"), kind, _closed_at(a, ("resolved_at",)),

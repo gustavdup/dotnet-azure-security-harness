@@ -1146,7 +1146,7 @@ def cmd_estate(a):
                 kev = None
             rep: dict = {}
             o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
-                                     {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
+                                     estate.suppression_claims(sup.active), gh_graphql=lambda q, v: gh_graphql(q, v, reader),
                                      kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
                                      kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)))
             if a.alerts_out and rep:
