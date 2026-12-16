@@ -44,13 +44,15 @@ class GithubAdvisories(FeedAdapter):
                 by_eco.setdefault(str(p["ecosystem"]).lower(), set()).add(str(p["name"]))
         require(len(by_eco) > 0, "github_advisories: no packages in the manifest")
         lookback = int(ctx.options.get("lookback_days", 30))
-        max_pages = int(ctx.options.get("max_pages", 10))
+        max_pages = int(ctx.options.get("max_pages", 10)) * (5 if ctx.full_history else 1)
         since = (ctx.now - timedelta(days=lookback)).strftime("%Y-%m-%d")
         seen: dict[str, Advisory] = {}
         total = 0
         for eco, names in sorted(by_eco.items()):
             url = ctx.options.get("url", URL)
-            params = {"ecosystem": eco, "affects": ",".join(sorted(names)), "per_page": 100, "updated": f">={since}"}
+            params = {"ecosystem": eco, "affects": ",".join(sorted(names)), "per_page": 100}
+            if not ctx.full_history:
+                params["updated"] = f">={since}"
             pages = 0
             while url:
                 if pages >= max_pages:
@@ -84,4 +86,4 @@ class GithubAdvisories(FeedAdapter):
                     )
                 m = _NEXT.search(r.headers.get("link", ""))
                 url = m.group(1) if m else None
-        return FeedResult(list(seen.values()), total, [f"lookback {lookback} days"])
+        return FeedResult(list(seen.values()), total, ["full history (manifest changed)" if ctx.full_history else f"lookback {lookback} days"])

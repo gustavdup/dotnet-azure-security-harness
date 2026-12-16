@@ -33,7 +33,8 @@ class DotnetAnnouncements(FeedAdapter):
     description = "dotnet/announcements security issues"
 
     def fetch(self, ctx: FetchContext) -> FeedResult:
-        params = {"labels": "Security", "state": "all", "per_page": int(ctx.options.get("per_page", 50)), "sort": "created", "direction": "desc"}
+        per_page = 100 if ctx.full_history else int(ctx.options.get("per_page", 50))
+        params = {"labels": "Security", "state": "all", "per_page": per_page, "sort": "created", "direction": "desc"}
         issues = get_json(ctx, ctx.options.get("url", ANNOUNCEMENTS_URL), params=params)
         require(isinstance(issues, list) and len(issues) > 0, "dotnet/announcements: expected a non-empty list of issues")
         out = []

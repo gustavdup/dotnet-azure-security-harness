@@ -42,7 +42,7 @@ class Nvd(FeedAdapter):
     def fetch(self, ctx: FetchContext) -> FeedResult:
         cpes = sorted({c for comp in ctx.components for c in comp.cpe})
         require(len(cpes) > 0, "nvd: no component has match.cpe")
-        lookback = int(ctx.options.get("lookback_days", 7))
+        lookback = 119 if ctx.full_history else int(ctx.options.get("lookback_days", 7))   # NVD allows 120 days
         delay = float(ctx.options.get("request_delay_seconds", 6))
         max_pages = int(ctx.options.get("max_pages", 5))
         start, end = ctx.now - timedelta(days=lookback), ctx.now
@@ -64,6 +64,9 @@ class Nvd(FeedAdapter):
                 }
                 data = get_json(ctx, ctx.options.get("url", URL), params=params)
                 require(isinstance(data, dict) and isinstance(data.get("vulnerabilities"), list), "nvd: unexpected response shape")
+                # Without totalResults paging would stop after the first page (3.3.0 review M17).
+                require(isinstance(data.get("totalResults"), int) and not isinstance(data.get("totalResults"), bool),
+                        "nvd: response without totalResults")
                 vulns = data["vulnerabilities"]
                 total += len(vulns)
                 for item in vulns:
@@ -93,7 +96,7 @@ class Nvd(FeedAdapter):
                     )
                     adv.affected.append(Affected(kind="cpe", vendor=vendor, name=product))
                 index += int(data.get("resultsPerPage") or len(vulns) or 1)
-                if index >= int(data.get("totalResults") or 0):
+                if index >= data["totalResults"]:
                     break
             else:
                 require(False, f"nvd: more than {max_pages} pages for {cpe}")

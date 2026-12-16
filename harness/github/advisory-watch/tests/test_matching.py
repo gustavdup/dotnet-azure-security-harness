@@ -158,4 +158,6 @@ def test_match_all_over_kev_fixture(http, components):
     matches = match_all(kev_advisories(http, components), components)
     ids = {(m.advisory.advisory_id, m.component.id, m.confidence) for m in matches}
     assert ("CVE-2025-68686", "fortigate-vpn", "high") in ids
-    assert not any(cid == "dotnet-runtime" and conf == "high" for _, cid, conf in ids)
+    # ".NET Framework" alone is not the .NET runtime; KEV's ".NET Core and Visual Studio" is (3.3.0 I11).
+    assert not any(a == "CVE-2026-142748" and cid == "dotnet-runtime" for a, cid, _ in ids)
+    assert ("CVE-2023-38180", "dotnet-runtime", "high") in ids

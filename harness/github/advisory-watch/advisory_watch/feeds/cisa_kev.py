@@ -17,6 +17,13 @@ the entry's own name and description are offered as the product name, so a
 component's product_patterns (with the vendor still required to match exactly)
 can name it. Anchored patterns such as '^\.NET 10\.0\b' never match this text;
 unanchored ones such as '\bFortiOS\b' do. Plain keywords stay low confidence.
+
+KEV entries are kind "kev_product": they match like a product, and also a
+component's kev_product_patterns, which apply to KEV text only (CISA spells
+products its own way: ".NET Core and Visual Studio", "Kestrel"), so a wide KEV
+pattern never widens MSRC matching (3.3.0 review I11). The runner also joins on
+CVE: a KEV entry whose CVE already matched a component through another feed is
+a KEV match for that component.
 """
 from __future__ import annotations
 
@@ -66,8 +73,8 @@ class CisaKev(FeedAdapter):
     @staticmethod
     def _affected(v: dict, text_match: bool) -> list[Affected]:
         vendor, product = v.get("vendorProject"), (v.get("product") or "")
-        out = [Affected(kind="product", vendor=vendor, name=product)]
+        out = [Affected(kind="kev_product", vendor=vendor, name=product)]
         if text_match and product.strip().lower() == "multiple products":
             text = f"{v.get('vulnerabilityName', '')} {v.get('shortDescription', '')}"
-            out.append(Affected(kind="product", vendor=vendor, name=text))
+            out.append(Affected(kind="kev_product", vendor=vendor, name=text))
         return out
