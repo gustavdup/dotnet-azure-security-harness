@@ -51,22 +51,30 @@ def release_commit(root, tag, ref=REF, extra=None, base="main"):
 
 
 class Api:
-    """Fake GitHub API: X merged through PR #5 with a green Final verdict; one release run built REF."""
+    """Fake GitHub API: X merged through PR #5 with a green Final verdict; one release run built REF.
+    finals: several "Final verdict" runs on the head (overrides final); tags: v* refs that exist."""
 
-    def __init__(self, x, final=FINAL_OK, pulls=None, built=REF, run_branch="main"):
-        self.x, self.final, self.built, self.run_branch = x, final, built, run_branch
+    def __init__(self, x, final=FINAL_OK, pulls=None, built=REF, run_branch="main", event="workflow_dispatch",
+                 finals=None, private=False, tags=()):
+        self.x, self.final, self.built, self.run_branch, self.event = x, final, built, run_branch, event
+        self.finals = finals if finals is not None else ([final] if final else [])
+        self.private, self.tags = private, set(tags)
         self.pulls = pulls if pulls is not None else [
             {"number": 5, "merged_at": "2026-12-15T10:05:00Z", "merge_commit_sha": x, "base": {"ref": "main"},
              "head": {"sha": "c" * 40}}]
 
     def get(self, path):
+        if path == f"/repos/{REPO}":
+            return 200, {"full_name": REPO, "private": self.private}
+        if path.startswith(f"/repos/{REPO}/git/ref/tags/"):
+            return (200, {"ref": "x"}) if path.rsplit("/", 1)[1] in self.tags else (404, None)
         if path.startswith(f"/repos/{REPO}/commits/{self.x}/pulls"):
             return 200, self.pulls
         if path.startswith(f"/repos/{REPO}/commits/{'c' * 40}/check-runs"):
-            return 200, {"check_runs": [self.final] if self.final else []}
+            return 200, {"check_runs": list(self.finals)}
         if path.startswith(f"/repos/{REPO}/actions/workflows/release.yml/runs"):
             return 200, {"workflow_runs": [{"id": 77, "head_sha": self.x, "head_branch": self.run_branch,
-                                            "path": ".github/workflows/release.yml", "event": "workflow_dispatch",
+                                            "path": ".github/workflows/release.yml", "event": self.event,
                                             "conclusion": "success"}]}
         return 404, None
 
@@ -178,9 +186,26 @@ def test_pinned_digest_not_the_built_one_fails(repo):
     release_commit(repo, "v3.3.0", ref=other)
     rows = run_verify(repo, "v3.3.0", Api(x))
     assert outcomes(rows)["built"] == "FAIL"
-    # And a "build" recorded by a run that is not on main does not count.
-    release_commit(repo, "v3.3.1", ref=REF)
+
+
+def test_build_recorded_by_a_run_off_main_or_not_dispatched_fails(repo):
+    """R2-M9: on a correctly pinned tag (the control passes), only the run's branch or event differs."""
+    x = git(repo, "rev-parse", "main")
+    release_commit(repo, "v3.3.0")
+    assert outcomes(run_verify(repo, "v3.3.0", Api(x)))["built"] == "PASS"
     assert outcomes(run_verify(repo, "v3.3.0", Api(x, run_branch="feature")))["built"] == "FAIL"
+    for event in ("push", "pull_request", "schedule"):
+        assert outcomes(run_verify(repo, "v3.3.0", Api(x, event=event)))["built"] == "FAIL", event
+
+
+def test_newer_failed_final_verdict_wins(repo):
+    """R2-M9: an older green "Final verdict" does not count when a newer one on the same head failed."""
+    x = git(repo, "rev-parse", "main")
+    release_commit(repo, "v3.3.0")
+    newer_red = dict(FINAL_OK, conclusion="failure", completed_at="2026-12-15T11:00:00Z")
+    assert outcomes(run_verify(repo, "v3.3.0", Api(x, finals=[FINAL_OK, newer_red])))["reviewed"] == "FAIL"
+    older_red = dict(FINAL_OK, conclusion="failure", completed_at="2026-12-15T09:00:00Z")
+    assert outcomes(run_verify(repo, "v3.3.0", Api(x, finals=[older_red, FINAL_OK])))["reviewed"] == "PASS"
 
 
 def test_wrong_image_name_or_version_fails(repo):
@@ -252,21 +277,26 @@ def test_preflight_passes_and_refuses_existing_image_or_tag(repo):
     x = git(repo, "rev-parse", "main")
     api = Api(x)
 
-    def pf(head_code, ls_rc, sha=x):
-        return R.preflight(R.Git(repo), api.get, lambda image, tag: head_code, lambda r, ref: ls_rc, REPO, sha, V, "refs/heads/main")
-    good = pf(404, 2)
+    def pf(head_code, tag_api):
+        def get(path):
+            if path.startswith(f"/repos/{REPO}/git/ref/tags/"):
+                return tag_api, None
+            return api.get(path)
+        return R.preflight(R.Git(repo), get, lambda image, tag: head_code, REPO, x, V, "refs/heads/main")
+    good = pf(404, 404)
     assert R.exit_code(good) == 0, R.render(good)
-    assert outcomes(pf(200, 2))["image tag free"] == "FAIL"           # M9: :X.Y.Z exists already
-    assert outcomes(pf(401, 2))["image tag free"] == "ERROR"          # an auth error is not "free"
-    assert outcomes(pf(0, 2))["image tag free"] == "ERROR"
-    assert outcomes(pf(404, 0))["tag free"] == "FAIL"
-    assert outcomes(pf(404, 128))["tag free"] == "ERROR"
-    assert all(R.exit_code(pf(*c)) == 1 for c in ((200, 2), (401, 2), (404, 0)))
+    assert outcomes(pf(200, 404))["image tag free"] == "FAIL"         # M9: :X.Y.Z exists already
+    assert outcomes(pf(401, 404))["image tag free"] == "ERROR"        # an auth error is not "free"
+    assert outcomes(pf(0, 404))["image tag free"] == "ERROR"
+    assert outcomes(pf(404, 200))["tag free"] == "FAIL"
+    assert outcomes(pf(404, 403))["tag free"] == "ERROR"
+    assert outcomes(pf(404, 0))["tag free"] == "ERROR"
+    assert all(R.exit_code(pf(*c)) == 1 for c in ((200, 404), (401, 404), (404, 200), (404, 403)))
 
 
 def test_preflight_refuses_unreviewed_main_commit(repo):
     x = git(repo, "rev-parse", "main")
-    rows = R.preflight(R.Git(repo), Api(x, pulls=[]).get, lambda i, t: 404, lambda r, ref: 2, REPO, x, V, "refs/heads/main")
+    rows = R.preflight(R.Git(repo), Api(x, pulls=[]).get, lambda i, t: 404, REPO, x, V, "refs/heads/main")
     assert outcomes(rows)["reviewed"] == "FAIL" and R.exit_code(rows) == 1
 
 
