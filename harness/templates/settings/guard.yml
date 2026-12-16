@@ -3,7 +3,8 @@
 version: 1
 
 # ABP-04: extra methods that may be called anonymously, for repos without the login allowlist
-# (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
+# (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason. Each line needs
+# an active PR-05 suppression (suppressions.yml); a line without one fails HX-SUPPRESS.
 harness_anonymous_allowlist: []
 
 # PR-04-KEYS: repo paths of key files that hold no secret and may stay. A line counts only while an
