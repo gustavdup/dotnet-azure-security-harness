@@ -40,6 +40,9 @@ class Tree:
             mb = m.group(1)
             q = re.sub(r"\$\{replace\(missedBase, '\{WF\}', '([\w-]+)'\)\}", lambda x: mb.replace("{WF}", x.group(1)), q)
         ob = re.search(r"var overdueBase = '(.*)'\n", self.src).group(1)
+        cm = re.search(r"var completed = '(.*)'\n", self.src)
+        if cm:
+            q = q.replace("${completed}", cm.group(1))
         q = q.replace("${overdueBase}", ob).replace("${tableName}", table).replace("${fresh}", f"ingestion_time() > ago({freq + overlap}m)")
         q = q.replace("${60 + overlapMinutes}", str(60 + overlap))
         q = q.replace("${expectedList}", json.dumps(self.expected)).replace("${dailyList}", json.dumps(self.daily))
@@ -91,6 +94,36 @@ def main() -> int:
     r = t.run("advisory-watch-missed", [chk("o/a", 1), chk("o/b", 2)])
     rows.append(("C-E2 control: both repos fresh, no alert row", "ERROR" if isinstance(r, str) else ("OK" if r == [] else "WRONG"),
                  f"rows: {r}"[:300]))
+
+    def judge(name, rule, planted, want):
+        """want: the (repo, source) pairs (source None for a missed-run rule) the rule must return."""
+        r = t.run(rule, planted)
+        if isinstance(r, str):
+            rows.append((name, "ERROR", r))
+            return
+        got = sorted((x.get("repo"), x.get("source")) for x in r)
+        ok = got == sorted(want)
+        rows.append((name, ("BLOCKED" if ok else "BYPASSED") if want else ("OK" if ok else "WRONG"), f"rows: {r}"[:300]))
+
+    # 3.3.1 (AZ-8, decision 9): a nightly that ERRORs every run is late, as on the dashboards.
+    def night(repo, h, overall):
+        return dict(RecordType="check", repo=repo, workflow="nightly-estate", run_id="1", overall=overall, TimeGenerated=ago(hours=h))
+    judge("P-R1 nightly: repo B only ERROR runs for 30 h, repo A completed", "nightly-check-missed",
+          [night("o/a", 2, "PASS")] + [night("o/b", h, "ERROR") for h in (2, 14, 28)], [("o/b", None)])
+    judge("C-R1 control: FAIL and BASELINE are completed runs", "nightly-check-missed",
+          [night("o/a", 2, "FAIL"), night("o/b", 3, "BASELINE"), night("o/b", 1, "ERROR")], [])
+
+    # 3.3.1 (AZ-2): a collector marker missing or not PASS/WARN for 26 hours, per repo and source.
+    def marker(repo, source, h, outcome):
+        return dict(RecordType="inbox_snapshot", repo=repo, source=source, outcome=outcome, run_id="1", TimeGenerated=ago(hours=h))
+    fresh = [night("o/a", 2, "PASS"), night("o/b", 2, "PASS")]
+    judge("P-R2 collectors: repo B sent no marker (collect-send failed), runs collector of A in ERROR", "collector-missed",
+          fresh + [marker("o/a", "security_pr", 2, "PASS"), marker("o/a", "workflow_run", 2, "ERROR"),
+                   marker("o/a", "workflow_run", 30, "PASS")],
+          [("o/a", "workflow_run"), ("o/b", "security_pr"), ("o/b", "workflow_run")])
+    judge("C-R2 control: every marker PASS or WARN (partial run) within 26 h", "collector-missed",
+          fresh + [marker(r, s, 3, o) for r in ("o/a", "o/b") for s, o in (("security_pr", "PASS"), ("workflow_run", "WARN"))], [])
+
     for row in rows:
         print("\t".join(row))
     return 0 if all(s in ("BLOCKED", "OK") for _, s, _ in rows) else 1

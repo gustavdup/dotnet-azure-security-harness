@@ -123,7 +123,9 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 // Rules below that read check rows (verdict failed on main, missed runs) filter on
 // RecordType == "check", so none of these new types can fire them or keep them quiet. One rule
 // (main-verdict-missing, 3.3.0) fires on a workflow_run row of a pr-gate push with no check row:
-// a collector row can fire it, never keep it or another rule quiet.
+// a collector row can fire it, never keep it or another rule quiet. One rule (collector-missed,
+// 3.3.1) reads inbox_snapshot markers: a PASS or WARN marker keeps it quiet for that repo and
+// collector only, and it can never page.
 var columns = [
   { name: 'TimeGenerated', type: 'datetime' }
   { name: 'RecordType', type: 'string' }
@@ -316,7 +318,7 @@ module dashboard '../grafana/dashboard.bicep' = {
 // false until part E is done if you do not want that alert.
 // Overdue rules run every hour over 2 days and alert once per item (see overdueBase).
 
-@description('false: the three missed-run rules are created disabled (turn them on once GitHub sends rows).')
+@description('false: the three missed-run rules and the collector-missed rule are created disabled (turn them on once GitHub sends rows).')
 param missedRunRulesEnabled bool = true
 
 @description('true: the three security rules (open critical or high alert, overdue item, overdue KEV item). Each costs about USD 0.50 a month (the open-alert rule follows evaluationFrequencyMinutes: USD 1.50 at 5 minutes).')
@@ -338,10 +340,15 @@ var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinute
 // allows for an hourly rule.
 var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
 
-// Missed-run rules (3.3.0 final, R3-2): the newest check row of a workflow per repo in 2 days, plus
-// every expected repo with no row (repo names in lower case, as GitHub ignores case); kept when
-// that is older than the repo's limit in hours. Each rule ends with a TimeGenerated column, which a
-// log alert split by a dimension may bin on.
+// Missed-run rules (3.3.0 final, R3-2): the newest completed check row of a workflow per repo in 2
+// days, plus every expected repo with no row (repo names in lower case, as GitHub ignores case);
+// kept when that is older than the repo's limit in hours. Each rule ends with a TimeGenerated
+// column, which a log alert split by a dimension may bin on.
+// 3.3.1 (AZ-8): a run counts only when its overall is PASS, FAIL or BASELINE, as the dashboards'
+// "Late workflows" and Heartbeat (grafana/build_dashboard.py COMPLETED). A nightly or watch that
+// ends in ERROR every run is late, not run: an expired reader token alerts once its limit is past,
+// instead of one finding-opened alert on the first night and silence after.
+var completed = '("PASS", "FAIL", "BASELINE")'
 var expectedList = string(expectedRepos)
 var dailyList = string(dailyWatchRepos)
 
@@ -362,10 +369,10 @@ var rules = [
   {
     legacy: 'harness-watch-missed'
     suffix: 'advisory-watch-missed'
-    display: 'Security harness: advisory watch has not run for 10 hours'
+    display: 'Security harness: advisory watch has not completed a run (PASS, FAIL or BASELINE) for 10 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "advisory-watch" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "advisory-watch" and isnotempty(repo) | summarize newest = maxif(TimeGenerated, overall in ${completed}) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -376,10 +383,33 @@ var rules = [
   {
     legacy: 'harness-nightly-missed'
     suffix: 'nightly-check-missed'
-    display: 'Security harness: nightly check has not run for 26 hours'
+    display: 'Security harness: nightly check has not completed a run (PASS, FAIL or BASELINE) for 26 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "nightly-estate" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "nightly-estate" and isnotempty(repo) | summarize newest = maxif(TimeGenerated, overall in ${completed}) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
+    window: 'P2D'
+    frequency: 'PT1H'
+    stateful: true
+    byRepo: true
+    enabled: missedRunRulesEnabled
+    deploy: true
+  }
+  {
+    // 3.3.1 (AZ-2): a nightly collector (security_pr: Dependabot pull requests, workflow_run:
+    // Actions runs and gate archives) with no PASS or WARN marker for 26 hours, per repo and
+    // collector. Every repo that sent nightly check rows in 2 days, plus every expected repo, is
+    // expected to send both markers. It catches a collector that could not read GitHub (ERROR
+    // marker) and a collect-send that delivered nothing (no marker: federated credential or DCR
+    // role removed, schema too old, job skipped). main-verdict-missing reads the runs collector's
+    // rows, so without this rule that guard would go quiet together with its feed. WARN is a
+    // partial run that sent rows (the runs collector's budget ran out), so it counts as delivered.
+    // Stateful, split by repo, notify group (never a page), like the missed-run rules.
+    legacy: 'harness-collector-missed'
+    suffix: 'collector-missed'
+    display: 'Security harness: a nightly collector has sent no PASS or WARN marker for 26 hours (dashboards stale)'
+    severity: 2
+    actionGroup: notifyActionGroupId
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "nightly-estate" and isnotempty(repo) | summarize by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo)) | summarize by repo | extend source = dynamic(["security_pr", "workflow_run"]) | mv-expand source to typeof(string) | join kind=leftouter (${tableName} | where TimeGenerated > ago(2d) and RecordType == "inbox_snapshot" and outcome in ("PASS", "WARN") and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo), source) on repo, source | where isnull(newest) or newest < now() - 26h | project repo, source, newest | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
