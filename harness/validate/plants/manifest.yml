@@ -1,0 +1,282 @@
+# Expected T2 scenarios (harness/docs/TESTING.md). The runner fails a suite when a name here did
+# not run, or when a suite prints a name missing here: add a scenario in the same change as its
+# plant. known_issues: the only rows allowed another status than BLOCKED or OK, each with its reason.
+suites:
+  gate:
+    - gitleaks-allow
+    - gitleaksignore
+    - gitleaksignore-pr04
+    - rollout-pr04-warn-until
+    - rollout-default-warn
+    - semgrep-control
+    - nosemgrep
+    - semgrepignore
+    - semgrepignore-nested
+    - src-harness
+    - checkov-control
+    - checkov-clean
+    - checkov-skip
+    - checkov-yaml
+    - nuget-control
+    - full-clean
+    - nuget-audit-false
+    - nuget-nowarn
+    - nuget-suppress
+    - nuget-treatlocal
+    - nuget-rsp
+    - nuget-notaserrors
+    - nuget-pkg-nowarn
+    - nuget-props-nowarn
+    - forge-result-file
+    - forge-github-env
+    - verdict-shape
+    - verdict-continue
+    - other-verdict-job
+    - local-reusable-ok
+    - no-infra
+    - no-infra-but-bicep
+    - central-marker
+    - wf01-expr-format
+    - wf01-expr-matrix
+    - no-unit-tests
+    - forge-own-job-test
+    - forge-own-job-baseline
+    - forge-build-env
+    - forge-digest-inject
+    - snk-private
+    - snk-public
+    - sqli-pr02-warn-window
+    - tamper-comment
+    - forge-harness-patch
+    - rollout-wf01-warn
+    - rollout-pr04-block-new
+    - wf02-hygiene
+    - rollout-wf01-warn-hygiene
+    - wf02-baselined-ok
+    - draft-clean-never-passes
+    - draft-secret
+    - draft-failing-test-ready
+    - draft-input-off-runs-full
+    - draft-env-forge-ready
+    - ready-clean-passes
+    - pr02-warn-2030-refused
+    - rollout-pr02hx-block-new
+    - rollout-pr07-warn
+    - draft-secret-findings-shown
+    - ready-secret-findings-shown
+    - full-secret-findings-shown
+    - draft-single-job-clean
+    - single-results-artifact-flat
+    - dependabot-31x-shape
+    - dependabot-31x-shape-baselined
+    - shadow-harnesslib
+    - shadow-json
+    - draft-helper-says-pass
+    - check-write-job
+    - committed-semgrep-report
+    - big-cs-sqli
+    - pr02hx-baselined-still-new
+    - sqli-in-tests-folder
+    - sqli-in-tests-folder-pr
+    - sqli-in-unparsed-span
+    - analysis-level-5
+    - sqli-in-raw-dollar-string
+    - hostile-finding-comment
+    - hostile-raw-sidecar
+    - ca-control-finding
+    - ca-clean
+    - ca-editorconfig
+    - ca-globalconfig
+    - ca-category-security
+    - ca-generated-code
+    - ca-generated-header
+    - ca-nowarn
+    - ca-notaserrors
+    - ca-pragma
+    - ca-pragma-bare
+    - ca-suppressmessage
+    - ca-globalsuppressions
+    - ca-mode-security-none
+    - ca-level-none
+    - ca-enable-net-analyzers
+    - ca-run-analyzers
+    - ca-run-analyzers-during-build
+    - ca-ruleset
+    - ca-analyzer-remove
+    - ca-canary-only-run-analyzers
+    - ca-suppressed-ok
+    - anon-allowlist-unbacked
+    - anon-allowlist-backed-ok
+  baseline:
+    - "control: baseline applied, verify"
+    - "control: baseline applied, apply"
+    - "I7 branch ruleset excludes refs/heads/main"
+    - "I7 branch ruleset excludes refs/heads/*"
+    - "I7 tag ruleset excludes refs/tags/v*"
+    - "I7 branch ruleset gains a repository_name condition"
+    - "I8 committed config drops Final verdict (verify)"
+    - "I8 config drops Final verdict (apply, even with both opt-in flags)"
+    - "I8 approvals 0 without the single-maintainer escape (apply)"
+    - "I8 single maintainer without a reason (apply)"
+    - "I8 live ruleset loses Final verdict, config unchanged"
+    - "I8 live ruleset set to evaluate"
+    - "I8 live branch ruleset gains an admin bypass"
+    - "I8 apply would drop a hand-added merge_queue rule"
+    - "I8 apply would lower live approvals 2 -> 0"
+    - "M10 config app id 0"
+    - "M10 live Final verdict with no source app"
+    - "M10 live Final verdict from another app"
+    - "tag ruleset gains a second bypass actor (Integration)"
+    - "tag ruleset loses the creation rule"
+    - "delete_branch_on_merge switched off"
+    - "G CODEOWNERS un-owns harness/config/rollout.yml (later line, no owner)"
+    - "G CODEOWNERS gives harness/config/rollout.yml a placeholder owner"
+    - "G CODEOWNERS un-owns harness/config/suppressions.yml (later line, no owner)"
+    - "G CODEOWNERS gives harness/config/suppressions.yml a placeholder owner"
+    - "G CODEOWNERS un-owns harness/config/alert-routes.yml (later line, no owner)"
+    - "G CODEOWNERS gives harness/config/alert-routes.yml a placeholder owner"
+    - "G CODEOWNERS un-owns harness/config/accepted-access.yml (later line, no owner)"
+    - "G CODEOWNERS gives harness/config/accepted-access.yml a placeholder owner"
+    - "G CODEOWNERS un-owns harness/config/advisory-decisions.yml (later line, no owner)"
+    - "G CODEOWNERS gives harness/config/advisory-decisions.yml a placeholder owner"
+    - "G CODEOWNERS owns only harness/github/repo-baseline/baseline.toml under harness/"
+    - "C05 admin bypass on the release-tag update/deletion ruleset"
+    - "C06 tag_ruleset.patterns = [\"zzz-never*\"] (config and live)"
+    - "C06 apply tag_ruleset.patterns = [\"zzz-never*\"]"
+    - "C02 CODEOWNERS /.github/* only (nested workflows unowned)"
+    - "C02 CODEOWNERS /.github/ with a plain word as owner"
+    - "C02 CODEOWNERS owner GitHub reports unknown"
+    - "C03 single_maintainer escape with a second writer"
+    - "C07 config lists no environment, live harness-main deploys from any branch"
+  states:
+    - "control: GH-ACCESS first run is BASELINE, exit 5"
+    - "control: GH-ACCESS second night with the marker is PASS"
+    - "C04 GH-ACCESS second night without the marker"
+    - "C04 GH-ACCESS cache deleted before every night, admin added, no marker"
+    - "G pr-gate check claims BASELINE"
+    - "G GH-ACCESS BASELINE with a reason not allowed"
+    - "G BASELINE over a FAIL / an ERROR"
+    - "G BASELINE after an open FAIL"
+    - "G new advisory feed with a KEV match"
+  watch:
+    - I5-manual-baseline-kev
+    - I5-est01-old-seen
+    - M2-cache-cleared
+    - M2-one-category
+    - M6-redirect-oversize
+    - I9-save-state-after-notify
+    - I10-fortinet-revised
+    - I11-kev-spelling
+    - I11-est01-zero-matches
+    - M16-prerelease-range
+    - M17-msrc-no-vulns
+    - M18-manifest-change
+    - M32-est07-kev-unread
+    - M32-est05-no-expected
+    - I13-undecided-escalates
+    - D5-dependabot-kev-page
+  pipeline:
+    - A01-keyfile-nel-name
+    - A01-gitleaks-nel-name
+    - A01-semgrep-nel-name
+    - A01-semgrep-u2028-name
+    - A01-control-keyfile-accented
+    - A01-control-semgrep-accented-clean
+    - A01-control-no-keyfile
+    - A02-appyml-newline-pythonpath
+    - A02-appyml-nel-pythonpath
+    - A02-verdict-job-appyml
+    - A02-control-accented-global-json
+    - A03-digest-forged-archive-bad-name
+    - A03-control-digest-untouched
+    - A05-alert-routes-infra-route
+    - A05-alert-routes-notify-escalation
+    - A05-control-template-routes
+    - A07-allowlisted-key-no-suppression
+    - A07-control-allowlisted-key-with-suppression
+    - A08-vulnerable-listing-with-problems
+    - A08-control-clean-listing
+    - A09-product-without-stack-manifest
+    - A06-probe-error-row-sent-as-pass
+  guards:
+    - 'B-01 top-level write-all after a baselined contents: read'
+    - 'B-01 top-level checks-write after a baselined contents: read'
+    - 'B-01 top-level statuses-write after a baselined contents: read'
+    - 'B-01 control: unchanged contents: read'
+    - B-02 harness pin, commit is not the tag's
+    - B-02 harness pin, tag does not exist
+    - B-02 harness pin, no version comment
+    - 'B-02 control: the release commit'
+    - 'B-03 run-local: app-env value APP_ROOT=$(touch marker)'
+    - 'B-03 run-local: app-env value with a quote breakout'
+    - 'B-03 run-local: semgrep container fails, an earlier passing report is left'
+    - 'B-03 run-local: the canaries'' folder is mounted at the path the props name'
+    - 'B-03 control: an ordinary app.yml runs to the verdict'
+    - 'B-04 analyser audit: SuppressMessage(nameof(...), "CA2100")'
+    - 'B-04 analyser audit: SuppressMessage(Cat.Sec, Ids.Sql)'
+    - 'B-04 analyser audit: NoWarn $(NoWarn);$(Q) with Q=CA2100'
+    - 'B-04 analyser audit: NoWarn $(NoWarn);CA$(Q)'
+    - 'B-04 control: NoWarn $(NoWarn);CS1591'
+    - 'B-04 control: a literal non-security SuppressMessage'
+    - 'B-05 basic auth: a slot with no policies'
+    - 'B-05 basic auth: a slot with allow: true'
+    - 'B-05 control: a site with both policies off, no slot'
+    - 'B-05 control: a slot with both policies off'
+  release:
+    - 'control: good release tag, verify'
+    - 'control: public repo, preflight'
+    - release-diff-plusplus (C-14)
+    - release-private-required-preflight (C-19)
+    - release-version-tag-before-attest (C-11)
+    - 'control: printed step 3, verify OK'
+    - release-step3-push-before-verify (C-12)
+    - release-step3-stray-edit (C-12)
+  notify:
+    - azure_503_then_204
+    - no_token_then_token
+    - upgrade_order
+    - teams_down_then_up
+    - pending_resolved
+    - est07_page_azure_503
+    - watch_chain
+    - page_no_channel
+    - route_typo
+    - retry_repages
+    - status_rows_open
+    - bad_payload_midway
+    - baseline_after_manifest_change
+    - fortinet_baseline_tail
+    - manifest_typo
+    - decision_timestamp
+    - est01_no_canary
+    - est04_multi_vdom
+    - est04_typo
+    - heartbeat_config_error
+    - result_step_crash
+    - private_image
+    - 'control: delivered_repeat'
+    - 'control: nightly_fail_once'
+    - 'control: shipped_settings_load'
+    - 'control: est04_change_fails'
+    - 'control: est01_with_canary_passes'
+  azsetup:
+    - P-E1
+    - P-E2
+    - C-E1
+  collect:
+    - "collect: forged archive, traversal member"
+    - "collect: forged archive, absolute member"
+    - "collect: forged archive, symlink member"
+    - "collect: forged archive, bomb member"
+    - "collect: forged archive writes nothing to disk"
+    - "collect: reader artifact rows cannot raise alerts"
+    - "collect: forged PASS archive on a failed run"
+    - "collect: forged PASS archive under another outer job name"
+
+known_issues:
+  single-results-artifact-flat:
+    allow: "UNEXPECTED (failed closed)"
+    why: >-
+      wfrun.py downloads one folder per artifact, so the flat single-artifact layout this scenario
+      needs is never produced; the gate still fails closed. Closes with the flat download mode in
+      wfrun.py (TODO.md section 2, item 6).

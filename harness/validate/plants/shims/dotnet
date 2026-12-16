@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# dotnet shim for wfrun.py: the SDK 10 container, same paths (scratch mounted at its own path), NuGet cache volume.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+real=${WFRUN_REAL_DOCKER:-$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -) command -v docker)}
+exec "$real" run --rm -i -v "$WFRUN_SCRATCH:$WFRUN_SCRATCH" -v harness-nuget:/root/.nuget/packages \
+  -e CI -e DOTNET_NOLOGO -e DOTNET_CLI_TELEMETRY_OPTOUT -e GITHUB_ENV -e GITHUB_PATH -e RUNNER_TEMP -e GITHUB_WORKSPACE \
+  -w "$PWD" mcr.microsoft.com/dotnet/sdk:10.0 dotnet "$@"

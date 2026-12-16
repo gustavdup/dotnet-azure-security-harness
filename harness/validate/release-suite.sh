@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# The offline release tests (harness/docs/TESTING.md): T1 unit suites, T2 planted scenarios, T7 docs.
+# Nothing is pushed or posted; no GitHub or Azure call is made.
+#
+# usage: harness/validate/release-suite.sh [--quick] [--jobs N] [--out DIR] [--tier T1,T2,T7]
+#   --quick   T2 without the gate scenarios (no Docker; minutes instead of hours)
+#   --jobs N  parallel gate scenario workers (default 1; 3 suits a laptop with 16 GB)
+#   --out DIR logs and the summary (default: a new temporary folder)
+#   --tier    run only these tiers
+# Needs: python 3.12 with harness/requirements-dev.txt installed (set PYTHON to pick it), git;
+# for the full T2 also Docker (the scanner images and mcr.microsoft.com/dotnet/sdk:10.0).
+# Set HARNESS_DOCS_DENYLIST to a names file kept outside the repo for the T7 names check.
+# Exit 0 only when every tier run passed.
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+PY=${PYTHON:-python3}
+# An absolute interpreter path: the tiers run from other folders.
+case "$PY" in */*) PY=$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY") ;; *) PY=$(command -v "$PY") ;; esac
+QUICK=0; JOBS=1; OUT=""; TIERS="T1,T2,T7"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quick) QUICK=1 ;;
+    --jobs) JOBS=$2; shift ;;
+    --out) OUT=$2; shift ;;
+    --tier) TIERS=$2; shift ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+OUT=${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/harness-release-suite.XXXXXX")}
+mkdir -p "$OUT"
+want() { case ",$TIERS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+declare -a SUMMARY=()
+FAILED=0
+record() {  # tier, status, detail
+  SUMMARY+=("$(printf '%-3s %-5s %s' "$1" "$2" "$3")")
+  [ "$2" = PASS ] || FAILED=1
+}
+
+if want T1; then
+  echo "== T1 unit suites"
+  t0=$SECONDS
+  # As HX-SELFTEST runs them: none of the harness job variables in the environment.
+  clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR -u HARNESS_HOME
+         -u HARNESS_SETTINGS_DIR -u HARNESS_CENTRAL -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION)
+  t1=PASS; detail=""
+  for s in "harness:tests" "harness/github/advisory-watch:tests" "harness/github/repo-baseline:tests"; do
+    dir=${s%%:*}; name=$(basename "$dir")
+    (cd "$ROOT/$dir" && "${clean[@]}" "$PY" -m pytest -q -p no:cacheprovider tests) > "$OUT/t1-$name.log" 2>&1
+    code=$?
+    line=$(grep -E '(passed|failed|error)' "$OUT/t1-$name.log" | tail -1)
+    detail+="$name: ${line:-no result}; "
+    [ "$code" = 0 ] || t1=FAIL
+  done
+  record T1 "$t1" "${detail% }($((SECONDS - t0)) s)"
+fi
+
+if want T2; then
+  echo "== T2 planted scenarios"
+  t0=$SECONDS
+  extra=(); [ "$QUICK" = 1 ] && extra+=(--quick)
+  "$PY" "$ROOT/harness/validate/plants/run.py" --tree "$ROOT" --jobs "$JOBS" --work "$OUT/t2" \
+    --report "$OUT/t2-summary.txt" ${extra[@]+"${extra[@]}"} | tee "$OUT/t2.log"
+  code=${PIPESTATUS[0]}
+  last=$(tail -1 "$OUT/t2-summary.txt" 2>/dev/null)
+  [ "$QUICK" = 1 ] && last="$last (quick: gate scenarios not run)"
+  [ "$code" = 0 ] && record T2 PASS "$last ($((SECONDS - t0)) s)" || record T2 FAIL "${last:-runner failed} ($((SECONDS - t0)) s)"
+fi
+
+if want T7; then
+  echo "== T7 docs"
+  "$PY" "$ROOT/harness/validate/docs_check.py" --root "$ROOT" | tee "$OUT/t7.log"
+  code=${PIPESTATUS[0]}
+  [ "$code" = 0 ] && record T7 PASS "$(grep -v '^T7' "$OUT/t7.log" | grep -E '^[a-z]' | tr -s ' ' | paste -sd ';' -)" \
+                  || record T7 FAIL "see $OUT/t7.log"
+fi
+
+{
+  echo
+  echo "Release suite on $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'a copied tree') ($(date -u +%Y-%m-%dT%H:%MZ))"
+  printf '%s\n' "${SUMMARY[@]}"
+  [ "$QUICK" = 1 ] && echo "QUICK run: not a release pass (run without --quick before a release)"
+  echo "Overall: $([ "$FAILED" = 0 ] && echo PASS || echo FAIL). Logs: $OUT"
+} | tee "$OUT/summary.txt"
+[ "$FAILED" = 0 ] || exit 1

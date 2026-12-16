@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Fake `gh api` for the bucket D plants. Modes (env FAKEGH_MODE):
+  record: pass GETs through to the real gh (REAL_GH) and store them in FAKEGH_DB (no writes allowed)
+  serve:  answer GETs from FAKEGH_DB; record writes in FAKEGH_WRITES and answer 200"""
+import json, os, subprocess, sys
+
+args = sys.argv[1:]
+assert args[0] == "api", args
+db_path, mode = os.environ["FAKEGH_DB"], os.environ["FAKEGH_MODE"]
+method = "GET"
+if "--method" in args:
+    method = args[args.index("--method") + 1]
+graphql = "graphql" in args
+path = next((a for a in args[1:] if not a.startswith("-") and a not in ("GET", "PUT", "POST", "PATCH", "DELETE")
+             and not a.startswith("Accept:") and not a.startswith("X-GitHub") and not a.startswith("query=")), "")
+key = "graphql " + next(a for a in args if a.startswith("query=")) if graphql else path
+db = json.load(open(db_path)) if os.path.exists(db_path) else {}
+if mode == "record":
+    if method != "GET" and not graphql:
+        sys.exit("fake gh: write refused in record mode")
+    p = subprocess.run([os.environ["REAL_GH"], *args], capture_output=True, text=True)
+    db[key] = p.stdout
+    json.dump(db, open(db_path, "w"), indent=1)
+    sys.stdout.write(p.stdout); sys.stderr.write(p.stderr); sys.exit(p.returncode)
+if method != "GET" and not graphql:
+    body = sys.stdin.read() if "--input" in args else ""
+    with open(os.environ["FAKEGH_WRITES"], "a") as f:
+        f.write(json.dumps([method, path, body]) + "\n")
+    sys.stdout.write("HTTP/2.0 200 OK\n\n{}"); sys.exit(0)
+if key in db:
+    sys.stdout.write(db[key]); sys.exit(0)
+sys.stdout.write('HTTP/2.0 404 Not Found\n\n{"message":"Not Found"}'); sys.exit(1)
