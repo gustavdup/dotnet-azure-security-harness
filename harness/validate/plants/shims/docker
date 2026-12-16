@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# docker shim for wfrun.py: the fake harness image is the local tree in $WFRUN_IMAGE_TREE; every
+# other call goes to the real docker (the first one on PATH after this shim's folder).
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+real=${WFRUN_REAL_DOCKER:-$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -) command -v docker)}
+case "$1" in
+  pull) for a in "$@"; do [ "$a" = "$WFRUN_FAKE_IMAGE" ] && exit 0; done ;;
+  login) cat >/dev/null; exit 0 ;;
+  create) for a in "$@"; do [ "$a" = "$WFRUN_FAKE_IMAGE" ] && { echo fakecid; exit 0; }; done ;;
+  cp) if [ "$2" = "fakecid:/harness" ]; then cp -R "$WFRUN_IMAGE_TREE" "$3"; exit 0; fi ;;
+  rm) [ "$2" = "fakecid" ] && exit 0 ;;
+esac
+exec "$real" "$@"
