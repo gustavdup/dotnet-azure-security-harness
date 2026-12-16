@@ -460,7 +460,7 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
    - copy `harness/templates/caller/full-scan.yml` with the other callers (1.1 copies every file
      in `caller/`) and merge it to the default branch (a manual workflow can only be run from
      there; you can merge it in its own small pull request first);
-   - Actions > **full-scan** > **Run workflow** on the default branch (about 10 to 20 minutes);
+   - Actions > **Full security scan (run by hand)** > **Run workflow** on the default branch (about 10 to 20 minutes);
    - read the `Full security scan report` summary: rotate any secret marked "still in current
      code" now, then use the "By area" counts to pick each gate's mode and date. The
      `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline

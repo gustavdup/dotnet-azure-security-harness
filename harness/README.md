@@ -16,9 +16,27 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC; add 2 hours for SAST) in product repos; once a day (05:17 UTC) in the harness repo itself, which never pages; and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness example `harness/github/advisory-watch/stack-manifest.yml` is used only in the harness repo) | No |
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Labels every Dependabot pull request (security-update or routine-update). Merges nothing while every update job's `auto_merge` is `off` (the default); otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
-| `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
+| `full-scan` (Full security scan) | By hand only (Actions > Full security scan (run by hand) > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
+
+### Workflows
+
+The name is what the Actions tab shows. A product repo sees its caller's name (from
+`harness/templates/caller/`); the shared workflow it calls runs inside that caller's run.
+
+| File | Shown as | Runs when | Where | Required? |
+| --- | --- | --- | --- | --- |
+| `pr-gate.yml` | Security gate (shared, called by product repos); a product caller shows "Security gate (pull requests and main)" | Called by the gate caller: every pull request to `main`, every push to `main` | Product repos (caller), and the harness repo through `gate.yml` | Yes: its `verdict` job is the required check "Final verdict" |
+| `gate.yml` | Security gate: harness repo (pull requests and main) | Pull requests and pushes to `main` of the harness repo | Harness repo only | Yes, in the harness repo |
+| `nightly-estate.yml` | Nightly security check (main, settings, updates) | 00:23 UTC, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
+| `advisory-watch.yml` | New advisories watch (every 4 hours) | Every 4 hours in a product repo, once a day in the harness repo, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
+| `codeql.yml` | CodeQL code scan | Pull requests, pushes to `main`, weekly | Product repos and the harness repo | Optional: runs only when `HARNESS_CODE_SECURITY` is `true` |
+| `dependabot-auto-merge.yml` | Dependabot auto-merge (optional) | Dependabot pull requests | Product repos and the harness repo | Optional: labels only; merges nothing while every `auto_merge` is `off` (the default) |
+| `full-scan.yml` | Full security scan (shared, called by product repos); a product caller shows "Full security scan (run by hand)" | By hand only | Product repos (caller) | Optional, informational |
+| `full-scan-harness.yml` | Full security scan: harness repo (run by hand) | By hand only | Harness repo only | Optional, informational |
+| `release.yml` | Release a harness version (harness repo only) | By hand, two steps, each approved in `harness-release` | Harness repo only | Needed for a release |
+| `ghcr-cleanup.yml` | Clean up test images (harness repo only) | Sundays 03:41 UTC, and by hand (lists only) | Harness repo only | Optional |
 
 ### What each check protects against
 
@@ -497,7 +515,8 @@ below: its report has the counts per check and severity, and its artifact holds
 A manual workflow over the whole repo (`.github/workflows/full-scan.yml`, called by the product
 repo's `.github/workflows/full-scan.yml` from `harness/templates/caller/full-scan.yml`). Run it once
 at install, before you set the rollout dates, and whenever you want a whole-repo picture:
-Actions > **full-scan** > **Run workflow** on the default branch. It never blocks anything, is
+Actions > **Full security scan (run by hand)** > **Run workflow** on the default branch (in the
+harness repo: **Full security scan: harness repo (run by hand)**). It never blocks anything, is
 never a required check and never runs on a schedule. It needs no secrets and no Azure.
 
 1. **Secrets in all history.** A full clone (every branch and tag; pull request refs are not

@@ -30,6 +30,11 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   gate: PR #12 (full checks)". The check tables in the README, SETUP-GUIDE and the new
   [docs/CHECKS.md](docs/CHECKS.md) are generated from `checks.yml`
   (`python -m harnesslib.checktable`). The example security tests drop the T01 to T04 prefixes.
+  The harness repo's own workflows and the shared ones say so in their names (for example
+  "Security gate: harness repo (pull requests and main)" and "Security gate (shared, called by
+  product repos)"); the product caller templates keep their names, except the full scan caller,
+  now "Full security scan (run by hand)". Files, job ids and check names are unchanged. The
+  harness README has a Workflows table.
 - **Pull request comment.** "PASSED WITH n WARNINGS: nothing blocks yet" with the warnings table
   open, one annotation per warned check and the `harness: warnings` label. One grouped table
   (Check, Protects against, Mode, Result). Plain fix text. Run history inside the one comment:
