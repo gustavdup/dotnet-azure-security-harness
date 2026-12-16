@@ -70,6 +70,8 @@ NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", 
 # The only checks that may warn for ever (mode `warn`, no date). Advisory-grade checks whose fix is
 # often outside the team's hands (an SDK band, a moderate advisory, analyser noise, the optional
 # estate modules) or that have no security meaning on their own (unit tests).
+# block-new on these needs backlog_blocks_from (3.3.1 F-07): their scope backlog has no baseline to end it.
+BACKLOG_NEEDS_DATE = frozenset({"PR-01", "PR-07"})
 PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"})
 MAX_WARN_DAYS = 90
 # Baselines whose expiry may be at most MAX_WARN_DAYS ahead: every baseline the harness reads (3.3.1, G7;
@@ -281,6 +283,12 @@ def gate_problem(g: Gate, today: date) -> str:
         return (f"{cid}: asks {asked}; backlog may warn at most {MAX_WARN_DAYS} days ahead. Write "
                 f"`{cid}: {{ mode: block-new, backlog_blocks_from: {cap.isoformat()} }}` or an earlier date "
                 "(renew it with a reviewed change)")
+    if cid in BACKLOG_NEEDS_DATE and g.kind == "block-new" and not g.backlog_blocks_from:
+        # 3.3.1 F-07: the strays outside the scan (project_outside_solution, bicep_outside_infra_dir) are
+        # in no baseline, so without a date nothing ends their warning.
+        return (f"{cid}: asks block-new without backlog_blocks_from; files outside the scan would warn for ever. Write "
+                f"`{cid}: {{ mode: block-new, backlog_blocks_from: {cap.isoformat()} }}` or an earlier date, "
+                f"or `{cid}: {{ mode: block }}`")
     if cid in NEW_ALWAYS_BLOCKS:
         if g.kind in ("block", "block-new"):
             return ""

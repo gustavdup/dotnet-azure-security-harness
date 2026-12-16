@@ -8,6 +8,7 @@
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 local time). At most 90
 #                          days ahead. backlog_blocks_from, and every baseline's expires below, at
 #                          most 90 days ahead too.
+#                          PR-01 and PR-07 need backlog_blocks_from with block-new (3.3.1).
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
 #                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05.
 #

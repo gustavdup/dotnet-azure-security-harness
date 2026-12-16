@@ -398,7 +398,8 @@ new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until
 days ahead; `warn` on a check outside the short list; a `default` other than `block`. The 90 days
 are counted from the day of the run (3.3.1: 3.3.0 capped only the `warn-until` dates and the workflows
 baseline). A date in the past simply blocks, and `block-new` with no `backlog_blocks_from` stays
-allowed. 3.2.x ran these values as a "forced" mode with a note.
+allowed, except on PR-01 and PR-07 (3.3.1 F-07): their files outside the scan (a project outside the
+solution, Bicep outside `infra_dir`) are in no baseline, so without a date they would warn for ever. 3.2.x ran these values as a "forced" mode with a note.
 
 Two 3.2.x transitions ended in 3.3.0. A warn mode on WF-01 no longer carries to WF-02: WF-01 is
 `block` only, and an unlisted WF-02 runs as `block-new` (existing hygiene findings go in its dated

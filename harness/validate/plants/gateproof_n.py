@@ -214,6 +214,13 @@ def p_rollout_gateproof_warn():
     return all(got), "; ".join(str(g)[:90] for g in got)
 
 
+def p_rollout_block_new_no_date():
+    """3.3.1 F-07: PR-01 or PR-07 block-new without backlog_blocks_from is refused (strays warn for ever)."""
+    from datetime import date
+    got = [P.gate_problem(P.parse_mode(c, "block-new"), date(2026, 12, 16)) for c in ("PR-01", "PR-07")]
+    return all("backlog_blocks_from" in g for g in got), "; ".join(str(g)[:90] or "(allowed)" for g in got)
+
+
 def _alert(n, sev, ghsa):
     return {"number": n, "state": "open", "created_at": _ts(NOW - timedelta(days=40)),
             "updated_at": _ts(NOW - timedelta(days=1)), "security_advisory": {"severity": sev, "ghsa_id": ghsa,
@@ -280,6 +287,7 @@ PLANTS = [("N gateproof: skip-ci head with a fake Final verdict", p_skip_ci_fake
           ("Y gateproof: pull request retargeted after its gate run", p_retargeted),
           ("Y gateproof: more than ten pages of closed pull requests", p_page_cap),
           ("N rollout GH-GATEPROOF warn-until or block-new", p_rollout_gateproof_warn),
+          ("Y rollout PR-01 or PR-07 block-new without a date", p_rollout_block_new_no_date),
           ("N EST-07 suppression understates the alert", p_est07_understated),
           ("N PR-06-SEC removal entry without an approver", p_pr06sec_removal_no_approver)]
 CONTROLS = [("control: N gateproof good repo passes", c_good_repo),
