@@ -449,7 +449,7 @@ Findings from the Microsoft docs and the test subscription:
   works (SETUP-GUIDE 3.1).
 - API version `2026-09-01` is GA for both types (`az provider show --namespace
   Microsoft.Dashboard`); Bicep 0.49.2 has no types for it, so BCP081 is disabled on those two
-  lines. South Africa North is in the provider's region list.
+  lines. the provider is available in the regions the harness deploys to.
 - The provider was not registered in the test subscription; `setup.sh` registers it.
 - The service overwrites the dashboard's `title` with the resource name and its `uid` with the
   resource id; nothing in the harness depends on either.

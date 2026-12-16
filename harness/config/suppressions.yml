@@ -2,7 +2,7 @@
 # no .harness/suppressions.yml. Product repos copy harness/templates/settings/suppressions.yml.
 #
 # Every entry needs: id, check, finding, reason, owner, severity (critical, high, medium, low),
-# created and expires (YYYY-MM-DD, SAST). Optional: approved_by, compensating_control,
+# created and expires (YYYY-MM-DD, local time, see timezone_offset_hours in rollout.yml). Optional: approved_by, compensating_control,
 # nuget_advisory_url.
 #
 # - An expired or invalid entry fails HX-POLICY, so the verdict fails. Renew with a new reviewed change.

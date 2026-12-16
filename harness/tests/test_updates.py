@@ -364,7 +364,7 @@ TEMPLATE_DEPENDABOT = REPO / "harness" / "templates" / "dependabot" / "dependabo
 # The product template files as shipped in 3.1.3 (harness/templates/{settings/updates.yml,dependabot/dependabot.yml}).
 V313_UPDATES = """version: 1
 semgrep_rules: live
-schedule: {interval: weekly, day: monday, time: "06:00", timezone: Africa/Johannesburg, cooldown_days: 7, open_pull_requests_limit: 5}
+schedule: {interval: weekly, day: monday, time: "06:00", timezone: UTC, cooldown_days: 7, open_pull_requests_limit: 5}
 jobs:
   nuget: {name: n, kind: app, ecosystem: nuget, directories: ["/"], app_version_updates: "off", app_security_updates: "on", auto_merge: "off"}
   npm: {name: n, kind: app, ecosystem: npm, directories: ["**/*"], app_version_updates: "off", app_security_updates: "on", auto_merge: "off"}
@@ -375,7 +375,7 @@ jobs:
 def _v313_dependabot(limit_nuget=0):
     def entry(eco, dirs, job, limit):
         e = {"package-ecosystem": eco, "schedule": {"interval": "weekly", "day": "monday", "time": "06:00",
-                                                    "timezone": "Africa/Johannesburg"},
+                                                    "timezone": "UTC"},
              "cooldown": {"default-days": 7}, "open-pull-requests-limit": limit, "groups": U.harness_groups(job)}
         e.update({"directories": dirs} if len(dirs) > 1 or "*" in dirs[0] else {"directory": dirs[0]})
         return e
@@ -384,11 +384,11 @@ def _v313_dependabot(limit_nuget=0):
 
 
 def _template_dependabot_as_313() -> dict:
-    """The shipped product dependabot.yml with the 3.1.3 schedule values (Africa/Johannesburg, app
+    """The shipped product dependabot.yml with the 3.1.3 schedule values (UTC, app
     version updates off), so only the value under test differs from V313_UPDATES."""
     dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
     for u in dep["updates"]:
-        u["schedule"]["timezone"] = "Africa/Johannesburg"
+        u["schedule"]["timezone"] = "UTC"
         if u["package-ecosystem"] in ("nuget", "npm"):
             u["open-pull-requests-limit"] = 0
     return dep

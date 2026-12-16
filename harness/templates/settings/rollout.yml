@@ -5,7 +5,7 @@
 #   block                  a FAIL blocks the pull request
 #   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
 #                          until backlog_blocks_from, when they block too
-#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST). At most 90
+#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 local time). At most 90
 #                          days ahead. backlog_blocks_from, and every baseline's expires below, at
 #                          most 90 days ahead too.
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
@@ -27,7 +27,7 @@
 # has passed is a configuration error (HX-POLICY), so the verdict blocks every pull request until
 # the date is changed.
 version: 1
-timezone_offset_hours: 2     # SAST. "Today" for every date in this file and in suppressions.yml
+timezone_offset_hours: 0     # hours from UTC. "Today" for every date in this file and in suppressions.yml
 default: block               # any gate not listed blocks
 
 gates:

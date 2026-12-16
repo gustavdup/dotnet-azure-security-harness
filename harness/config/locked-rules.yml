@@ -11,7 +11,7 @@
 #
 # Before a step's enforce_from date its rules stay in PR-02 (its rollout mode and dated baseline
 # apply, as in 3.1.x) and every run that finds one says "Blocks soon" for PR-02-HX. From the date
-# (00:00 SAST) their findings report to PR-02-HX: they always block, the dated baseline no longer
+# (00:00 local time) their findings report to PR-02-HX: they always block, the dated baseline no longer
 # covers them, and the only exception is a PR-02-HX suppression for that one finding (fingerprint,
 # approved_by, compensating_control, high or critical). `python -m harnesslib locked-findings
 # <semgrep json>` prints ready-to-paste entries.

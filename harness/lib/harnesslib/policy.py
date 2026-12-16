@@ -29,9 +29,9 @@ From 3.3.0 a value the table does not allow is a configuration error (exit 3, th
 CONFIG_ERROR and blocks), with the line to write instead. 3.2.x ran such values as a "forced" mode
 with a note; that transition is over. Rollout.validate() checks the whole file in one go.
 
-"Today" is the calendar date in South African Standard Time (UTC+2, no daylight saving), set
-by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 SAST on 8 February 2027.
-The flip needs no commit: the next run after midnight SAST blocks.
+"Today" is the calendar date in a fixed UTC offset (no daylight saving), set
+by `timezone_offset_hours`. A gate dated 2027-02-08 blocks from 00:00 local time on 8 February 2027.
+The flip needs no commit: the next run after local midnight blocks.
 """
 from __future__ import annotations
 
@@ -144,7 +144,7 @@ def to_date(value, what: str) -> date:
     raise PolicyError(f"{what}: {value!r} is not a YYYY-MM-DD date")
 
 
-def today_local(offset_hours: float = 2.0, now: datetime | None = None) -> date:
+def today_local(offset_hours: float = 0.0, now: datetime | None = None) -> date:
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
@@ -335,7 +335,7 @@ def load_rollout(path: Path, now: datetime | None = None) -> Rollout:
     gates = {cid: parse_mode(cid, raw) for cid, raw in gates_raw.items()}
     default = parse_mode("default", data.get("default", "block"))
     try:
-        offset = float(data.get("timezone_offset_hours", 2))
+        offset = float(data.get("timezone_offset_hours", 0))
     except (TypeError, ValueError):
         raise PolicyError("rollout.yml: timezone_offset_hours must be a number of hours (-12 to 14)") from None
     if not -12 <= offset <= 14:

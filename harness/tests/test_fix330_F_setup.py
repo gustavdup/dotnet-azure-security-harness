@@ -73,7 +73,7 @@ if s.startswith("account show"):
 if s.startswith("group show") and "tags" in q:
     out(os.environ.get("STUB_RG_TAG", "").replace("|", "\t"))
 if s.startswith("group show"):
-    out("southafricanorth" if "location" in q else "rg-harness")
+    out("eastus" if "location" in q else "rg-harness")
 if s.startswith("identity federated-credential list"):
     if "name" in q:   # "name|subject" rows (3.3.0 final: a credential with the subject keeps its name)
         out(os.environ.get("STUB_FIC_ROWS", "").replace("|", "\t").replace(",", "\n"))
@@ -211,7 +211,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
         f.chmod(0o755)
     cfg = tmp_path / "setup.env"
     cfg.write_text("\n".join([
-        f"SUBSCRIPTION_ID='{SUB}'", f"TENANT_ID='{TENANT}'", "LOCATION='southafricanorth'", "RESOURCE_GROUP='rg-harness'",
+        f"SUBSCRIPTION_ID='{SUB}'", f"TENANT_ID='{TENANT}'", "LOCATION='eastus'", "RESOURCE_GROUP='rg-harness'",
         "WORKSPACE_MODE='new'", "RETENTION_DAYS='30'", "HARNESS_TABLE_RETENTION_DAYS='365'", "FREQUENCY_MINUTES='15'",
         f"EMAILS='{MAIL}'", f"PAGE_SMS='{SMS}'", f"USE_TEAMS='{use_teams}'", f"GITHUB_REPO='{REPO}'", "GITHUB_ENVIRONMENT='harness-main'",
         "ACTIVITY_LOG_EXPORT='no'", "ENTRA_EXPORT='no'", "ENTRA_SIGNIN_LOGS='no'", "ESCALATION='no'",

@@ -60,7 +60,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
             "DRAFT": "Draft: quick checks passed",
             "BASELINE": f"BASELINE: {BASELINE_TEXT} (a first run, not a pass)"}.get(v.overall, _cell(v.overall))
     lines = [f"## Harness verdict ({_cell(v.workflow)}): {head}", ""]
-    lines.append(f"Harness {_cell(v.harness_version or '-')}. Event {mdsafe.code(v.event)}, run {mdsafe.code(v.run_id or '-')}, commit {mdsafe.code((v.commit or '-')[:12])}, policy date {_cell(v.today or '-')} (SAST). "
+    lines.append(f"Harness {_cell(v.harness_version or '-')}. Event {mdsafe.code(v.event)}, run {mdsafe.code(v.run_id or '-')}, commit {mdsafe.code((v.commit or '-')[:12])}, policy date {_cell(v.today or '-')} (local time). "
                  f"Tiers: Secret Protection {'on' if v.tiers.get('secret_protection') else 'off'}, "
                  f"Code Security {'on' if v.tiers.get('code_security') else 'off'}. Exit code {v.exit_code}.")
     lines.append("")
@@ -81,7 +81,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines.append("")
     lines += _findings_md(v.rows)
     if v.warn_gates:
-        lines += ["**Gates in warn mode** (they block on the date shown, 00:00 SAST):", ""]
+        lines += ["**Gates in warn mode** (they block on the date shown, 00:00 local time):", ""]
         lines += [f"- {_cell(g['check_id'])}: {_cell(g['mode'])}" + (f", {_cell(g['days_left'])} days left" if g.get('days_left') is not None else "") + f", owner {_cell(g['owner'])}" for g in v.warn_gates] + [""]
     if v.expiring_soon:
         lines += ["**Suppressions expiring within 14 days:**", ""]

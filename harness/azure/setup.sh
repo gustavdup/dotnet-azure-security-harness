@@ -187,7 +187,7 @@ collect() {
   [ "$NOASK" = 0 ] && say "Answers are saved to $CONFIG. Press Enter to keep the value in brackets, '-' for empty."
   collect_place
   ask EMAILS "Alert e-mail addresses, comma separated (all three action groups)" "" '^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$'
-  ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 27:XXXXXXXXX for 0XX XXX XXXX)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
+  ask PAGE_SMS "On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$' \
       "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number."
   ask PAGE_VOICE "On-call voice numbers (same format)" "$(get PAGE_SMS)" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$'
   ask BACKUP_SMS "Backup SMS numbers (paged by the escalation only)" "" '^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$'
@@ -284,7 +284,7 @@ collect_place() {
   ask RESOURCE_GROUP "Resource group (created if missing; every other name is derived from it)" "rg-harness" '^[-A-Za-z0-9_.()]{1,90}$'
   RG_LOCATION="$(az group show $(S) -n "$(get RESOURCE_GROUP)" --query location -o tsv 2>/dev/null || true)"
   if [ -n "$RG_LOCATION" ]; then put LOCATION "$RG_LOCATION"
-  else ask LOCATION "Region for the new resource group (all resources)" "southafricanorth" '^[a-z0-9]+$'; fi
+  else ask LOCATION "Region for the new resource group (all resources)" "eastus" '^[a-z0-9]+$'; fi
 }
 
 # ------------------------------------------------------------------------------------- names

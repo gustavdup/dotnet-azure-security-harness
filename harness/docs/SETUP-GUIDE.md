@@ -949,7 +949,7 @@ then 30 hours, not 10), or its watch-missed alert fires every day. Run 2.11 for 
 **Who:** Contributor on the subscription (or an existing resource group).
 
 ```sh
-SUB=<subscription id>; RG=rg-harness; LOC=southafricanorth; WS=law-harness
+SUB=<subscription id>; RG=rg-harness; LOC=eastus; WS=law-harness
 az group create --subscription $SUB -n $RG -l $LOC
 az monitor log-analytics workspace create --subscription $SUB -g $RG -n $WS -l $LOC --retention-time 30
 WS_ID=$(az monitor log-analytics workspace show --subscription $SUB -g $RG -n $WS --query id -o tsv)
@@ -1018,7 +1018,7 @@ never fire.
    ```
    - `workspaceName`: `law-harness`.
    - `pageSmsReceivers`, `pageVoiceReceivers`: the primary on-call person. `countryCode` without
-     `+` (South Africa is `27`); `phoneNumber` without the leading 0. **No phone numbers: set the
+     `+` (your country code, for example `1`); `phoneNumber` without the leading 0. **No phone numbers: set the
      lists to `[]`**, not to an entry with an empty number (the deploy fails).
    - `backupSmsReceivers`, `backupVoiceReceivers`: the backup person, or `[]`.
    - `emailReceivers`: the alert mailbox.

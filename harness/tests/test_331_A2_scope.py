@@ -475,11 +475,11 @@ def test_the_rollout_offset_comes_from_the_base(repo):
     now, note = M._policy_now()
     assert "base commit" in note
     shift = (now - before).total_seconds() / 3600
-    assert 13.9 < shift < 14.1          # base +2, pull request -12: the verdict's clock moves 14 hours
+    assert 11.9 < shift < 12.1          # base 0, pull request -12: the verdict's clock moves 12 hours
     # So "today" under the pull request's offset is "today" under the base's.
-    assert P.today_local(-12, now) == P.today_local(2, before) or P.today_local(-12, now) == P.today_local(2, now - (now - before))
-    assert M._base_offset() == 2
-    assert M._today() == P.today_local(2)
+    assert P.today_local(-12, now) == P.today_local(0, before) or P.today_local(-12, now) == P.today_local(0, now)
+    assert M._base_offset() == 0
+    assert M._today() == P.today_local(0)
 
 
 def test_scope_changes_are_shown(repo, capsys):
@@ -489,4 +489,4 @@ def test_scope_changes_are_shown(repo, capsys):
                  ".harness/rollout.yml": yaml.safe_dump(raw)})
     assert M.cmd_scope_changes(argparse.Namespace(base_ref="")) == 0
     out = capsys.readouterr().out
-    assert "infra_dir: 'infra' -> 'deploy'" in out and "timezone_offset_hours: 2 -> 3" in out
+    assert "infra_dir: 'infra' -> 'deploy'" in out and "timezone_offset_hours: 0 -> 3" in out

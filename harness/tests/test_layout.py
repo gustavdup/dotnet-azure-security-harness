@@ -166,7 +166,7 @@ esac
 # are made up and built at run time, so the contact scan (test_no_hardcoded_repo.py) never sees them.
 _SETUP_ENV = """SUBSCRIPTION_ID='00000000-0000-0000-0000-000000000000'
 TENANT_ID='11111111-1111-1111-1111-111111111111'
-LOCATION='southafricanorth'
+LOCATION='eastus'
 RESOURCE_GROUP='rg-harness'
 WORKSPACE_MODE='new'
 WORKSPACE_NAME='law-two'
@@ -428,7 +428,7 @@ def test_setup_new_install_gets_derived_names_and_tags(tmp_path):
 def test_setup_existing_install_keeps_its_names(tmp_path):
     """A 3.1.x install (setup.env without the new keys, old literal names in the group): nothing recreated."""
     old_env = f"RESOURCE_GROUP='{_APP_RG}'\nWORKSPACE_NAME='law-harness'\nIDENTITY_NAME='id-harness-github'\n"
-    p, calls, cfg = _setup(tmp_path, extra=old_env, env={"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "southafricanorth"})
+    p, calls, cfg = _setup(tmp_path, extra=old_env, env={"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "eastus"})
     assert p.returncode == 0, p.stdout + p.stderr
     assert "Existing install: names kept" in p.stdout
     for new in ("log-harness-app", "dcr-harness-app-results", "ag-harness-app-page", "id-harness-app-github",

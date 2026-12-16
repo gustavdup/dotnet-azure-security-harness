@@ -120,7 +120,7 @@ def _base_offset(explicit_base: str = "") -> float | None:
     if raw is None:
         return None
     try:
-        off = float(raw.get("timezone_offset_hours", 2))
+        off = float(raw.get("timezone_offset_hours", 0))
     except (TypeError, ValueError):
         return None
     return off if -12 <= off <= 14 else None
@@ -626,9 +626,13 @@ def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[s
     detail = "removed since the base commit: " + scanners._short(what, 8)
     if o.status == "ERROR":
         return scanners.Outcome("ERROR", o.reason, detail=(detail + "; " + o.detail)[:400], findings=list(o.findings) + found)
-    return scanners.Outcome("FAIL", reason if o.status != "FAIL" else o.reason, o.passed, max(o.total, 1),
+    # The removal is the cause and names the reason, also when the run failed first. "no tests found" is
+    # only the result of the removal then, and its detail (it names app.yml require_unit_tests, which
+    # may not be set) would mislead; any other earlier failure (a test that failed) stays in the detail.
+    prior = "" if o.status == "FAIL" and o.reason == f"no_{kind}_tests_found" else o.detail
+    return scanners.Outcome("FAIL", reason, o.passed, max(o.total, 1),
                             new_findings=o.new_findings + len(what), backlog_findings=o.backlog_findings,
-                            detail=(detail + (f"; {o.detail}" if o.detail else ""))[:400], findings=list(o.findings) + found)
+                            detail=(detail + (f"; {prior}" if prior else ""))[:400], findings=list(o.findings) + found)
 
 
 def _glob_match(path: str, pattern: str) -> bool:
@@ -694,7 +698,7 @@ def cmd_parse_trx(a):
             if none:
                 # Only security test projects, or none: PR-06 has nothing to run. Not a pass and not a
                 # failure: NOT_CONFIGURED with the reason in the report. app.yml require_unit_tests: true
-                # makes it a failure (no_unit_tests_found).
+                # makes it a failure (no_unit_tests_found; unit_test_project_removed if a project was removed).
                 result.not_configured(RESULTS, a.check, "no_unit_test_projects: the solution has no test project other "
                                       "than the security tests (app.yml security_test_projects)", reason="no_unit_test_projects")
                 return 0
@@ -964,7 +968,7 @@ def cmd_scope_changes(a):
         state, base_roll = _base_settings_raw("rollout.yml", ref)
         if base_roll is not None:
             head_roll = policy.load_yaml(S("rollout.yml")) or {}
-            b, h = base_roll.get("timezone_offset_hours", 2), head_roll.get("timezone_offset_hours", 2)
+            b, h = base_roll.get("timezone_offset_hours", 0), head_roll.get("timezone_offset_hours", 0)
             if b != h:
                 lines.append(f"rollout.yml timezone_offset_hours: {b!r} -> {h!r}")
         for name in ("checkov", "semgrep", "workflows"):

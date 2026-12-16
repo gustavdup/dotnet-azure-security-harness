@@ -8,7 +8,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: Africa/Johannesburg
+      timezone: UTC
     cooldown:
       default-days: 7
     open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
@@ -31,7 +31,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: Africa/Johannesburg
+      timezone: UTC
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
