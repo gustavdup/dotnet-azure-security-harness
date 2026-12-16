@@ -1,68 +1,100 @@
 # To do: open work, gaps and ideas
 
-One list for everything that can still be built: work scheduled in a roadmap, gaps and ideas with
-no release yet, and the reference material from the gap analysis against the original brief and a
-reference harness. Nothing here needs a licence or someone else's access; that is in
-[TO-CONFIGURE.md](TO-CONFIGURE.md). What still has to be proven live is in
-[TO-TEST.md](TO-TEST.md). Planned releases: [ROADMAP-3.4.md](ROADMAP-3.4.md) (3.4 and 3.5).
-Keeping the harness effective over time: [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
+One list for everything that can still be built: the planned 3.4, 3.5 and 4.0 work (the former
+ROADMAP-3.4.md, now folded in), gaps and ideas with no release yet, and the reference material
+from the gap analysis against the original brief and a reference harness. Nothing here needs a
+licence or someone else's access; that is in [TO-CONFIGURE.md](TO-CONFIGURE.md). What still has
+to be proven live is in [TO-TEST.md](TO-TEST.md). Keeping the harness effective over time:
+[SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
 
-Updated for 3.3.1 (December 2026); this file replaces the former GAPS.md. **Status**: Open (not
-started), Partial (some of it exists), Planned (in a roadmap, release named). Size: S, M, L.
+Updated for 3.3.1 (December 2026); this file replaces the former GAPS.md and ROADMAP-3.4.md.
+**Status**: Open (not started), Partial (some of it exists). Size: S, M, L. Rows are grouped by
+theme and ordered from most to least important for a three-person .NET team, inside each group
+and across groups. Rows were renumbered in 3.3.1: "(was row N)" is the number in 3.3.0 and
+3.3.1 documents before this change, "(was roadmap 3.4 item N)" and "(was roadmap 3.5 item N)" the
+former roadmap rows. Rows 4, 6 and 10 of the old list are closed (see "Done" at the end).
 
-## 1. Scheduled
+## 1. Open work
 
-Each item is described in its roadmap; this table only points there.
-
-| Item | Release |
-|---|---|
-| Sign-in alert rules (new country, password spray, impossible travel, repeated MFA failures; some need Entra ID P1) | Planned 3.4, [item 1](ROADMAP-3.4.md) |
-| An issue per finding (nightly and watch findings, deduplicated, with owner and due date) | Planned 3.4, [item 2](ROADMAP-3.4.md) |
-| Teams notifications and W-5 production-down paging (the availability test exists in the alert Bicep; `setup.sh` does not deploy it yet) | Planned 3.4, [item 3](ROADMAP-3.4.md) |
-| Guard rules ABP-07, FN-01, FN-02 (Semgrep or Checkov custom rules reporting to PR-02-HX or PR-07) | Planned 3.5, [item 1](ROADMAP-3.4.md) |
-| More example security tests (low-privilege user, lockout, destination guard, a permission matrix beyond the login and tenant tests), built only if the release tests or drills show a gap | Planned 3.5, [item 2](ROADMAP-3.4.md) |
-| Licence scan (copyleft and denied licences) | Planned 3.5, [item 3](ROADMAP-3.4.md) |
-| Pull request template with a review checklist | Planned 3.5, [item 4](ROADMAP-3.4.md) |
-| Drill suite (scheduled planted pull requests on real GitHub) | Planned 3.5, [item 5](ROADMAP-3.4.md) |
-
-## 2. Not scheduled
-
-Highest value first.
+### Keeping the harness effective
 
 | # | Item | Why it matters | Status | Depends on | Size |
 |---|---|---|---|---|---|
-| 1 | **Deploy workflow**: one protected deploy path, a single hashed zip promoted from dev to production, no credentials in the build output | Today the harness checks the code, not what is deployed. This proves production runs what was built and reviewed | Open | Nothing | L |
-| 2 | **Deploy hook for EST-05**: the deploy writes the package hash tag and a deployment record | EST-05 (deployed runtime and package hash) is coded but off: nothing writes the hash it compares against. With it, a hand-edited or swapped production package is reported | Partial: the EST-05 logic exists | 1 | M |
-| 3 | **SBOM per app build** (CycloneDX), kept as a build artefact | Lets the nightly rescan what is actually deployed, so a new CVE in running software is caught. The harness image has had an attested SBOM since 3.3.0; the product app does not | Open | 1 | S |
-| 4 | **Gate as an organisation required workflow**: an organisation ruleset "Require workflows to pass" that runs the gate caller from a central repo at a pinned commit; test it live (fake "Final verdict" from another workflow, gate switched off in the pull request) and add it to repo-baseline for organisation repos | A job token can post a check or status named "Final verdict" that the ruleset counts (3.3.0 live test), and a workflow on another branch can post one without any change under `/.github/` in the pull request (3.3.1 review, F-NEW-1; drill D19 tests whether GitHub lets such a pull request merge). GH-GATEPROOF (3.3.1, nightly) detects every merge that had no real gate run, but only after the merge; prevention is this item. WF-01 (`wf-check-write`, which since 3.3.0 also reads the workflow's top-level permissions) turns the real one red, and the floor checks that `/.github/` has a real code owner, but when a pull request switches its gate off, only that code owner review stops a merge. A required workflow cannot be edited or switched off by the pull request. Item 26 (a pull request time check of the harness pin) is the neighbouring gap | Open | An organisation-owned repo | M |
-| 5 | **Private mode proven**: a private harness repo and a private product repo without Code Security; Actions access and GHCR package access for callers; `attestation: unavailable` on the release. The other parts that need GitHub Enterprise on a private repo are not built or tested: the `harness-release` approval (required reviewers) and immutable releases (item 28). The code for private mode is in 3.3.0; the live proof is not | Every test so far ran on public repos | Open | The owner's GitHub plan (TO-CONFIGURE, TO-TEST 1 to 3) | M |
-| 6 | **Reproducer tools in the repo**: one canonical plant runner and workflow emulator under `harness/validate/`, run on every release; the emulator must also reproduce the flat single-artifact download, so that plant names the HX-RESULTS layout error instead of failing closed for another reason | A plant list that lives outside the repo drifts; each release re-proves "0 bypassed" by hand. The release suite is on main since 3.3.0 (`harness/validate/release-suite.sh`, `plants/`, `live/`; [TESTING.md](TESTING.md)); what is left is the flat single-artifact emulation, which `manifest.yml` `known_issues` carries | Partial: the suite is on main; the flat emulation is open | Nothing | S |
-| 8 | **Check the VERIFY fields in the alert rules against a real tenant**: W-1 privileged group membership (the group display name field of "Add member to group"), and the W-1 PIM operation name, which as written cannot match any event (a dead filter term) | Written from the documentation, not from a real event; a wrong field name means a rule that never fires. W-2 (federated identity credentials) is confirmed: two vendor rules use the same activity name | Partial: W-2 confirmed, W-1 open | A test tenant event | S |
-| 9 | **PR-01-JS: npm and yarn package gate** (`yarn npm audit`, block High and Critical in runtime packages, warn on build-only, same suppression model) | NuGet Audit covers .NET only. Low priority while the front end only installs browser libraries (MVC, no SPA); Dependabot alerts and security updates cover it meanwhile. Build it when an Angular, React or Blazor front end is added | Open (low priority) | Nothing | S |
-| 10 | **Worked example: npm Dependabot alerts that security updates cannot fix** (build tooling pinning vulnerable transitive packages; a runtime package with no fixed version) | Shows a team how to clear these with parent upgrades and `resolutions`, and how to record the one that has no fix | Open | Nothing | S |
-| 11 | **PR-08 ZAP baseline** against a short-lived test copy of the app (SQL test container, mocked external integrations) | Finds missing security headers, cookie flags and similar runtime issues that code scanning cannot see | Open | Nothing | L |
-| 12 | **Real-browser login smoke test** after a deploy | Proves login and authorisation work end to end | Open | 1, 11 | M |
-| 13 | **Per-check on/off switch** (`enabled` in `checks.yml`); never allowed for secrets, workflow hardening or the build | Lets a team switch off a check that does not fit, visibly | Open | Nothing | S |
-| 14 | **Exception and backlog report**: suppressions and baselines expiring, gates about to flip, on a schedule | The nightly and the pull request comment warn 14 days ahead; a periodic list for the owners keeps dates from being forgotten | Partial: 14-day "blocks soon" warnings and the dashboard suppressions tile exist | Nothing | S |
-| 15 | **Embedded mode**: copy the harness into a single repo once and maintain it there (callers use `./.github/workflows/...`), from the same files as the central repo, with a docs section "Which mode? One repo: embed. Several: central." and a test that the copied-in mode runs | Simpler for a team with one codebase: no releases, image or cross-repo access | Open | Nothing | S |
-| 16 | **Advisory watch, layer 1** (a faster first pass for critical advisories on the stack) | Layer 2 runs every 4 hours | Open | Nothing | M |
-| 17 | **Advisory watch limits found in the 3.3.0 review**: a manifest change whose full-history fetch keeps failing keeps that feed ERROR until it succeeds; no KEV page for a Dependabot alert while the KEV catalogue cannot be read (EST-07 is ERROR then); a lost notify cache pages an open KEV alert once more. Also: **the KEV page lifecycle**: a paging KEV match (watch or `dependabot-kev`) is never tracked, gets no Resolved row and takes no decision, so the dashboard's "Open page alerts" tile stays up for 90 days after a page (fits ROADMAP 3.4 item 2); and a decision covers one advisory id per feed, so one CVE seen through three feeds needs three decisions (documented in the advisory-watch README) | The first three fail visibly, not silently; worth closing when the watch is next changed | Open | Nothing | S |
-| 18 | **GH-ACCESS and an organisation base permission**: every member then reads as a collaborator with that permission | Noise on organisation repos (warn findings), not a gap. A base permission of write makes every member a writer, so the single-maintainer escape is (correctly) FAIL there | Open | An organisation-owned repo | S |
-| 19 | **A rule-level "what" for the secret rules** (the CA3003, CA5394 and CA5351 hints are done, 3.3.0) | They fall back to the generic PR-04 text | Open | Nothing | S |
-| 20 | **Review findings left as suspected**: M24 (team owners in `init`), M29 (alert rule overlap timing) and M30 (W-1 and W-3 operation names; W-2 is confirmed) were fixed from reading, not proven against GitHub or Azure behaviour. M34 (archive digest) is closed: the code gap is fixed and tested. With M29: the overdue and main-verdict-missing rules each depend on one hourly evaluation (`first_overdue` or `first_seen` within the last 65 minutes); if Azure skips or delays it by more than 5 minutes the item is never alerted. Stateful rules split by item (`autoMitigate`) would survive a skipped run | A live check closes them; the stateful rules need live timing proof on Azure | Open | Live GitHub and Azure | S |
-| 21 | **Capitalised "Verdict"** check names (optional) | Display only. GitHub matches required checks case-sensitively, so it needs the ruleset and every caller switched in one window per repo | Open (low value) | Nothing | S |
-| 22 | One folder per Azure alert rule (optional) | Easier to find and change one alert | Open | Nothing | S |
-| 23 | **VPN and firewall alerting with real configuration**: EST-04 FortiGate diff on a real backup, VPN sign-in rules. Four cases are not handled yet (3.3.0 makes the first fail closed): sections under `config global` and each VDOM of a multi-VDOM backup (ERROR until they are read); two backups between runs (only the last is compared); encrypted `ENC` lines and other secrets (not compared); approved-change records (3.3.1: they now need owner, approver, reason, created and a limit of 365 days) | EST-04 is built and off; it was tested on sample files only | Partial: EST-04 exists | The team's firewall exports (TO-CONFIGURE) | M |
-| 24 | **Defender for Cloud** signals into the results and alerts | Not covered by any check | Open | Defender plans | M |
-| 25 | **repo-baseline floor and plan gaps**: `actions.patterns_allowed = ["*"]` with `allowed_actions = "selected"` passes the floor; no floor and no WEAKER line for an environment other than `harness-main` (dropping the `harness-release` reviewers is applied without `--allow-weaker`); `plan` diffs rulesets only (auto-merge, the Actions allowlist and fork settings change with no diff line); `plan` and `tier` come from the file, not from what the API answers | Each needs a reviewed change to a code-owned file, so none is silent drift; closing them makes the floor complete | Open | Nothing | M |
-| 26 | **Harness pin checked at pull request time**: WF-01 (or the policy job) checks that a caller's harness pin is a release commit, and that the pinned tag has a published GitHub release | Today HX-VERSIONS finds a non-release pin the next night (FAIL `harness_pin_not_release`), after the pull request merged. Needs a tag lookup in the policy job (network, and a token for a private harness repo) | Open | Nothing | S |
-| 27 | **A nightly check of every `v*` tag** in the harness repo (each points at a reviewed main commit and an attested image) | The split tag rulesets stop moving or deleting a tag, so most of the need is gone; a check would also catch a tag created by an admin outside the release flow | Open | Nothing | S |
-| 28 | **Immutable releases** switched on for the harness repo, with a verify row | Stops a published release's assets from changing. Not built or tested in 3.3.0 (the owner has no GitHub Enterprise plan); a TO-CONFIGURE row says to switch it on by hand if the plan offers it | Open | The GitHub plan | S |
-| 29 | **CodeQL for `python` and `actions` on the harness repo** | The harness is Python and workflows; today CodeQL scans neither. Switch on first thing after the v3.3.0 tag: new alerts could block that round's own pull requests | Open | The v3.3.0 tag | S |
-| 30 | **GH-ACCESS first night**: someone who can delete both the Actions caches and the workflow runs can still make a night look like the first, which records a quiet baseline | The committed `baseline_recorded_at` marker is the only full guard, and it is required from the second night (FAIL `baseline_marker_missing`) | Open (limit) | Nothing | S |
-| 31 | **One-page quick start** for a product team (ROADMAP-3.3 section D) | SETUP-GUIDE is long; most teams need the first hour only | Open | Nothing | S |
-| 32 | **SETUP-GUIDE trim** (ROADMAP-3.3 section D): move reference material to the READMEs it duplicates | Shorter steps are followed more reliably | Open | Nothing | M |
-| 33 | **BUILD-NOTES prune** (ROADMAP-3.3 section D): keep what is still true (it still lists old test counts, the Workbook and 1.x plants) | A build record that is partly stale misleads | Open | Nothing | S |
+| 1 | **Self-improvement**: [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md) is the plan for keeping the harness effective over time: what already detects drift and repairs itself, the process steps to start now (monthly review, the `harness-escape` rule), and seven build items in order (scheduled drills, coverage drift check, escape tracking, effectiveness numbers, accepted risks with review dates, upgrade helper, AI-drafted improvement pull requests) | The harness keeps itself current and notices when it breaks, but does not yet improve itself. Read it before picking the next row here | Partial: the process steps can start now; the build items are open | Nothing (item 1 there is row 29 here) | S to L per item |
+
+### Gate and merge safety
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 2 | **Harness pin checked at pull request time** (was row 26): WF-01 (or the policy job) checks that a caller's harness pin is a release commit, and that the pinned tag has a published GitHub release | Today HX-VERSIONS finds a non-release pin the next night (FAIL `harness_pin_not_release`), after the pull request merged. Needs a tag lookup in the policy job (network, and a token for a private harness repo) | Open | Nothing | S |
+| 3 | **Guard rules ABP-07, FN-01, FN-02** (was roadmap 3.5 item 1): Semgrep or Checkov custom rules reporting to PR-02-HX or PR-07 | Planned since 3.0, never built. Catches ABP and function-level mistakes at pull request time. Test with planted pull requests on the test app | Open | Nothing | M |
+| 4 | **Licence scan** (was roadmap 3.5 item 3): copyleft, denied and unknown licences in NuGet and npm packages, warn first | A copyleft package in a shipped product is a legal problem found late. Test with planted pull requests on the test app | Open | Nothing | S |
+| 5 | **CodeQL for `python` and `actions` on the harness repo** (was row 29) | The harness is Python and workflows; today CodeQL scans neither. Switch on first thing after the v3.3.0 tag: new alerts could block that round's own pull requests | Open | The v3.3.0 tag | S |
+| 6 | **Pull request template with a review checklist** (was roadmap 3.5 item 4): a short always-on checklist (authorization, tenant filter, input handling, secrets, logging) next to the gate | Puts the questions a reviewer must ask in front of every reviewer, at no cost | Open | Nothing | S |
+| 7 | **A nightly check of every `v*` tag** in the harness repo (was row 27): each points at a reviewed main commit and an attested image | The split tag rulesets stop moving or deleting a tag, so most of the need is gone; a check would also catch a tag created by an admin outside the release flow | Open | Nothing | S |
+| 8 | **Per-check on/off switch** (was row 13): `enabled` in `checks.yml`; never allowed for secrets, workflow hardening or the build | Lets a team switch off a check that does not fit, visibly | Open | Nothing | S |
+
+### Settings and access
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 9 | **Private mode proven** (was row 5): a private harness repo and a private product repo without Code Security; Actions access and GHCR package access for callers; `attestation: unavailable` on the release. The other parts that need GitHub Enterprise on a private repo are not built or tested: the `harness-release` approval (required reviewers) and immutable releases (row 11). The code for private mode is in 3.3.0; the live proof is not | Every test so far ran on public repos | Open | The owner's GitHub plan (TO-CONFIGURE, TO-TEST 1 to 3) | M |
+| 10 | **repo-baseline gaps still open** (was row 25). Closed in 3.3.1: a target row for each ruleset, `can_admins_bypass=false` sent and verified (`env.<name>.admin_bypass`) for every environment with reviewers, and a CODEOWNERS floor over the whole settings folder. Still open, read from `harness/github/repo-baseline`: (a) `actions.patterns_allowed = ["*"]` with `allowed_actions = "selected"` passes the floor (the verify row compares with the configured list only); (b) no floor row for an environment other than `harness-main`, and dropping the `harness-release` reviewers is applied without `--allow-weaker` (only rulesets compute a WEAKER line); (c) `plan` shows a diff only for rulesets: auto-merge, the Actions allowlist, workflow permissions, fork settings and environments change with no diff line; (d) `plan` and `tier` come from the file, not from what the API answers | Each needs a reviewed change to a code-owned file, so none is silent drift; closing them makes the floor complete | Open | Nothing | M |
+| 11 | **Immutable releases** switched on for the harness repo, with a verify row (was row 28) | Stops a published release's assets from changing. Not built or tested in 3.3.0 (the owner has no GitHub Enterprise plan); a TO-CONFIGURE row says to switch it on by hand if the plan offers it | Open | The GitHub plan | S |
+| 12 | **GH-ACCESS first night** (was row 30): someone who can delete both the Actions caches and the workflow runs can still make a night look like the first, which records a quiet baseline | The committed `baseline_recorded_at` marker is the only full guard, and it is required from the second night (FAIL `baseline_marker_missing`) | Open (limit) | Nothing | S |
+| 13 | **GH-ACCESS and an organisation base permission** (was row 18): every member then reads as a collaborator with that permission | Noise on organisation repos (warn findings), not a gap. A base permission of write makes every member a writer, so the single-maintainer escape is (correctly) FAIL there | Open | An organisation-owned repo | S |
+
+### Alerting and response
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 14 | **Teams notifications and W-5 production-down paging** (was roadmap 3.4 item 3): the Teams code is fixed in 3.3.0 (retries, per-channel delivery, the host list); what is left is wiring the owner's webhook and deploying W-5 from `setup.sh` with the production URLs (the availability test exists in the alert Bicep). Test: a first post that fails is retried and reaches the channel once | A small team learns about a down site or a failed nightly where it already looks. Without a channel the advisory watch stays red | Partial: code done, wiring open | The Teams webhook (TO-CONFIGURE) | S |
+| 15 | **Advisory watch limits found in the 3.3.0 review** (was row 17): a manifest change whose full-history fetch keeps failing keeps that feed ERROR until it succeeds; no KEV page for a Dependabot alert while the KEV catalogue cannot be read (EST-07 is ERROR then); a lost notify cache pages an open KEV alert once more. Also the KEV page lifecycle: a paging KEV match (watch or `dependabot-kev`) is never tracked, gets no Resolved row and takes no decision, so the dashboard's "Open page alerts" tile stays up for 90 days after a page (row 16 builds on this); and a decision covers one advisory id per feed, so one CVE seen through three feeds needs three decisions (documented in the advisory-watch README) | The first three fail visibly, not silently; worth closing when the watch is next changed | Open | Nothing | S |
+| 16 | **Issue per finding** (was roadmap 3.4 item 2): nightly and watch findings that need a person (harness findings, not Dependabot alerts, which GitHub already tracks) open one GitHub issue each, deduplicated on `dedup_key`, closed when resolved, with due date and owner; sends a `finding_issue` row so the overdue rules cover findings. Also an issue when a harness security fix is waiting (HX-VERSIONS `security_fix_waiting`). Includes the KEV page lifecycle from row 15. 3.3.0 already cleans up the open state this builds on (per-channel delivery, status rows no longer stored as open alerts) | A finding with an owner and a due date gets fixed; a line in a nightly summary does not | Open | Nothing | M |
+| 17 | **Check the VERIFY fields in the alert rules against a real tenant** (was row 8): W-1 privileged group membership (the group display name field of "Add member to group"), and the W-1 PIM operation name, which as written cannot match any event (a dead filter term) | Written from the documentation, not from a real event; a wrong field name means a rule that never fires. W-2 (federated identity credentials) is confirmed: two vendor rules use the same activity name | Partial: W-2 confirmed, W-1 open | A test tenant event | S |
+| 18 | **Review findings left as suspected** (was row 20): M24 (team owners in `init`), M29 (alert rule overlap timing) and M30 (W-1 and W-3 operation names; W-2 is confirmed) were fixed from reading, not proven against GitHub or Azure behaviour. M34 (archive digest) is closed: the code gap is fixed and tested. With M29: the overdue and main-verdict-missing rules each depend on one hourly evaluation (`first_overdue` or `first_seen` within the last 65 minutes); if Azure skips or delays it by more than 5 minutes the item is never alerted. Stateful rules split by item (`autoMitigate`) would survive a skipped run | A live check closes them; the stateful rules need live timing proof on Azure | Open | Live GitHub and Azure | S |
+| 19 | **Sign-in alert rules** (was roadmap 3.4 item 1): sign-in from a new country, password spray, impossible travel and repeated MFA failures, e-mail only by default. Test with real Entra events, alerts arriving in e-mail | Entra rules exist for admin and service principal changes only; a stolen password shows up first as a strange sign-in | Open | Entra ID P1 for SignInLogs (TO-CONFIGURE) | M |
+| 20 | **Exception and backlog report** (was row 14): suppressions and baselines expiring, gates about to flip, on a schedule | The nightly and the pull request comment warn 14 days ahead; a periodic list for the owners keeps dates from being forgotten | Partial: 14-day "blocks soon" warnings and the dashboard suppressions tile exist | Nothing | S |
+| 21 | **VPN and firewall alerting with real configuration** (was row 23): EST-04 FortiGate diff on a real backup, VPN sign-in rules. Four cases are not handled yet (3.3.0 makes the first fail closed): sections under `config global` and each VDOM of a multi-VDOM backup (ERROR until they are read); two backups between runs (only the last is compared); encrypted `ENC` lines and other secrets (not compared); approved-change records (3.3.1: they now need owner, approver, reason, created and a limit of 365 days). Delete this row if the team does not run FortiGate | EST-04 is built and off; it was tested on sample files only | Partial: EST-04 exists | The team's firewall exports (TO-CONFIGURE) | M |
+| 22 | **Defender for Cloud** signals into the results and alerts (was row 24) | Not covered by any check | Open | Defender plans | M |
+| 23 | **Advisory watch, layer 1** (was row 16): a faster first pass for critical advisories on the stack | Layer 2 runs every 4 hours | Open | Nothing | M |
+
+### Deploy and runtime
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 24 | **Deploy workflow** (was row 1): one protected deploy path, a single hashed zip promoted from dev to production, no credentials in the build output | Today the harness checks the code, not what is deployed. This proves production runs what was built and reviewed | Open | Nothing | L |
+| 25 | **Deploy hook for EST-05** (was row 2): the deploy writes the package hash tag and a deployment record | EST-05 (deployed runtime and package hash) is coded but off: nothing writes the hash it compares against. With it, a hand-edited or swapped production package is reported | Partial: the EST-05 logic exists | 24 | M |
+| 26 | **SBOM per app build** (was row 3): CycloneDX, kept as a build artefact | Lets the nightly rescan what is actually deployed, so a new CVE in running software is caught. The harness image has had an attested SBOM since 3.3.0; the product app does not | Open | 24 | S |
+| 27 | **PR-08 ZAP baseline** (was row 11) against a short-lived test copy of the app (SQL test container, mocked external integrations) | Finds missing security headers, cookie flags and similar runtime issues that code scanning cannot see | Open | Nothing | L |
+| 28 | **Real-browser login smoke test** after a deploy (was row 12) | Proves login and authorisation work end to end | Open | 24, 27 | M |
+
+### Test and proof
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 29 | **Run the drills and planted scenarios monthly on a schedule, one Azure row per scenario, alert on any not blocked** (was roadmap 3.5 item 5). The tooling is done in 3.3.1 (the release suite, the scenario catalogue, the live drills with planting, verdict reading and clean-up, draft against ready, a ruleset regression). Also still open: a passing control for every check, scenarios for rows 3 and 4 when they exist, and the small gaps (a date-flip drill, the auto-merge and full-scan steps, automated fire drills). Last in the 3.5 order | Proves the gate still blocks between releases, not only on release day. Also feeds SELF-IMPROVEMENT item 1 | Open | Nothing (the tooling exists) | M |
+| 30 | **More example security tests** (was roadmap 3.5 item 2; only if needed): low-privilege user, account lockout, destination guard (tests refuse any non-test database), a database permission matrix beyond the login and tenant isolation examples | Built only if the release tests or drills show a gap the current examples miss; otherwise the product team writes its own | Open (only if needed) | Nothing | M |
+
+### Docs and usability
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 31 | **Write the worked example from the test app's gulp 4 to 5 upgrade** (was row 10, the rest is done): how to clear npm Dependabot alerts that security updates cannot fix, with a parent upgrade, and how to record a runtime package with no fixed version | EST-07 now names the parent package to upgrade ("upgrade first: gulp@4.0.2"); the example shows the team what to do with it | Open | Nothing | S |
+| 32 | **One-page quick start** for a product team (was row 31; ROADMAP-3.3 section D) | SETUP-GUIDE is long; most teams need the first hour only | Open | Nothing | S |
+| 33 | **SETUP-GUIDE trim** (was row 32; ROADMAP-3.3 section D): move reference material to the READMEs it duplicates | Shorter steps are followed more reliably | Open | Nothing | M |
+| 34 | **BUILD-NOTES prune** (was row 33; ROADMAP-3.3 section D): keep what is still true (it still lists old test counts, the Workbook and 1.x plants) | A build record that is partly stale misleads | Open | Nothing | S |
+| 35 | **A rule-level "what" for the secret rules** (was row 19; the CA3003, CA5394 and CA5351 hints are done, 3.3.0) | They fall back to the generic PR-04 text | Open | Nothing | S |
+
+### Optional and low value
+
+| # | Item | Why it matters | Status | Depends on | Size |
+|---|---|---|---|---|---|
+| 36 | **Embedded mode** (was row 15): copy the harness into a single repo once and maintain it there (callers use `./.github/workflows/...`), from the same files as the central repo, with a docs section "Which mode? One repo: embed. Several: central." and a test that the copied-in mode runs | Simpler for a team with one codebase: no releases, image or cross-repo access | Open | Nothing | S |
+| 37 | **PR-01-JS: npm and yarn package gate** (was row 9): `yarn npm audit`, block High and Critical in runtime packages, warn on build-only, same suppression model | NuGet Audit covers .NET only. Low priority while the front end only installs browser libraries (MVC, no SPA); Dependabot alerts and security updates cover it meanwhile. Build it when an Angular, React or Blazor front end is added | Open (low priority) | Nothing | S |
+| 38 | **Capitalised "Verdict"** check names (was row 21) | Display only. GitHub matches required checks case-sensitively, so it needs the ruleset and every caller switched in one window per repo | Open (low value) | Nothing | S |
+| 39 | **One folder per Azure alert rule** (was row 22) | Easier to find and change one alert | Open | Nothing | S |
+| 40 | **4.0, only if still wanted** (was roadmap 4.0): id aliases or workflow file renames, and the rename of the Azure repo variables to `HARNESS_AZURE_CLIENT_ID`, `HARNESS_AZURE_TENANT_ID` and `HARNESS_AZURE_SUBSCRIPTION_ID` (3.3.0 instead stops setup when a repo already uses the `AZURE_*` names for its own deploys) | 3.3 changes display names only. Renaming check ids or workflow files breaks installed `rollout.yml` and `suppressions.yml` keys, Azure row keys, alert queries and every caller at its next pin bump, so it needs aliases and a major version | Open (only if wanted) | Nothing | L |
 
 ### Deferred from 3.3 (revisit if the need shows up)
 
@@ -81,12 +113,12 @@ Highest value first.
 - Database-level permission and visibility tests (a permission matrix beyond the login and tenant example tests).
 - Destination guard (tests refuse any non-test database), disposable per-run test secrets, real-login auth proof.
 - Production-defect register with one regression test per defect; the test must fail on the defect and pass on the fix. Covered by item 3 (escape tracking) of [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md).
-- Build once, promote the scanned artefact; two manual confirmations for production (item 1 above).
+- Build once, promote the scanned artefact; two manual confirmations for production (row 24).
 - A written secure-coding standard; a "trace a change before review" checklist; an impact note per behaviour change.
 
 The coverage drift check and any Copilot work are tracked in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md), not here.
 
-## 3. Only if needed: gate restructure
+## 2. Only if needed: gate restructure
 
 Not planned. Revisit only if the product repo's gate uses more than about 2,000 minutes a month
 (the "Pull requests and Actions" dashboard shows the estimate); draft mode removes most repeated
@@ -97,7 +129,7 @@ full runs.
 - One build per gate run, shared by the analyser, unit test and security test jobs without weakening the result seals. Trade-off: a red build then hides the security test results.
 - The nightly skips its expensive parts when main is unchanged since its last success and there are no new advisories.
 
-## 4. Reference
+## 3. Reference
 
 From the gap analysis of December 2026 against the original planning brief and a reference
 harness (a Go/Vue/Kubernetes app with a functional regression harness). The reference repo is for
@@ -120,7 +152,7 @@ ideas only: never copy its code, names or fixtures.
 | P0 secrets out of files | Done (repo side) | PR-04, PR-04-KEYS, ConfigGuardTests, HX-SUPPRESS |
 | P1 secret detection and push protection | Done | PR-04; push protection in the repo-baseline floor |
 | P1 SAST | Done | PR-02, PR-02-HX, PR-01-CA (with the analyser canary), PR-05, CodeQL |
-| P1 SCA | Partial | PR-01, PR-01-MED, PR-03, EST-06, Dependabot. No npm or yarn gate (section 2, item 9) |
+| P1 SCA | Partial | PR-01, PR-01-MED, PR-03, EST-06, Dependabot. No npm or yarn gate (row 37) |
 | P1 container scanning | Deferred | No containers in the stack |
 | P1 IaC | Done | PR-07, HX_AZURE_1, PR-07-BASICAUTH |
 | P1 fail on high and critical, with exceptions | Done | `suppressions.yml` with expiry caps |
@@ -129,16 +161,16 @@ ideas only: never copy its code, names or fixtures.
 | P2 Entra daily diff | Done differently | Alert rules every 5 minutes, no inventory diff; GH-ACCESS covers GitHub access |
 | P2 firewall config diff | Partial | EST-04 built, off, sample files only |
 | P2 default-branch rescan | Done | EST-06 |
-| P2 Teams, fail loudly | Partial | Notify built; Teams never connected (scheduled 3.4) |
-| P2 SBOM and Dependency-Track | Partial | The harness image SBOM is attested; no SBOM per app build (section 2, item 3) |
-| P2 Defender | Deferred | Section 2, item 24 |
-| P2 Sentinel-style alerts | Partial | Admin, credential and blinding rules exist; sign-in rules scheduled 3.4 |
+| P2 Teams, fail loudly | Partial | Notify built; Teams never connected (row 14) |
+| P2 SBOM and Dependency-Track | Partial | The harness image SBOM is attested; no SBOM per app build (row 26) |
+| P2 Defender | Deferred | Row 22 |
+| P2 Sentinel-style alerts | Partial | Admin, credential and blinding rules exist; sign-in rules are row 19 |
 | 6 Owner and response step per alert | Done (placeholders) | `alert-routes.yml`, response cards |
 
 ### Rules worth keeping (from the reference)
 
 - Numbered harness rules and test-case rules: harness changes in their own pull request with a before and after run; never change app code, baselines or allowlists just to go green; classify failures with an evidence level.
-- A short always-on review checklist next to the gate (scheduled 3.5).
+- A short always-on review checklist next to the gate (row 6).
 
 ### Do not copy
 
@@ -172,19 +204,23 @@ ideas only: never copy its code, names or fixtures.
 | Security tests as a gate | PR-06-SEC; "none found" fails | Reference harness job is allowed to fail |
 | Install and release tooling, multi-repo | `repo-baseline init`, `setup.sh`, the two-step release | Reference is one repo with a manual install guide |
 | Self-tests block | HX-SELFTEST, HX-ACTIONLINT | Reference script tests are not a gate |
-| Proven by planted defects | Real drill pull requests and the reproducer plants (0 bypassed at each release; the release suite, item 6) | Reference documents open known failures |
+| Proven by planted defects | Real drill pull requests and the reproducer plants (0 bypassed at each release; the release suite, see Done) | Reference documents open known failures |
 
-## 5. Done
+## 4. Done
 
 | Item | Where |
 |---|---|
+| Gate detection of a fake "Final verdict" (was row 4, detection part) | 3.3.1: the nightly GH-GATEPROOF finds every merge that had no real gate run, and live drill D19 tests whether GitHub lets such a pull request merge. Prevention needs an organisation plan: [TO-CONFIGURE.md](TO-CONFIGURE.md), "if the team moves to a GitHub organisation plan" |
+| Reproducer tools in the repo (was row 6) | 3.3.1: T2 runs on the release commit (`--source`), exact plant expectations, a stub-scanner meta-test. The flat single-artifact download is a test-setup-only limit that fails closed |
+| Npm alerts Dependabot cannot fix, the tooling part (was row 10) | 3.3.1: EST-07 names the parent package to upgrade ("upgrade first: gulp@4.0.2"); the worked example is row 31 |
+| Drill suite tooling (was roadmap 3.5 item 5, tooling part) | 3.3.1: the scenario catalogue and live drills; the monthly schedule is row 29 |
 | GitHub 2FA and access drift check (collaborators, deploy keys, webhooks, apps, runners) | 3.3.0: `access.two_factor_required` and GH-ACCESS |
 | One word for "could not run": ERROR everywhere | 3.3.0: stored, shown, routed and queried as ERROR; Azure schema level 3 |
 | Three dashboards, nightly collectors, Dependabot security pull request rows | 3.3.0 |
 | Plain names, "Final verdict" and "Draft verdict", the pull request comment with warnings and run history | 3.3.0 |
 | Harness image SBOM and attested releases; split `v*` tag rulesets (nobody, an admin included, can move or delete a release tag; only creation can have an admin bypass); repo-baseline floor | 3.3.0 |
 | Deployment-slot basic-auth policies in PR-07-BASICAUTH (`Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies`): a slot needs both policies `allow: false` | 3.3.0 (was item 7) |
-| Fix hints for CA3003, CA5394 and CA5351 | 3.3.0 (part of item 19) |
+| Fix hints for CA3003, CA5394 and CA5351 | 3.3.0 (was row 19, now row 35) |
 | Full-history secret scan | 3.2.0: the manual Full security scan (`.github/workflows/full-scan.yml`): every branch and tag, grouped by secret, with the whole-tree code checks. Run by hand, never scheduled |
 | Local pre-commit secret hook | 3.2.0: `harness/templates/githooks/`, `harness/bin/install-hooks.sh` |
 | Dependabot alert poll | 3.2.0: EST-07 deadlines by severity, the KEV join and failed security updates, nightly; 3.3.0 adds the security pull request rows and the KEV page |
