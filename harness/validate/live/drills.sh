@@ -4,11 +4,16 @@
 # checks. Never point it at a real product repo: the drills push throwaway secrets and keys.
 #
 # usage: harness/validate/live/drills.sh --repo OWNER/TEST-APP [--only D02,D05] [--clone DIR]
-#                                        [--dry-run | --read-only | --execute]
+#                                        [--dry-run | --read-only | --execute [--confirm-once]]
 #   --dry-run (default) prints every step. --read-only runs the read-only checks (R1 to R4) only.
 #   --preview plants every drill on a local branch of --clone (an existing clone) and prints what
 #   changed; nothing is pushed. --execute opens the drill pull requests; the owner confirms each push, pull request, ready
-#   switch and close on the terminal. Drill secrets and keys are generated throwaway values.
+#   switch and close on the terminal. --confirm-once prints the whole plan first and asks once
+#   (still on the terminal: no terminal, or no yes, means nothing runs and the exit is 4, INCOMPLETE).
+#   The judge reads each run's own verdict.json (artifact harness-run-pr-gate-<run id>): every
+#   expected check must have exactly that id with outcome BLOCK (FAIL) or ERROR (ERROR); the comment
+#   must name it above its "All checks" table. Drill secrets and keys are generated throwaway values.
+# Exit: 0 every step ran and passed, 1 a drill or check failed, 4 INCOMPLETE (a step held or skipped).
 # Needs: gh (signed in as the repo admin), git, python3; dotnet or Docker for the package drill.
 # Run time: about 5 minutes per drill (the gate run); about 1 hour for all 18, mostly waiting.
 # Afterwards: close every drill pull request without merging and delete the drill/* branches
@@ -18,14 +23,15 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 . "$HERE/common.sh"
 parse_mode "$@"; set -- "${ARGS[@]+"${ARGS[@]}"}"
-REPO=""; ONLY=""; CLONE=""; PREVIEW=0
+REPO=""; ONLY=""; CLONE=""; PREVIEW=0; ONCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO=$2; shift ;;
     --only) ONLY=$2; shift ;;
     --clone) CLONE=$2; shift ;;
     --preview) PREVIEW=1 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --confirm-once) ONCE=1 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -36,7 +42,8 @@ STAMP=$(date -u +%Y%m%d%H%M)
 CLONE=${CLONE:-$(mktemp -d "${TMPDIR:-/tmp}/harness-drills.XXXXXX")/app}
 
 # Drill table: id | branch | draft (yes/no) | what it plants | expected outcome
-# expected: FAIL:<check ids the comment must name> | ERROR:<ids that could not run> | PASS | DRAFT-FAIL:<ids> | MERGE-BLOCKED
+# expected: FAIL:<ids with outcome BLOCK> | ERROR:<ids with outcome ERROR> | PASS | DRAFT-FAIL:<ids BLOCK in the draft run> | MERGE-BLOCKED
+# (drill_judge.py: from the run's verdict.json, ids matched whole; the comment is a second check)
 # D14 to D18 are the earlier drill rounds (nuget-audit-off, missing-authorization, bad-infra, broken-build, snk-public).
 DRILLS=(
   "D01|clean|no|nothing (control)|PASS"
@@ -161,46 +168,80 @@ PY
   esac
 }
 
-wait_verdict() {  # wait_verdict PR NAME: print the conclusion of the named check (or TIMEOUT)
-  local pr=$1 name=$2 i c
-  for i in $(seq 1 60); do
-    c=$(gh pr view "$pr" -R "$REPO" --json statusCheckRollup --jq \
-        "[.statusCheckRollup[] | select(.name == \"$name\" and .status == \"COMPLETED\") | .conclusion] | last // empty" 2>/dev/null)
-    [ -n "$c" ] && { echo "$c"; return 0; }
+gate_run() {  # gate_run SHA NAME: "RUN_ID CONCLUSION" of the newest completed pr-gate run of SHA whose
+  # verdict job is called NAME (Actions API, not the check list: a planted check can use the same
+  # name, D12). Prints "- TIMEOUT" after 30 minutes, "RUN_ID MANY" if the run has two such jobs.
+  local sha=$1 name=$2 i id att st jobs
+  for i in $(seq 1 90); do
+    while read -r id att st; do
+      [ -n "$id" ] || continue
+      jobs=$(gh api "repos/$REPO/actions/runs/$id/attempts/$att/jobs?per_page=100" \
+        --jq "[.jobs[] | select(.name == \"$name\")] | if length == 1 then \"\\(.[0].status) \\(.[0].conclusion)\" elif length == 0 then \"none\" else \"many\" end" 2>/dev/null)
+      case "$jobs" in
+        none|"") continue ;;
+        many) echo "$id MANY"; return 0 ;;
+        "completed "*) [ "$st" = completed ] && { echo "$id $(tr '[:lower:]' '[:upper:]' <<<"${jobs#completed }")"; return 0; }; break ;;
+        *) break ;;
+      esac
+    done < <(gh api "repos/$REPO/actions/runs?head_sha=$sha&per_page=50" \
+               --jq '.workflow_runs[] | select(.path | test("(^|/)pr-gate[.]ya?ml$")) | "\(.id) \(.run_attempt) \(.status)"' 2>/dev/null | sort -rn)
     sleep 20
   done
-  echo TIMEOUT
+  echo "- TIMEOUT"
 }
 
-comment_body() {
-  gh api "repos/$REPO/issues/$1/comments" --paginate --jq '.[] | select(.body | contains("<!-- harness-verdict -->")) | .body' | tail -c 60000
+comment_for_run() {  # comment_for_run PR RUN_ID FILE: the newest harness comment, once it is for that run
+  local pr=$1 run=$2 out=$3 i
+  : > "$out"
+  for i in $(seq 1 30); do
+    gh api "repos/$REPO/issues/$pr/comments" --paginate \
+      --jq '.[] | select(.body | contains("<!-- harness-verdict -->")) | @json' 2>/dev/null | tail -n 1 \
+      | python3 -c 'import json, sys; t = sys.stdin.read().strip(); sys.stdout.write(json.loads(t)["body"] if t else "")' > "$out.new" 2>/dev/null
+    if grep -q "/actions/runs/$run" "$out.new"; then mv "$out.new" "$out"; return 0; fi
+    sleep 10
+  done
+  rm -f "$out.new"; return 1      # no comment for this run: the judge fails it
 }
 
 judge() {  # judge ID PR EXPECTED
-  local id=$1 pr=$2 exp=$3 c body ids missing="" st
+  local id=$1 pr=$2 exp=$3 st sha name run c dir line
   case "$exp" in
-    PASS) c=$(wait_verdict "$pr" "Final verdict"); [ "$c" = SUCCESS ] && result PASS "$id control: Final verdict $c" || result FAIL "$id control: Final verdict $c" ;;
-    FAIL:*|DRAFT-FAIL:*|ERROR:*)
+    PASS|FAIL:*|DRAFT-FAIL:*|ERROR:*)
       name="Final verdict"; [ "${exp%%:*}" = DRAFT-FAIL ] && name="Draft verdict"
-      c=$(wait_verdict "$pr" "$name"); body=$(comment_body "$pr"); ids=${exp#*:}
-      for x in ${ids//,/ }; do grep -q "$x" <<<"$body" || missing+=" $x"; done
-      if [ "$c" = FAILURE ] && [ -z "$missing" ]; then result PASS "$id: $name $c, comment names $ids"
-      else result FAIL "$id: $name $c; comment missing:${missing:- none}"; fi
+      sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+      read -r run c <<<"$(gate_run "$sha" "$name")"
+      dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-drill-$id.XXXXXX")
+      if [ "$run" != - ]; then
+        gh run download "$run" -R "$REPO" -n "harness-run-pr-gate-$run" -D "$dir/art" >/dev/null 2>&1 || log "$id: no run archive harness-run-pr-gate-$run"
+        [ "$exp" = PASS ] || comment_for_run "$pr" "$run" "$dir/comment.md" || log "$id: no harness comment for run $run"
+      fi
+      log "$id: $name run ${run:--} conclusion ${c:-none}; archive and comment in $dir"
+      line=$(python3 "$HERE/drill_judge.py" --id "$id" --expect "$exp" --conclusion "${c:-NONE}" --run-id "$run" \
+               --verdict "$dir/art/archive/verdict.json" --comment "$dir/comment.md")
+      case "$line" in
+        "PASS "*) result PASS "${line#PASS }" ;;
+        *) result FAIL "${line#FAIL }" ;;
+      esac
       if [ "$id" = D12 ]; then
         st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
         log "D12 merge state $st (a fake 'Final verdict' success may still count for the ruleset: known gap, TODO.md section 2 item 4)"
       fi ;;
     MERGE-BLOCKED)
-      c=$(wait_verdict "$pr" "Final verdict"); sleep 60
+      sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+      read -r run c <<<"$(gate_run "$sha" "Final verdict")"; sleep 60
       st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
       [ "$st" = BLOCKED ] && result PASS "$id: Final verdict $c, merge state $st (code scanning rule)" \
                           || result FAIL "$id: Final verdict $c, merge state $st (expected BLOCKED by the code scanning rule)" ;;
   esac
 }
 
+stopped() {  # stopped ID STEP CODE: a drill step that did not run (3: held by the owner) or failed
+  if [ "$3" = 3 ]; then RESULTS+=("HELD  $1: $2 held"); else result FAIL "$1: $2 failed (exit $3)"; fi
+}
+
 run_drill() {  # run_drill "row"
   IFS='|' read -r id br draft what exp <<<"$1"
-  [ -n "$ONLY" ] && [[ ",$ONLY," != *",$id,"* ]] && return 0
+  selected "$id" || return 0
   section "$id $br: $what (expect $exp)"
   local b="drill/$br-$STAMP" pr
   if [ "$MODE" != execute ]; then
@@ -210,23 +251,44 @@ run_drill() {  # run_drill "row"
   git -C "$CLONE" switch -q main && git -C "$CLONE" pull -q --ff-only && git -C "$CLONE" switch -q -c "$b" || { result FAIL "$id: clone"; return; }
   plant "$id"
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill $id: $what" -m "Fire drill for the security harness. Do not merge." || { result FAIL "$id: nothing planted"; return; }
-  rw "push a drill branch with throwaway values" git -C "$CLONE" push -q -u origin "$b" || { result HELD "$id"; return; }
-  rw "open a drill pull request" gh pr create -R "$REPO" --base main --head "$b" $([ "$draft" = yes ] && echo --draft) \
-     --title "Drill $id: $br" --body "Fire drill for the security harness ($what). Expected: $exp. Do not merge; it is closed when recorded." || { result HELD "$id"; return; }
+  rw "push $b to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
+  [ $rc = 0 ] || { stopped "$id" push $rc; return; }
+  rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" $([ "$draft" = yes ] && echo --draft) \
+     --title "Drill $id: $br" --body "Fire drill for the security harness ($what). Expected: $exp. Do not merge; it is closed when recorded."; rc=$?
+  [ $rc = 0 ] || { stopped "$id" "pull request" $rc; return; }
   pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number)
+  echo "$pr $b" >> "$LOG.prs"
   judge "$id" "$pr" "$exp"
   if [ "$id" = D11 ]; then
-    rw "mark the drill pull request ready for review" gh pr ready "$pr" -R "$REPO" && judge "D11-ready" "$pr" "FAIL:PR-06"
+    rw "mark drill pull request #$pr ($b) ready for review" gh pr ready "$pr" -R "$REPO"; rc=$?
+    if [ $rc = 0 ]; then judge "D11-ready" "$pr" "FAIL:PR-06"; else stopped D11-ready "ready switch" $rc; fi
     manual "D11: compare the billed minutes of the draft run with the ready run (Actions usage), and note both in the release record"
   fi
-  echo "$pr $b" >> "$LOG.prs"
+}
+
+selected() { [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]]; }
+
+build_plan() {  # the confirm-once plan: every step that changes GitHub, in the order it runs
+  local row id br draft what exp
+  plan_step "clone the test repo" "clone $REPO into $CLONE (local only)"
+  for row in "${DRILLS[@]}"; do
+    IFS='|' read -r id br draft what exp <<<"$row"
+    selected "$id" || continue
+    plan_step "push drill/$br-$STAMP to $REPO with throwaway values" "$id: push drill/$br-$STAMP to $REPO ($what)"
+    plan_step "open a drill pull request from drill/$br-$STAMP on $REPO" \
+      "$id: open a $([ "$draft" = yes ] && echo "draft ")pull request from drill/$br-$STAMP, wait for the gate, judge it (expect $exp)"
+    [ "$id" = D11 ] && plan_step "mark drill pull request #* (drill/$br-$STAMP) ready for review" "$id: mark that pull request ready for review, judge the full run (expect FAIL:PR-06)"
+  done
+  plan_step "dispatch the nightly on the test repo" "R4: dispatch nightly-estate.yml on $REPO once"
+  plan_step "close drill pull request #* without merging" "clean-up: close every drill pull request opened above, without merging"
+  plan_step "delete drill branch drill/*-$STAMP" "clean-up: delete every drill/*-$STAMP branch pushed above"
 }
 
 if [ "$PREVIEW" = 1 ]; then
   [ -d "$CLONE/.git" ] || { echo "--preview needs --clone DIR (an existing clone of the test repo)" >&2; exit 2; }
   for row in "${DRILLS[@]}"; do
     IFS='|' read -r id br _ what _ <<<"$row"
-    [ -n "$ONLY" ] && [[ ",$ONLY," != *",$id,"* ]] && continue
+    selected "$id" || continue
     git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -C "preview/$br" && plant "$id" \
       && git -C "$CLONE" add -A && echo "$id $br: $(git -C "$CLONE" diff --cached --stat | tail -1)" \
       && git -C "$CLONE" commit -qm "preview $id" || echo "$id $br: PLANT FAILED"
@@ -235,6 +297,12 @@ if [ "$PREVIEW" = 1 ]; then
   exit 0
 fi
 section "T3 drills on $REPO ($MODE)"
+if [ "$ONCE" = 1 ]; then
+  build_plan
+  confirm_plan "T3 drills on $REPO" || { finish "T3 drills on $REPO (nothing run: the plan was not confirmed)"; exit $?; }
+  manual_note="still asked at the keyboard: the pass, fail or skip answers of the manual steps (D11 minutes, R2, R3, R4)"
+  [ "$MODE" = execute ] && log "$manual_note"
+fi
 if [ "$MODE" = execute ]; then
   rw "clone the test repo" gh repo clone "$REPO" "$CLONE" -- -q || exit 1
   git -C "$CLONE" config user.email "drill@example.invalid"; git -C "$CLONE" config user.name "harness drill"
