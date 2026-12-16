@@ -241,8 +241,13 @@ def cmd_oidc(args, cfg) -> int:
         prefix, note = P.read_oidc_subject_prefix(GhRunner(allow_writes=False), owner, repo)
     if args.subject_only:
         env = args.environment or "harness-main"
+        read = note.startswith("read from GitHub") or note.startswith("immutable subject, built")
+        if not read and not (args.offline or args.allow_assumed):
+            # A guessed subject makes a federated credential that never matches (setup.sh stops on this).
+            return _err(f"the subject prefix was not read from GitHub ({note}); pass --allow-assumed to print "
+                        "the classic form anyway", 2)
         print(f"{prefix}:environment:{env}")
-        if not note.startswith("read from GitHub") and not note.startswith("immutable"):
+        if not read:
             print(f"warning: {note}", file=sys.stderr)
         return 0
     if args.environment:
@@ -307,6 +312,8 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--subject-only", action="store_true",
                    help="print only the subject for --environment (default harness-main), for scripts")
     o.add_argument("--offline", action="store_true", help="do not call GitHub; print the classic subject form")
+    o.add_argument("--allow-assumed", action="store_true",
+                   help="with --subject-only: print the classic form when the prefix cannot be read (exit 0)")
     i = sub.add_parser("init", help="set up owners and reviewers (interactive, or --config ANSWERS.toml --yes)")
     i.add_argument("--repo", required=True, help="owner/name")
     i.add_argument("--config", dest="answers", help="answers file (TOML): dev_lead, security_owner, network_owner, "

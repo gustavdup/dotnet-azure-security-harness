@@ -36,17 +36,18 @@ def test_release_digests_are_read_from_pinned_workflow_lines():
 
 def test_cli_refuses_odd_names_and_short_ages(capsys, monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "x")
-    assert G.main(["--owner", "o/../x", "--package", "p"]) == 2
-    assert G.main(["--owner", "o", "--package", "p", "--min-age-days", "1"]) == 2
+    base = ["--repo", "o/r", "--git", "."]
+    assert G.main(["--owner", "o/../x", "--package", "p", *base]) == 2
+    assert G.main(["--owner", "o", "--package", "p", "--min-age-days", "1", *base]) == 2
 
 
-def test_workflow_is_dry_run_by_default_and_least_privilege():
+def test_workflow_only_lists_and_never_deletes():
+    """fix-330 M19: the job token can read the package, never delete from it."""
     root = Path(__file__).resolve().parents[2]
     wf = yaml.safe_load((root / ".github/workflows/ghcr-cleanup.yml").read_text())
     job = wf["jobs"]["cleanup"]
-    assert job["permissions"] == {"contents": "read", "packages": "write"}
-    step = next(s for s in job["steps"] if s.get("name", "").startswith("Delete"))
-    assert "--apply" in step["run"] and '[ "$APPLY" = "true" ] && args+=(--apply)' in step["run"]
-    assert "vars.HARNESS_GHCR_CLEANUP == 'apply'" in step["env"]["APPLY"]
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    run = "\n".join(str(st.get("run", "")) for st in job["steps"])
+    assert "--apply" not in run and "harnesslib.ghcr" in run and "--git ." in run and "--repo" in run
     on = wf.get("on") or wf[True]
-    assert on["workflow_dispatch"]["inputs"]["apply"]["default"] is False
+    assert not (on["workflow_dispatch"] or {}).get("inputs")
