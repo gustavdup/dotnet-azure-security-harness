@@ -38,6 +38,17 @@ def _parse_ts(s: str) -> datetime:
 # --------------------------------------------------------------------------- EST-01
 
 
+def fetch_kev(url: str, http=None) -> dict:
+    """The KEV catalogue through the advisory watch's client: allowlisted hosts on every redirect
+    hop, a size cap and a deadline (3.3.0 review M6). Raises FeedError (a JSON error included)."""
+    from advisory_watch.http import Http
+    data = (http or Http(retries=1)).get(url).json()
+    if not isinstance(data, dict):
+        from advisory_watch.http import FeedError
+        raise FeedError(f"{url}: top level is not an object")
+    return data
+
+
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict) -> Outcome:
     """FAIL: a high-confidence manifest match in KEV that the advisory watch never alerted (not in
     its state's "seen"; a match a baseline run absorbed is kev_match_absorbed_by_baseline).
@@ -93,14 +104,33 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     # Only alerted matches count as recorded; a match a baseline absorbed (seen_baseline) does not.
     seen = set(feed.get("seen") or {})
     absorbed = set(feed.get("seen_baseline") or {})
-    matches = [m for m in match_all(res.advisories, comps, "high") if m.confidence == "high"]
+    pairs = {(m.advisory.advisory_id, m.component.id) for m in match_all(res.advisories, comps, "high") if m.confidence == "high"}
+    # The same CVE join as the watch (3.3.0 review I11): a KEV entry whose CVE the watch matched to a
+    # component through another feed is a KEV match for it, whatever CISA's product spelling.
+    index = aw_state.get("cve_index") if isinstance(aw_state.get("cve_index"), dict) else {}
+    by_id = {c.id for c in comps}
+    for adv in res.advisories:
+        for cid, idx in index.items():
+            if cid in by_id and isinstance(idx, dict) and any(str(c).upper() in idx for c in adv.cves):
+                pairs.add((adv.advisory_id, cid))
+    # A mis-spelt manifest matches nothing and looks like "all recorded": never a pass (M32, I11).
+    matched_cves = {(a, c) for a, c in pairs}
+    canary_missing = sorted(f"{cv} {c.id}" for c in comps for cv in c.kev_canary if (cv, c.id) not in matched_cves)
+    if canary_missing:
+        return Outcome("INFRA", "kev_canary_not_matched",
+                       detail="KEV canary entries the manifest must match did not match (spelling or manifest changed): "
+                              + "; ".join(canary_missing[:10]))
+    if not pairs:
+        return Outcome("INFRA", "kev_no_matches",
+                       detail="no KEV entry matches any manifest component, so nothing could be compared; a mis-spelt "
+                              "manifest looks the same. Add kev_canary (a historic KEV CVE) to a component")
     missed, by_baseline = set(), set()
-    for m in matches:
-        key = f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}"
+    for adv_id, cid in pairs:
+        key = f"advisory-watch:cisa_kev:{adv_id}:{cid}"
         if key in seen:
             continue
-        (by_baseline if key in absorbed else missed).add(f"{m.advisory.advisory_id} {m.component.id}")
-    total = len(matches) or 1
+        (by_baseline if key in absorbed else missed).add(f"{adv_id} {cid}")
+    total = len(pairs)
     if missed or by_baseline:
         bad = sorted(by_baseline) + sorted(missed)
         reason = "kev_match_absorbed_by_baseline" if by_baseline else "kev_match_not_recorded_by_watch"
@@ -109,7 +139,7 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
             detail = (f"{len(by_baseline)} KEV match(es) absorbed by a baseline run without an alert"
                       + (f", {len(missed)} never recorded" if missed else "") + f": {detail}")
         return Outcome("FAIL", reason, total - len(bad), total, new_findings=len(bad), detail=detail)
-    return Outcome("PASS", "ok", total, total, detail=f"{len(matches)} KEV matches, all alerted by the watch")
+    return Outcome("PASS", "ok", total, total, detail=f"{total} KEV matches, all alerted by the watch")
 
 
 # --------------------------------------------------------------------------- EST-07
@@ -118,6 +148,29 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
 # the KEV catalogue's due date when that is earlier. They match the suppression caps by severity
 # (policy.MAX_LIFE_DAYS), so "how long may it stay open" has one answer. Low has no deadline.
 DEADLINE_DAYS = {"kev": 2, "critical": 7, "high": 30, "medium": 90}
+
+
+def kev_alert_pages(rep: dict, run_url: str | None = None) -> list[dict]:
+    """One page payload (source dependabot-kev) per open, unsuppressed Dependabot alert whose CVE
+    is in KEV (3.3.0 review D5), from the EST-07 report. Sent every night; the notify step pages
+    the first time (stable dedup_key and summary: a repeat goes to the summary route only). When
+    the KEV catalogue cannot be read there are no KEV rows, so no page; EST-07 is then INFRA."""
+    from advisory_watch import payload as AWP
+    from advisory_watch.state import utcnow_iso
+    out = []
+    for r in rep.get("dependabot_alerts") or []:
+        if not r.get("kev") or r.get("suppressed") or not isinstance(r.get("number"), int):
+            continue
+        ids = ", ".join([x for x in [r.get("ghsa")] + list(r.get("cves") or []) if x])
+        out.append(AWP.make(
+            check_id="EST-07", source="dependabot-kev", severity="critical", status="FAIL", confidence="high",
+            title=f"Exploited vulnerability in {str(r.get('package') or '?')[:100]} (Dependabot alert #{r['number']})",
+            summary=(f"Dependabot alert #{r['number']}: {r.get('package')} ({r.get('ecosystem') or '?'}, {r.get('manifest') or '?'}), "
+                     f"{ids}. Listed in CISA KEV (exploited in the wild). Fix by {r.get('due') or 'now'}"
+                     + (f"; fixed in {r['fixed_version']}." if r.get("fixed_version") else "; no fixed version yet."))[:1500],
+            component_id=None, advisory_id=(r.get("cves") or [r.get("ghsa") or None])[0], url=r.get("url"), run_url=run_url,
+            dedup_key=f"EST-07:dependabot-kev:{r['number']}", page=True, timestamp=utcnow_iso()))
+    return out
 SEVERITY_ORDER = ("kev", "critical", "high", "medium", "low")
 # Dependabot names medium "medium" in REST and "MODERATE" in GraphQL; NuGet says "Moderate".
 _SEV_ALIASES = {"moderate": "medium"}
@@ -318,7 +371,8 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
 
 
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
-                  gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None) -> Outcome:
+                  gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None,
+                  kev_min_entries: int = 1000) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on.
 
@@ -327,7 +381,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     due"), so a person sees them the first night without the check blocking. A failed Dependabot
     security update (GraphQL dependabotUpdate.error with no pull request) FAILs too: nothing will
     fix that alert on its own. gh_graphql(query, variables) -> (status, JSON); kev_json: the CISA
-    catalogue, to class alerts whose CVE is in KEV. Either missing only adds a note.
+    catalogue, to class alerts whose CVE is in KEV. A missing GraphQL answer only adds a note. A KEV
+    catalogue that could not be read, or has fewer than kev_min_entries entries, is INFRA
+    kev_join_unavailable while any Dependabot alert is open (an alert in KEV would get a severity
+    deadline instead of 2 days; 3.3.0 review M32), never a quiet pass.
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
     try:
@@ -335,9 +392,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     except DeadlineError as exc:  # a bad deadline is a configuration error, never a pass
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300])
     notes += cfg_notes
-    kev_due = kev_due_dates(kev_json) if kev_json else None
+    vulns = (kev_json or {}).get("vulnerabilities") if isinstance(kev_json, dict) else None
+    kev_ok = isinstance(vulns, list) and len(vulns) >= int(kev_min_entries)
+    kev_due = kev_due_dates(kev_json) if kev_ok else None
     if kev_due is None:
-        notes.append("KEV join unavailable this run (alerts classed by severity only)")
+        notes.append("KEV join unavailable this run (catalogue unreadable or too small; alerts classed by severity only)")
     rows: list[dict] = []
     failed_rows: list[dict] = []
     summary: dict = {}
@@ -425,6 +484,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     if infra:
         reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
         return Outcome("INFRA", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
+    if kev_due is None and summary.get("open"):
+        return Outcome("INFRA", "kev_join_unavailable",
+                       detail=f"the CISA KEV catalogue could not be read (or was too small), so open alerts could not be "
+                              f"checked against KEV (2-day deadline). {head}".strip())
     return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
 
 
@@ -471,6 +534,11 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
         return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
     if not apps:
         return Outcome("INFRA", "no_apps_configured", detail="enabled with an empty apps list")
+    missing = [str(a.get("name") or "?") for a in apps if not str(a.get("expected_runtime") or "").strip()]
+    if missing:
+        # Without it the runtime half would count as passed unchecked (3.3.0 review M32).
+        return Outcome("INFRA", "expected_runtime_missing",
+                       detail=f"deployed_runtime.apps: no expected_runtime for {', '.join(missing)} in .harness/estate.yml")
     problems, total = [], 0
     for app in apps:
         name, rg = app.get("name"), app.get("resource_group")

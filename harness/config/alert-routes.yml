@@ -64,11 +64,11 @@ not_wake_up:
 #   summary  job summary, run archive and HarnessResults_CL only.
 github:
   # Only these checks may ever page, and only with page=true (FAIL, high confidence).
-  page_allowed_checks: [advisory-watch, EST-01]
+  page_allowed_checks: [advisory-watch, EST-01, EST-07]
   # A page is only valid for these sources, all KEV (exploited in the wild): cisa_kev (advisory
   # watch), EST-01 (nightly KEV sweep) and dependabot-kev (an app Dependabot alert whose CVE is in
-  # KEV; sent by the security inbox collector, whose check id is added to page_allowed_checks with
-  # it). Only KEV pages: advisory_watch.page_when below must agree (enforced in code and tested).
+  # KEV; sent by EST-07 the first night it sees the alert in KEV, not when it is overdue).
+  # Only KEV pages: advisory_watch.page_when below must agree (enforced in code and tested).
   page_allowed_sources: [cisa_kev, EST-01, dependabot-kev]
   # Never a page: a critical advisory on an internet-facing component (not KEV) goes to the teams
   # route and is escalated when still open (advisory_watch.notify_when below, the one place).

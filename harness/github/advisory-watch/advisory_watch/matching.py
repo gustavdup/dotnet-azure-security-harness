@@ -41,9 +41,14 @@ def _identifier_hit(affected: Affected, comp: Component) -> str | None:
     if affected.kind == "cpe":
         key = f"{_norm(affected.vendor)}:{_norm(affected.name)}"
         return f"cpe {key}" if key in {_norm(c) for c in comp.cpe} else None
-    if affected.kind == "product":
+    if affected.kind in ("product", "kev_product"):
         if affected.vendor is not None and _norm(affected.vendor) not in {_norm(v) for v in comp.vendors}:
             return None
+        if affected.kind == "kev_product":
+            for pat in comp.kev_product_patterns:
+                if re.search(pat, affected.name or "", re.IGNORECASE):
+                    label = affected.name if len(affected.name) <= 80 else f"KEV pattern {pat} in vendor text"
+                    return f"KEV product '{label}'"
         if _norm(affected.name) in {_norm(p) for p in comp.products}:
             return f"product '{affected.name}'"
         for pat in comp.product_patterns:

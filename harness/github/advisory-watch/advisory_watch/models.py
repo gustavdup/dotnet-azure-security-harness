@@ -106,6 +106,8 @@ class Component:
     packages: list[dict] = field(default_factory=list)
     github_repos: list[str] = field(default_factory=list)
     dotnet_channel: str | None = None
+    kev_product_patterns: list[str] = field(default_factory=list)   # KEV product text only
+    kev_canary: list[str] = field(default_factory=list)             # KEV CVE ids that must match (EST-01)
 
 
 @dataclass

@@ -9,10 +9,16 @@
 #   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
+#   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
+#                    EST-01 is INFRA when one does not match (a mis-spelt manifest), and when nothing
+#                    at all matches, never a quiet PASS
 #   match:
 #     vendors           vendor names as feeds spell them (defaults to vendor)
 #     products          exact product names as feeds spell them (defaults to product)
 #     product_patterns  case-insensitive regexes for product names (MSRC, Fortinet CSAF, KEV)
+#     kev_product_patterns  regexes tried on CISA KEV product text only (KEV spells products its own
+#                       way, e.g. ".NET Core and Visual Studio"); a KEV entry whose CVE already
+#                       matched this component through another feed matches too (CVE join)
 #     cpe               "vendor:product" pairs, CPE style (NVD)
 #     packages          {ecosystem, name} for the GitHub Advisory Database
 #     github_repos      owner/name for repo advisories and releases
@@ -28,10 +34,14 @@ components:
     version: unknown        # set to the patch App Service reports, e.g. "10.0.16"; nightly EST-02 checks it
     internet_facing: true
     owner: "<dev-lead>"
+    kev_canary: [CVE-2023-38180]   # KEV ".NET Core and Visual Studio"
     match:
       vendors: [Microsoft]
       products: [".NET", ".NET Core", "ASP.NET Core"]
       product_patterns: ['^\.NET 10\.0\b', '^ASP\.NET Core 10\.0\b']
+      # KEV text: ".NET Core and Visual Studio", ".NET and Visual Studio", ".NET Framework and .NET",
+      # "ASP.NET Core", "Kestrel". Not ".NET Framework" alone (not run here).
+      kev_product_patterns: ['(?<![\w.])\.NET\b(?! Framework$)', '\bASP\.NET Core\b', '\bKestrel\b']
       cpe: ["microsoft:.net", "microsoft:asp.net_core"]
       dotnet_channel: "10.0"
       # Runtime packs are per RID. App Service OS (Windows or Linux) is not
@@ -125,10 +135,12 @@ components:
     version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
     internet_facing: true
     owner: "<network-owner>"
+    kev_canary: [CVE-2018-13379]   # KEV "FortiOS" SSL VPN path traversal
     match:
       vendors: [Fortinet]
-      products: [FortiOS]
+      products: [FortiOS, FortiGate]
       product_patterns: ['\bFortiOS\b']   # also catches KEV "FortiOS and FortiProxy"
+      kev_product_patterns: ['\bFortiGate\b']
       cpe: ["fortinet:fortios"]
       # "SSL-VPN" alone matched SonicWall entries in the smoke run, so it is not a keyword.
       keywords: ["FortiOS", "FortiGate"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from .http import Http
@@ -11,6 +12,7 @@ from .manifest import ConfigError, load_manifest, load_yaml
 from .rules import load_rules
 from .runner import EXIT_CONFIG, RunOptions, run
 from .sinks import build_sinks
+from .tracking import load_decisions
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -31,6 +33,8 @@ def parse_args(argv=None):
     ap.add_argument("--feed", action="append", help="run only these feeds (repeatable)")
     ap.add_argument("--result-file", default=None, help="write the harness key-value result file here")
     ap.add_argument("--summary-json", default=None, help="also write the run summary as JSON here")
+    ap.add_argument("--decisions", default=None, help="advisory-decisions.yml: decided matches stop escalating")
+    ap.add_argument("--open-items", default=None, help="write the open advisory items (for the notify step) here")
     return ap.parse_args(argv)
 
 
@@ -65,6 +69,8 @@ def main(argv=None) -> int:
             baseline_if_missing=args.baseline_if_missing,
             feeds=feeds,
             result_file=Path(args.result_file) if args.result_file else None,
+            decisions=load_decisions(Path(args.decisions) if args.decisions else None, date.today()),
+            open_items_file=Path(args.open_items) if args.open_items else None,
         )
         http_cfg = cfg.get("http") or {}
         http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)),
