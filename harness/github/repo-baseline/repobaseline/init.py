@@ -295,7 +295,30 @@ def team_repo_permissions(runner, org: str, slug: str, owner: str, repo: str) ->
     return {}
 
 
-def codeowners_block(a: Answers, settings_rel: str) -> str:
+_ALLOWLIST_LINE = re.compile(r"^anonymous_allowlist_file:\s*(\"[^\"]*\"|'[^']*'|[^#]*?)\s*(#.*)?$")
+
+
+def anonymous_allowlist(repo_root: Path, settings_rel: str) -> str:
+    """The anonymous-endpoint allowlist named in <settings>/app.yml (PR-05 drops every method listed
+    there), as a repo-relative path, or "" when none is set. A path that is not a plain relative
+    path is refused: it would go into CODEOWNERS."""
+    f = repo_root / settings_rel / "app.yml"
+    if not f.is_file():
+        return ""
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        m = _ALLOWLIST_LINE.match(ln)
+        if m:
+            raw = m.group(1).strip("'\"")
+            if not raw:
+                return ""
+            path = raw[2:] if raw.startswith("./") else raw
+            if path.startswith("/") or ".." in path.split("/") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+                raise InitError(f"{f}: anonymous_allowlist_file must be a plain repo-relative path, not {raw!r}")
+            return path
+    return ""
+
+
+def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
     both = " ".join(sorted({a.dev_lead, a.security_owner}))
     # The security owner alone owns the files that decide what the gate accepts (suppressions,
     # rollout, alert routes, owners, baseline, baselines), so their review is required, not one of
@@ -313,6 +336,9 @@ def codeowners_block(a: Answers, settings_rel: str) -> str:
         (f"/{settings_rel}/owners.yml", sec),
         (f"/{settings_rel}/baseline.toml", sec),
         (f"/{settings_rel}/baselines/", sec),
+        # M33: PR-05 drops every method listed in the anonymous-endpoint allowlist, so a new line
+        # there is an exception like a suppression: the security owner reviews it.
+        *([(f"/{allowlist}", sec)] if allowlist else []),
     ]
     body = [BEGIN, "# Later lines win in CODEOWNERS, so this block stays last."]
     body += [f"{p:<40} {o}" for p, o in rows[:1]]
@@ -352,6 +378,7 @@ def replace_roles(text: str, a: Answers) -> str:
 
 def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str,
               harness_source: str = "") -> list[Path]:
+    allow = anonymous_allowlist(repo_root, settings_rel)   # refuses a bad path before anything is written
     settings = repo_root / settings_rel
     settings.mkdir(parents=True, exist_ok=True)
     out = []
@@ -370,7 +397,7 @@ def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, vis
     if after:
         print(f"WARNING: {co} has {len(after)} owner line(s) after the harness block; later lines win in "
               f"CODEOWNERS, so they can override it: {'; '.join(after[:5])}", file=sys.stderr)
-    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel)),
+    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow)),
                   encoding="utf-8")
     out.append(co)
     for name in ("rollout.yml", "alert-routes.yml"):

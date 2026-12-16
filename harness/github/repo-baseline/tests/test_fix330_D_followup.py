@@ -187,6 +187,49 @@ class CodeownersTests(unittest.TestCase):
                              ["/.harness/suppressions.yml @someone"])
 
 
+class AnonymousAllowlistTests(unittest.TestCase):
+    """M33 (bucket H request): the allowlist named in app.yml is a security-owner row."""
+
+    def answers(self):
+        return I.from_mapping({"dev_lead": "lead", "security_owner": "@acme/sec", "prod_reviewers": ["a", "b"],
+                               "plan": "enterprise"})
+
+    def write_app(self, root, line):
+        (root / ".harness").mkdir(parents=True, exist_ok=True)
+        (root / ".harness" / "app.yml").write_text(
+            "version: 1\n# anonymous_allowlist_file: commented/out.txt\n" + line + "\n")
+
+    def test_allowlist_row_is_the_security_owners(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            self.write_app(root, "anonymous_allowlist_file: test/App.SecurityTests/Security/anonymous-allowlist.txt")
+            self.assertEqual(I.anonymous_allowlist(root, ".harness"),
+                             "test/App.SecurityTests/Security/anonymous-allowlist.txt")
+            I.write_all(root, ".harness", (Path(__file__).resolve().parent.parent / "baseline.toml").read_text(),
+                        self.answers(), "private")
+            co = (root / ".github" / "CODEOWNERS").read_text()
+            line = next(ln for ln in co.splitlines() if "anonymous-allowlist.txt" in ln)
+            self.assertEqual(line.split(), ["/test/App.SecurityTests/Security/anonymous-allowlist.txt", "@acme/sec"])
+
+    def test_no_allowlist_no_row(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            self.write_app(root, "")
+            self.assertEqual(I.anonymous_allowlist(root, ".harness"), "")
+            self.assertEqual(I.anonymous_allowlist(root / "missing", ".harness"), "")
+
+    def test_odd_path_refused_before_writing(self):
+        template = (Path(__file__).resolve().parent.parent / "baseline.toml").read_text()
+        for bad in ('"../outside.txt"', '"a b.txt"', "a b.txt", "/etc/x", "x\\y"):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as t:
+                root = Path(t)
+                self.write_app(root, f"anonymous_allowlist_file: {bad}")
+                with self.assertRaises(I.InitError) as cm:
+                    I.write_all(root, ".harness", template, self.answers(), "private")
+                self.assertIn("anonymous_allowlist_file", str(cm.exception))
+                self.assertFalse((root / ".harness" / "baseline.toml").exists())
+
+
 class TeamPermissionTests(unittest.TestCase):
     """M24: the permission check asks for the repository media type, and copes with a 204."""
 
