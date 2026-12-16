@@ -1214,7 +1214,7 @@ Action needed.
 | Harness health | Tiles | Checks in ERROR, late workflows, collectors failing, delivery failures, tokens expiring, components behind |
 | Harness health | Tables | Heartbeat per workflow and repo, nightly collectors, checks in ERROR, latest status per check, delivery failures, harness version per repo, settings drift (GH-BASELINE), reader tokens, gates in warn mode, the harness's own alerts |
 | Harness health | Row: Versions and updates | Harness version and update health, Dependabot update jobs, pinned components |
-| Pull requests and Actions | Tiles | Pull request gate runs, blocked runs %, gate minutes in the last 30 days (compare with the gate restructure note in `harness/docs/GAPS.md`), draft share of gate minutes, runs without archive, Dependabot pull requests merged |
+| Pull requests and Actions | Tiles | Pull request gate runs, blocked runs %, gate minutes in the last 30 days (compare with the gate restructure note in `harness/docs/TODO.md`), draft share of gate minutes, runs without archive, Dependabot pull requests merged |
 | Pull requests and Actions | Charts and tables | Gate outcomes per day (PASS, PASS with warnings, BLOCKED, ERROR, DRAFT), checks that block most, warnings per check over time, minutes by gate mode (draft or full), run durations and estimated minutes per workflow, minutes per day, Dependabot pull requests opened and merged, recent gate runs, check results over time and main branch gate runs |
 
 The pull request, Actions run and Dependabot pull request panels read rows from the nightly

@@ -503,7 +503,7 @@
    "id": 6,
    "type": "stat",
    "title": "Gate minutes, last 30 days",
-   "description": "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above about 2,000 a month: see the gate restructure note in GAPS.md.",
+   "description": "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above about 2,000 a month: see the gate restructure note in TODO.md.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -2213,7 +2213,7 @@
    "id": 15,
    "type": "timeseries",
    "title": "Estimated minutes per day by workflow",
-   "description": "Input for the gate restructure trigger in GAPS.md (about 2,000 gate minutes a month).",
+   "description": "Input for the gate restructure trigger in TODO.md (about 2,000 gate minutes a month).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"

@@ -9,7 +9,7 @@ this repo (clean, and with planted findings), and the local secret hook with Git
 The items below are covered only by unit tests, or not at all. Build work is in
 [TODO.md](TODO.md); licences and access in [TO-CONFIGURE.md](TO-CONFIGURE.md).
 
-Updated for 3.2.0 (December 2026).
+Updated for 3.3.0 (December 2026).
 
 ## Not yet proven
 
@@ -30,12 +30,16 @@ Updated for 3.2.0 (December 2026).
 | 13 | **Dependabot bumps the harness pin** in a product repo (SHA and `# vX.Y.Z` together) and the gate comment on that pull request (marked VERIFY) | No harness release has been published since the product install | After the next release, wait for the `github-actions` job and read the pull request and its comment |
 | 14 | **App Dependabot updates stay off** | A grouped app update pull request appeared while version updates were set to 0 (it carried a security fix) | Watch the next weekly run; only security groups should open for the app |
 | 15 | **Code owner review with two real people** | Every test so far had one person in both roles | With two owners, open a pull request touching `.github/` and `.harness/` and confirm it needs the other's approval |
-| 16 | **Sign-in alerts** | No sign-in rule exists yet (TODO 5) and they need Entra ID P1 | After both, a test sign-in from a new location |
+| 16 | **Sign-in alerts** | No sign-in rule exists yet (scheduled for 3.4, [ROADMAP-3.4.md](ROADMAP-3.4.md) item 1) and they need Entra ID P1 | After both, a test sign-in from a new location |
 | 17 | **EST-04 FortiGate diff on a real backup** | Tested with sample files only | After the backup blob exists, change a setting and wait for the nightly |
 | 18 | **Local secret hook on Windows** (Git for Windows, and the MSBuild snippet in Visual Studio) | Tested on macOS and Linux, and the snippet with the .NET SDK on Linux | On a Windows clone: build once, check `git config core.hooksPath`, stage a fake key and commit |
 | 19 | **Full security scan on a real app** with a long history and many branches | Run on this repo only (about 75 commits) | Run it on the product repo; check the run time, the branch and tag columns and the counts against the first default-branch gate run |
 | 20 | **Items marked "verify while building"** | Could not be tested read-only | See [ROADMAP-3.3.md](ROADMAP-3.3.md), section "Verify while building" |
 | 21 | **Draft mode on a real pull request** (3.2.1) | Proven with unit tests and reproducers (a pull_request simulation) only | On the product repo with the 3.2.1 callers: a draft with a planted secret (blocked in the draft), a draft with a failing unit test (not run in the draft, caught when marked ready, cannot merge), and the billed minutes of a draft run against a full run |
+| 22 | **The two-step release** (3.3.0): preflight, build, SBOM and provenance attestations, publish with `releasecheck verify` | Covered by unit tests on a fixture repo and read-only dry runs; the first live run is the 3.3.0 release itself | Run the release by the procedure in the harness README and verify the image with `gh attestation verify` |
+| 23 | **Collectors and the three dashboards on a live workspace** (3.3.0) | Queries were parsed against an empty table of the 3.3.0 shape, not run on real rows | After the Azure upgrade to schema 3: each panel shows data where rows exist, header links open the other dashboards |
+| 24 | **W-4b and W-4c silent-source rules, the main-verdict-missing rule** (3.3.0) | Run read-only against a workspace with fixtures, never fired live | Stop the Entra export in a test install, or kill a pr-gate verdict on main, and see the alert |
+| 25 | **GH-ACCESS first night and a later change** (3.3.0) | Live read-only run with an admin token, not with `BASELINE_TOKEN` on the nightly | First nightly after the upgrade shows BASELINE (no Teams post); add a collaborator and see the finding the next night |
 
 ## Proven since the first list
 

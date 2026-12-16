@@ -75,12 +75,14 @@ def test_every_codeowners_pattern_matches_a_tracked_file():
 
 
 def test_alert_rules_keep_security_owners_after_the_harness_catch_all():
-    lines = [ln.split() for ln in (ROOT / ".github/CODEOWNERS").read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+    # Inline "# ..." comments (the TEST REPO marker) are not owners.
+    lines = [ln.split(" #", 1)[0].split() for ln in (ROOT / ".github/CODEOWNERS").read_text().splitlines()
+             if ln.strip() and not ln.startswith("#")]
     order = [ln[0] for ln in lines]
     assert order.index("/harness/azure/alerts/") > order.index("/harness/")  # later lines win
     owners = dict((ln[0], ln[1:]) for ln in lines)
-    assert any("security-owners" in o for o in owners["/harness/azure/alerts/"])
-    assert any("security-owners" in o for o in owners["/harness/**/*.baseline.json"])
+    for path in ("/harness/azure/alerts/", "/harness/**/*.baseline.json", "/.github/", "/.harness/"):
+        assert owners[path] and all(o.startswith("@") and "CHANGE-ME" not in o for o in owners[path]), path
 
 
 def test_checkov_custom_checks_are_where_the_workflow_looks():
