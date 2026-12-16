@@ -26,6 +26,29 @@ Actions with OIDC.
 - **No secrets in files.** The config holds logins, team slugs and action names only.
   The tool uses your existing `gh auth` session and never reads or prints a token.
 - **Nothing is deleted.** Extra deployment branch policies are reported, not removed.
+- **The floor cannot be configured away** (3.3.0). `baseline.toml` is refused, so neither `plan`
+  nor `--apply` runs, unless the default-branch ruleset requires "Final verdict" from GitHub Actions
+  (`status_checks_integration_id = 15368`; 0 = "any source" is refused), at least one approval
+  and code owner review, dismisses stale approvals, blocks force pushes and deletion, and the
+  release-tag ruleset blocks update and deletion. The ruleset is always active, applies to the
+  default branch with nothing excluded, and has no bypass actor. `verify` checks the live ruleset
+  against the same floor without reading those config values (`ruleset.branch.floor`,
+  `ruleset.branch.floor.approvals`), so a weakened config that matches a weakened ruleset still
+  FAILs.
+- **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
+  approve their own pull request): `single_maintainer = true` with a non-empty
+  `single_maintainer_reason` in `[branch_ruleset]` allows 0 approvals and no code owner review.
+  `plan` and `--apply` print a WARNING, and `verify` reports `ruleset.branch.floor.approvals` as
+  NOT_CONFIGURED with the reason, never PASS. **A team repo must not use it**; the shipped
+  `baseline.toml` does not have the key.
+- **`--apply` shows the diff against the live rulesets before writing**, and refuses (exit 3,
+  nothing changed) when a ruleset would get weaker (a lower approval count, a boolean protection
+  turned off, a required check or rule removed, a bypass actor added) unless `--allow-weaker`, or
+  when the live ruleset has a rule of a type this tool does not manage, which the `PUT` would drop,
+  unless `--drop-unknown-rules`. `--yes` skips only the typed confirmation, never these refusals.
+  Live parameters the tool does not manage inside a rule it does manage (for example
+  `require_extra_approval_for_unattributed_changes`) are sent back unchanged. `plan --resolve`
+  prints the same diff (`diff:`, `WEAKER:`, `UNKNOWN RULE:` lines).
 - Generated files go to `out/`. The tool never writes into a repo.
 
 ## Requirements
@@ -101,8 +124,10 @@ cd harness/github/repo-baseline
 # What would change on a different tier or plan
 ./repo-baseline plan --repo owner/name --tier ghas --plan enterprise
 
-# Apply (asks you to type the repo name)
+# Apply (shows the ruleset diff, then asks you to type the repo name)
 ./repo-baseline plan --repo owner/name --apply
+# ...when the diff weakens a ruleset on purpose, or drops a rule this tool does not manage
+./repo-baseline plan --repo owner/name --apply --allow-weaker --drop-unknown-rules
 
 # Read-only drift report and harness result file
 ./repo-baseline verify --repo owner/name
@@ -130,8 +155,8 @@ Re-running `--apply` is safe and converges on the same state:
 
 | Setting | How |
 |---|---|
-| Allow auto-merge, Dependabot, private vulnerability reporting, environments, Actions settings | `PUT` or `PATCH`, which set the value whatever it was |
-| Rulesets | Listed first and matched by name. Existing: `PUT /rulesets/{id}`. Missing: `POST` |
+| Allow auto-merge, delete head branches on merge, Dependabot, private vulnerability reporting, environments, Actions settings | `PUT` or `PATCH`, which set the value whatever it was |
+| Rulesets | Listed first and matched by name. Existing: read, diffed, then `PUT /rulesets/{id}`. Missing: `POST` |
 | Deployment branch policies | Listed first. Only missing ones are created |
 | Secret scanning, push protection, CodeQL default setup | `PATCH` with the desired state |
 
@@ -145,7 +170,8 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   FAIL only when the token is repo admin, because GitHub also answers 404 for
   settings it hides from non-admins. A missing `security_and_analysis` block (only
   shown to admins) is INFRA.
-- **SKIPPED** rows are features the config says do not apply (tier or plan, below).
+- **SKIPPED** rows are features the config says do not apply (tier or plan, below), or that
+  the config turns off.
   They are listed with the reason and left out of `TOTAL`. These are
   not-applicable by design, decided in the reviewed config, so they do not stop a
   PASS; the result file's `REASON` records how many there were (`skipped=N`). They
@@ -159,7 +185,13 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   INFRA when the token cannot read the setting, because only organisation owners see it (an owner's
   token, or the fine-grained organisation permission "Administration: read"). Turn the row
   off with `[access] require_two_factor = false`. Who has access to the repo is the nightly
-  GH-ACCESS check (harness/README.md).
+  GH-ACCESS check (harness/README.md). Also NOT_CONFIGURED: `ruleset.branch.floor.approvals`
+  under `single_maintainer` (above), and an environment's reviewer rows when it lists required
+  reviewers but the plan cannot enforce them (a private repo without Enterprise).
+- **Rulesets** are compared in full: enforcement, the whole `conditions` object (include and
+  exclude; a ruleset that excludes the default branch, or has any other condition, is FAIL), the
+  exact bypass list, and every rule the config sends, with required checks compared by name and
+  source app.
 - A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
   **FAIL**, with a hint to check `plan` in the config: the state is known and the
   baseline cannot hold.
@@ -231,11 +263,14 @@ These are explained next to each setting in `baseline.toml`. In short:
 - **Prod reviewers with prevent self-review.** List at least two people, or the
   only listed reviewer can never deploy their own change.
 - **No bypass list.** Admins follow the rules too. In an emergency an admin can set a
-  ruleset to `evaluate`; verify reports that as FAIL the next night.
+  ruleset to `evaluate`; verify reports that as FAIL the next night (the floor row too).
 - **Signed commits** are optional and off until all three have signing keys set up.
 - **Release-tag creation** is not restricted by default. With no bypass, restricting
   it would stop everyone, release automation included. Tags cannot be moved or
-  deleted once made.
+  deleted once made. `restrict_creation = true` with `admin_bypass = true` makes the
+  Repository admin role the tag ruleset's only bypass actor: only a repo admin can create,
+  move or delete a release tag, and no workflow can push one (the harness repo itself runs this
+  way). The default-branch ruleset never gets a bypass actor.
 
 ## OIDC and Entra federated credentials
 

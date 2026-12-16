@@ -196,19 +196,18 @@ def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
             "allowed_merge_methods": merge_methods,  # VERIFY: newer parameter
         },
     })
-    if br["required_status_checks"]:
-        rules.append({
-            "type": "required_status_checks",
-            "parameters": {
-                "strict_required_status_checks_policy": br["strict_status_checks"],
-                "do_not_enforce_on_create": False,
-                # Bound to GitHub Actions: a status of the same name from any other app or a
-                # commit-status API call does not satisfy the rule.
-                "required_status_checks": [{"context": c, "integration_id": br["status_checks_integration_id"]}
-                                           if br["status_checks_integration_id"] else {"context": c}
-                                           for c in br["required_status_checks"]],
-            },
-        })
+    # Never empty: the floor (config.floor_problems) requires "Final verdict".
+    rules.append({
+        "type": "required_status_checks",
+        "parameters": {
+            "strict_required_status_checks_policy": br["strict_status_checks"],
+            "do_not_enforce_on_create": False,
+            # Bound to GitHub Actions: a status of the same name from any other app or a
+            # commit-status API call does not satisfy the rule.
+            "required_status_checks": [{"context": c, "integration_id": br["status_checks_integration_id"]}
+                                       for c in br["required_status_checks"]],
+        },
+    })
     if br["block_force_push"]:
         rules.append({"type": "non_fast_forward"})
     if br["block_deletion"]:
@@ -247,13 +246,24 @@ def tag_ruleset_rules(cfg: dict) -> list[dict]:
     return rules
 
 
+# GitHub's built-in "Repository admin" role as a ruleset bypass actor (RepositoryRole id 5).
+ADMIN_ROLE_ID = 5
+ADMIN_BYPASS = {"actor_id": ADMIN_ROLE_ID, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+
+
+def tag_bypass_actors(cfg: dict) -> list[dict]:
+    """Only the Repository admin role, and only with tag_ruleset.admin_bypass. The branch ruleset
+    never has a bypass actor (the floor)."""
+    return [dict(ADMIN_BYPASS)] if cfg["tag_ruleset"]["admin_bypass"] else []
+
+
 def tag_ruleset_payload(cfg: dict) -> dict:
     tr = cfg["tag_ruleset"]
     return {
         "name": tr["name"],
         "target": "tag",
         "enforcement": "active",
-        "bypass_actors": [],
+        "bypass_actors": tag_bypass_actors(cfg),
         "conditions": {
             "ref_name": {"include": [f"refs/tags/{p}" for p in tr["patterns"]], "exclude": []}
         },
