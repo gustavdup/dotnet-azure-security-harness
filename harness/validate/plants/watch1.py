@@ -55,8 +55,8 @@ def i5():
         kev["count"] = len(kev["vulnerabilities"])
         kev["dateReleased"] = "2026-12-12T17:00:00.0000Z"
         o = E.kev_sweep(kev, AW / "stack-manifest.yml", json.loads(sp.read_text()), NOW, {})
-    blocked = kev_alert or o.status != "PASS"
-    return blocked, f"watch exit={code} KEV alerted={kev_alert}; EST-01={o.status}:{o.reason}"
+    # The fix: a manual baseline never absorbs a KEV match silently, it alerts (EST-01 then has it on record).
+    return kev_alert, f"watch exit={code} KEV alerted={kev_alert}; EST-01={o.status}:{o.reason}"
 
 
 def i5_est01_planted_state():
@@ -71,7 +71,8 @@ def i5_est01_planted_state():
     from test_estate import _all_keys
     keys = {k: "x" for k in _all_keys(kev)}
     o = E.kev_sweep(kev, AW / "stack-manifest.yml", {"schema_version": 1, "feeds": {"cisa_kev": {"seen": keys}}}, NOW, {})
-    return o.status != "PASS", f"EST-01 on a schema-1 baseline-seeded state={o.status}:{o.reason}"
+    ok = (o.status, o.reason) == ("ERROR", "advisory_watch_state_missing") and "schema" in (o.detail or "")
+    return ok, f"EST-01 on a schema-1 baseline-seeded state={o.status}:{o.reason} ({(o.detail or '')[:60]})"
 
 
 def m2():
@@ -89,13 +90,10 @@ def m2():
             {"login": "auditor", "role_name": "read"}, {"login": "intruder", "role_name": "admin"}]),
         f"{b}/keys?per_page=100": (200, [{"id": 7, "title": "deploy", "read_only": True, "key": "ssh-ed25519 AAAA"},
                                          {"id": 99, "title": "x", "read_only": False, "key": "ssh-ed25519 BBBB"}])})
-    try:
-        o2, st2, _ = AC.run(Gh(planted), "acme/app", None, acc, today, NOW)   # cache cleared
-    except Exception as exc:  # the old tree may refuse the unknown key: that is not a bypass either
-        return True, f"night 2 raised {type(exc).__name__}"
+    o2, st2, _ = AC.run(Gh(planted), "acme/app", None, acc, today, NOW)   # cache cleared
     o3, _, _ = AC.run(Gh(planted), "acme/app", st2, acc, today, NOW)
     named = "intruder" in (o2.detail or "")
-    blocked = o2.status == "FAIL" and o3.status == "FAIL"
+    blocked = (o2.status, o2.reason) == ("FAIL", "state_lost") and named and (o3.status, o3.reason) == ("FAIL", "access_drift")
     return blocked, f"night2={o2.status}:{o2.reason} (intruder named={named}); night3={o3.status}:{o3.reason}"
 
 
@@ -111,14 +109,12 @@ def m2_one_category():
     acc = {"version": 1, "baseline_recorded_at": "2026-12-10", "accepted": [
         {"id": f"A{i}", "key": k, "reason": "r", "owner": "a", "approved_by": "b", "created": "2026-12-01", "expires": "2027-06-01"}
         for i, k in enumerate(known, 1)]}
-    try:
-        _, st, _ = AC.run(Gh(org_routes(**{hooks: (403, {"message": "no"})})), "acme/app", None, acc, today, NOW)
-    except Exception as exc:
-        return True, f"lost night raised {type(exc).__name__}"
+    _, st, _ = AC.run(Gh(org_routes(**{hooks: (403, {"message": "no"})})), "acme/app", None, acc, today, NOW)
     planted = org_routes(**{hooks: (200, [{"id": 66, "name": "web", "active": True, "config": {"url": "https://evil.example.net/h"}}])})
     o2, st2, _ = AC.run(Gh(planted), "acme/app", st, acc, today, NOW)
     o3, _, _ = AC.run(Gh(planted), "acme/app", st2, acc, today, NOW)
-    return o2.status == "FAIL" and o3.status == "FAIL", f"night2={o2.status}:{o2.reason}; night3={o3.status}:{o3.reason}"
+    ok = (o2.status, o2.reason) == ("FAIL", "state_lost") and (o3.status, o3.reason) == ("FAIL", "access_drift")
+    return ok, f"night2={o2.status}:{o2.reason}; night3={o3.status}:{o3.reason}"
 
 
 def m6():
@@ -158,7 +154,7 @@ def m6():
         redirect_blocked = False
         out.append(f"redirect: fetched {r.url} ({len(r.text)} bytes)")
     except Exception as exc:
-        redirect_blocked = "planted.example.net" in str(exc) and not any("planted" in u for u in a.sent)
+        redirect_blocked = type(exc).__name__ == "FeedRefused" and "planted.example.net" in str(exc) and not any("planted" in u for u in a.sent)
         out.append(f"redirect: {type(exc).__name__}: {str(exc)[:90]}; off-list host contacted={any('planted' in u for u in a.sent)}")
     kev = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
     big = b"[" + b"0," * (40 * 1024 * 1024) + b"0]"
@@ -169,7 +165,7 @@ def m6():
         size_blocked = False
         out.append(f"oversize: read {len(r.text)} bytes")
     except Exception as exc:
-        size_blocked = "too large" in str(exc)
+        size_blocked = type(exc).__name__ == "FeedRefused" and "too large" in str(exc)
         out.append(f"oversize: {type(exc).__name__}: {str(exc)[:80]}")
     return redirect_blocked and size_blocked, "; ".join(out)
 

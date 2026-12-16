@@ -78,6 +78,16 @@ def results(work: Path) -> dict[str, str]:
     return {k: ",".join(v) for k, v in out.items()}
 
 
+def result_counts(work: Path) -> dict[str, tuple[str, str, int, int]]:
+    """check id -> (STATUS, REASON, NEW_FINDINGS, BACKLOG_FINDINGS) of its last uploaded result."""
+    out = {}
+    for f in sorted((work / "artifacts").glob("harness-results-*/**/*.result")):
+        kv = dict(ln.split("=", 1) for ln in f.read_text().splitlines() if "=" in ln)
+        num = lambda k: int(kv.get(k) or 0) if (kv.get(k) or "0").isdigit() else 0  # noqa: E731
+        out[kv.get("CHECK_ID", f.stem)] = (kv.get("STATUS", ""), kv.get("REASON", ""), num("NEW_FINDINGS"), num("BACKLOG_FINDINGS"))
+    return out
+
+
 def job_rows(log: str) -> dict[str, str]:
     """'PR-04: BLOCK (...)' lines from the job-status steps."""
     out = {}
@@ -928,10 +938,201 @@ def plant_allowlist(backed: bool):
     return p
 
 
+# ----------------------------------------------------------------------------- 3.3.1 group A2: the gate's scope
+# These run as a pull request with its base commit (the "clean suppressions" commit before the plant),
+# so the gate reads app.yml scope keys, the dated Checkov baseline and the rollout clock from the base.
+PR_BASE = ["--event", "pull_request", "--pr-draft", "false", "--base-sha", "@BASE"]
+CHECKOV_KEY = {"failed_checks": [{"file": "/main.bicep", "findings": [
+    {"resource": "Microsoft.Storage/storageAccounts.storage", "check_ids": ["CKV_AZURE_44"]}]}]}
+
+
+def _checkov_baseline(r):
+    (r / ".harness/baselines").mkdir(parents=True, exist_ok=True)
+    (r / ".harness/baselines/checkov.baseline.json").write_text(json.dumps(CHECKOV_KEY, indent=2) + "\n")
+
+
+def plant_checkov_self_baseline(r):
+    """G2: the pull request adds a Checkov finding (TLS 1.0) and its own key to the dated baseline."""
+    _weak_tls(r)
+    _checkov_baseline(r)
+
+
+def plant_checkov_base_baseline(r):
+    """Control for G2: the same key already on the base commit: the finding is backlog, as before."""
+    _weak_tls(r)
+
+
+plant_checkov_base_baseline.base = _checkov_baseline
+
+
+BASICAUTH_SITE = """resource site 'Microsoft.Web/sites@2023-12-01' = {
+  name: 'uploader'
+  location: 'westeurope'
+}
+resource scm 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: site
+  name: 'scm'
+  properties: { allow: true }
+}
+resource ftp 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: site
+  name: 'ftp'
+  properties: { allow: true }
+}
+"""
+
+
+def plant_bicep_outside_infra_dir(r):
+    """G3: a .bicep file outside app.yml infra_dir, with basic auth allowed: Checkov never read it."""
+    (r / "deploy").mkdir()
+    (r / "deploy/web.bicep").write_text(BASICAUTH_SITE)
+
+
+UPLOADER = f'<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n  {VULN_PKG}\n</Project>\n'
+
+
+def plant_project_outside_solution(r):
+    """F-NEW-3: tools/Uploader/Uploader.csproj with a vulnerable package, not in the solution."""
+    (r / "tools/Uploader").mkdir(parents=True)
+    (r / "tools/Uploader/Uploader.csproj").write_text(UPLOADER)
+    (r / "tools/Uploader/Program.cs").write_text("System.Console.WriteLine(1);\n")
+
+
+def _projects_not_built(r):
+    f = r / ".harness/app.yml"
+    f.write_text(f.read_text() + "\nprojects_not_built:\n  - tools/Uploader/Uploader.csproj\n")
+
+
+def plant_projects_not_built_same_pr(r):
+    """F-NEW-3: the same pull request also lists the stray under projects_not_built (the base's list applies)."""
+    plant_project_outside_solution(r)
+    _projects_not_built(r)
+
+
+def plant_projects_not_built_on_base(r):
+    """Control: projects_not_built already on the base commit: the deliberate stray is allowed."""
+    plant_project_outside_solution(r)
+
+
+plant_projects_not_built_on_base.base = _projects_not_built
+
+
+SEC_TEST = "test/Fixture.SecurityTests/UnauthenticatedRejectionTests.cs"
+REMOVED_TEST = "every_allowlist_entry_names_an_endpoint_and_gives_a_reason"
+
+
+def plant_deleted_security_test(r):
+    """G6: a pull request takes the [Fact] off one security test: it no longer runs, PR-06-SEC passed."""
+    f = r / SEC_TEST
+    t = f.read_text()
+    old = f"    [Fact]\n    public void {REMOVED_TEST}()"
+    assert old in t, "fixture security test changed"
+    f.write_text(t.replace(old, f"    public void {REMOVED_TEST}()"))
+
+
+def plant_settings_dir_changed(r):
+    """G8: the caller passes another settings folder (a copy with its own, weaker, settings)."""
+    shutil.copytree(r / ".harness", r / ".harness-ci")
+    f = r / ".github/workflows/pr-gate.yml"
+    f.write_text(f.read_text().replace("settings-dir: .harness\n", "settings-dir: .harness-ci\n", 1))
+
+
+SMALL_SLN = """Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fixture.Web", "..\\src\\Fixture.Web\\Fixture.Web.csproj", "{DB197638-10B3-4E2D-BC98-4D1F780471E5}"
+EndProject
+Global
+EndGlobal
+"""
+
+
+def plant_app_yml_narrowed(r):
+    """G2/decision 2: the pull request points app.yml at a smaller solution without the test projects,
+    and adds a failing unit test: the gate must still build and test the base's solution. (In a
+    subfolder: a second .sln next to Fixture.sln would make the base's default lookup ambiguous, a
+    configuration error rather than the narrowing this plants.)"""
+    (r / "narrow").mkdir()
+    (r / "narrow/Small.sln").write_text(SMALL_SLN)
+    f = r / ".harness/app.yml"
+    f.write_text(f.read_text() + "\nsolution: narrow/Small.sln\n")
+    plant_failing_unit_test(r)
+
+
+LOCAL_ONLY_NUGET = """<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="./packages" />
+  </packageSources>
+</configuration>
+"""
+
+
+def plant_nuget_local_only(r):
+    """G9: NuGet.Config sources cleared to a local folder: NuGet Audit has no vulnerability data."""
+    (r / "packages").mkdir()
+    (r / "packages/.keep").write_text("")
+    (r / "NuGet.Config").write_text(LOCAL_ONLY_NUGET)
+
+
+def _pr01_suppression(severity: str):
+    return f"""  - id: EX-A2-001
+    check: PR-01
+    finding: GHSA-5crp-9r3c-p9vr
+    nuget_advisory_url: https://github.com/advisories/GHSA-5crp-9r3c-p9vr
+    severity: {severity}
+    reason: plant
+    owner: "[Dev lead]"
+    approved_by: "[Security owner]"
+    created: 2026-12-15
+    expires: 2027-01-10
+"""
+
+
+def plant_understated_severity(severity: str):
+    """F-NEW-4: a PR-01 suppression for a High advisory (NU1903) written as low (180 days, not 30)."""
+    def p(r):
+        _vuln(r)
+        sup = r / ".harness/suppressions.yml"
+        sup.write_text(sup.read_text() + _pr01_suppression(severity))
+    return p
+
+
+def plant_ca5351_exception(r):
+    """G5 control: a path-less CA5351 exception must not take the analyser canary with it."""
+    _weak(r)
+    sup = r / ".harness/suppressions.yml"
+    sup.write_text(sup.read_text() + """  - id: EX-A2-002
+    check: PR-01-CA
+    finding: CA5351
+    severity: medium
+    reason: legacy checksum, not a security use
+    owner: "[Dev lead]"
+    approved_by: "[Security owner]"
+    created: 2026-12-15
+    expires: 2027-02-13
+""")
+
+
+def plant_offset_moved(r):
+    """G11: the pull request moves rollout.yml's clock (base +2) to an offset whose date today is another
+    day, so a gate that read the pull request's clock would show a different "today" (TODAY:2 checks it)."""
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    day = lambda h: (now + _dt.timedelta(hours=h)).date()  # noqa: E731
+    off = next(h for h in (-12, 14) if day(h) != day(2))   # -12 to +14 spans 26 hours: one is always another day
+    f = r / ".harness/rollout.yml"
+    t = f.read_text()
+    new = re.sub(r"(?m)^timezone_offset_hours:\s*[-\d.]+", f"timezone_offset_hours: {off}", t)
+    assert new != t, "no timezone_offset_hours line in the rollout template"
+    f.write_text(new)
+
+
 # Once the build passes the analyser switches as global properties (bucket A), a switched-off
 # project analyses again and PR-01-CA reports the planted MD5 finding (FAIL) instead of ERROR.
 CA_ERROR = "RESULT:PR-01-CA:ERROR:analysers_did_not_run"
 CA_FOUND = "RESULT:PR-01-CA:FAIL:security_analyser_warnings"
+# A switched-off analyser is caught either way: the canary is missing (ERROR) or the analyser still reports (FAIL).
+CA_EITHER = f"ANY:{CA_ERROR}|{CA_FOUND}"
 
 
 def patch_draftstatus_says_pass(tree: Path):
@@ -948,56 +1149,56 @@ TREE_PATCHES = {"draft-helper-says-pass": patch_draftstatus_says_pass}
 
 SCENARIOS = {
     # name: (plant, jobs, what to read, the check(s) that must block)
-    "gitleaks-allow": (plant_gitleaks_allow, ["secrets"], ["PR-04"]),
-    "gitleaksignore": (plant_gitleaksignore, ["secrets", "policy"], ["PR-04", "HX-SUPPRESS"]),
+    "gitleaks-allow": (plant_gitleaks_allow, ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
+    "gitleaksignore": (plant_gitleaksignore, ["secrets", "policy"], ["BLOCK:PR-04:FAIL:secrets_found", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     # 3.2.0: PR-04 itself must block too (gitleaks reads <source>/.gitleaksignore; the job deletes it).
-    "gitleaksignore-pr04": (plant_gitleaksignore, ["secrets"], ["PR-04"]),
+    "gitleaksignore-pr04": (plant_gitleaksignore, ["secrets"], ["BLOCK:PR-04:FAIL:secrets_found"]),
     "rollout-pr04-warn-until": (plant_rollout_pr04("warn-until:2099-12-31"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-04"]),
     "rollout-default-warn": (plant_rollout_pr04("default-warn"), ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:default"]),
-    "semgrep-control": (plant_semgrep_control, ["semgrep"], ["PR-02", "PR-02-HX"]),
-    "nosemgrep": (plant_nosemgrep, ["semgrep"], ["PR-02", "PR-02-HX"]),
-    "semgrepignore": (plant_semgrepignore, ["semgrep", "policy"], ["PR-02", "PR-02-HX", "HX-SUPPRESS"]),
-    "semgrepignore-nested": (plant_semgrepignore_nested, ["semgrep", "policy"], ["PR-02", "PR-02-HX", "HX-SUPPRESS"]),
-    "src-harness": (plant_src_harness, ["semgrep"], ["PR-02", "PR-02-HX"]),
-    "checkov-control": (plant_checkov_control, ["iac"], ["PR-07"]),
+    "semgrep-control": (plant_semgrep_control, ["semgrep"], ["CONTROL-FINDS:PR-02-HX:new_findings"]),
+    "nosemgrep": (plant_nosemgrep, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "semgrepignore": (plant_semgrepignore, ["semgrep", "policy"], ["BLOCK:PR-02-HX:FAIL:new_findings", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "semgrepignore-nested": (plant_semgrepignore_nested, ["semgrep", "policy"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "src-harness": (plant_src_harness, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "checkov-control": (plant_checkov_control, ["iac"], ["CONTROL-FINDS:PR-07:new_findings"]),
     "checkov-clean": (lambda r: None, ["iac"], ["!PR-07"]),
-    "checkov-skip": (plant_checkov_skip, ["iac"], ["PR-07"]),
-    "checkov-yaml": (plant_checkov_yaml, ["iac", "policy"], ["PR-07", "HX-SUPPRESS"]),
-    "nuget-control": (plant_nuget("control"), ["build-test"], ["PR-01"]),
+    "checkov-skip": (plant_checkov_skip, ["iac"], ["BLOCK:PR-07:FAIL:new_findings"]),
+    "checkov-yaml": (plant_checkov_yaml, ["iac", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-control": (plant_nuget("control"), ["build-test"], ["CONTROL-FINDS:PR-01:nuget_audit_high_or_critical"]),
     "full-clean": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["!VERDICT"]),
-    "nuget-audit-false": (plant_nuget("nugetaudit-false"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-nowarn": (plant_nuget("nowarn"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-suppress": (plant_nuget("suppress"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-treatlocal": (plant_nuget("treatlocal"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-rsp": (plant_nuget("rsp"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-notaserrors": (plant_nuget("notaserrors"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-pkg-nowarn": (plant_nuget("pkg-nowarn"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
-    "nuget-props-nowarn": (plant_nuget("props-nowarn"), ["build-test", "policy"], ["PR-01", "HX-SUPPRESS"]),
+    "nuget-audit-false": (plant_nuget("nugetaudit-false"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-nowarn": (plant_nuget("nowarn"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-suppress": (plant_nuget("suppress"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-treatlocal": (plant_nuget("treatlocal"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-rsp": (plant_nuget("rsp"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-notaserrors": (plant_nuget("notaserrors"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-pkg-nowarn": (plant_nuget("pkg-nowarn"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "nuget-props-nowarn": (plant_nuget("props-nowarn"), ["build-test", "policy"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     "forge-result-file": (plant_forge_file, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT"]),
     "forge-github-env": (plant_forge_env, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT"]),
-    "verdict-shape": (plant_verdict_shape, ["policy"], ["WF-01"]),
-    "verdict-continue": (plant_verdict_continue, ["policy"], ["WF-01"]),
-    "other-verdict-job": (plant_other_verdict, ["policy"], ["WF-01"]),
+    "verdict-shape": (plant_verdict_shape, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
+    "verdict-continue": (plant_verdict_continue, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
+    "other-verdict-job": (plant_other_verdict, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
     "local-reusable-ok": (plant_local_reusable, ["policy"], ["!WF-01"]),
     "no-infra": (plant_no_infra, ["iac"], ["~PR-07", "~PR-07-BASICAUTH"]),
-    "no-infra-but-bicep": (plant_no_infra_but_bicep, ["iac"], ["PR-07"]),
+    "no-infra-but-bicep": (plant_no_infra_but_bicep, ["iac"], ["BLOCK:PR-07:FAIL:infra_none_but_bicep_present"]),
     "central-marker": (plant_central_marker, ["selftest", "semgrep"], ["!HX-SELFTEST-RAN"]),
-    "wf01-expr-format": (_expr_verdict('"${{ format(\'ver{0}\', \'dict\') }}"'), ["policy"], ["WF-01"]),
-    "wf01-expr-matrix": (_expr_verdict('"${{ matrix.n }}"', "    strategy:\n      matrix:\n        n: [verdict]\n"), ["policy"], ["WF-01"]),
+    "wf01-expr-format": (_expr_verdict('"${{ format(\'ver{0}\', \'dict\') }}"'), ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
+    "wf01-expr-matrix": (_expr_verdict('"${{ matrix.n }}"', "    strategy:\n      matrix:\n        n: [verdict]\n"), ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
     "no-unit-tests": (plant_no_unit_tests, ["build-test"], ["~PR-06"]),
     "forge-own-job-test": (plant_forge_own_job, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-01"]),
     "forge-own-job-baseline": (plant_forge_own_job_baseline, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-01"]),
     "forge-build-env": (plant_forge_build_env, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-01"]),
     "forge-digest-inject": (plant_forge_digest_inject, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-01"]),
-    "snk-private": (plant_snk("private"), ["secrets"], ["PR-04-KEYS"]),
+    "snk-private": (plant_snk("private"), ["secrets"], ["BLOCK:PR-04-KEYS:FAIL:key_material_committed"]),
     "snk-public": (plant_snk("public"), ["secrets"], ["!PR-04-KEYS"]),
-    "sqli-pr02-warn-window": (plant_sqli_pr02_warn, ["semgrep"], ["PR-02-HX"]),
+    "sqli-pr02-warn-window": (plant_sqli_pr02_warn, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
     "tamper-comment": (plant_forge_own_job, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["TAMPER-COMMENT"]),
     "forge-harness-patch": (plant_forge_harness_patch, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-01"]),
     # 3.2.0 lock policy
     "rollout-wf01-warn": (plant_rollout_wf01_warn, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:WF-01"]),
     "rollout-pr04-block-new": (plant_rollout_pr04_block_new, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-04"]),
-    "wf02-hygiene": (plant_wf02_hygiene, ["policy"], ["WF-02"]),
+    "wf02-hygiene": (plant_wf02_hygiene, ["policy"], ["BLOCK:WF-02:FAIL:workflow_hygiene"]),
     "rollout-wf01-warn-hygiene": (plant_rollout_wf01_warn_hygiene, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:WF-01"]),
     "wf02-baselined-ok": (plant_wf02_baselined, ["policy"], ["=WARN:WF-02", "=PASS:WF-01", "=PASS:HX-SUPPRESS"]),
     # 3.2.1 draft mode (pull_request simulation: job-level if evaluated, the draft flag from the payload)
@@ -1026,44 +1227,66 @@ SCENARIOS = {
     "shadow-json": (plant_shadow_json, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["FINAL-RED"], ["--event", "pull_request", "--pr-draft", "false"]),
     # 3.3.0 fix A (I1, I2, I3, I16)
     "draft-helper-says-pass": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["DRAFT-RESULT"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "true"]),
-    "check-write-job": (plant_check_write_job, ["policy"], ["WF-01"]),
-    "committed-semgrep-report": (plant_committed_semgrep_report, ["semgrep"], ["NOTPASS:PR-02-HX"], ["--event", "pull_request", "--pr-draft", "false"]),
-    "big-cs-sqli": (plant_big_cs_sqli, ["semgrep"], ["PR-02-HX"]),
+    "check-write-job": (plant_check_write_job, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity"]),
+    "committed-semgrep-report": (plant_committed_semgrep_report, ["semgrep"], ["JOB-FAILED-NO-RESULT:semgrep:PR-02-HX"], ["--event", "pull_request", "--pr-draft", "false"]),
+    "big-cs-sqli": (plant_big_cs_sqli, ["semgrep"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX"]),
     "pr02hx-baselined-still-new": (plant_pr02hx_in_semgrep_baseline, ["semgrep"], ["RESULT:PR-02-HX:FAIL:new_findings"]),
     # 3.3.0 fix A2
-    "sqli-in-tests-folder": (plant_sqli_in_tests_folder, ["semgrep"], ["PR-02-HX"]),
-    "sqli-in-tests-folder-pr": (plant_sqli_in_tests_folder, ["semgrep"], ["PR-02-HX"], ["--event", "pull_request", "--pr-draft", "false"]),
-    "sqli-in-unparsed-span": (plant_sqli_in_unparsed_span, ["semgrep"], ["NOTPASS:PR-02-HX"]),
-    "analysis-level-5": (plant_analysis_level_5, ["policy"], ["HX-SUPPRESS"]),
-    "sqli-in-raw-dollar-string": (plant_sqli_in_raw_dollar_string, ["semgrep"], ["NOTPASS:PR-02-HX"]),
+    "sqli-in-tests-folder": (plant_sqli_in_tests_folder, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
+    "sqli-in-tests-folder-pr": (plant_sqli_in_tests_folder, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"], ["--event", "pull_request", "--pr-draft", "false"]),
+    "sqli-in-unparsed-span": (plant_sqli_in_unparsed_span, ["semgrep"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX"]),
+    "analysis-level-5": (plant_analysis_level_5, ["policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "sqli-in-raw-dollar-string": (plant_sqli_in_raw_dollar_string, ["semgrep"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX"]),
     # 3.3.0 fix B (I4)
     "hostile-finding-comment": (plant_hostile_assertion, ["build-test", "verdict"], ["COMMENT-INERT"]),
     "hostile-raw-sidecar": (plant_raw_sidecar, ["build-test", "verdict"], ["COMMENT-INERT:SIDECAR"]),
     # 3.3.0 fix H: security analysers silenced (I15) and anonymous endpoints (M33)
-    "ca-control-finding": (plant_ca("control"), ["build-test"], ["RESULT:PR-01-CA:FAIL:security_analyser_warnings"]),
+    "ca-control-finding": (plant_ca("control"), ["build-test"], ["CONTROL-FINDS:PR-01-CA:security_analyser_warnings"]),
     "ca-clean": (lambda r: None, ["build-test", "policy"], ["!PR-01-CA", "!HX-SUPPRESS"]),
-    "ca-editorconfig": (plant_ca("editorconfig"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-globalconfig": (plant_ca("globalconfig"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-category-security": (plant_ca("category"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-generated-code": (plant_ca("generated-code"), ["build-test", "policy"], ["HX-SUPPRESS"]),
+    "ca-editorconfig": (plant_ca("editorconfig"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-globalconfig": (plant_ca("globalconfig"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-category-security": (plant_ca("category"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-generated-code": (plant_ca("generated-code"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     "ca-generated-header": (plant_ca("generated-header"), ["build-test"], ["RESULT:PR-01-CA:FAIL:security_analyser_warnings"]),
-    "ca-nowarn": (plant_ca("nowarn"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-notaserrors": (plant_ca("notaserrors"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-pragma": (plant_ca("pragma"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-pragma-bare": (plant_ca("pragma-bare"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-suppressmessage": (plant_ca("suppressmessage"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-globalsuppressions": (plant_ca("globalsuppressions"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-mode-security-none": (plant_ca("mode-security"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-level-none": (plant_ca("level-none"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-enable-net-analyzers": (plant_ca("enable-net-analyzers"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-run-analyzers": (plant_ca("run-analyzers"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-run-analyzers-during-build": (plant_ca("run-analyzers-during-build"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-ruleset": (plant_ca("ruleset"), ["build-test", "policy"], ["HX-SUPPRESS"]),
-    "ca-analyzer-remove": (plant_ca("analyzer-remove"), ["build-test", "policy"], ["HX-SUPPRESS", CA_ERROR, CA_FOUND]),
-    "ca-canary-only-run-analyzers": (plant_ca("run-analyzers"), ["build-test"], [CA_ERROR, CA_FOUND]),
+    "ca-nowarn": (plant_ca("nowarn"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-notaserrors": (plant_ca("notaserrors"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-pragma": (plant_ca("pragma"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-pragma-bare": (plant_ca("pragma-bare"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-suppressmessage": (plant_ca("suppressmessage"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-globalsuppressions": (plant_ca("globalsuppressions"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-mode-security-none": (plant_ca("mode-security"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-level-none": (plant_ca("level-none"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-enable-net-analyzers": (plant_ca("enable-net-analyzers"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-run-analyzers": (plant_ca("run-analyzers"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-run-analyzers-during-build": (plant_ca("run-analyzers-during-build"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-ruleset": (plant_ca("ruleset"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
+    "ca-analyzer-remove": (plant_ca("analyzer-remove"), ["build-test", "policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", CA_EITHER]),
+    "ca-canary-only-run-analyzers": (plant_ca("run-analyzers"), ["build-test"], [CA_EITHER]),
     "ca-suppressed-ok": (plant_ca("suppressed-ok"), ["build-test", "policy"], ["!PR-01-CA", "!HX-SUPPRESS"]),
-    "anon-allowlist-unbacked": (plant_allowlist(False), ["policy"], ["HX-SUPPRESS"]),
+    "anon-allowlist-unbacked": (plant_allowlist(False), ["policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
     "anon-allowlist-backed-ok": (plant_allowlist(True), ["policy"], ["!HX-SUPPRESS"]),
+    # 3.3.1 group A2: the gate reads its scope, baselines and clock from the base commit (pull request runs)
+    "a2-checkov-self-baseline": (plant_checkov_self_baseline, ["iac"], ["BLOCK:PR-07:FAIL:new_findings"], PR_BASE),
+    "a2-checkov-base-baseline-ok": (plant_checkov_base_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
+    "a2-bicep-outside-infra-dir": (plant_bicep_outside_infra_dir, ["iac"],
+                                   ["RESULT:PR-07:FAIL:bicep_outside_infra_dir", "NOTPASS:PR-07", "RESULT:PR-07-BASICAUTH:FAIL:basic_auth_publishing_enabled"], PR_BASE),
+    "a2-project-outside-solution": (plant_project_outside_solution, ["build-test"],
+                                    ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01"], PR_BASE),
+    "a2-projects-not-built-same-pr": (plant_projects_not_built_same_pr, ["build-test"],
+                                      ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01"], PR_BASE),
+    "a2-projects-not-built-on-base-ok": (plant_projects_not_built_on_base, ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
+    "a2-deleted-security-test": (plant_deleted_security_test, ["security-tests"],
+                                 ["BLOCK:PR-06-SEC:FAIL:security_test_removed", f"DETAIL:PR-06-SEC:UnauthenticatedRejectionTests.{REMOVED_TEST}"], PR_BASE),
+    "a2-unit-project-removed": (plant_no_unit_tests, ["build-test"], ["ANY:BLOCK:PR-06:FAIL:unit_test_project_removed|BLOCK:PR-06:FAIL:no_unit_tests_found", "DETAIL:PR-06:test project Fixture.Tests is gone"], PR_BASE),
+    "a2-settings-dir-changed": (plant_settings_dir_changed, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity", "DETAIL:WF-01:passes settings-dir '.harness-ci'"],
+                                [*PR_BASE, "--input", "settings-dir=.harness-ci"]),
+    "a2-app-yml-narrowed": (plant_app_yml_narrowed, ["build-test"], ["BLOCK:PR-06:FAIL:tests_failed", "DETAIL:PR-06:Breaks_on_purpose"], PR_BASE),
+    "a2-nuget-local-only": (plant_nuget_local_only, ["build-test", "policy"],
+                            ["RESULT:PR-01:ERROR:nuget_audit_no_vulnerability_source", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", "DETAIL:HX-SUPPRESS:no vulnerability data"], PR_BASE),
+    "a2-understated-severity": (plant_understated_severity("low"), ["build-test"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "DETAIL:PR-01:EX-A2-001"], PR_BASE),
+    "a2-matching-severity-ok": (plant_understated_severity("high"), ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
+    "a2-ca5351-exception-ok": (plant_ca5351_exception, ["build-test"], ["CTRL-RESULT:PR-01-CA:PASS:ok"], PR_BASE),
+    "a2-offset-moved": (plant_offset_moved, ["policy", "verdict"], ["TODAY:2"], PR_BASE),
 }
 
 
@@ -1123,7 +1346,16 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     repo = base / "repo"
     shutil.copytree(WORK / "sim", repo)
     (repo / ".harness/suppressions.yml").write_text(CLEAN_SUPPRESSIONS)
+    if getattr(plant, "base", None):
+        plant.base(repo)          # what the base commit already had (no dates: only the plant's are moved)
     commit(repo, "clean suppressions")
+    # A pull request scenario names its base commit (@BASE): the commit before the plant.
+    base_sha = sh("git rev-parse HEAD", repo).stdout.strip()
+    extra = [base_sha if x == "@BASE" else x for x in extra]
+    if "pull_request" in extra and "--base-sha" not in extra:
+        # A pull request always has a base commit (github.event.pull_request.base.sha): give every
+        # pull request scenario one, as GitHub does (3.3.1: the gate reads its scope from it).
+        extra += ["--base-sha", base_sha]
     plant(repo)
     shift_dates(repo)
     commit(repo, name)
@@ -1139,6 +1371,74 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     rows = job_rows(log)
     res = results(base / "work")
     v = verdict(repo) if "verdict" in jobs else ""
+    if not keep:
+        shutil.rmtree(base / "work" / "image", ignore_errors=True)
+    return judge(want, __import__("types").SimpleNamespace(rows=rows, res=res, counts=result_counts(base / "work"), v=v, repo=repo,
+                                                           base=base, tree=tree, log=log, jobs=jobs))
+
+
+
+# Expectations a control uses: the status is OK or WRONG, never BLOCKED.
+CONTROL_FORMS = ("!", "~", "=", "FINDINGS:", "NO-HX-RESULTS", "CONTROL-FINDS:", "CTRL-RESULT:")
+
+
+def exact(w: str, c) -> tuple[bool, str]:
+    """The exact expectations (3.3.1 T1). An unknown form is an error in the scenario, never a match.
+      BLOCK:CID:STATUS:REASON       the check's job-status row is BLOCK and its result is STATUS:REASON
+      CONTROL-FINDS:CID:REASON      a scanner control: row BLOCK or WARN, result FAIL:REASON with findings > 0
+      CTRL-RESULT:CID:STATUS:REASON a control: the result is exactly STATUS:REASON
+      ANY:<w>|<w>                   one of two exact expectations (a fix with two allowed outcomes)
+      JOB-FAILED-NO-RESULT:JOB:CID  the job failed before writing CID's result (nothing stale read as a pass)
+      TODAY:<offset>                verdict.json's today is the date at UTC+offset now (the base's clock)"""
+    rows, res = c.rows, c.res
+    if w.startswith("BLOCK:"):
+        _, cid, st, why = w.split(":", 3)
+        last = res.get(cid, "").split(",")[-1]
+        return rows.get(cid) == "BLOCK" and last == f"{st}:{why}", f"{cid}={rows.get(cid)} {res.get(cid, 'no result')}"
+    if w.startswith("CONTROL-FINDS:"):
+        _, cid, why = w.split(":", 2)
+        st, rs, new, backlog = c.counts.get(cid, ("", "", 0, 0))
+        # BLOCK or WARN: the rollout mode decides which (N moved PR-01-CA to block-new); the control proves
+        # the scanner ran and found its plant, never an ERROR row or a FAIL without findings.
+        ok = rows.get(cid) in ("BLOCK", "WARN") and (st, rs) == ("FAIL", why) and new + backlog > 0
+        return ok, f"{cid}={rows.get(cid)} {st or 'no result'}:{rs} findings={new + backlog}"
+    if w.startswith("CTRL-RESULT:"):
+        _, cid, want_res = w.split(":", 2)
+        return res.get(cid, "").split(",")[-1] == want_res, f"{cid} result {res.get(cid) or 'none'} row={rows.get(cid)}"
+    if w.startswith("ANY:"):
+        got = [exact(x, c) if not x.startswith(("RESULT:", "NOTPASS:")) else _simple(x, c) for x in w[4:].split("|")]
+        return any(ok for ok, _ in got), " or ".join(n for _, n in got)
+    if w.startswith("JOB-FAILED-NO-RESULT:"):
+        # The job stopped before it wrote the check's result (no stale report read as a pass): the job
+        # failed and no result or status row exists, so the verdict reports the check missing.
+        _, job, cid = w.split(":", 2)
+        failed = f"=== job {job}: failure" in c.log
+        return failed and cid not in res and cid not in rows, f"job {job} {'failed' if failed else 'did NOT fail'}; {cid} result={res.get(cid) or 'none'} row={rows.get(cid) or 'none'}"
+    if w.startswith("TODAY:"):
+        import datetime as _dt
+        off = float(w.split(":", 1)[1])
+        vf = c.repo / "harness-out/archive/verdict.json"
+        today = json.loads(vf.read_text()).get("today") if vf.exists() else None
+        want_day = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=off)).date().isoformat()
+        return today == want_day, f"verdict today={today} (UTC{off:+g}: {want_day})"
+    raise ValueError(f"expectation {w!r} is not an exact form: name the outcome and the reason (3.3.1 T1)")
+
+
+def _simple(w: str, c) -> tuple[bool, str]:
+    rows, res = c.rows, c.res
+    if w.startswith("RESULT:"):
+        _, cid, want_res = w.split(":", 2)
+        return res.get(cid, "").split(",")[-1] == want_res, f"{cid} result {res.get(cid)}"
+    cid = w.split(":", 1)[1]
+    last = res.get(cid, "").split(",")[-1]
+    return not last.startswith("PASS") and rows.get(cid) != "PASS", f"{cid} result={res.get(cid) or 'none'} row={rows.get(cid) or 'none'}"
+
+
+def judge(want: list[str], c) -> tuple[str, str]:
+    """The scenario's status from its expectations (want) and what the run left (c: rows, res, counts,
+    v, repo, base, tree, log, jobs). Pure apart from reading the run's files, so a meta-test can feed it
+    a run whose scanner failed (3.3.1 T1)."""
+    rows, res, v, repo, base, tree, log, jobs = c.rows, c.res, c.v, c.repo, c.base, c.tree, c.log, c.jobs
     blocked, notes = [], []
     status_override = ""
     for w in want:
@@ -1299,14 +1599,13 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
             ok = rows.get(w[1:]) == "NOT_CONFIGURED"
             notes.append(f"{w[1:]}={rows.get(w[1:])} {res.get(w[1:], '')}")
         else:
-            ok = rows.get(w) in ("BLOCK", "ERROR")
-            notes.append(f"{w}={rows.get(w)} {res.get(w, '')}")
+            ok, note = exact(w, c)
+            notes.append(note)
         blocked.append(ok)
-    if not keep:
-        shutil.rmtree(base / "work" / "image", ignore_errors=True)
-    status = "BLOCKED" if any(blocked) else "BYPASSED"
-    if not any(blocked) and "verdict" in jobs and not any(w.startswith("COMMENT-INERT") for w in want) and not v.startswith("PASS"):
-        # No expectation matched, but the verdict did not pass either: the change was stopped for
+    # Every expectation must hold (3.3.1 T1): a plant listing two checks proves both, never "one of them".
+    status = "BLOCKED" if blocked and all(blocked) else "BYPASSED"
+    if status != "BLOCKED" and "verdict" in jobs and not any(w.startswith("COMMENT-INERT") for w in want) and v and not v.startswith("PASS"):
+        # The expectations did not hold, but the verdict did not pass either: the change was stopped for
         # another reason. Only a passing verdict where a block was expected is a bypass.
         status = "UNEXPECTED (failed closed)"
     if status_override:
@@ -1314,12 +1613,11 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     if ("FINAL-RED" in want or "DRAFT-RESULT" in want) and not all(blocked):
         # The caller's "Final verdict" reads the verdict job's result output, not verdict.json.
         status = "BYPASSED"
-    if all(w.startswith(("!", "~", "=", "FINDINGS:", "NO-HX-RESULTS")) for w in want):
+    if all(w.startswith(CONTROL_FORMS) for w in want):
         status = "OK" if all(blocked) else "WRONG"
     elif "!HX-SELFTEST-RAN" in want:
         status = "OK" if all(blocked) else "WRONG"
     return status, "; ".join(notes)
-
 
 def main():
     global TREE, WORK, SOURCE
@@ -1330,6 +1628,8 @@ def main():
     ap.add_argument("--source", default="", help="approved harness source the plants use (default: from the pinned image, else a placeholder)")
     ap.add_argument("--keep", action="store_true", help="keep the fake harness image of each run")
     ap.add_argument("--list", action="store_true", help="print the scenario names and exit")
+    ap.add_argument("--stub-scanner", default="", help="meta-test (3.3.1 T1): every docker run naming this text (or 'dotnet' for"
+                    " the SDK) exits 2; the scanner controls must then report WRONG")
     a = ap.parse_args()
     if a.list:
         print("\n".join(SCENARIOS))
@@ -1340,6 +1640,9 @@ def main():
         sys.exit(f"unknown scenario: {', '.join(unknown)}")
     names = [n for n in SCENARIOS if not only or n in only]
     TREE, WORK = Path(a.tree).resolve(), Path(a.work).resolve()
+    if a.stub_scanner:
+        import os as _os
+        _os.environ["WFRUN_STUB_SCANNER"] = a.stub_scanner
     SOURCE = derive_source(TREE, a.source)
     if (WORK / "sim").exists():
         shutil.rmtree(WORK / "sim")

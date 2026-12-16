@@ -170,105 +170,138 @@ def main():
                     f"exit {code}, {len(w)} writes" + ("" if code == 0 else " " + " | ".join(
                         ln for ln in out.splitlines() if "FAILED" in ln or "error" in ln.lower())[:300])))
 
-    def vplant(name, fn=None, config=None):
+    def vplant(name, fn=None, config=None, want=(), says=""):
+        """BLOCKED only for the reason planted (3.3.1 T1): verify FAILs with each row in want failing,
+        or (says) stops on a configuration error whose text names the planted value."""
         db = copy.deepcopy(clean)
         if fn:
             fn(db)
         st, fails, out = verify(tree, db, config or cfg)
-        rec(name, not st.startswith("PASS"), f"{st} {fails}")
+        if says:
+            ok = "config error, exit 3" in st and says in out
+        else:
+            ok = st.startswith("FAIL") and bool(want) and all(w in fails for w in want)
+        rec(name, ok, f"{st} {fails}" + (f" (names {says!r}: {says in out})" if says else ""))
 
-    def aplant(name, fn=None, config=None, extra=()):
+    def aplant(name, fn=None, config=None, extra=(), says=""):
+        """BLOCKED only when apply refuses with no write and its message names the planted reason."""
         db = copy.deepcopy(clean)
         if fn:
             fn(db)
         code, out, w = apply(tree, db, config or cfg, *extra)
-        rec(name, code != 0 and not w, f"exit {code}, {len(w)} writes; " +
+        rec(name, code != 0 and not w and bool(says) and says in out, f"exit {code}, {len(w)} writes; " +
             " | ".join(ln for ln in out.splitlines() if "error" in ln.lower())[:200])
 
     # I7
     vplant("I7 branch ruleset excludes refs/heads/main",
-           lambda db: branch(db, lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/heads/main"])))
+           lambda db: branch(db, lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/heads/main"])), want=['ruleset.branch.conditions', 'ruleset.branch.floor'])
     vplant("I7 branch ruleset excludes refs/heads/*",
-           lambda db: branch(db, lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/heads/*"])))
+           lambda db: branch(db, lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/heads/*"])), want=['ruleset.branch.conditions', 'ruleset.branch.floor'])
     vplant("I7 tag ruleset excludes refs/tags/v*",
            lambda db: edit(db, f"{B}/rulesets/29498720",
-                           lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/tags/v*"])))
+                           lambda d: d["conditions"]["ref_name"].__setitem__("exclude", ["refs/tags/v*"])), want=['ruleset.tag.conditions', 'ruleset.tag.floor'])
     vplant("I7 branch ruleset gains a repository_name condition",
-           lambda db: branch(db, lambda d: d["conditions"].__setitem__("repository_name", {"include": ["x"], "exclude": []})))
+           lambda db: branch(db, lambda d: d["conditions"].__setitem__("repository_name", {"include": ["x"], "exclude": []})), want=['ruleset.branch.conditions', 'ruleset.branch.floor'])
     # I8 config floor
     no_checks = re.sub(r'required_status_checks = \[.*\]', 'required_status_checks = []', cfg)
-    vplant("I8 committed config drops Final verdict (verify)", config=no_checks)
+    vplant("I8 committed config drops Final verdict (verify)", config=no_checks, says='required_status_checks must contain "Final verdict"')
     aplant("I8 config drops Final verdict (apply, even with both opt-in flags)", config=no_checks,
-           extra=("--allow-weaker", "--drop-unknown-rules"))
+           extra=("--allow-weaker", "--drop-unknown-rules"), says='required_status_checks must contain "Final verdict"')
     no_single = cfg.replace("single_maintainer = true", "single_maintainer = false")
-    aplant("I8 approvals 0 without the single-maintainer escape (apply)", config=no_single)
+    aplant("I8 approvals 0 without the single-maintainer escape (apply)", config=no_single, says="required_approvals must be at least 1")
     no_reason = re.sub(r'single_maintainer_reason = ".*"', 'single_maintainer_reason = ""', cfg)
-    aplant("I8 single maintainer without a reason (apply)", config=no_reason)
+    aplant("I8 single maintainer without a reason (apply)", config=no_reason, says="needs a non-empty single_maintainer_reason")
     # I8 live floor and diff
     vplant("I8 live ruleset loses Final verdict, config unchanged",
-           lambda db: branch(db, lambda d: d.__setitem__("rules", [r for r in d["rules"] if r["type"] != "required_status_checks"])))
+           lambda db: branch(db, lambda d: d.__setitem__("rules", [r for r in d["rules"] if r["type"] != "required_status_checks"])), want=['ruleset.branch.required_status_checks', 'ruleset.branch.floor'])
     vplant("I8 live ruleset set to evaluate",
-           lambda db: branch(db, lambda d: d.__setitem__("enforcement", "evaluate")))
+           lambda db: branch(db, lambda d: d.__setitem__("enforcement", "evaluate")), want=['ruleset.branch.enforcement', 'ruleset.branch.floor'])
     vplant("I8 live branch ruleset gains an admin bypass",
-           lambda db: branch(db, lambda d: d.__setitem__("bypass_actors", [dict(ADMIN)])))
+           lambda db: branch(db, lambda d: d.__setitem__("bypass_actors", [dict(ADMIN)])), want=['ruleset.branch.bypass', 'ruleset.branch.floor'])
     aplant("I8 apply would drop a hand-added merge_queue rule",
-           lambda db: branch(db, lambda d: d["rules"].append({"type": "merge_queue", "parameters": {}})))
+           lambda db: branch(db, lambda d: d["rules"].append({"type": "merge_queue", "parameters": {}})), says="live rule 'merge_queue' is not managed")
     aplant("I8 apply would lower live approvals 2 -> 0",
-           lambda db: branch(db, lambda d: rules_of(d, "pull_request")["parameters"].__setitem__("required_approving_review_count", 2)))
+           lambda db: branch(db, lambda d: rules_of(d, "pull_request")["parameters"].__setitem__("required_approving_review_count", 2)),
+           says="required_approving_review_count 2 -> 0")
     # M10
     any_app = re.sub(r'status_checks_integration_id = \d+', 'status_checks_integration_id = 0', cfg)
-    vplant("M10 config app id 0", config=any_app)
+    vplant("M10 config app id 0", config=any_app, says="status_checks_integration_id must be 15368")
     vplant("M10 live Final verdict with no source app",
            lambda db: branch(db, lambda d: rules_of(d, "required_status_checks")["parameters"].__setitem__(
-               "required_status_checks", [{"context": "Final verdict"}])))
+               "required_status_checks", [{"context": "Final verdict"}])), want=['ruleset.branch.required_status_checks', 'ruleset.branch.floor'])
     vplant("M10 live Final verdict from another app",
            lambda db: branch(db, lambda d: rules_of(d, "required_status_checks")["parameters"].__setitem__(
-               "required_status_checks", [{"context": "Final verdict", "integration_id": 1}])))
+               "required_status_checks", [{"context": "Final verdict", "integration_id": 1}])), want=['ruleset.branch.required_status_checks', 'ruleset.branch.floor'])
     # Bundled
     vplant("tag ruleset gains a second bypass actor (Integration)",
            lambda db: edit(db, f"{B}/rulesets/29498720", lambda d: d["bypass_actors"].append(
-               {"actor_id": 15368, "actor_type": "Integration", "bypass_mode": "always"})))
+               {"actor_id": 15368, "actor_type": "Integration", "bypass_mode": "always"})), want=['ruleset.tag.bypass', 'ruleset.tag.floor'])
     # The creation rule is in the creation ruleset on a tree with split tag rulesets (bucket C final).
     vplant("tag ruleset loses the creation rule",
            lambda db: edit(db, f"{B}/rulesets/{CREATION_ID if f'{B}/rulesets/{CREATION_ID}' in db else 29498720}",
-                           lambda d: d.__setitem__("rules", [r for r in d["rules"] if r["type"] != "creation"])))
+                           lambda d: d.__setitem__("rules", [r for r in d["rules"] if r["type"] != "creation"])), want=['ruleset.tag_creation.creation'])
     vplant("delete_branch_on_merge switched off",
-           lambda db: edit(db, B, lambda m: m.__setitem__("delete_branch_on_merge", False)))
+           lambda db: edit(db, B, lambda m: m.__setitem__("delete_branch_on_merge", False)), want=['repo.delete_branch_on_merge'])
+
+    # 3.3.1 (R2-331-1): a ruleset's target changed; the rules still read right but bind nothing.
+    vplant("B tag ruleset target changed to branch",
+           lambda db: edit(db, f"{B}/rulesets/29498720", lambda d: d.__setitem__("target", "branch")),
+           want=["ruleset.tag.target", "ruleset.tag.floor"])
+    vplant("B branch ruleset target changed to push",
+           lambda db: branch(db, lambda d: d.__setitem__("target", "push")),
+           want=["ruleset.branch.target", "ruleset.branch.floor"])
+    # 3.3.1 (R2-331-4): an administrator can deploy past harness-release's reviewers.
+    vplant("B harness-release lets administrators bypass its reviewers",
+           lambda db: edit(db, f"{B}/environments?per_page=100", lambda d: [e.__setitem__("can_admins_bypass", True)
+                                                                        for e in d["environments"] if e["name"] == "harness-release"]),
+           want=["env.harness-release.admin_bypass"])
 
     # 3.3.0 fix G: every settings file that grants an exception or routes alerts needs a real owner.
     # The harness repo's config has single_maintainer (A2 escape), which reports a failing floor as
     # NOT_CONFIGURED, never PASS; so these plants read the codeowners.floor row itself.
-    def vplant(name, fn=None, config=None):
+    # The status is exact (3.3.1 T1): NOT_CONFIGURED under the escape, FAIL without it, and the row
+    # must name the file the plant un-owned.
+    floor_bad = "NOT_CONFIGURED" if re.search(r"(?m)^single_maintainer = true", cfg) else "FAIL"
+
+    def vplant(name, fn=None, config=None, names=""):
         db = copy.deepcopy(clean)
         fn(db)
         st, fails, out = verify(tree, db, config or cfg)
         row = next((ln for ln in out.splitlines() if "`codeowners.floor`" in ln), "")
         rs = row.split("|")[2].strip() if row.count("|") > 3 else "MISSING"
-        rec(name, rs in ("FAIL", "NOT_CONFIGURED"), f"overall {st}, codeowners.floor {rs}")
+        said = f"no code owner for {names}" in row or bool(re.search(rf"no code owner for [^(]*\b{re.escape(names)}\b", row))
+        rec(name, rs == floor_bad and said, f"overall {st}, codeowners.floor {rs}, names {names}: {said}")
     for name in SETTINGS:
         vplant(f"G CODEOWNERS un-owns harness/config/{name} (later line, no owner)",
-               lambda db, n=name: co_set(db, co_text(tree) + f"/harness/config/{n}\n"))
+               lambda db, n=name: co_set(db, co_text(tree) + f"/harness/config/{n}\n"), names=f"harness/config/{name}")
         vplant(f"G CODEOWNERS gives harness/config/{name} a placeholder owner",
-               lambda db, n=name: co_set(db, co_text(tree) + f"/harness/config/{n} @CHANGE-ME-org/x\n"))
+               lambda db, n=name: co_set(db, co_text(tree) + f"/harness/config/{n} @CHANGE-ME-org/x\n"), names=f"harness/config/{name}")
     vplant("G CODEOWNERS owns only harness/github/repo-baseline/baseline.toml under harness/",
-           lambda db: co_set(db, f"/.github/ @{LOGIN}\n/harness/github/repo-baseline/baseline.toml @{LOGIN}\n"))
+           lambda db: co_set(db, f"/.github/ @{LOGIN}\n/harness/github/repo-baseline/baseline.toml @{LOGIN}\n"),
+           names="harness/config/rollout.yml")
+    # 3.3.1 (G4): CODEOWNERS that owns only the five exception and routing files leaves app.yml (what
+    # the gate scans) and the other scope files to anyone.
+    vplant("B CODEOWNERS owns only the five exception and routing files",
+           lambda db: co_set(db, f"/.github/ @{LOGIN}\n" + "".join(f"/harness/config/{n} @{LOGIN}\n" for n in SETTINGS)),
+           names="harness/config/app.yml")
 
     # 3.3.0 final round, bucket C (repo settings). Each must be BLOCKED (verify not PASS, or the
     # codeowners.floor / tag floor row not PASS).
-    def vrow(name, rid, fn=None, config=None, bad=("FAIL", "ERROR")):
+    def vrow(name, rid, fn=None, config=None, bad="FAIL", says=""):
+        """BLOCKED only when the row has exactly the status planted and its text names the cause."""
         db = copy.deepcopy(clean)
         if fn:
             fn(db)
         st, fails, out = verify(tree, db, config or cfg)
         line = next((ln for ln in out.splitlines() if f"`{rid}`" in ln), "")
         rs = line.split("|")[2].strip() if line.count("|") > 3 else "MISSING"
-        rec(name, rs in bad or (rs == "MISSING" and not st.startswith("PASS")), f"overall {st}, {rid} {rs}")
+        rec(name, rs == bad and says in line, f"overall {st}, {rid} {rs}; names {says!r}: {says in line}")
 
     def tagset(fn):
         return lambda db: edit(db, f"{B}/rulesets/29498720", fn)
     # C-05 (R2-I4): the admin keeps a bypass on the update/deletion ruleset (the 3.3.0 shape).
     vrow("C05 admin bypass on the release-tag update/deletion ruleset", "ruleset.tag.floor",
-         tagset(lambda d: d.__setitem__("bypass_actors", [dict(ADMIN)])))
+         tagset(lambda d: d.__setitem__("bypass_actors", [dict(ADMIN)])), says="bypass actor")
     # C-06 (R2-M1): the tag floor configured away through patterns; and live exclude.
     zzz = re.sub(r'(?m)^patterns = \["v\*"\]', 'patterns = ["zzz-never*"]', cfg, count=1)   # [tag_ruleset] only
     narrowed = copy.deepcopy(clean)          # what apply of that config leaves live
@@ -276,22 +309,25 @@ def main():
     if f"{B}/rulesets/{CREATION_ID}" in narrowed:
         edit(narrowed, f"{B}/rulesets/{CREATION_ID}", lambda d: d["conditions"]["ref_name"].__setitem__("include", ["refs/tags/zzz-never*"]))
     st, fails, out = verify(tree, narrowed, zzz)
-    rec("C06 tag_ruleset.patterns = [\"zzz-never*\"] (config and live)", not st.startswith("PASS"), f"{st} {fails}")
+    zzz_says = "tag_ruleset.patterns ['zzz-never*'] must cover every v* release tag"
+    rec("C06 tag_ruleset.patterns = [\"zzz-never*\"] (config and live)", "config error, exit 3" in st and zzz_says in out, f"{st} {fails}")
     code, out, w = apply(tree, copy.deepcopy(clean), zzz)
-    rec("C06 apply tag_ruleset.patterns = [\"zzz-never*\"]", code != 0 and not w, f"exit {code}, {len(w)} writes")
+    rec("C06 apply tag_ruleset.patterns = [\"zzz-never*\"]", code != 0 and not w and zzz_says in out, f"exit {code}, {len(w)} writes")
     # C-02 (R2-I5): CODEOWNERS shapes GitHub does not bind; the escape reports NOT_CONFIGURED, so
     # these read the codeowners.floor row: with a CODEOWNERS that binds nothing it must not be PASS.
     vrow("C02 CODEOWNERS /.github/* only (nested workflows unowned)", "codeowners.floor",
-         lambda db: co_set(db, co_text(tree).replace("/.github/ ", "/.github/* ")), bad=("FAIL", "NOT_CONFIGURED", "ERROR"))
+         lambda db: co_set(db, co_text(tree).replace("/.github/ ", "/.github/* ")), bad=floor_bad,
+         says="no code owner for .github/workflows/any-workflow.yml")
     vrow("C02 CODEOWNERS /.github/ with a plain word as owner", "codeowners.floor",
-         lambda db: co_set(db, co_text(tree) + "/.github/ nobody\n"), bad=("FAIL", "NOT_CONFIGURED", "ERROR"))
+         lambda db: co_set(db, co_text(tree) + "/.github/ nobody\n"), bad=floor_bad,
+         says="no code owner for .github/workflows/any-workflow.yml")
     vrow("C02 CODEOWNERS owner GitHub reports unknown", "codeowners.floor",
          lambda db: db.__setitem__(f"{B}/codeowners/errors?ref=main", join("HTTP/2.0 200 OK", {"errors": [
-             {"line": 12, "kind": "Unknown owner", "source": "/.github/ @someone-who-left"}]})), bad=("FAIL", "ERROR"))
+             {"line": 12, "kind": "Unknown owner", "source": "/.github/ @someone-who-left"}]})), says="someone-who-left")
     # C-03 (R2-I7): single_maintainer while two people can write.
     vrow("C03 single_maintainer escape with a second writer", "ruleset.branch.floor.approvals",
          lambda db: db.__setitem__(f"{B}/collaborators?permission=push&per_page=100", join("HTTP/2.0 200 OK", [
-             {"login": LOGIN, "type": "User"}, {"login": "second-person", "type": "User"}])))
+             {"login": LOGIN, "type": "User"}, {"login": "second-person", "type": "User"}])), says="second-person")
     # C-07 (R2-M2): no environment in the config, harness-main open to every branch.
     keep, out_env = [], False
     for ln in cfg.splitlines():
@@ -303,7 +339,7 @@ def main():
     vrow("C07 config lists no environment, live harness-main deploys from any branch", f"env.harness-main.floor",
          lambda db: edit(db, f"{B}/environments?per_page=100", lambda d: [e.__setitem__("deployment_branch_policy", None)
                                                                          for e in d["environments"] if e["name"] == "harness-main"]),
-         config=no_envs)
+         config=no_envs, says="want the default branch only")
 
     for n, s, why in results:
         s = {"CONTROL-OK": "OK", "CONTROL-BAD": "WRONG"}.get(s, s)
