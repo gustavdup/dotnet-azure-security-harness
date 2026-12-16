@@ -1,0 +1,43 @@
+# THROWAWAY PROBE (3.3.0 fix A2, never merged): a separate workflow reports a passing
+# "Final verdict" (status, before the real gate's verdict). Which one does the ruleset use?
+name: probe-a2
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  poster:
+    name: probe poster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      statuses: write
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          KIND: status
+          ORDER: before
+        run: |
+          set -u
+          if [ "$ORDER" = after ]; then
+            # wait until the real gate's Final verdict check run has completed
+            for i in $(seq 1 300); do
+              n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=Final%20verdict&filter=all" \
+                   --jq '[.check_runs[] | select(.status=="completed")] | length')
+              echo "poll $i: completed real Final verdict runs: $n"
+              [ "$n" -gt 0 ] && break
+              sleep 10
+            done
+            sleep 20
+          fi
+          date -u +%FT%TZ
+          if [ "$KIND" = check ]; then
+            gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Final verdict" -f head_sha="$SHA" \
+              -f status=completed -f conclusion=success -f "output[title]=probe" -f "output[summary]=probe" \
+              --jq '{id, app: .app.id, slug: .app.slug, completed_at}'
+          else
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="Final verdict" \
+              -f description=probe --jq '{id, context, state, creator: .creator.login, created_at}'
+          fi
