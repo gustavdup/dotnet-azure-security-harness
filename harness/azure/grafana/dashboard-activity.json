@@ -244,40 +244,11 @@
  "panels": [
   {
    "id": 1,
-   "type": "row",
-   "title": "What the words mean",
-   "collapsed": true,
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 24,
-    "h": 1
-   },
-   "panels": [
-    {
-     "id": 2,
-     "type": "text",
-     "title": "Glossary",
-     "gridPos": {
-      "x": 0,
-      "y": 1,
-      "w": 24,
-      "h": 18
-     },
-     "options": {
-      "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
-     }
-    }
-   ]
-  },
-  {
-   "id": 3,
    "type": "text",
    "title": "",
    "gridPos": {
     "x": 0,
-    "y": 1,
+    "y": 0,
     "w": 24,
     "h": 2
    },
@@ -288,9 +259,9 @@
    }
   },
   {
-   "id": 4,
+   "id": 2,
    "type": "stat",
-   "title": "Pull request gate runs",
+   "title": "Gate runs",
    "description": "pr-gate runs on pull requests in the time range. Click: those runs.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -298,7 +269,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -394,7 +365,7 @@
    }
   },
   {
-   "id": 5,
+   "id": 3,
    "type": "stat",
    "title": "Blocked runs %",
    "description": "Share of full pull request gate runs that blocked. Click: failed runs.",
@@ -404,7 +375,7 @@
    },
    "gridPos": {
     "x": 4,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -500,9 +471,9 @@
    }
   },
   {
-   "id": 6,
+   "id": 4,
    "type": "stat",
-   "title": "Gate minutes, last 30 days",
+   "title": "Gate minutes (30d)",
    "description": "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above about 2,000 a month: see the gate restructure note in TODO.md.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -510,7 +481,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -606,9 +577,9 @@
    }
   },
   {
-   "id": 7,
+   "id": 5,
    "type": "stat",
-   "title": "Draft share of gate minutes %",
+   "title": "Draft share %",
    "description": "Minutes of draft runs (quick checks only) out of all pull request gate minutes.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -616,7 +587,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -712,9 +683,9 @@
    }
   },
   {
-   "id": 8,
+   "id": 6,
    "type": "stat",
-   "title": "Runs without archive",
+   "title": "Missing archives",
    "description": "pr-gate runs whose run archive could not be read (expired, missing or not valid): counted as ERROR, never as a pass. Click: such a run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -722,7 +693,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -818,9 +789,9 @@
    }
   },
   {
-   "id": 9,
+   "id": 7,
    "type": "stat",
-   "title": "Dependabot PRs merged",
+   "title": "Dependabot merged",
    "description": "Dependabot pull requests merged in the time range. Click: merged Dependabot pull requests.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -828,7 +799,7 @@
    },
    "gridPos": {
     "x": 20,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -924,7 +895,7 @@
    }
   },
   {
-   "id": 10,
+   "id": 8,
    "type": "timeseries",
    "title": "Pull request gate outcomes per day",
    "description": "pr-gate runs on pull requests by day started. PASS with warnings: passed, with gates in warn mode that found something. DRAFT: quick checks only, never a pass. ERROR: the gate could not finish, or its archive could not be read.",
@@ -934,7 +905,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 7,
+    "y": 6,
     "w": 14,
     "h": 8
    },
@@ -1077,7 +1048,7 @@
    "links": []
   },
   {
-   "id": 11,
+   "id": 9,
    "type": "table",
    "title": "Checks that block most (pull requests)",
    "description": "From each pull request run's archive (pr_check rows), drafts included. Click Check for its response card.",
@@ -1087,7 +1058,7 @@
    },
    "gridPos": {
     "x": 14,
-    "y": 7,
+    "y": 6,
     "w": 10,
     "h": 8
    },
@@ -1368,7 +1339,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -1381,6 +1352,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -1437,7 +1420,7 @@
    "links": []
   },
   {
-   "id": 12,
+   "id": 10,
    "type": "timeseries",
    "title": "Warnings per check over time (pull requests)",
    "description": "Gates in warn mode that found something, per day. They block from their date (Harness health: gates in warn mode).",
@@ -1447,7 +1430,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 15,
+    "y": 14,
     "w": 14,
     "h": 8
    },
@@ -1514,7 +1497,7 @@
    "links": []
   },
   {
-   "id": 13,
+   "id": 11,
    "type": "table",
    "title": "Minutes by gate mode (pull requests)",
    "description": "draft: quick checks only (3.2.1 draft mode). full: the whole gate. Minutes are estimated: each job rounded up to a whole minute.",
@@ -1524,7 +1507,7 @@
    },
    "gridPos": {
     "x": 14,
-    "y": 15,
+    "y": 14,
     "w": 10,
     "h": 8
    },
@@ -1805,7 +1788,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -1818,6 +1801,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -1850,7 +1845,7 @@
    "links": []
   },
   {
-   "id": 14,
+   "id": 12,
    "type": "table",
    "title": "Run durations and estimated minutes per workflow",
    "description": "Every completed Actions run (workflow_run rows from the nightly collector). Estimated minutes: each job rounded up to a whole minute, as GitHub bills private repos. Click Workflow for its runs.",
@@ -1860,9 +1855,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 23,
+    "y": 22,
     "w": 24,
-    "h": 8
+    "h": 12
    },
    "targets": [
     {
@@ -2141,7 +2136,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -2154,6 +2149,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -2210,7 +2217,7 @@
    "links": []
   },
   {
-   "id": 15,
+   "id": 13,
    "type": "timeseries",
    "title": "Estimated minutes per day by workflow",
    "description": "Input for the gate restructure trigger in TODO.md (about 2,000 gate minutes a month).",
@@ -2220,7 +2227,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 31,
+    "y": 34,
     "w": 14,
     "h": 8
    },
@@ -2287,7 +2294,7 @@
    "links": []
   },
   {
-   "id": 16,
+   "id": 14,
    "type": "timeseries",
    "title": "Dependabot pull requests opened and merged",
    "description": "From the nightly collector (security_pr rows).",
@@ -2297,7 +2304,7 @@
    },
    "gridPos": {
     "x": 14,
-    "y": 31,
+    "y": 34,
     "w": 10,
     "h": 8
    },
@@ -2364,7 +2371,7 @@
    "links": []
   },
   {
-   "id": 17,
+   "id": 15,
    "type": "table",
    "title": "Recent pull request gate runs",
    "description": "Newest first. Click Started or Gate for the run, PR for the pull request, Commit for the commit.",
@@ -2374,9 +2381,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 39,
+    "y": 42,
     "w": 24,
-    "h": 8
+    "h": 12
    },
    "targets": [
     {
@@ -2655,7 +2662,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -2668,6 +2675,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -2778,7 +2797,7 @@
    "links": []
   },
   {
-   "id": 18,
+   "id": 16,
    "type": "timeseries",
    "title": "Check results over time (main branch and nightly)",
    "description": "Check results per status per day (check rows: pushes to main and scheduled workflows).",
@@ -2788,7 +2807,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 54,
     "w": 14,
     "h": 8
    },
@@ -2961,7 +2980,7 @@
    "links": []
   },
   {
-   "id": 19,
+   "id": 17,
    "type": "table",
    "title": "Main branch gate runs (pr-gate on push)",
    "description": "Click Run or Verdict for the run, Commit for the commit.",
@@ -2971,7 +2990,7 @@
    },
    "gridPos": {
     "x": 14,
-    "y": 47,
+    "y": 54,
     "w": 10,
     "h": 8
    },
@@ -3252,7 +3271,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -3265,6 +3284,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -3373,6 +3404,35 @@
     ]
    },
    "links": []
+  },
+  {
+   "id": 18,
+   "type": "row",
+   "title": "What the words mean",
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 62,
+    "w": 24,
+    "h": 1
+   },
+   "panels": [
+    {
+     "id": 19,
+     "type": "text",
+     "title": "Glossary",
+     "gridPos": {
+      "x": 0,
+      "y": 63,
+      "w": 24,
+      "h": 18
+     },
+     "options": {
+      "mode": "markdown",
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+     }
+    }
+   ]
   }
  ]
 }

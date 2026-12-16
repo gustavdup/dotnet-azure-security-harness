@@ -144,8 +144,11 @@ def _collect(tmp_path, sim, which):
 
 
 def test_budgets_together_stay_well_under_the_hourly_limit():
-    assert C.RUNS_MAX_CALLS + C.PRS_MAX_CALLS + C.RESERVE_CALLS <= HOURLY_LIMIT
-    assert C.RUNS_MAX_CALLS + C.PRS_MAX_CALLS <= 0.55 * HOURLY_LIMIT
+    # The reserve is a floor each collector stops at (X-RateLimit-Remaining), not an extra spend.
+    assert C.RUNS_MAX_CALLS == 600
+    assert C.RUNS_MAX_CALLS + C.RESERVE_CALLS <= HOURLY_LIMIT
+    assert C.PRS_MAX_CALLS + C.RESERVE_CALLS <= HOURLY_LIMIT
+    assert C.RUNS_MAX_CALLS + C.PRS_MAX_CALLS <= 0.75 * HOURLY_LIMIT
 
 
 def test_busy_repo_runs_collector_stays_inside_its_budget_and_reads_the_last_day(tmp_path):
@@ -158,7 +161,7 @@ def test_busy_repo_runs_collector_stays_inside_its_budget_and_reads_the_last_day
     got = {r["run_id"] for r in rows if r["RecordType"] == "workflow_run"}
     assert recent <= got
     assert code == 0 and m["RecordType"] == "inbox_snapshot" and m["outcome"] == "PASS"
-    assert "api_budget" in m["reason"] and "read the night before" in m["reason"]     # named, not silent
+    assert m["outcome"] == "PASS" and "api_budget" not in m["reason"]     # 600 calls read all 400 runs
 
 
 def test_busy_repo_pr_collector_stays_inside_its_budget(tmp_path):
@@ -168,11 +171,13 @@ def test_busy_repo_pr_collector_stays_inside_its_budget(tmp_path):
     assert all(r["conclusion"] != "UNKNOWN" for r in rows if r["RecordType"] == "security_pr")
 
 
-def test_budget_ending_inside_the_last_day_is_error_with_the_rows_read_so_far(tmp_path, monkeypatch):
+def test_budget_ending_inside_the_last_day_is_warn_exit_0_with_the_rows_read_so_far(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(C, "RUNS_MAX_CALLS", 60)
     sim = SimGitHub(runs=400)
     code, rows, m = _collect(tmp_path, sim, "runs")
-    assert code == 2 and m["outcome"] == "ERROR" and m["reason"].startswith("api_budget:")
+    assert code == 0 and m["outcome"] == "WARN" and m["reason"].startswith("api_budget:")
+    out = capsys.readouterr().out
+    assert "::warning title=collector" in out and "runs not read" in out and "::error" not in out
     assert "from the last 24 hours" in m["reason"]
     assert m["row_count"] == len(rows) - 1 > 0 and sim.calls <= 60
 
@@ -187,7 +192,7 @@ def test_open_pull_requests_left_without_a_verdict_are_error(tmp_path, monkeypat
 def test_reserve_for_the_estate_job_stops_the_collector(tmp_path):
     sim = SimGitHub(runs=400, remaining=C.RESERVE_CALLS + 30)
     code, rows, m = _collect(tmp_path, sim, "runs")
-    assert code == 2 and m["outcome"] == "ERROR" and "calls left this hour" in m["reason"]
+    assert code == 0 and m["outcome"] == "WARN" and "calls left this hour" in m["reason"]
     assert sim.remaining >= C.RESERVE_CALLS - 1
 
 

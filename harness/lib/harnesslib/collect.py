@@ -44,8 +44,11 @@ with one listing of the repository's artifacts, bound to their run by the artifa
 workflow_run id. Runs of the last RECENT_HOURS are read first, gate runs (verdict job and
 archive) before the other runs' jobs (estimated minutes). Running out is never a silent gap: GitHub answering "rate limited"
 (429, or 403 with no calls left), or the budget ending before every open Dependabot pull request
-or every run of the last RECENT_HOURS was read, writes the marker as ERROR with reason
-"api_rate_limited: ..." or "api_budget: ..." and exits 2. Runs older than RECENT_HOURS that the
+was looked up, writes the marker as ERROR with reason
+"api_rate_limited: ..." or "api_budget: ..." and exits 2. The runs collector running out of budget
+before every run of the last RECENT_HOURS was read is partial: it keeps the rows read, writes the
+marker as WARN (reason "api_budget: ... N runs not read, M of them from the last 24 hours"), prints
+a ::warning:: and exits 0. Runs older than RECENT_HOURS that the
 budget leaves out were read the night before (the window overlaps); a note says how many.
 
 The same item is collected again on the next night (the window overlaps); the dashboard queries
@@ -103,7 +106,7 @@ MAX_VERDICT_BYTES = 2_000_000
 MAX_CHECKS_PER_RUN = 100
 MAX_HEAD_LOOKUPS = 100     # open Dependabot pull requests whose head verdict is looked up
 MAX_BATCH_BYTES = 900_000  # one Logs Ingestion call takes at most 1 MB
-RUNS_MAX_CALLS = 400       # API calls of the runs collector per night
+RUNS_MAX_CALLS = 600       # API calls of the runs collector per night
 PRS_MAX_CALLS = 120        # API calls of the pull request collector per night
 RESERVE_CALLS = 300        # stop while the token still has this many calls left this hour
 RECENT_HOURS = 24          # runs newer than this were not read by the previous night
@@ -633,9 +636,11 @@ def run_rows_checked(api, repo: str, now: datetime) -> tuple[list[dict], list[st
     left = [r for r in order if r["id"] not in done]
     recent = [r for r in left if is_recent(r)]
     if stop.reason == RATE_REASON or recent:
-        return rows, notes, "; ".join(x for x in (
+        text = "; ".join(x for x in (
             f"{stop}; {len(left)} runs not read, {len(recent)} of them from the last {RECENT_HOURS} hours (no row tonight)",
             listing_error) if x)
+        # Out of budget on a busy repo is partial, not a failure: the rows read are kept (see _collect).
+        return rows, notes, (Partial(text) if stop.reason == BUDGET_REASON and not listing_error else text)
     notes.append(f"{stop}; {len(left)} runs older than {RECENT_HOURS} hours not read again (read the night before)")
     return rows, notes, listing_error
 
@@ -730,6 +735,11 @@ def _write(out: Path, rows: list[dict]) -> None:
             fh.write(json.dumps(r, sort_keys=True) + "\n")
 
 
+class Partial(str):
+    """A problem that is a partial result, not a failure: the call budget ended before every run was
+    read. The marker is WARN, a ::warning:: names what was left, and the job still passes."""
+
+
 def _collect(name: str, fn, repo: str, out: Path) -> int:
     """fn returns (rows, notes) or (rows, notes, problem). A problem (the call budget or the rate
     limit ran out before the collection was complete) keeps the rows read so far and makes the
@@ -751,6 +761,10 @@ def _collect(name: str, fn, repo: str, out: Path) -> int:
         return 2
     for n in notes:
         print(f"::notice::{n}")
+    if isinstance(problem, Partial):
+        _write(out, rows + [marker(name, repo, "WARN", len(rows), "; ".join([str(problem)] + notes))])
+        print(f"::warning title=collector {name}::{problem}")
+        return 0
     if problem:
         _write(out, rows + [marker(name, repo, "ERROR", len(rows), "; ".join([problem] + notes))])
         print(f"::error title=collector {name}::{problem}")

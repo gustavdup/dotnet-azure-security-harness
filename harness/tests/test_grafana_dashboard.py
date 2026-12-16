@@ -108,7 +108,7 @@ def test_panel_ids_are_unique(key):
 def test_header_links_to_the_other_two(key):
     links = DASHES[key]["links"]
     assert [l["url"] for l in links] == [B.link_marker(k) for k in B.DASHBOARDS if k != key]
-    nav = DASHES[key]["panels"][1]
+    nav = DASHES[key]["panels"][0]
     assert nav["type"] == "text" and all(B.link_marker(k) in nav["options"]["content"] for k in B.DASHBOARDS if k != key)
     bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
     for k in B.DASHBOARDS:
@@ -214,22 +214,57 @@ def test_every_query_goes_through_the_variables():
 def test_layout_glossary_nav_tiles_then_panels_then_rows():
     for key, d in DASHES.items():
         top = d["panels"]
-        glossary = top[0]
+        glossary = top[-1]
         assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
         for word in ("PASS", "ERROR", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
             assert word in glossary["panels"][0]["options"]["content"], word
-        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Results schema: 3.3.0 columns missing"]
+        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Missing columns"]
         assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
-        "What the words mean", "Advisories", "Identity (Azure alerts)"]
-    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["What the words mean", "Versions and updates"]
+        "Advisories", "Identity (Azure alerts)", "What the words mean"]
+    assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "What the words mean"]
     assert [p["title"] for p in ACTIVITY["panels"] if p["type"] == "row"] == ["What the words mean"]
+
+
+def test_no_plain_panel_follows_a_collapsed_row_without_another_row_between():
+    # The portal gives every non-row panel after a row to that row, so a folded row must not be followed by panels.
+    for key, d in DASHES.items():
+        after_collapsed = False
+        for p in d["panels"]:
+            if p["type"] == "row":
+                after_collapsed = p["collapsed"]
+            else:
+                assert not after_collapsed, f"{key}: {p['title']!r} would be swallowed by a collapsed row"
+        assert d["panels"][-1]["type"] == "row" and d["panels"][-1]["collapsed"] is True, key
+        assert d["panels"][0]["type"] != "row", key
+
+
+def test_titles_fit_their_panels_tables_are_tall_enough_and_the_grid_has_no_overlaps():
+    for key, d in DASHES.items():
+        plain = [p for p in d["panels"] if p["type"] != "row"]
+        cells = set()
+        for p in plain:
+            g = p["gridPos"]
+            assert len(p["title"]) <= int(4.5 * g["w"]), f"{key}: {p['title']!r} is too long for {g['w']} columns"
+            if p["type"] == "table":
+                assert g["h"] >= B.MIN_TABLE_H - 2, f"{key}: {p['title']!r} is too short to show its rows"
+            if p["type"] == "stat":
+                assert g["h"] >= 4
+            for x in range(g["x"], g["x"] + g["w"]):
+                for y in range(g["y"], g["y"] + g["h"]):
+                    assert (x, y) not in cells, f"{key}: {p['title']!r} overlaps another panel"
+                    cells.add((x, y))
+        # panels sharing a grid row are equally tall
+        rows = {}
+        for p in plain:
+            rows.setdefault(p["gridPos"]["y"], set()).add(p["gridPos"]["h"])
+        assert all(len(h) == 1 for h in rows.values()), key
 
 
 def test_roadmap_panels_are_where_the_roadmap_puts_them():
     titles = {k: {p["title"] for p in panels_of(d)} for k, d in DASHES.items()}
-    assert {"Open page alerts", "Main blocked", "Overdue Dependabot alerts", "Open critical and high Dependabot alerts",
-            "Failed security updates (Dependabot could not open a fix)",
+    assert {"Open page alerts", "Main blocked", "Overdue alerts", "Open critical and high Dependabot alerts",
+            "Failed Dependabot security updates",
             "Dependabot security pull requests waiting for approval", "Suppressions expiring in 14 days"} <= titles["action"]
     assert {"Heartbeat: latest run and last success per workflow and repo", "Checks in ERROR (latest run)",
             "Delivery failures (7 days)", "Harness version per repo", "Update jobs (Dependabot must run every week)",
@@ -239,7 +274,7 @@ def test_roadmap_panels_are_where_the_roadmap_puts_them():
     assert {"Pull request gate outcomes per day", "Checks that block most (pull requests)",
             "Warnings per check over time (pull requests)", "Run durations and estimated minutes per workflow",
             "Minutes by gate mode (pull requests)", "Dependabot pull requests opened and merged",
-            "Gate minutes, last 30 days"} <= titles["activity"]
+            "Gate minutes (30d)"} <= titles["activity"]
 
 
 def test_snapshot_panels_read_the_newest_complete_collection():
@@ -428,6 +463,6 @@ def test_schema_tile_names_every_331_column_and_reads_only_the_table_definition(
     """An install whose table predates 3.3.0 sees why the new panels are empty: the tile counts the
     missing columns through getschema, never by naming a column that may not exist."""
     assert set(B.SCHEMA_330) <= schema_columns()
-    q = by_title(HEALTH, "Results schema: 3.3.0 columns missing")["targets"][0]["azureLogAnalytics"]["query"]
+    q = by_title(HEALTH, "Missing columns")["targets"][0]["azureLogAnalytics"]["query"]
     assert "| getschema" in q and all(f'"{c}"' in q for c in B.SCHEMA_330)
     assert f"Value = {len(B.SCHEMA_330)} - count()" in q
