@@ -365,7 +365,8 @@ pull request), then these.
   Logic App receiver, and that every action group has a receiver. `--workspace` takes the workspace
   name, not its id.
 - **First Checkov or WF-02 baseline.** With no baseline (or an empty one) on the base commit, a pull
-  request that changes only the baseline files and the `baselines:` key of `rollout.yml` is judged
+  request that changes only the baseline files (the `.json` files `baselines.checkov`, `.semgrep` and
+  `.workflows` name inside the settings folder) and the `baselines:` key of `rollout.yml` is judged
   against its own baseline, so it is green with a warning; any other file in it keeps the base-commit
   rule. The policy job notes which baseline the run used. Owner default; see README section 5.
 - **T2.** A plant that is found but warns inside a dated window (`ROW-WARN`) prints WARNED, counted
@@ -386,7 +387,8 @@ pull request), then these.
   `suppressions.yml` is the control. The base commit comes from the event payload (`base.sha`) and is
   not checked against the merge commit's first parent, so a re-run or a `ready_for_review` run can
   read scope from an older main. GH-GATEPROOF reads the issue events of each merged pull request with
-  the nightly's job token (`pull-requests: read`); the D19c sitting confirms that live. Two pull
+  the nightly's job token (`pull-requests: read`, which GitHub documents for that endpoint; the D19c
+  sitting confirms it live). Two pull
   requests on the same head commit, one into another branch (a fake run) and one into main (its
   real run deleted), are not told apart once the first is closed. GH-GATEPROOF does not page: add it to `page_allowed_checks` in
   `alert-routes.yml` and set `page_on_fail: true` in `checks.yml` if you want that.

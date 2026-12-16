@@ -73,3 +73,25 @@ def test_scope_changes_says_the_first_baseline_was_used(repo, capsys):
     out = capsys.readouterr().out
     assert "this run used the pull request's checkov baseline (a first baseline)" in out
     assert "This pull request changes what the gate checks::the dated checkov" not in out
+
+
+def test_a_baseline_entry_cannot_make_a_bicep_file_a_baseline_file(repo, tmp_path):
+    # The pull request names its new Bicep file as a "baseline" and baselines its own Checkov finding.
+    roll = yaml.safe_load(BASE_FILES[".harness/rollout.yml"])
+    for name in ("semgrep", "made_up"):
+        roll["baselines"][name] = {"file": "infra/storage.bicep", "expires": "2099-01-01", "owner": "x"}
+    repo.change({".harness/rollout.yml": yaml.safe_dump(roll), "infra/storage.bicep": "resource sa 'x@1' = {}\n",
+                 BL: json.dumps(KEY)})
+    assert not M._only_baseline_change(repo.base)
+    assert _pr07(repo, tmp_path)[1] == "new_findings"
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("f", ["baselines/checkov.json", ".harness/baselines/checkov.txt", ".harness/../infra/x.json"])
+def test_a_baseline_file_outside_the_settings_folder_or_not_json_does_not_count(repo, f):
+    roll = yaml.safe_load(BASE_FILES[".harness/rollout.yml"])
+    roll["baselines"]["checkov"]["file"] = f
+    repo.change({".harness/rollout.yml": yaml.safe_dump(roll), f.replace(".harness/../", ""): json.dumps(KEY)})
+    assert not M._only_baseline_change(repo.base), f

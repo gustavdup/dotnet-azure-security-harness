@@ -1015,8 +1015,9 @@ def _rollout_rel() -> str | None:
 
 
 def _only_baseline_change(base_ref: str) -> bool:
-    """True when the pull request changes only dated baseline files (the files rollout.yml baselines
-    names) and, in rollout.yml, only its baselines: key (3.3.1 F-04, owner default). Such a pull request
+    """True when the pull request changes only dated baseline files (the .json files rollout.yml
+    baselines.checkov, .semgrep and .workflows name inside the settings folder) and, in rollout.yml,
+    only its baselines: key (3.3.1 F-04, owner default). Such a pull request
     changes no code, Bicep or workflow, so every finding it shows was on the base commit already: the
     first baseline may land through a green gate. Anything else, or anything unreadable: False."""
     out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
@@ -1029,10 +1030,17 @@ def _only_baseline_change(base_ref: str) -> bool:
     head_roll = yaml_text(_head_read(roll_rel) or "") or {}
     if not isinstance(head_roll, dict):
         return False
+    # Only the three baseline kinds count, and only a .json file inside the settings folder: a baseline
+    # entry that names a Bicep, code or workflow file must never make that file "a baseline file".
+    folder = _settings_rel()
     files = set()
-    for b in (head_roll.get("baselines") or {}).values() if isinstance(head_roll.get("baselines"), dict) else ():
-        if isinstance(b, dict) and b.get("file"):
-            files.add(os.path.normpath(str(b["file"])))
+    roll_b = head_roll.get("baselines") if isinstance(head_roll.get("baselines"), dict) else {}
+    for name in BASELINE_NAMES:
+        b = roll_b.get(name)
+        f = os.path.normpath(str(b["file"])) if isinstance(b, dict) and b.get("file") else ""
+        if f.lower().endswith(".json") and folder not in (None, ".") and f.startswith(folder.rstrip("/") + "/") \
+                and ".." not in Path(f).parts:
+            files.add(f)
     for f in changed:
         if os.path.normpath(f) in files:
             continue

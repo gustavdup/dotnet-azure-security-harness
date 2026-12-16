@@ -110,6 +110,7 @@ suites:
     - anon-allowlist-backed-ok
     - a2-checkov-self-baseline
     - a2-checkov-base-baseline-ok
+    - y-checkov-baseline-names-bicep
     - y-checkov-first-baseline-ok
     - a2-bicep-outside-infra-dir
     - a2-project-outside-solution

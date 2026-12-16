@@ -976,6 +976,18 @@ def plant_checkov_first_baseline(r):
 plant_checkov_first_baseline.base = _weak_tls
 
 
+def plant_checkov_first_baseline_names_bicep(r):
+    """3.3.1 F-04 guard: the pull request adds the finding AND names its Bicep file as a "baseline"
+    (a semgrep entry), so every changed file would look like a baseline file. The rule needs .json
+    files inside the settings folder: the base-commit reading applies and the key is new."""
+    import yaml as _y
+    plant_checkov_self_baseline(r)
+    f = r / ".harness/rollout.yml"
+    roll = _y.safe_load(f.read_text())
+    roll.setdefault("baselines", {})["semgrep"] = {"file": "infra/main.bicep", "expires": "2027-01-10", "owner": "[Dev lead]"}
+    f.write_text(_y.safe_dump(roll, sort_keys=False))
+
+
 BASICAUTH_SITE = """resource site 'Microsoft.Web/sites@2023-12-01' = {
   name: 'uploader'
   location: 'westeurope'
@@ -1299,6 +1311,7 @@ SCENARIOS = {
     # 3.3.1 group A2: the gate reads its scope, baselines and clock from the base commit (pull request runs)
     "a2-checkov-self-baseline": (plant_checkov_self_baseline, ["iac"], ["BLOCK:PR-07:FAIL:new_findings"], PR_BASE),
     "a2-checkov-base-baseline-ok": (plant_checkov_base_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
+    "y-checkov-baseline-names-bicep": (plant_checkov_first_baseline_names_bicep, ["iac"], ["BLOCK:PR-07:FAIL:new_findings"], PR_BASE),
     "y-checkov-first-baseline-ok": (plant_checkov_first_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
     "a2-bicep-outside-infra-dir": (plant_bicep_outside_infra_dir, ["iac"],
                                    ["RESULT:PR-07:FAIL:bicep_outside_infra_dir", "NOTPASS:PR-07", "ROW-WARN:PR-07",
