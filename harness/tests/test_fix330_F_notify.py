@@ -105,3 +105,62 @@ def test_the_refusal_flag_is_only_yes(tmp_path, monkeypatch):
     monkeypatch.setenv(VM.REFUSED_ENV, "")
     code, payloads, checks = _notify(tmp_path, _good_verdict())
     assert {c["overall"] for c in checks} == {"PASS"}
+
+
+# --- the pr-gate notify job: A's archive-digest refusal (3.3.0 M34) still reaches a channel ------
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _notify_job():
+    import yaml
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-gate.yml").read_text(encoding="utf-8"))
+    return wf["jobs"]["notify"]["steps"]
+
+
+def _digest_step(tmp_path, digest, plant):
+    """Run the job's digest step as written, in a fake workspace; return (exit code, GITHUB_ENV)."""
+    import os
+    import subprocess
+    step = next(s for s in _notify_job() if s.get("name") == "Run archive matches the verdict job's digest")
+    ws = tmp_path / "ws"
+    (ws / "harness-out").mkdir(parents=True)
+    for rel, text in plant.items():
+        p = ws / "harness-out" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    genv = tmp_path / "github_env"
+    genv.write_text("")
+    r = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
+                       env={**os.environ, "DIGEST": digest, "GITHUB_WORKSPACE": str(ws), "GITHUB_ENV": str(genv),
+                            "HARNESS_HOME": str(ROOT / "harness")})
+    assert not (ws / "harness-out" / "archive").exists()
+    return r.returncode, genv.read_text()
+
+
+def test_a_forged_archive_is_refused_and_notify_sends_verdict_unreadable(tmp_path, monkeypatch):
+    """Plant: a PASS verdict that is not the verdict job's archive. The step refuses it (exit 3),
+    flags the refusal, and notify then sends HX-RESULTS INFRA verdict_unreadable, never PASS."""
+    code, genv = _digest_step(tmp_path, "0" * 64, {"archive/verdict.json": _good_verdict()})
+    assert code == 3 and genv.strip() == "HARNESS_ARCHIVE_REFUSED=yes"
+    monkeypatch.setenv("HARNESS_ARCHIVE_REFUSED", "yes")
+    code, payloads, checks = _notify(tmp_path / "n")
+    _assert_synthetic(payloads, checks, "verdict_unreadable")
+
+
+def test_no_download_and_no_digest_sends_verdict_missing(tmp_path, monkeypatch):
+    code, genv = _digest_step(tmp_path, "", {})
+    assert code == 3 and genv == ""
+    monkeypatch.delenv("HARNESS_ARCHIVE_REFUSED", raising=False)
+    code, payloads, checks = _notify(tmp_path / "n")
+    _assert_synthetic(payloads, checks, "verdict_missing")
+
+
+def test_steps_notify_needs_run_after_a_refused_archive():
+    steps = {s.get("name") or s.get("id"): s for s in _notify_job()}
+    for name in ("Restore notify state", "Restore history", "Logs Ingestion token", "notify", "Save notify state",
+                 "Save history"):
+        assert str(steps[name].get("if", "")).startswith("always()"), name
+    assert steps["Azure login (OIDC)"]["if"] == "always() && env.AZURE_ON == 'true'"
+    assert steps["Run archive from verdict"]["continue-on-error"] is True
+    assert "exit 3" in steps["Run archive matches the verdict job's digest"]["run"]   # the job stays red

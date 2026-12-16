@@ -1238,25 +1238,32 @@ jobs:
         run: |
           got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
           if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
-            # Not the archive the verdict job wrote (3.3.0 fix M34): nothing is sent from it.
+            # Not the archive the verdict job wrote (3.3.0 fix M34): nothing is sent from it. Notify
+            # still runs and sends HX-RESULTS INFRA: verdict_unreadable when something was downloaded
+            # and refused, verdict_missing when there was nothing (3.3.0, M15).
+            for d in archive results findings; do
+              if [ -e "$GITHUB_WORKSPACE/harness-out/$d" ]; then echo "HARNESS_ARCHIVE_REFUSED=yes" >> "$GITHUB_ENV"; break; fi
+            done
             rm -rf "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/findings"
             echo "::error title=harness::the run archive does not match the verdict job's digest; it is not used"
             exit 3
           fi
       - name: Restore notify state
+        if: always()                   # also after a refused archive: notify sends the INFRA row (M15)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/notify
           key: harness-notify-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: harness-notify-pr-gate-
       - name: Restore history
+        if: always()
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/history/pr-gate.json
           key: harness-history-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: harness-history-pr-gate-
       - name: Azure login (OIDC)
-        if: env.AZURE_ON == 'true'
+        if: always() && env.AZURE_ON == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
