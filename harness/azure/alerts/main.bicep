@@ -106,6 +106,16 @@ param enableEntraRules bool = true
 @description('false: the AzureActivity rules (W-3, W-4, N-5, N-6) are not created, for a workspace that receives no Activity Log (no subscription export to it). They could never fire there.')
 param enableActivityRules bool = true
 
+@description('W-4b: hours without any AuditLogs row before the Entra export counts as gone, 24 to 48. A small or quiet tenant can go a day without a directory event; Azure limits a log alert window to 2 days, so 48 is the most.')
+@minValue(24)
+@maxValue(48)
+param auditLogsSilentHours int = 48
+
+@description('W-4c: hours without any AzureActivity row before the Activity Log export counts as gone, 24 to 48 (the same 2-day limit).')
+@minValue(24)
+@maxValue(48)
+param activityLogSilentHours int = 48
+
 // ---- W-5 and N-3 (App Insights fallback for UptimeRobot) ---------------------------------------
 
 @description('Existing Application Insights resource id for availability tests. Empty: no tests.')
@@ -375,8 +385,10 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
         }
         Wait: {
           type: 'Wait'
+          // Every outcome of Record_pending (3.3.0 final, R3-16): a timed-out or skipped record must
+          // not stop the escalation.
           runAfter: {
-            Record_pending: [ 'Succeeded', 'Failed' ]
+            Record_pending: [ 'Succeeded', 'Failed', 'TimedOut', 'Skipped' ]
           }
           inputs: {
             interval: {
@@ -571,9 +583,10 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 // ============================================================================ alert rules
-// Each query keeps only rows ingested since the previous run (__FRESH__ becomes
-// ingestion_time() > ago(<evaluationFrequencyMinutes>m)), over a 2-hour window, so a late AuditLogs
-// or AzureActivity row (ingestion delay) is still caught once. Stateless: every new row alerts.
+// Each query keeps only rows ingested since the previous run plus 5 minutes (__FRESH__ becomes
+// ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m), M29 below), over a 2-hour window, so a
+// late AuditLogs or AzureActivity row (ingestion delay) is still caught. Stateless: every new row
+// alerts, and a row ingested in the 5-minute overlap of two runs alerts twice, by design.
 //
 // W-4 and Entra: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
 // operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
@@ -605,6 +618,10 @@ var rules = [
 AuditLogs
 | where __FRESH__
 | where Category == "RoleManagement" and Result == "success"
+// "Add member to role completed (PIM activation)" is a PIM service event whose role name is the
+// target's displayName, not a Role.DisplayName property, so the filter below never matches it; the
+// activation is still caught through the directory's own "Add member to role" event (3.3.0 final
+// review). An eligible assignment pages only when it is activated.
 | where OperationName in ("Add member to role", "Add eligible member to role", "Add member to role completed (PIM activation)", "Add scoped member to role")
 | mv-expand Target = TargetResources
 | mv-expand Prop = Target.modifiedProperties
@@ -614,7 +631,10 @@ AuditLogs
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
 | project TimeGenerated, OperationName, Role, Actor, CorrelationId
 | union (
-    // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles.
+    // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles. VERIFY the
+    // property name Group.DisplayName in a test tenant: it matches every community example and the
+    // event shape (Group.ObjectID, Group.DisplayName on the user target), but no Microsoft page
+    // states it (3.3.0 final review). Empty privilegedGroups: this half matches nothing.
     AuditLogs
     | where __FRESH__
     | where Category == "GroupManagement" and Result == "success" and OperationName == "Add member to group"
@@ -642,8 +662,11 @@ AuditLogs
 | where OperationName in ("Add service principal credentials", "Update service principal credentials")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
     // 3.3.0 (M30): a federated identity credential (tokens for the app with no secret) is logged as
-    // a plain "Update application" whose modified property is FederatedIdentityCredentials (VERIFY
-    // the property name in a test tenant).
+    // a plain "Update application" whose modified property is FederatedIdentityCredentials. The
+    // property name is confirmed (3.3.0 final review) by two vendor detection rules written against
+    // real Entra audit events (Elastic "Entra ID Federated Identity Credential Issuer Modified",
+    // Datadog's default rule for the same event); Microsoft's audit reference lists activity names
+    // only. A credential on a user-assigned managed identity is an ARM write: W-4 has it.
     or (OperationName startswith "Update application" and tostring(TargetResources) has "FederatedIdentityCredentials")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor, CorrelationId
@@ -817,26 +840,28 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 
 // ============================================================================ W-4b and W-4c: a source went quiet
 // 3.3.0 (I14). Hourly and stateful, like the missed-run rules: one alert when the table has had no
-// row for the window, resolved by itself when rows arrive again. AuditLogs always has directory
-// housekeeping within a day; a quiet subscription can go a day without an Activity Log entry, so
-// AzureActivity gets two days. Notify, not page: a quiet table is not always an attack.
+// row for the set number of hours, resolved by itself when rows arrive again. 3.3.0 final (R3-20):
+// the hours are parameters (auditLogsSilentHours, activityLogSilentHours), 48 by default: a small
+// tenant can go a day without a directory event and a quiet subscription a day or two without an
+// Activity Log entry. 48 hours is the most a log alert can see (its window is at most 2 days).
+// Notify, not page: a quiet table is not always an attack.
 var silentRules = [
   {
     legacy: 'harness-w4b-audit-logs-silent'
     suffix: 'w4b-entra-audit-log-silent'
     item: 'W-4b'
     entra: true
-    display: 'Security harness: no Entra AuditLogs for 24 hours, the Entra export may be gone (W-4b)'
-    query: 'union isfuzzy=true (AuditLogs | where TimeGenerated > ago(24h) | count) | summarize rows = sum(Count) | where rows == 0'
-    window: 'P1D'
+    display: 'Security harness: no Entra AuditLogs for ${auditLogsSilentHours} hours, the Entra export may be gone (W-4b)'
+    query: 'union isfuzzy=true (AuditLogs | where TimeGenerated > ago(${auditLogsSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
+    window: 'P2D'
   }
   {
     legacy: 'harness-w4c-activity-log-silent'
     suffix: 'w4c-activity-log-silent'
     item: 'W-4c'
     entra: false
-    display: 'Security harness: no Activity Log for 2 days, the subscription export may be gone (W-4c)'
-    query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(2d) | count) | summarize rows = sum(Count) | where rows == 0'
+    display: 'Security harness: no Activity Log for ${activityLogSilentHours} hours, the subscription export may be gone (W-4c)'
+    query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(${activityLogSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
     window: 'P2D'
   }
 ]
@@ -911,6 +936,43 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
 }
 
 // ============================================================================ W-5 and N-3 web tests
+
+// 3.3.0 final (R3-16): a failed run of the escalation Logic App (its "sent" row refused: a role
+// assignment not there yet, a recreated DCR, throttling) would page nobody, since the backup is
+// paged only through that row. This metric alert pages the backup directly on any failed run.
+resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (enableEscalation) {
+  name: legacyNames ? 'harness-escalation-run-failed' : '${rulePrefix}-escalation-run-failed'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'Security harness: the escalation Logic App run failed, so a page may not reach the backup (paging the backup)'
+    severity: 0
+    enabled: true
+    scopes: [ escalation.id ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'RunsFailed'
+          metricName: 'RunsFailed'
+          metricNamespace: 'Microsoft.Logic/workflows'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: [
+      {
+        actionGroupId: agBackup.id
+      }
+    ]
+  }
+}
 
 var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true }]
 var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false }]

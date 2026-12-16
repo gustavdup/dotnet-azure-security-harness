@@ -5,6 +5,7 @@ Nothing here touches the network, so all of it is unit tested.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -408,11 +409,13 @@ def read_oidc_subject_prefix(runner, owner: str, repo: str) -> tuple[str, str]:
 
 def fic_name(owner: str, repo: str, environment: str) -> str:
     """Federated credential name: github-<owner>-<repo>-<environment>, every character other than
-    a letter, digit, - or _ replaced by -, at most 120 characters. The same as fic_name() in
+    a letter, digit, - or _ replaced by -, the first 110 characters, then - and 8 characters of a sha256 of
+    lower(owner/repo):environment, so a-b/c and a/b-c never share a name (3.3.0 final, R3-18). The same as fic_name() in
     harness/azure/setup.sh, so the credential this prints is the one setup.sh creates (one per repo
     and environment, so several repos can share one managed identity)."""
     raw = f"{owner}-{repo}-{environment}"
-    return ("github-" + re.sub(r"[^A-Za-z0-9_-]", "-", raw))[:120]
+    h = hashlib.sha256(f"{owner}/{repo}".lower().encode() + b":" + environment.encode()).hexdigest()[:8]
+    return ("github-" + re.sub(r"[^A-Za-z0-9_-]", "-", raw))[:110] + "-" + h
 
 
 def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[FederatedCredential]:

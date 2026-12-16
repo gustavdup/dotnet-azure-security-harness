@@ -39,6 +39,9 @@ param activityDashboardName string = '${dashboardName}-activity'
 @description('Region for the dashboards. Defaults to the resource group region.')
 param location string = resourceGroup().location
 
+@description('Repos (OWNER/REPO) whose advisory watch runs once a day (the harness repo itself): their Heartbeat and Late workflows limit is 30 hours, not 10. setup.sh: DAILY_WATCH_REPOS.')
+param dailyWatchRepos array = []
+
 @description('Tags on the dashboards (setup.sh: workload, harness-install, managed-by).')
 param tags object = {}
 
@@ -61,24 +64,33 @@ var actionJson = string(loadJsonContent('dashboard-action.json'))
 var healthJson = string(loadJsonContent('dashboard-health.json'))
 var activityJson = string(loadJsonContent('dashboard-activity.json'))
 
-// The same five replacements in each (plain variables, not a user-defined function, so the
+// The daily-watch list (3.3.0 final, R3-8): the JSON carries dynamic(['harness-daily-watch-repos']),
+// a list that matches no repo (so a hand import works); it becomes 'owner/a','owner/b' here, or
+// nothing. Repo names hold letters, digits, '.', '_', '-' and one '/': never a quote.
+var dailyWatchMarker = '\'harness-daily-watch-repos\''
+var dailyWatchKql = join(map(dailyWatchRepos, r => '\'${r}\''), ',')
+
+// The same six replacements in each (plain variables, not a user-defined function, so the
 // compiled template keeps the classic language version that installs already deploy).
 var sub = subscription().subscriptionId
-var actionDefinitionJson = replace(replace(replace(replace(replace(actionJson,
+var actionDefinitionJson = replace(replace(replace(replace(replace(replace(actionJson,
   'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action', actionUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
-var healthDefinitionJson = replace(replace(replace(replace(replace(healthJson,
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl),
+  dailyWatchMarker, dailyWatchKql)
+var healthDefinitionJson = replace(replace(replace(replace(replace(replace(healthJson,
   'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action', actionUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
-var activityDefinitionJson = replace(replace(replace(replace(replace(activityJson,
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl),
+  dailyWatchMarker, dailyWatchKql)
+var activityDefinitionJson = replace(replace(replace(replace(replace(replace(activityJson,
   'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action', actionUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-activity', activityUrl)
+  'https://portal.azure.com/#harness-dashboard-activity', activityUrl),
+  dailyWatchMarker, dailyWatchKql)
 
 var dashboardTags = union(tags, {
   GrafanaDashboardTags: 'security-harness'
