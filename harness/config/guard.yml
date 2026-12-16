@@ -4,8 +4,9 @@ version: 1
 # Where the app lives (solution, global.json, infra/, test projects, the login allowlist) is in
 # harness/config/app.yml.
 
-# ABP-04: extra methods that may be called anonymously, for repos without the login allowlist
-# (app.yml anonymous_allowlist_file). Same format: Namespace.Class.Method # reason.
+# ABP-04: extra methods that may be called anonymously. The harness's own list only: in a product
+# repo each method needs an active PR-05 suppression (suppressions.yml, owner, reason, expiry);
+# a .harness/guard.yml entry without one fails HX-SUPPRESS. Format: Namespace.Class.Method # reason.
 harness_anonymous_allowlist: []
 
 # PR-04-KEYS: key material by file name (ABP-08). The one list of key file types: the Gitleaks
