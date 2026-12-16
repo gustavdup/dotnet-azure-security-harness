@@ -17,8 +17,7 @@ REPO = HARNESS.parent
 AW = HARNESS / "github" / "advisory-watch"
 AZ = {"AZURE_MONITOR_DCR_ENDPOINT": "https://x.ingest.monitor.azure.com", "AZURE_MONITOR_DCR_ID": "dcr-0",
       "AZURE_MONITOR_TOKEN": "t", "GITHUB_RUN_ID": "9"}
-LEAD_OWNED = {"harness/CHANGELOG.md", "harness/VERSION", "harness/docs/TODO.md", "harness/docs/GAPS.md",
-              "harness/docs/ROADMAP-3.3.md", "harness/docs/ROADMAP-3.4.md"}
+LEAD_OWNED = {"harness/CHANGELOG.md"}  # release history keeps the old word
 
 
 def pay(**kw):

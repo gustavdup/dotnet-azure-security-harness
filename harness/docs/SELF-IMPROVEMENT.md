@@ -32,12 +32,47 @@ Moved out of this file: it is a 3.5 feature, the drill suite ([ROADMAP-3.4.md](R
 
 ### 2. Coverage drift check
 
-**Why:** new code (endpoints, projects, infra, workflows, languages) can land outside every check. Full design in [GAPS.md](GAPS.md) section F (moves here when built).
+**Why:** new code (endpoints, projects, infra, workflows, languages) can land outside every check. The full design is under "Design" below.
 
 - Own workflow "Harness coverage check": on pushes to `main` that touch structural files, weekly, and manual. Not on PRs.
 - Deterministic detection, no AI in detection; one issue per new uncovered item (label `harness-coverage`), one Azure row; "accepted gaps" list with owner and expiry.
 - Optional AI analysis per item (GitHub Models, no Copilot seat) for the plan in the issue body.
 - Effort: S/M, endpoint detection M.
+
+#### Design
+
+A nightly check that inventories the repo and reports anything new that the harness does not cover. Warn only, never block; routed to the harness owner and the "Harness health" dashboard. Optionally also an information-only note on the PR that adds it.
+
+| New in the codebase | Why uncovered | Signal |
+|---|---|---|
+| New ecosystem | No gate or Dependabot entry | `package.json` with an SPA, `Dockerfile`, `requirements.txt` |
+| New project type | Type-specific rules missing | Azure Functions, Blazor, worker service |
+| Infra outside `infra_dir` | Checkov scans that folder only | `.bicep`, `.tf`, ARM JSON elsewhere |
+| Solution or project not in `app.yml` | Not built or analysed | second `.sln`/`.slnx`, stray `.csproj` |
+| Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
+| New public endpoints | No security test covers them | controllers or app service methods outside the login allowlist (UnauthenticatedRejectionTests) |
+| New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |
+| New workflows | Not harness callers | workflows using `secrets.` or `azure/login` |
+| New languages | No Semgrep rules | `.ts`, `.py`, `.ps1` |
+
+Design notes:
+- Detection is deterministic code (same answer every run, no licence, covered by self-tests). No AI in the detection.
+- Compare the inventory with `app.yml`, `checks.yml`, Dependabot config and rule sets; report only new, uncovered items. An "accepted gaps" list (owner, expiry) stops repeat noise.
+- Extends what HX-VERSIONS already does for package ecosystems.
+- Endpoint detection is the hard part (needs ABP routing conventions). Everything else is S/M effort; endpoints M.
+
+#### Decided shape (not scheduled)
+
+- **Own workflow**, "Harness coverage check", not part of the nightly: different cadence and permissions (`issues: write`, `models: read`).
+- **Triggers:** push to main touching structural files (`*.csproj`, `*.sln*`, `package.json`, `Dockerfile`, `infra/**`, `.github/workflows/**`, controllers and app services), weekly as a backstop, and manual. Not on PRs.
+- **AI analysis per new drift item** (GitHub Models from Actions, no Copilot seat): what changed and in which commit or PR, whether an existing check partly covers it or nothing does, why, and a plan (extend check X, add a new check, write a security test, or accept with reason and expiry). Confirm GitHub Models availability on the plan and that sending code snippets is acceptable.
+- **Where it goes:** one GitHub issue per drift item (label `harness-coverage`, the markdown plan as the issue body; durable, searchable, closes when fixed) plus one Azure row with the issue link for the "Harness health" dashboard, and on "Action needed" when risky.
+
+#### Copilot for the fix, not the detection (optional, later)
+
+Tracked as item 7 below.
+
+When a gap is found, the nightly opens one issue per gap (label `harness-coverage`, max about 3 a night) and assigns it to the Copilot coding agent, which drafts a PR: Dependabot entry, `app.yml` / `test_globs` fix, or, most valuable, the missing security test for a new endpoint. The PR goes through the normal gate and code-owner review and is never auto-merged. Needs a paid Copilot plan (Pro+, Business or Enterprise) and uses Actions minutes. Same pattern as Copilot fix PRs for nightly security findings.
 
 ### 3. Escape tracking
 

@@ -986,7 +986,7 @@ ACTIVITY_TILES = [
 | where started_at > ago(30d)
 | summarize Value = sum(billable_minutes), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""",
          pos(8, 0, 4, 4), "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above "
-         "about 2,000 a month: see the gate restructure note in GAPS.md.", "Workflow runs", warn_at=2000, colour="yellow"),
+         "about 2,000 a month: see the gate restructure note in TODO.md.", "Workflow runs", warn_at=2000, colour="yellow"),
     stat("Draft share of gate minutes %", f"""{PR_RUNS}
 | summarize Value = round(100.0 * sumif(billable_minutes, mode == "draft") / sum(billable_minutes), 0),
     link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""", pos(12, 0, 4, 4),
@@ -1053,7 +1053,7 @@ ACTIVITY = [
           links={"Workflow": ("link_workflow", "Workflow runs")}),
     bars("Estimated minutes per day by workflow", f"""{RUNS}
 | summarize Minutes = sum(billable_minutes) by TimeGenerated = bin(started_at, 1d), workflow
-| order by TimeGenerated asc""", pos(0, 28, 14, 8), "Input for the gate restructure trigger in GAPS.md (about 2,000 "
+| order by TimeGenerated asc""", pos(0, 28, 14, 8), "Input for the gate restructure trigger in TODO.md (about 2,000 "
          "gate minutes a month)."),
     bars("Dependabot pull requests opened and merged", f"""let p = {T}
 {F_TIME}

@@ -50,7 +50,7 @@ def _zip(members: dict) -> bytes:
 
 
 def _verdict(overall="PASS", rows=None, **extra):
-    return {"workflow": "pr-gate", "overall": overall, "harness_version": "3.3.1", **extra,
+    return {"workflow": "pr-gate", "overall": overall, "harness_version": "3.3.0", **extra,
             "rows": rows if rows is not None else [
                 {"check_id": "PR-04", "outcome": "PASS", "reason": ""},
                 {"check_id": "PR-02", "outcome": "WARN", "reason": "warn_mode"},
@@ -161,7 +161,7 @@ def test_run_rows_shape():
     runs = {r["run_id"]: r for r in by["pr_run"]}
     assert set(runs) == {"1001", "1002"}                 # codeql is not a gate run
     assert runs["1001"]["overall"] == "PASS" and runs["1001"]["mode"] == "full" and runs["1001"]["warnings"] == 1
-    assert runs["1001"]["harness_version"] == "3.3.1" and runs["1001"]["pr_number"] == 51
+    assert runs["1001"]["harness_version"] == "3.3.0" and runs["1001"]["pr_number"] == 51
     assert runs["1002"]["overall"] == "MISSING" and runs["1002"]["mode"] == "full"   # no archive: never a pass
     checks = [r for r in by["pr_check"] if r["run_id"] == "1001"]
     assert [(c["check_id"], c["outcome"], c["mode"]) for c in checks] == [
@@ -216,7 +216,7 @@ def test_archive_values_are_checked_and_injected_fields_dropped():
             {"check_id": "PR-05", "outcome": "PWNED"},
             {"check_id": "PR-06", "outcome": "WARN", "reason": "<script>alert(1)</script>"},
             "not a dict"]
-    a = C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict("BOGUS", rows, harness_version="3.3.1\n<b>")}))
+    a = C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict("BOGUS", rows, harness_version="3.3.0\n<b>")}))
     assert a["overall"] == "UNKNOWN" and a["harness_version"] is None
     assert a["checks"] == [{"check_id": "PR-04", "outcome": "PASS", "reason": None},
                            {"check_id": "PR-06", "outcome": "WARN", "reason": None}]
@@ -335,7 +335,7 @@ def test_batches_stay_under_the_ingestion_limit():
     row = C.clean_row({"RecordType": "pr_check", "repo": "o" * 39 + "/" + "r" * 100, "check_id": "PR-01-MED",
                        "outcome": "NOT_CONFIGURED", "reason": "r" * 60, "run_url": "https://github.com/" + "x" * 200,
                        "commit": "a" * 40, "workflow": "pr-gate", "run_id": "9" * 12, "started_at": "2026-12-14T10:00:00Z",
-                       "event": "pull_request", "mode": "draft", "pr_number": 99999, "attempt": 3, "harness_version": "3.3.1"})
+                       "event": "pull_request", "mode": "draft", "pr_number": 99999, "attempt": 3, "harness_version": "3.3.0"})
     rows = [row] * (C.MAX_RUNS * C.MAX_CHECKS_PER_RUN // 10)
     parts = C.batches(rows)
     assert len(parts) > 1 and sum(map(len, parts)) == len(rows)
