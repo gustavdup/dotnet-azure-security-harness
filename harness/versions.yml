@@ -69,7 +69,7 @@ components:
   - { id: actionlint, name: actionlint (validation only), type: scanner-image, pinned_in: harness/images/actionlint/Dockerfile,
       updated_by: docker-scanners, latest_from: { github_release: rhysd/actionlint },
       advisories: { ecosystem: go, package: github.com/rhysd/actionlint },
-      reason: "Run by hand before a workflow change (harness/docs/BUILD-NOTES.md); no workflow runs it" }
+      reason: "Lints the workflows and the caller templates in the harness repo's own gate (HX-ACTIONLINT, pr-gate selftest job)" }
   - { id: azure-cli, name: Azure CLI image (validation only), type: scanner-image, pinned_in: harness/images/azure-cli/Dockerfile,
       updated_by: docker-scanners, latest_from: { github_release: Azure/azure-cli, tag_prefix: "azure-cli-" },
       advisories: { ecosystem: pip, package: azure-cli },

@@ -72,7 +72,7 @@ rules:
   wf-harness-missing: "Restore .github/workflows/pr-gate.yml from harness/templates/caller/pr-gate.yml (it must call the harness pr-gate at a release SHA)."
   wf-top-permissions: "Add permissions: {} at the top of the workflow and give each job only what it needs."
   wf-reusable-unpinned: "Pin the reusable workflow to a full commit SHA (owner/repo/.github/workflows/x.yml@<40-char sha> # vX.Y.Z)."
-  wf-check-write: "Remove checks: write, statuses: write and write-all from the job's permissions; the harness reports the only required check."
+  wf-check-write: "Remove checks: write, statuses: write and write-all from the job's permissions and from the workflow's top-level permissions; the harness reports the only required check."
   wf-timeout: "Add timeout-minutes to the job."
   wf-runner: "Run pull_request jobs on GitHub-hosted runners (ubuntu-24.04); a self-hosted or VNet runner would run untrusted code inside your network."
   wf-secrets-on-pr: "Do not read secrets in a job that runs on pull_request, or add an if: that excludes pull_request (for example github.event_name == 'push')."
