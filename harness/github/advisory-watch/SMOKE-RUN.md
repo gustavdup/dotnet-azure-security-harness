@@ -32,7 +32,7 @@ No feed was INFRA in the final run.
 - 5 MSRC critical matches on internet-facing components: CVE-2026-135352 and CVE-2026-139922 (.NET QUIC, `dotnet-runtime`), CVE-2026-109484 (Azure App Service for Linux), CVE-2026-109490 and CVE-2026-120777 (`entra-id`).
 - 1 GitHub Advisory Database critical: GHSA-xgmw-vgg5-rr4v (the same .NET QUIC CVE, through the runtime pack packages).
 
-KEV gives no version ranges, so these historical FortiOS entries would page even with a real FortiOS version in the manifest. That is why the first CI run must be `--baseline`.
+KEV gives no version ranges, so these historical FortiOS entries would page even with a real FortiOS version in the manifest. From 3.3.0 a `--baseline` run no longer absorbs them: KEV and paging matches alert on a baseline run too (the baseline holds back the non-KEV history only), so expect these pages once and record each as affected or not affected.
 
 ### Low-confidence matches (Teams only, 7)
 

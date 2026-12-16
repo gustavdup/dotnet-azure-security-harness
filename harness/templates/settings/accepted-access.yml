@@ -14,7 +14,15 @@
 # apart). An expired entry accepts nothing, so the finding returns. An invalid entry makes
 # GH-ACCESS INFRA (never PASS). A key names the permission too: when read access becomes admin,
 # the old entry no longer matches.
+#
+# baseline_recorded_at: after the first GH-ACCESS run, remove the access that is not expected,
+# accept every expected high entry below, then commit this line (the date of that run). From then
+# on, losing the saved state (anyone with write access can clear the actions cache) is not a new
+# baseline: every high entry that is not accepted below is a finding (state_lost) until it is
+# accepted or removed. To re-baseline on purpose, remove
+# this line in a reviewed pull request, let one nightly run, then commit it again.
 version: 1
+# baseline_recorded_at: 2027-01-04
 
 accepted: []
 # Example (remove the [] above and uncomment):

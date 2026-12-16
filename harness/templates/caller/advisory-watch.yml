@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: "Seed the state from the current feeds without alerting (first run, or after a manifest change)"
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is INFRA"
         type: boolean
         default: false
 
