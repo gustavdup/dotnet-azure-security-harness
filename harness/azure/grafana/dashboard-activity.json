@@ -1500,7 +1500,7 @@
    "id": 11,
    "type": "table",
    "title": "Minutes by gate mode (pull requests)",
-   "description": "draft: quick checks only (3.2.1 draft mode). full: the whole gate. Minutes are estimated: each job rounded up to a whole minute.",
+   "description": "draft: quick checks only (3.2.1 draft mode). full: the whole gate. Minutes are estimated: each job rounded up to a whole minute. Click a row for the newest run of that mode.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1520,7 +1520,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc",
+      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"pr_run\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, run_id, attempt\n| extend Gate = case(\n    overall == \"PASS\" and (conclusion != \"success\" or mode != \"full\"), \"ERROR\",\n    overall in (\"FAIL\", \"DRAFT\") and conclusion == \"success\", \"ERROR\",\n    overall == \"PASS\" and warnings > 0, \"PASS with warnings\", overall == \"PASS\", \"PASS\", overall == \"FAIL\", \"BLOCKED\",\n    overall == \"DRAFT\", \"DRAFT\", \"ERROR\")\n| where event == \"pull_request\"\n| summarize Runs = count(), Minutes = sum(billable_minutes), [\"Median minutes\"] = percentile(duration_s, 50) / 60.0,\n    arg_max(TimeGenerated, repo, run_id, run_url, workflow) by Mode = coalesce(mode, \"unknown\")\n| extend [\"Median minutes\"] = round([\"Median minutes\"], 1)\n| order by Minutes desc\n| project Mode, Runs, Minutes, [\"Median minutes\"], link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")",
       "resources": [
        "$workspace"
       ],
@@ -1825,6 +1825,42 @@
        {
         "id": "custom.hidden",
         "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Mode"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Runs"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "GitHub Actions run",
+          "url": "${__data.fields.link_run}",
+          "targetBlank": true
+         }
+        ]
        }
       ]
      }

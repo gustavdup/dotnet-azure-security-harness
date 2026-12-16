@@ -84,7 +84,7 @@ def test_generated_files_are_current():
 
 def test_three_dashboards_keep_the_resource_names_and_uids():
     assert {k: d["uid"] for k, d in DASHES.items()} == {
-        "action": "security-harness", "health": "security-harness-health", "activity": "security-harness-activity"}
+        "action": "security-harness-action", "health": "security-harness-health", "activity": "security-harness-activity"}
     for d in DASHES.values():
         assert len(d["uid"]) <= 30 and d["title"].startswith("Security harness: ")
 
@@ -466,3 +466,159 @@ def test_schema_tile_names_every_331_column_and_reads_only_the_table_definition(
     q = by_title(HEALTH, "Missing columns")["targets"][0]["azureLogAnalytics"]["query"]
     assert "| getschema" in q and all(f'"{c}"' in q for c in B.SCHEMA_330)
     assert f"Value = {len(B.SCHEMA_330)} - count()" in q
+
+
+# ---------------------------------------------------------------------------------------------- 3.3.1 (group D)
+
+
+def _split_top(text: str, sep: str) -> list[str]:
+    """Split on sep outside brackets and string literals."""
+    parts, depth, quote, cur = [], 0, None, []
+    for ch in text:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == sep and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
+def _names(items: str) -> list[str]:
+    out = []
+    for item in _split_top(items, ","):
+        item = item.strip()
+        if not item:
+            continue
+        m = re.match(r'(\["[^"]+"\]|\w+)\s*=(?!=)', item)
+        if m:
+            out.append(m.group(1).strip('[]"'))
+        else:
+            m = re.fullmatch(r'(\["[^"]+"\]|\w+)', item)
+            out.append(m.group(1).strip('[]"') if m else None)
+    return [n for n in out if n]
+
+
+def output_columns(kql: str) -> set[str] | None:
+    """The columns a query returns, from its last statement: project and summarize start a new set,
+    extend adds, project-away removes. None when no operator names the columns (a bare table)."""
+    stmt = _split_top(kql.strip().rstrip(";"), ";")[-1]
+    cols: set[str] | None = None
+    for op in _split_top(stmt, "|")[1:]:
+        op = op.strip()
+        word = op.split(None, 1)[0] if op else ""
+        rest = op[len(word):].strip()
+        if word == "project":
+            cols = set(_names(rest))
+        elif word == "summarize":
+            m = re.search(r"\bby\b(?![^(]*\))", rest)
+            parts = re.split(r"\sby\s", rest, maxsplit=1) if not m else [rest[:m.start()], rest[m.end():]]
+            cols = set(_names(parts[0]) + (_names(parts[1]) if len(parts) > 1 else []))
+        elif word == "extend":
+            cols = (cols or set()) | set(_names(rest))
+        elif word == "project-away":
+            cols = (cols or set()) - set(_names(rest))
+    return cols
+
+
+def test_every_linked_column_is_in_the_query_output_columns():
+    """3.3.1 item 2: 'Source' stayed linked after the query stopped returning it. Check the output
+    columns, not the query text: the visible column and its link_* column must both be returned."""
+    checked = 0
+    for name, d in DASHES.items():
+        for p in all_panels(d["panels"]):
+            if p.get("type") not in ("table", "stat") or not p.get("targets"):
+                continue
+            t = p["targets"][0]
+            q = (t.get("azureLogAnalytics") or t.get("azureResourceGraph"))["query"]
+            cols = output_columns(q)
+            assert cols, (name, p["title"], "output columns not readable")
+            for o in p["fieldConfig"]["overrides"][1:]:
+                if o["matcher"]["id"] != "byName":
+                    continue
+                for prop in o["properties"]:
+                    if prop["id"] == "links":
+                        field = re.fullmatch(r"\$\{__data\.fields\.(link_\w+)\}", prop["value"][0]["url"]).group(1)
+                        assert o["matcher"]["options"] in cols, (name, p["title"], o["matcher"]["options"], sorted(cols))
+                        assert field in cols, (name, p["title"], field, sorted(cols))
+                        checked += 1
+    assert checked >= 60
+
+
+def test_alert_tables_no_longer_link_a_source_column():
+    for d in (ACTION, HEALTH):
+        p = next(p for p in all_panels(d["panels"]) if p["title"].startswith(("Open alerts", "Harness alerts")))
+        linked = {o["matcher"]["options"] for o in p["fieldConfig"]["overrides"] if o["matcher"]["id"] == "byName"}
+        assert "Source" not in linked and "Check" in linked
+
+
+def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscription():
+    src = (GRAFANA / "build_dashboard.py").read_text(encoding="utf-8")
+    assert "# VERIFY link" not in src
+    assert "#@/resource" not in src
+    for const in ("AZURE_RESOURCE", "ALERTS_URL", "ACTIVITY_LOG_URL", "ENTRA_AUDIT_URL", "ALERT_HISTORY_URL"):
+        assert getattr(B, const).startswith(f"https://portal.azure.com/#@{B.DEFAULT_TENANT}/"), const
+    assert "$sub" in B.ALERTS_URL and "$sub" in B.ACTIVITY_LOG_URL
+    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    assert "'harness-default-tenant', tenantId" in bicep and bicep.count("'harness-default-tenant'") == 3
+    # an alert row links to its own alert (the alert id), a rule row to its rule
+    arg = by_title(ACTION, "Azure identity and control-plane alerts (30 days)")
+    q = arg["targets"][0]["azureResourceGraph"]["query"]
+    assert f'strcat("{B.AZURE_RESOURCE}", id)' in q
+    for d in DASHES.values():
+        raw = json.dumps(d)
+        assert "#@/" not in raw and "/eventlogs" not in raw
+
+
+def test_dashboard_resource_names_match_the_dashboard_files():
+    assert B.DASHBOARDS["action"]["uid"] == "security-harness-action" and B.UID == "security-harness-action"
+    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    assert "param dashboardName string = 'security-harness-action'" in bicep
+    assert "param healthDashboardName string = 'security-harness-health'" in bicep
+    assert "param activityDashboardName string = 'security-harness-activity'" in bicep
+
+
+def test_collectors_failing_counts_a_repo_with_check_rows_and_no_collector_marker():
+    q = by_title(HEALTH, "Collectors failing")["targets"][0]["azureLogAnalytics"]["query"]
+    # every repo with check rows is crossed with both expected sources, then left-joined to the markers
+    assert 'print source = "security_pr"' in q and 'print source = "workflow_run"' in q
+    assert '| where RecordType == "check"' in q and "join kind=leftouter markers on repo, source" in q
+    # no marker (empty outcome), a marker that is not PASS, or an old one: all count
+    assert 'isempty(outcome) or outcome != "PASS" or TimeGenerated < ago(26h)' in q
+    assert output_columns(q) >= {"Value", "link_value"}
+
+
+def test_late_workflows_count_a_run_that_only_errors_as_late():
+    """AZ-8, dashboard side (owner decision 9): ERROR is not a completed run. The missed-run rule
+    (group R) is made to agree."""
+    assert B.COMPLETED == '("PASS", "FAIL", "BASELINE")'
+
+
+def test_panels_that_had_no_designed_link_now_link():
+    def linked(d, title):
+        p = by_title(d, title)
+        return {o["matcher"]["options"] for o in p["fieldConfig"]["overrides"] if o["matcher"]["id"] == "byName"}
+    assert {"Severity", "Matches"} <= linked(ACTION, "Matches by severity")
+    assert {"Component", "Matches", "Critical", "High", "Advisories"} <= linked(ACTION, "Matches by component (all severities)")
+    assert {"Mode", "Runs"} <= linked(ACTIVITY, "Minutes by gate mode (pull requests)")
+
+
+def test_panel_queries_checks_link_columns_against_the_returned_columns():
+    spec = importlib.util.spec_from_file_location("panel_queries", AZURE.parent / "validate" / "live" / "panel_queries.py")
+    pq = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pq)
+    need = pq.link_panels(FILES["action"])
+    assert need["Matches by component (all severities)"] >= {"Component", "link_advisory"}
+    assert "Source" not in need["Open alerts (pages first)"]
+    assert pq.plain("where x == '$sub'", 7, "SUB") == "where x == 'SUB'"
