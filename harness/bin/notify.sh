@@ -6,7 +6,8 @@
 #   notify.sh <workflow> <verdict.json or ""> <extra payloads JSONL or "">
 # Env: TEAMS_WEBHOOK_URL, AZURE_MONITOR_TOKEN, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID.
 # Prints code=<n> to $GITHUB_OUTPUT: 0 delivered or nothing to deliver, 2 a delivery failed or a page
-# reached no channel (ERROR), 3 the settings could not be loaded.
+# reached no channel (in the advisory watch: any alert that reached no channel) (ERROR), 3 the
+# settings could not be loaded.
 set -uo pipefail
 wf="$1" verdict="${2:-}" payloads="${3:-}"
 args=(--workflow "$wf" --event "${GITHUB_EVENT_NAME:-}" --archive harness-out/archive --state harness-state/notify/state.json)

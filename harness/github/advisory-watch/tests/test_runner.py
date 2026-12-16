@@ -127,7 +127,7 @@ def test_two_consecutive_error_escalates_once_and_success_resets(tmp_path, compo
     assert len(esc) == 1 and esc[0]["status"] == "ERROR" and esc[0]["severity"] == "high" and not esc[0]["page"]
     assert s2sum["feeds"]["cisa_kev"]["consecutive_errors"] == 2
     _, _, s3 = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}))
-    assert not [a for a in s3.alerts() if a["source"] == "cisa_kev"], "no repeat every hour"
+    assert not [a for a in s3.alerts() if a["source"] == "cisa_kev"], "no repeat on every run"
     go(tmp_path, components, rules)  # recovers
     state = json.loads((tmp_path / "state.json").read_text())
     assert state["feeds"]["cisa_kev"]["consecutive_errors"] == 0

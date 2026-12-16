@@ -7,8 +7,12 @@
 #     component_id: fortigate-vpn    # a stack-manifest.yml component id
 #     decision: not_affected         # or affected (the fix is then tracked as a normal finding)
 #     owner: <who decided>
+#     approved_by: <a second person> # required, not the owner
 #     date: 2026-12-14               # not in the future
+#     expires: 2027-06-14            # required, at most 365 days after date
 #     note: optional, why
 #
+# Once a decision expires the item is open again (with a new escalation time) until it is decided
+# again, so a decision made against one version is looked at again.
 # A malformed file stops the advisory watch with a configuration error (ERROR).
 decisions: []
