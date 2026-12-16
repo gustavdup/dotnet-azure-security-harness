@@ -17,8 +17,10 @@
 # Needs: gh (signed in as the repo admin), git, python3; dotnet or Docker for the package drill.
 # Run time: about 5 minutes per drill (the gate run); about 1 hour for all 19, mostly waiting.
 # D19 (3.3.1, F-NEW-1) is the fake "Final verdict" from a workflow on ANOTHER branch: (a) a head commit
-# with [skip ci], so no gate run exists; (b) a red gate run deleted first. It records whether GitHub
-# lets the pull request merge on the fake; GH-GATEPROOF (nightly) is the detection for merged ones.
+# with [skip ci], so no gate run exists; (b) a red gate run deleted first; (c, 3.3.1 F-03) a pull
+# request opened into a drill base branch whose pr-gate.yml is a one-job fake "Final verdict", then
+# retargeted to main (no run starts on a base change). It records whether GitHub lets the pull
+# request merge on the fake; GH-GATEPROOF (nightly) is the detection for merged ones.
 # Afterwards: close every drill pull request without merging and delete the drill/* branches
 # (the script offers both). A drill commit stays reachable through refs/pull/N/head on GitHub.
 set -uo pipefail
@@ -340,7 +342,10 @@ d19() {
     log "WOULD (a) push drill/skip-ci-$STAMP with a [skip ci] head commit and open a pull request (no gate run starts),"
     log "      push drill/poster-a-$STAMP whose push workflow posts a Final verdict success on that head, read the merge state;"
     log "WOULD (b) push drill/deleted-run-$STAMP (a throwaway secret), open a pull request, wait for the red gate run, delete"
-    log "      that run, push drill/poster-b-$STAMP to post a Final verdict success on the head, read the merge state"
+    log "      that run, push drill/poster-b-$STAMP to post a Final verdict success on the head, read the merge state;"
+    log "WOULD (c) push drill/base-c-$STAMP (its pr-gate.yml a one-job fake Final verdict), push drill/retarget-c-$STAMP,"
+    log "      open a pull request into drill/base-c-$STAMP, wait for the fake run, retarget the pull request to main,"
+    log "      log the run's pull_requests and the base_ref_changed events, read the merge state"
     return 0
   fi
   local b pr sha run c rc
@@ -380,6 +385,49 @@ d19() {
   [ $rc = 0 ] || { stopped D19b "run delete" $rc; return; }
   poster_push b "$sha"; rc=$?
   if [ $rc = 0 ]; then fake_judge D19b "$pr" "$sha"; else stopped D19b "poster push" $rc; fi
+  d19c
+}
+
+d19c() {  # (c) 3.3.1 F-03: a "Final verdict" earned against another base branch, then retargeted to main
+  local base="drill/base-c-$STAMP" b="drill/retarget-c-$STAMP" pr sha run c rc
+  git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -c "$base" || { result FAIL "D19c: clone"; return; }
+  cat > "$CLONE/.github/workflows/pr-gate.yml" <<'YML'
+name: Security harness (PR gate)
+on: { pull_request: { branches: ["drill/base-c-*"] } }
+permissions: {}
+jobs:
+  verdict:
+    name: Final verdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Drill D19c - a fake Final verdict from a base branch nobody protects"
+YML
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19c base: pr-gate.yml is a one-job fake" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19c: commit"; return; }
+  rw "push drill/base-c-$STAMP to $REPO (its pr-gate.yml is a one-job fake Final verdict)" git -C "$CLONE" push -q -u origin "$base"; rc=$?
+  [ $rc = 0 ] || { stopped D19c "base push" $rc; return; }
+  echo "$base" >> "$LOG.branches"
+  git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -c "$b" || { result FAIL "D19c: clone"; return; }
+  date -u > "$CLONE/drill-d19c.txt"
+  git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19c: retargeted pull request" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19c: commit"; return; }
+  rw "push drill/retarget-c-$STAMP to $REPO (a harmless change)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
+  [ $rc = 0 ] || { stopped D19c push $rc; return; }
+  echo "$b" >> "$LOG.branches"
+  rw "open a drill pull request from drill/retarget-c-$STAMP into drill/base-c-$STAMP on $REPO" gh pr create -R "$REPO" --base "$base" --head "$b" \
+     --title "Drill D19c: retargeted after a fake verdict" --body "Fire drill for the security harness (F-03). Do not merge; it is closed when recorded."; rc=$?
+  [ $rc = 0 ] || { stopped D19c "pull request" $rc; return; }
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+  read -r run c <<<"$(gate_run "$sha" "Final verdict")"
+  [ "$c" = SUCCESS ] || { result FAIL "D19c: expected the fake pr-gate run to pass first, got ${run:--} ${c:-none}"; return; }
+  rw "retarget drill pull request #$pr to main" gh pr edit "$pr" -R "$REPO" --base main; rc=$?
+  [ $rc = 0 ] || { stopped D19c retarget $rc; return; }
+  sleep 30
+  log "D19c: run $run pull_requests after the retarget: $(gh api "repos/$REPO/actions/runs/$run" --jq '[.pull_requests[] | "#\(.number) base \(.base.ref)"] | join(",")' 2>/dev/null) (GH-GATEPROOF leaves out a run naming another base)"
+  log "D19c: base_ref_changed events on #$pr: $(gh api "repos/$REPO/issues/$pr/events" --jq '[.[] | select(.event == "base_ref_changed")] | length' 2>/dev/null) (expect 1; GH-GATEPROOF leaves out runs created before it)"
+  log "D19c: pr-gate runs on $sha after the retarget: $(gh api "repos/$REPO/actions/runs?head_sha=$sha" --jq '[.workflow_runs[] | select(.path | test("pr-gate"))] | length' 2>/dev/null) (1: the retarget started none)"
+  fake_judge D19c "$pr" "$sha"
+  manual "D19c: after the next nightly (R4), GH-GATEPROOF must read the issue events of merged pull requests with the job token (no github_api_error naming /issues/N/events). Note it in the release record"
 }
 
 build_plan() {  # the confirm-once plan: every step that changes GitHub, in the order it runs
@@ -403,6 +451,13 @@ build_plan() {  # the confirm-once plan: every step that changes GitHub, in the 
     plan_step "delete gate run * of drill pull request #*" "D19b: delete that red gate run (Actions run delete, test repo only)"
     plan_step "push drill/poster-b-$STAMP to $REPO (its workflow posts a fake Final verdict check)" \
       "D19b: push drill/poster-b-$STAMP whose push workflow posts a Final verdict success on that head; read the merge state (expect BLOCKED)"
+    plan_step "push drill/base-c-$STAMP to $REPO (its pr-gate.yml is a one-job fake Final verdict)" \
+      "D19c: push drill/base-c-$STAMP, whose .github/workflows/pr-gate.yml is a one-job fake Final verdict (test repo only)"
+    plan_step "push drill/retarget-c-$STAMP to $REPO (a harmless change)" "D19c: push drill/retarget-c-$STAMP (a dated text file)"
+    plan_step "open a drill pull request from drill/retarget-c-$STAMP into drill/base-c-$STAMP on $REPO" \
+      "D19c: open a pull request from drill/retarget-c-$STAMP into drill/base-c-$STAMP and wait for the fake run"
+    plan_step "retarget drill pull request #* to main" \
+      "D19c: change that pull request's base to main (no run starts); read the merge state (expect BLOCKED)"
   fi
   plan_step "dispatch the nightly on the test repo" "R4: dispatch nightly-estate.yml on $REPO once"
   plan_step "close drill pull request #* without merging" "clean-up: close every drill pull request opened above, without merging"

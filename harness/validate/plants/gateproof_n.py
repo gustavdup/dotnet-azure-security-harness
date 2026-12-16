@@ -48,6 +48,8 @@ class Gh:
             return 200, self.pulls, None
         if path.startswith(f"/repos/{REPO}/activity?"):
             return 200, self.activity, None
+        if "/issues/" in path and "/events?" in path:   # base_ref_changed events (3.3.1 F-03)
+            return 200, getattr(self, "events", {}).get(int(path.split("/issues/")[1].split("/")[0]), []), None
         if "/jobs?" in path:
             return 200, {"jobs": self.jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}, None
         if path.startswith(f"/repos/{REPO}/actions/runs?"):
@@ -152,6 +154,53 @@ def p_api_500():
     return not bad, "every listing answering 500 is ERROR" if not bad else "; ".join(bad)
 
 
+def p_other_base_run():
+    """3.3.1 F-03: the only run on the head was made for a pull request into another branch."""
+    gh = good()
+    fake = run(9, "h7", "pull_request", branch="feature")
+    fake["pull_requests"] = [{"number": 7, "base": {"ref": "evil"}, "head": {"sha": "h7"}}]
+    gh.runs["h7"] = [fake]
+    gh.jobs = {9: final()}
+    return _check(gh, "FAIL", "final_verdict_not_from_gate", "made for another base branch")
+
+
+def p_retargeted():
+    """3.3.1 F-03: the run predates the pull request's last base change (retargeted to main)."""
+    gh = good()
+    gh.runs["h7"][0]["created_at"] = _ts(NOW - timedelta(hours=8))
+    gh.events = {7: [{"event": "base_ref_changed", "created_at": _ts(NOW - timedelta(hours=7))}]}
+    return _check(gh, "FAIL", "final_verdict_not_from_gate", "retargeted")
+
+
+def p_page_cap():
+    """3.3.1 F-05: more than MAX_PAGES pages of closed pull requests is ERROR naming the cap."""
+    if G is None:
+        return False, "no GH-GATEPROOF in this tree"
+
+    class Paged(Gh):
+        def __call__(self, path):
+            if "/pulls?" in path:
+                n = int(path.rsplit("&page=", 1)[1]) if "&page=" in path else 1
+                old = [{"number": 1000 + n * 100 + i, "head": {"sha": f"x{n}{i}"}, "merge_commit_sha": f"mx{n}{i}",
+                        "merged_at": _ts(NOW - timedelta(days=30)), "updated_at": _ts(NOW - timedelta(hours=1))} for i in range(100)]
+                if n <= 10:
+                    return 200, old, f"/repos/{REPO}/pulls?state=closed&page={n + 1}"
+                return 200, [pr(7, "h7", "m7")], None
+            return super().__call__(path)
+    return _check(Paged(), "ERROR", "github_api_error", "more than 10 pages")
+
+
+def c_quiet_window():
+    """3.3.1 F-02: nothing merged or pushed in the window. The written result (result.finish) is PASS."""
+    if G is None:
+        return False, "no GH-GATEPROOF in this tree"
+    from harnesslib import result as R
+    o = G.check(Gh(), REPO, NOW)
+    with tempfile.TemporaryDirectory() as d:
+        r = R.finish(Path(d), G.CHECK_ID, o.status, o.reason, o.passed, o.total, detail=o.detail or "")
+    return (r.status, r.reason) == ("PASS", "ok"), f"written {r.status}:{r.reason} {r.passed}/{r.total} {(o.detail or '')[:100]}"
+
+
 def c_good_repo():
     return _check(good(), "PASS", "ok")
 
@@ -227,10 +276,14 @@ PLANTS = [("N gateproof: skip-ci head with a fake Final verdict", p_skip_ci_fake
           ("N gateproof: push run on another branch or workflow", p_push_other_branch),
           ("N gateproof: job token plain push without a run", p_token_actor_push),
           ("N gateproof: API answers 500", p_api_500),
+          ("Y gateproof: gate run made for another base branch", p_other_base_run),
+          ("Y gateproof: pull request retargeted after its gate run", p_retargeted),
+          ("Y gateproof: more than ten pages of closed pull requests", p_page_cap),
           ("N rollout GH-GATEPROOF warn-until or block-new", p_rollout_gateproof_warn),
           ("N EST-07 suppression understates the alert", p_est07_understated),
           ("N PR-06-SEC removal entry without an approver", p_pr06sec_removal_no_approver)]
 CONTROLS = [("control: N gateproof good repo passes", c_good_repo),
+            ("control: Y gateproof quiet window passes", c_quiet_window),
             ("control: N EST-07 suppression at the alert's severity applies", c_est07_matching)]
 
 bad = 0

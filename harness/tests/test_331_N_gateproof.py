@@ -46,6 +46,8 @@ class Gh:
             return 200, self.pulls, None
         if path.startswith(f"/repos/{REPO}/activity?"):
             return 200, self.activity, None
+        if "/issues/" in path and "/events?" in path:   # base_ref_changed events (3.3.1 F-03)
+            return 200, getattr(self, "events", {}).get(int(path.split("/issues/")[1].split("/")[0]), []), None
         if "/jobs?" in path:
             rid = int(path.split("/runs/")[1].split("/")[0])
             return 200, {"jobs": self.jobs.get(rid, [])}, None

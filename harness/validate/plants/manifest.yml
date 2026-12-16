@@ -191,10 +191,14 @@ suites:
     - 'N gateproof: push run on another branch or workflow'
     - 'N gateproof: job token plain push without a run'
     - 'N gateproof: API answers 500'
+    - 'Y gateproof: gate run made for another base branch'
+    - 'Y gateproof: pull request retargeted after its gate run'
+    - 'Y gateproof: more than ten pages of closed pull requests'
     - 'N rollout GH-GATEPROOF warn-until or block-new'
     - 'N EST-07 suppression understates the alert'
     - 'N PR-06-SEC removal entry without an approver'
     - 'control: N gateproof good repo passes'
+    - 'control: Y gateproof quiet window passes'
     - "control: N EST-07 suppression at the alert's severity applies"
   watch:
     - I5-manual-baseline-kev
