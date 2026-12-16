@@ -483,6 +483,12 @@ workflows lack timeouts or pins can record those findings once and fix them over
 owner: ... }` under `baselines:` in rollout.yml, `expires` at most 90 days ahead. A finding in the
 file warns; any other blocks. On a pull request the baseline is read from the base commit (3.3.1: the Checkov baseline too), so a
 pull request cannot baseline its own new findings: the baseline lands in its own reviewed change first.
+That change is green through the gate when the base commit has no baseline (or an empty one) and the
+pull request changes nothing but the baseline files and the `baselines:` key of rollout.yml: it is
+then judged against its own baseline (3.3.1, F-04), since a pull request that changes no code, Bicep
+or workflow cannot add a finding. Any other file in the same pull request (or a base commit that has
+a baseline already) keeps the base-commit rule, so later additions to a baseline show as new findings
+until they merge; the policy job notes which baseline the run used.
 WF-01 (gate integrity) has no baseline.
 
 **What the gate scans comes from the base commit (3.3.1).** On a pull request the harness reads the

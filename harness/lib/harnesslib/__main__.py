@@ -849,8 +849,12 @@ def cmd_parse_checkov(a):
         base = _base(getattr(a, "base_ref", "") or "")
         if base:
             # A pull request is judged against the base commit's dated baseline (G2): a key only the pull
-            # request's baseline has is a new finding, as for WF-02.
-            keys = scanners.checkov_baseline_keys_text(_base_baseline_text("checkov", base))
+            # request's baseline has is a new finding, as for WF-02. The first baseline (3.3.1 F-04): with
+            # none on the base commit, a pull request that changes nothing but baseline files is judged
+            # against its own, since no finding can come from it.
+            keys = _baseline_keys("checkov", base)
+            if not keys and _only_baseline_change(base):
+                keys = _baseline_keys("checkov")
         else:
             keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
         sup = policy.load_suppressions(S("suppressions.yml"), _today())
@@ -986,11 +990,58 @@ def _wf_baseline(base_ref: str = "") -> set[str]:
     """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one,
     read from the base commit on a pull request. HX-POLICY fails when the baseline is listed but
     expired, missing or more than 90 days ahead."""
-    text = _base_baseline_text("workflows", base_ref)
-    if not text:
-        return set()
-    data = json.loads(text)
-    return {str(k) for k in (data.get("findings") or [])}
+    keys = _baseline_keys("workflows", base_ref)
+    if base_ref and not keys and _only_baseline_change(base_ref):
+        # The first baseline (3.3.1 F-04), as for Checkov: nothing but baseline files changed.
+        keys = _baseline_keys("workflows")
+    return keys
+
+
+def _baseline_keys(name: str, base_ref: str = "") -> set:
+    """The keys of the checkov or workflows dated baseline (base commit with base_ref, else the checkout)."""
+    text = _base_baseline_text(name, base_ref)
+    if name == "checkov":
+        return scanners.checkov_baseline_keys_text(text)
+    return {str(k) for k in (json.loads(text).get("findings") or [])} if text else set()
+
+
+BASELINE_NAMES = ("checkov", "semgrep", "workflows")
+
+
+def _rollout_rel() -> str | None:
+    folder = _settings_rel()
+    return None if folder is None else ("rollout.yml" if folder == "." else f"{folder}/rollout.yml")
+
+
+def _only_baseline_change(base_ref: str) -> bool:
+    """True when the pull request changes only dated baseline files (the files rollout.yml baselines
+    names) and, in rollout.yml, only its baselines: key (3.3.1 F-04, owner default). Such a pull request
+    changes no code, Bicep or workflow, so every finding it shows was on the base commit already: the
+    first baseline may land through a green gate. Anything else, or anything unreadable: False."""
+    out = _git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD")
+    if out.returncode != 0:
+        return False
+    changed = [f for f in out.stdout.decode("utf-8", errors="replace").split("\0") if f]
+    roll_rel = _rollout_rel()
+    if not changed or roll_rel is None:
+        return False
+    head_roll = yaml_text(_head_read(roll_rel) or "") or {}
+    if not isinstance(head_roll, dict):
+        return False
+    files = set()
+    for b in (head_roll.get("baselines") or {}).values() if isinstance(head_roll.get("baselines"), dict) else ():
+        if isinstance(b, dict) and b.get("file"):
+            files.add(os.path.normpath(str(b["file"])))
+    for f in changed:
+        if os.path.normpath(f) in files:
+            continue
+        if f == roll_rel:
+            base_roll = yaml_text(_git_show(base_ref, roll_rel) or "")
+            if isinstance(base_roll, dict) and ({k: v for k, v in base_roll.items() if k != "baselines"}
+                                                == {k: v for k, v in head_roll.items() if k != "baselines"}):
+                continue
+        return False
+    return True
 
 
 def cmd_scope_changes(a):
@@ -1015,8 +1066,13 @@ def cmd_scope_changes(a):
             b, h = base_roll.get("timezone_offset_hours", 0), head_roll.get("timezone_offset_hours", 0)
             if b != h:
                 lines.append(f"rollout.yml timezone_offset_hours: {b!r} -> {h!r}")
-        for name in ("checkov", "semgrep", "workflows"):
+        first = _only_baseline_change(ref)
+        for name in BASELINE_NAMES:
             if (_base_baseline_text(name, ref) or "") != (_base_baseline_text(name) or ""):
+                if first and name in ("checkov", "workflows") and not _baseline_keys(name, ref):
+                    print(f"::notice title=gate scope::the base commit has no {name} baseline and this pull request changes "
+                          f"only baseline files: this run used the pull request's {name} baseline (a first baseline)")
+                    continue
                 lines.append(f"the dated {name} baseline (rollout.yml baselines.{name})")
         for x in lines:
             print(f"::warning title=This pull request changes what the gate checks::{x}. This run used the base "

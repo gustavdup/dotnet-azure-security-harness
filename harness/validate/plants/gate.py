@@ -965,6 +965,15 @@ def plant_checkov_base_baseline(r):
 plant_checkov_base_baseline.base = _checkov_baseline
 
 
+def plant_checkov_first_baseline(r):
+    """Control for 3.3.1 F-04: the finding is on the base commit, which has no baseline key; the pull
+    request changes only the baseline file: judged against its own baseline, the finding is backlog."""
+    _checkov_baseline(r)
+
+
+plant_checkov_first_baseline.base = _weak_tls
+
+
 BASICAUTH_SITE = """resource site 'Microsoft.Web/sites@2023-12-01' = {
   name: 'uploader'
   location: 'westeurope'
@@ -1278,6 +1287,7 @@ SCENARIOS = {
     # 3.3.1 group A2: the gate reads its scope, baselines and clock from the base commit (pull request runs)
     "a2-checkov-self-baseline": (plant_checkov_self_baseline, ["iac"], ["BLOCK:PR-07:FAIL:new_findings"], PR_BASE),
     "a2-checkov-base-baseline-ok": (plant_checkov_base_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
+    "y-checkov-first-baseline-ok": (plant_checkov_first_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
     "a2-bicep-outside-infra-dir": (plant_bicep_outside_infra_dir, ["iac"],
                                    ["RESULT:PR-07:FAIL:bicep_outside_infra_dir", "NOTPASS:PR-07", "RESULT:PR-07-BASICAUTH:FAIL:basic_auth_publishing_enabled"], PR_BASE),
     "a2-project-outside-solution": (plant_project_outside_solution, ["build-test"],
