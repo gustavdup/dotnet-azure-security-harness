@@ -118,7 +118,7 @@ class Msrc(FeedAdapter):
         require(isinstance(docs, list) and len(docs) > 0, "MSRC updates: 'value' missing or empty")
         docs = [d for d in docs if d.get("CvrfUrl") and d.get("InitialReleaseDate")]
         require(len(docs) > 0, "MSRC updates: no entries with CvrfUrl and InitialReleaseDate")
-        since = ctx.now - timedelta(days=int(ctx.options.get("lookback_days", 45)))
+        since = ctx.now - timedelta(days=400 if ctx.full_history else int(ctx.options.get("lookback_days", 45)))
 
         def initial(d):
             return datetime.fromisoformat(d["InitialReleaseDate"].replace("Z", "+00:00"))
@@ -127,7 +127,7 @@ class Msrc(FeedAdapter):
         require(len(docs) > 0, "MSRC updates: no document released within lookback_days")
         by_cve: dict[str, Advisory] = {}
         used = []
-        max_docs = int(ctx.options.get("max_documents", 4))
+        max_docs = max(int(ctx.options.get("max_documents", 4)), 24 if ctx.full_history else 0)
         # Documents past the limit would be cut with no note (M17): raise, as github_advisories does.
         require(len(docs) <= max_docs, f"MSRC updates: {len(docs)} documents in the lookback window, more than "
                                        f"max_documents ({max_docs}); raise max_documents")

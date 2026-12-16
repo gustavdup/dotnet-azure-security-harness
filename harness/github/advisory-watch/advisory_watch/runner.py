@@ -11,6 +11,8 @@ first good run) holds back the flood but never the knowledge (3.3.0 review I5):
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -165,6 +167,11 @@ def run(
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
     cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
     kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
+    manifest_hash = hashlib.sha256(json.dumps(
+        [{"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
+          "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
+          "channel": c.dotnet_channel, "keywords": c.keywords} for c in components],
+        sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
     def consider(feed_id: str, m: Match, feed_baseline: bool) -> str | None:
         """One match: "new" (alert queued), "seeded" (absorbed by a baseline) or None (nothing to do).
@@ -226,7 +233,9 @@ def run(
         fs["last_attempt"] = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         cache = copy.deepcopy(fs.get("cache") or {})
-        ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {}, now=now)
+        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash and not feed_baseline
+        ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {},
+                           now=now, full_history=full_history)
         try:
             result = adapter.fetch(ctx)
         except Exception as exc:  # fail closed: any error is INFRA for this feed only
@@ -264,6 +273,7 @@ def run(
         if feed_id == "cisa_kev":
             kev_run = (result.advisories, feed_baseline, {(m.advisory.advisory_id, m.component.id) for m in matches})
         fs["cache"] = cache
+        fs["manifest_hash"] = manifest_hash
         if feed_baseline:
             fs["baselined_at"] = utcnow_iso()
         status = "FAIL" if new else "PASS"
@@ -276,6 +286,7 @@ def run(
             "matches_high": sum(1 for m in matches if m.confidence == "high"),
             "new_alerts": new,
             "baseline_seeded": seeded,
+            "full_history": full_history,
             "notes": result.notes,
         }
         summary["feeds"][feed_id] = info

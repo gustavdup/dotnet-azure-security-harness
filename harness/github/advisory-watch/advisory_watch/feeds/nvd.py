@@ -42,7 +42,7 @@ class Nvd(FeedAdapter):
     def fetch(self, ctx: FetchContext) -> FeedResult:
         cpes = sorted({c for comp in ctx.components for c in comp.cpe})
         require(len(cpes) > 0, "nvd: no component has match.cpe")
-        lookback = int(ctx.options.get("lookback_days", 7))
+        lookback = 119 if ctx.full_history else int(ctx.options.get("lookback_days", 7))   # NVD allows 120 days
         delay = float(ctx.options.get("request_delay_seconds", 6))
         max_pages = int(ctx.options.get("max_pages", 5))
         start, end = ctx.now - timedelta(days=lookback), ctx.now

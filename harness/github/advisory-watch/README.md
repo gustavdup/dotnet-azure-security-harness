@@ -273,6 +273,14 @@ the baseline would record.
 
 ## Known limits
 
+- **Lookback windows.** GitHub Advisory Database (30 days `updated`), NVD (7
+  days), MSRC (45 days) and dotnet/announcements (newest 50 issues) read a
+  window. When the manifest changes (a component, package or version), each of
+  these feeds reads a long history once on its next good run (GHSA without the
+  window, NVD 119 days, MSRC 400 days, 100 announcements), so a new component
+  or a corrected version is checked against older advisories too. The summary
+  says `full_history: true` for that run.
+
 - **Prototype language.** The original design assumed PowerShell 7 for harness glue and "no
   Python toolchain". This was built in Python 3.12 on request; the team should
   decide whether to keep it or port it.
