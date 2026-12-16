@@ -198,7 +198,7 @@ Azure
     misses nor double-fires.
 16. The Teams Logic App card renders in Teams; and whether the raw common alert schema is
     accepted by a Workflows webhook when the Logic App is off.
-17. SMS and voice to +27 numbers, Azure rate limits, and that alert history does not confirm
+17. SMS and voice to numbers in your country, Azure rate limits, and that alert history does not confirm
     handset delivery.
 18. Escalation timing (15 minutes plus 1 to 5) and the Alerts Management API state values
     (`New`, `Acknowledged`, `Closed`) with Monitoring Reader.

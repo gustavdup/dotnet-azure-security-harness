@@ -483,12 +483,17 @@ finds no saved state (the first run ever, or a lost cache) records today's advis
 baseline instead of sending each one. That run is ERROR (`state_reset`, red, once, by design): it
 sends one Teams post naming what it absorbed ("Advisory watch state was missing and has been
 re-seeded"), and it still alerts every KEV match and every paging match, because a baseline never
-absorbs those. With the template manifest that is about 21 FortiOS KEV entries, each a page
-(`[PAGE]` in Teams; SMS and voice once Azure is connected).
+absorbs those. The template manifest has the FortiGate component commented out (3.3.1), so a repo that does not run
+FortiGate gets no FortiOS pages; if you uncomment it, expect about 21 FortiOS KEV entries, each a
+page (`[PAGE]` in Teams; SMS and voice once Azure is connected). Remove every component you do not
+run before the first run.
 
 Why after 1.10: a page that reaches no channel (no Teams webhook, no Azure) keeps notify at exit 2,
 so the watch does not save its state and the run stays red. Between merging the callers (1.9) and
 connecting Teams, the scheduled runs (every 4 hours) are therefore red: expected, nothing is lost.
+Since 3.3.1 this holds for every alert, not only pages: with no Teams webhook and no Azure, any run
+that finds a new match is red and its state is not saved until a channel exists, so
+`TEAMS_WEBHOOK_URL` is required in Part 1 (Azure is the other channel).
 
 1. After 1.10: Actions > advisory-watch > **Run workflow** > the default branch > Run. Leave the
    "Baseline: ..." box unticked: with no state the run is a baseline anyway. (Ticked, it starts a
@@ -500,7 +505,9 @@ connecting Teams, the scheduled runs (every 4 hours) are therefore red: expected
    `harness/README.md#alert-routes`). A critical advisory on an internet-facing component that is
    not in KEV goes to Teams and escalates after 24 hours (with Azure) until it has a decision in
    `.harness/advisory-decisions.yml`; a decision for a KEV page changes nothing (pages are not
-   tracked).
+   tracked). Since 3.3.1 a decision needs an owner, `approved_by` (not the owner) and `expires`
+   (at most 365 days after its date); an expired decision opens the item again with a new due
+   time, and the watch stops with a configuration error on an entry without them.
 
 **Check:** this run is red (ERROR `state_reset`) and Teams has the one post plus any `[PAGE]`
 posts. The next scheduled run (within 4 hours) is green: PASS, or FAIL listing only advisories
@@ -519,7 +526,9 @@ repo-baseline (1.3) does this. To check or do it by hand:
    satisfy it. A check run or commit status posted with a workflow job's own token does (tested in
    3.3.0): WF-01 fails any job that could post one, and code owner review of `/.github/` with
    approval of the last push (the repo-baseline floor) stops a pull request that adds such a job or
-   switches the gate off. See [What "Final verdict" proves](../README.md#required-check-trust).
+   switches the gate off. A workflow on another branch can also post a fake without any change under
+   `/.github/` in the pull request (3.3.1): the nightly GH-GATEPROOF finds every merge that had no
+   real gate run, and the organisation required workflow below prevents it. See [What "Final verdict" proves](../README.md#required-check-trust).
 2. Tick "Require branches to be up to date before merging".
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
@@ -731,12 +740,13 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | Item | Cost |
 | --- | --- |
 | Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
-| Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the three hourly missed-run rules at USD 0.50) |
+| Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the four hourly missed-run rules at USD 0.50, collector missed included) |
 | Escalation rule (optional) | one more rule at the same frequency, plus a metric alert on the escalation Logic App's failed runs (`RunsFailed`, about USD 0.10 a month) |
+| Teams Logic App failed runs (3.3.1) | one metric alert (`RunsFailed`, about USD 0.10 a month) to the page group, severity 1: a Teams flow that is turned off no longer drops every Teams alert silently |
 | Source-silent rules (3.3.0, W-4b and W-4c) | 2 hourly rules, USD 0.50 each: no AuditLogs, or no Activity Log, for 48 hours (parameters `auditLogsSilentHours`, `activityLogSilentHours`, 24 to 48) |
 | Without the Activity Log export | 5 rules fewer (W-3, W-4, W-4c, N-5, N-6 are not created) |
 | Without the Entra export | 5 rules fewer (W-1, W-2, W-4b, N-4, N-8 are not created) |
-| Missed-run rules off | 3 hourly rules fewer (created disabled; turn them on later, 2.2) |
+| Missed-run rules off | 4 hourly rules fewer (created disabled; turn them on later, 2.2) |
 | Security rules (3.2.0, `SECURITY_ALERT_RULES`) | 3 rules: critical or high finding opened (at the chosen frequency), item overdue and KEV item overdue (hourly, USD 0.50 each) |
 | Log Analytics retention | 31 days included in the ingestion price. Harness rows are kept 365 days by default (`HARNESS_TABLE_RETENTION_DAYS`): about USD 0.10 per GB a month beyond 31 days (VERIFY for your region), cents for the harness, which writes well under 1 GB a year per repo. The workspace default (`RETENTION_DAYS`, AzureActivity and AuditLogs) stays 30 unless you change it; `HARNESS_ACTIVITY_RETENTION_DAYS` sets AzureActivity on its own |
 | Log Analytics ingestion | small for the harness rows; AuditLogs and AzureActivity depend on the tenant |
@@ -816,8 +826,12 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes       # no questio
 ```
 
 It asks for (3.2.0): the resource group, the region (only when the group does not exist yet),
-e-mail, SMS and voice contacts for the page and backup groups (all optional; phone numbers as
-`countrycode:number`, without `+` and the leading 0), the GitHub repository (detected with `gh`),
+e-mail, SMS and voice contacts for the page and backup groups (phone numbers as
+`countrycode:number`, without `+` and the leading 0; since 3.3.1 setup refuses an install that would
+alert nobody: the page group needs `PAGE_SMS` or `PAGE_VOICE`, because an e-mail wakes nobody, and
+the notify group needs `EMAILS` unless `USE_TEAMS='yes'`; a placeholder address such as
+`example.com`, `*.invalid` or `*.test` is refused, also next to a real one; `ESCALATION='yes'`
+with no `BACKUP_SMS` or `BACKUP_VOICE` only warns that the backup is nobody new), the GitHub repository (detected with `gh`),
 and one question: "Use the recommended settings?". Yes means: rules every 15 minutes, Activity Log
 and Entra audit export (Activity Log export off when another harness install already watches this
 subscription), missed-run and security rules on, harness rows kept 365 days, no Teams, no
@@ -853,13 +867,20 @@ reading and writes the names to `setup.env` without deploying anything
 (`harness/azure/setup.sh --config harness/azure/setup.env --adopt --dry-run` shows them, then run
 it without `--dry-run`; `--teardown --dry-run` likewise only prints its plan).
 If the group holds more than one workspace or identity and `setup.env` names none, setup refuses
-and asks you to set the name.
+and asks you to set the name. Since 3.3.1 a custom workspace or identity name from before 3.2.0 is
+no longer found by being the only one in the group: set `WORKSPACE_NAME` and `IDENTITY_NAME` in
+`setup.env`. Only the exact fixed names from before 3.2.0 (`law-harness`, `id-harness-github`) are
+still kept.
 
 **Rules that can never fire are removed.** With no Activity Log reaching the workspace
 (`ACTIVITY_LOG_EXPORT='no'` and no other setting sending it there), W-3, W-4, N-5 and N-6 are not
-deployed, and a re-run deletes the ones an earlier run created (about USD 2 a month). The same for
-W-1, W-2, N-4 and N-8 when no AuditLogs reach it. The plan lists the deletes ("C3"); a dry run
-deletes nothing. When the diagnostic settings cannot be read, existing rules are kept.
+deployed. The same for W-1, W-2, N-4 and N-8 when no AuditLogs reach it. Rules that exist but whose
+source has gone are not deleted by a re-run (3.3.1): W-3, W-4, W-4c, N-5 and N-6 without the Activity
+Log, W-1, W-2, W-4b, N-4 and N-8 without AuditLogs. A lost export would otherwise silence the
+alerts that watch for it, so setup stops, names the fix (restore the export) and the override:
+`--remove-stale-rules` (one run only, never saved in `setup.env`) deletes them (about USD 2 a
+month). The plan lists the deletes ("C3"); a dry run deletes nothing. When the diagnostic settings
+cannot be read, existing rules are kept.
 
 The answers are saved to `harness/azure/setup.env` (gitignored). A re-run offers them as
 defaults. Phone numbers and e-mail addresses are entered here, at setup, and are never
@@ -872,7 +893,9 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes
 ```
 
 `--teardown` removes what it created, diagnostic settings first: the Entra and Activity Log
-exports (only when they send to this install's workspace), the escalation identity's subscription
+exports (only when they send to this install's workspace; since 3.3.1 also the older
+`harness-activity-log-<resource group>-<workspace>` and `harness-entra-<resource group>-<workspace>`
+exports of Path 2), the escalation identity's subscription
 role, then the workspace (permanently) and the resource group (with the identity in it), but the
 group only when setup created it (tag `managed-by=harness-setup`, or `harness=setup` before
 3.2.0). In a group setup did not create, or with an existing workspace, it deletes only the
@@ -900,8 +923,11 @@ harness/azure/setup.sh --config harness/azure/setup.env --add-repo your-org/seco
 It adds a federated credential for that repo's `harness-main` environment on the existing identity
 (`github-<owner>-<repo>-<environment>-<8-character hash>`; a credential made before 3.3.0 keeps its
 name), creates the environment limited to the default branch if it is missing, and sets the six
-variables (2.10) to the same values as the first repo. Nothing in Azure is redeployed, so no rule
-pages and no action group sends its "you were added" message. `setup.env` is not changed. Like the
+variables (2.10) to the same values as the first repo. Since 3.3.1 it also redeploys
+`harness/azure/results` (the table, the DCR, the dashboards and every harness rule at this version),
+so the missed-run rules list the new repo at once; the action groups are not redeployed, so no
+action group sends its "you were added" message. The redeploy writes alert rules, so W-4 pages
+once: tell the on-call person. `setup.env` is not changed. Like the
 first setup, it stops when the repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
 `AZURE_SUBSCRIPTION_ID` with another value (the repo's own deploys may use these names): the plan
 shows the values, and `--teardown` deletes only values this install wrote.
@@ -909,10 +935,9 @@ shows the values, and `--teardown` deletes only values this install wrote.
 The missed-run rules are per repo (3.3.0): each repo gets its own alert when its watch or nightly
 goes quiet. A repo that has never sent a row is reported only when it is on the rules' expected
 list, which setup fills from `GITHUB_REPO` and every repo with a credential on the identity. A repo
-added with `--add-repo` joins that list at the next full setup run (no Azure deploy happens now);
-until then it is reported only from its first row, and a repo silent for more than 2 days (the
-rules' window) drops out and its alert resolves by itself. Run the full setup again after adding
-repos. The harness repo itself, when connected,
+added with `--add-repo` joins that list at once (3.3.1: the add redeploys the results template); a
+repo silent for more than 2 days (the rules' window) drops out and its alert resolves by itself.
+The harness repo itself, when connected,
 runs its watch once a day: list it in `DAILY_WATCH_REPOS` in `setup.env` (its watch-missed limit is
 then 30 hours, not 10), or its watch-missed alert fires every day. Run 2.11 for the new repo with
 `| where repo == "your-org/second-repo"`.
@@ -1108,9 +1133,9 @@ Contributor on the subscription; it is done once per subscription.
 
 This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
-dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and five alert rules on the harness rows: W-6 KEV page and verdict failed on
-main (every `evaluationFrequencyMinutes`), and, per repo (3.3.0), advisory watch missed (no run
-in 10 hours, 30 for a repo in `dailyWatchRepos`) and nightly missed (no run in 26 hours), and, from 3.3.0, a push to main with no gate result (the
+dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` (module `harness/azure/grafana/dashboard.bicep`), and five alert rules on the harness rows: W-6 KEV page and verdict failed on
+main (every `evaluationFrequencyMinutes`), and, per repo (3.3.0), advisory watch missed (no completed run
+in 10 hours, 30 for a repo in `dailyWatchRepos`) and nightly missed (no completed run in 26 hours; a run that ends in ERROR every time counts as late, 3.3.1), and, from 3.3.1, collector missed (hourly, notify, per repo: a nightly collector, Dependabot pull requests or Actions runs, with no PASS or WARN marker for 26 hours, or an ERROR marker), and, from 3.3.0, a push to main with no gate result (the
 nightly collector saw a pr-gate push run that sent no check row: its verdict and notify jobs both
 died; notify), hourly. The first two missed-run rules resolve themselves when the next run
 arrives; the third alerts once per run. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
@@ -1118,9 +1143,9 @@ finding opened by the nightly or the watch (notify), an item past its due date (
 and an actively exploited (KEV) item past its due date (page, hourly). The template's
 `schemaVersion` output is 3: set it as `HARNESS_AZURE_SCHEMA` in 2.10.
 
-**Check:** portal > Monitor > **Dashboards with Grafana** > `security-harness` opens with the
-tiles at the top (3.1). From the command line:
-`az resource show --subscription $SUB -g $RG -n security-harness --resource-type Microsoft.Dashboard/dashboards --query properties.provisioningState -o tsv`
+**Check:** portal > Monitor > **Dashboards with Grafana** > `security-harness-action` opens with the
+tiles at the top. From the command line:
+`az resource show --subscription $SUB -g $RG -n security-harness-action --resource-type Microsoft.Dashboard/dashboards --query properties.provisioningState -o tsv`
 says `Succeeded`.
 `az role assignment list --subscription $SUB --assignee $PRINCIPAL_ID --all -o table` shows one
 row: Monitoring Metrics Publisher, scope ending in `dataCollectionRules/dcr-harness-results`.
@@ -1246,7 +1271,7 @@ in your resource group; stage D (2.8) deploys three (3.3.0):
 
 | Resource | Title | For |
 | --- | --- | --- |
-| `security-harness` | Action needed | What a person must act on now (same name as the single dashboard before 3.3.0, so bookmarks land here) |
+| `security-harness-action` | Action needed | What a person must act on now. Before 3.3.1 it was named `security-harness`; update bookmarks, and delete the old resource by hand (a redeploy does not) |
 | `security-harness-health` | Harness health | Whether the harness itself runs and delivers |
 | `security-harness-activity` | Pull requests and Actions | Trends: gate outcomes, blocking checks, durations and minutes |
 
@@ -1347,15 +1372,17 @@ harness/azure/setup.sh --config harness/azure/setup.env --yes --only dashboard
 ```
 `--only dashboard` deploys the three dashboards and nothing else (no rule, action group or GitHub
 change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-dashboard -f harness/azure/grafana/dashboard.bicep -p workspaceName=<workspace>`.
-The other two names follow `dashboardName` (`<name>-health`, `<name>-activity`), so a
-`DASHBOARD_NAME` in `setup.env` can have at most 21 characters.
+`DASHBOARD_NAME` in `setup.env` is the shared start of the three names (`<name>-action`,
+`<name>-health`, `<name>-activity`; default `security-harness`), so it can have at most 21
+characters. Teardown removes the old `security-harness` dashboard of an earlier install (it carries
+the install tag).
 
 **Import by hand instead** (another organisation, or no script), once per file:
 
 1. Portal > Monitor > **Dashboards with Grafana** > **New** > **Import**.
 2. Select `harness/azure/grafana/dashboard-action.json` (then `dashboard-health.json` and
    `dashboard-activity.json`), then **Load**.
-3. Name: `security-harness` (then `security-harness-health`, `security-harness-activity`). Choose
+3. Name: `security-harness-action` (then `security-harness-health`, `security-harness-activity`). Choose
    the subscription, the resource group that holds the workspace, and its region. Import.
 4. Open the dashboard. In the top bar pick the **Subscription** and the **Workspace** that holds
    `HarnessResults_CL` (a hand import opens on the first one in each list). **Save** so it opens
@@ -1678,7 +1705,7 @@ it. If it repeats, the channel is overloaded: check that pull request failures a
 
 The first watch run (1.7) never floods: with no saved state it records the existing advisories as
 the baseline and names them in one post. What it does send one by one is every KEV match and every
-paging match (about 21 FortiOS KEV pages with the template manifest), because a baseline never
+paging match (about 21 FortiOS KEV pages if you run FortiGate and uncommented it in the manifest), because a baseline never
 absorbs those. That is by design: read each one (W-6 in `harness/README.md#alert-routes`). If a
 component in `.harness/stack-manifest.yml` is not something you run, remove it; the matches stop
 with it.
@@ -1756,7 +1783,7 @@ Part 2, Azure (script or by hand)
 - [ ] Basic-auth publishing off on every app and slot; PR-07-BASICAUTH green
 
 Part 3, Dashboard
-- [ ] Grafana dashboards `security-harness`, `security-harness-health` and `security-harness-activity` open with their tiles, and the links between them work
+- [ ] Grafana dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` open with their tiles, and the links between them work
 - [ ] Team has read access
 - [ ] Offline dashboard downloaded and opened once
 
@@ -1782,7 +1809,7 @@ Part 5, Fire drill
 | `AZURE_MONITOR_DCR_ENDPOINT` | Variable | Repo | For Azure | same | `dcrEndpoint` output |
 | `AZURE_MONITOR_DCR_ID` | Variable | Repo | For Azure | same | `dcrImmutableId` output |
 | `HARNESS_AZURE_SCHEMA` | Variable | Repo | For Azure (3.3.0) | same | `schemaVersion` output (3) |
-| `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
+| `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Required when Azure is not set up (Part 1); recommended otherwise | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |
 | `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |

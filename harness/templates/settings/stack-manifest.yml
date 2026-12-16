@@ -9,9 +9,11 @@
 #   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
-#   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
-#                    EST-01 is ERROR when one does not match (a mis-spelt manifest), and when nothing
-#                    at all matches, never a quiet PASS
+#   kev_canary       required on at least one component: CVE ids of historic KEV entries it must
+#                    match. EST-01 is ERROR `kev_canary_missing` every night without one. The nightly
+#                    EST-01 is also ERROR when a listed one does not match (a mis-spelt manifest),
+#                    and when nothing at all matches, never a quiet PASS. The .NET component below
+#                    carries it: keep it, or move the field to a component you do run
 #   match:
 #     vendors           vendor names as feeds spell them (defaults to vendor)
 #     products          exact product names as feeds spell them (defaults to product)
@@ -128,22 +130,25 @@ components:
       product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
       keywords: ["Entra ID", "Azure AD", "Azure Active Directory"]
 
-  - id: fortigate-vpn
-    name: FortiGate firewall and SSL VPN (FortiOS)
-    vendor: Fortinet
-    product: FortiOS
-    version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
-    internet_facing: true
-    owner: "<network-owner>"
-    kev_canary: [CVE-2018-13379]   # KEV "FortiOS" SSL VPN path traversal
-    match:
-      vendors: [Fortinet]
-      products: [FortiOS, FortiGate]
-      product_patterns: ['\bFortiOS\b']   # also catches KEV "FortiOS and FortiProxy"
-      kev_product_patterns: ['\bFortiGate\b']
-      cpe: ["fortinet:fortios"]
-      # "SSL-VPN" alone matched SonicWall entries in the smoke run, so it is not a keyword.
-      keywords: ["FortiOS", "FortiGate"]
+  # FortiGate is commented out: a repo that copies this template as-is would get KEV matches (a
+  # page each) for a product it may not run. Remove what you do not run; uncomment this if you run one,
+  # and set the real FortiOS version. EST-04 (the config diff) is optional and separate.
+  # - id: fortigate-vpn
+  #   name: FortiGate firewall and SSL VPN (FortiOS)
+  #   vendor: Fortinet
+  #   product: FortiOS
+  #   version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
+  #   internet_facing: true
+  #   owner: "<network-owner>"
+  #   kev_canary: [CVE-2018-13379]   # KEV "FortiOS" SSL VPN path traversal
+  #   match:
+  #     vendors: [Fortinet]
+  #     products: [FortiOS, FortiGate]
+  #     product_patterns: ['\bFortiOS\b']   # also catches KEV "FortiOS and FortiProxy"
+  #     kev_product_patterns: ['\bFortiGate\b']
+  #     cpe: ["fortinet:fortios"]
+  #     # "SSL-VPN" alone matched SonicWall entries in the smoke run, so it is not a keyword.
+  #     keywords: ["FortiOS", "FortiGate"]
 
   - id: github-actions
     name: GitHub Actions (hosted runners, workflows)
