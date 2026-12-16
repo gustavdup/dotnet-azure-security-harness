@@ -249,6 +249,16 @@ _RSP_ANALYSER = re.compile(r"(EnableNETAnalyzers|RunAnalyzers\w*|AnalysisMode\w*
                            r"WarningLevel|warnaserror|GlobalAnalyzerConfigFiles|EditorConfigFiles)", re.I)
 
 
+# AnalysisLevel the gate accepts: latest or preview, alone or with a mode other than none or
+# minimum. A version number (5, 6.0, 8-recommended) pins an older rule set: the rules added since
+# then never run (3.3.0 fix A2; H's audit caught none and -minimum only).
+_LEVEL_OK = re.compile(r"^(latest|preview)(-(default|recommended|all))?$")
+
+
+def _analysis_level_ok(low: str) -> bool:
+    return bool(_LEVEL_OK.match(low.strip()))
+
+
 def _line(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
@@ -315,8 +325,9 @@ def _msbuild(a: _Audit, path: str, raw: str) -> None:
             a.hard(path, ln, f"sets AnalysisModeSecurity to {val or 'empty'} (the gate needs All)")
         elif n == "analysislevelsecurity" and low not in ("latest", "preview", "latest-all", "preview-all"):
             a.hard(path, ln, f"sets AnalysisLevelSecurity to {val or 'empty'}")
-        elif n == "analysislevel" and (low == "none" or low.endswith("-none") or low.endswith("-minimum")):
-            a.hard(path, ln, f"sets AnalysisLevel to {val}")
+        elif n == "analysislevel" and not _analysis_level_ok(low):
+            a.hard(path, ln, f"sets AnalysisLevel to {val or 'empty'} (the gate needs latest or preview, "
+                             "with no -none or -minimum mode)")
         elif n == "warninglevel" and low.strip() == "0":
             a.hard(path, ln, "sets WarningLevel to 0 (no warnings, analyser warnings included)")
         elif n == "codeanalysisruleset":

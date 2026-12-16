@@ -674,11 +674,57 @@ def semgrep_baseline(report: Path, note: str = "") -> dict:
             "fingerprints": fps}
 
 
-# Why Semgrep left a target out that means its rules never ran on it. The others (an ignore
-# pattern, an exclude, another language, a rule that does not apply) are a choice, not a failure.
+# Why Semgrep left a target out that means its rules never ran on it. The others (an exclude the
+# harness passes, another language, a rule that does not apply) are a choice, not a failure.
+# semgrepignore_patterns_match: the harness writes its own root .semgrepignore before the scan, so
+# Semgrep's default list (test/, tests/, build/, vendor/, ...) does not apply; a C# file still left
+# out by an ignore pattern was left out by a .semgrepignore of the pull request (3.3.0 fix A2).
 SEMGREP_NOT_SCANNED = frozenset({"exceeded_size_limit", "too_big", "too_many_matches", "minified", "binary",
-                                 "analysis_failed_parser_or_internal_error", "insufficient_permissions"})
+                                 "analysis_failed_parser_or_internal_error", "insufficient_permissions",
+                                 "semgrepignore_patterns_match"})
 SEMGREP_CODE_EXTS = (".cs",)
+# The harness's own root .semgrepignore (written over any file of that name before each scan). Its
+# presence switches Semgrep's default ignore list off; it ignores nothing itself.
+SEMGREP_IGNORE_TEXT = "# Written by the harness before the scan: no default ignore list (3.3.0 fix A2).\n"
+# A partly parsed C# file is a note only when every span Semgrep could not parse is small and holds
+# no string or concatenation: one line, at most this many characters, none of SEMGREP_PARTIAL_BAD.
+# Seen with Semgrep 1.188.0 and harmless: a primary constructor header, a list pattern (`var rest`).
+# Not harmless: the `$` of a `$$"""...{{x}}..."""` raw string is a 1-character span, and in one live
+# file the SQL injection inside it was not reported. Anything else counts as not scanned (3.3.0 fix A2).
+SEMGREP_PARTIAL_MAX_CHARS = 80
+SEMGREP_PARTIAL_BAD = frozenset('"\'$@+`')
+
+
+def _span_text(s, lines: list[str]) -> str | None:
+    """The source text of a one-line span of at most SEMGREP_PARTIAL_MAX_CHARS, or None."""
+    if not isinstance(s, dict):
+        return None
+    a, b = s.get("start") or {}, s.get("end") or {}
+    try:
+        ln, c0, c1 = int(a["line"]), int(a["col"]), int(b["col"])
+        if int(b["line"]) != ln or not 0 <= c1 - c0 <= SEMGREP_PARTIAL_MAX_CHARS or not 1 <= ln <= len(lines):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return lines[ln - 1][c0 - 1:c1 - 1]
+
+
+def _partial_ok(e: dict, read_source) -> bool:
+    """A PartialParsing entry whose every unparsed span is small and holds no string or
+    concatenation (see SEMGREP_PARTIAL_MAX_CHARS). No span listed, or the source not readable:
+    unknown, so not ok."""
+    spans = e.get("spans")
+    if not (isinstance(spans, list) and spans and read_source):
+        return False
+    try:
+        lines = (read_source(str(e.get("path") or "")) or "").splitlines()
+    except Exception:  # noqa: BLE001 - unreadable source is "unknown", never "fine"
+        return False
+    for s in spans:
+        text = _span_text(s, lines)
+        if text is None or SEMGREP_PARTIAL_BAD & set(text):
+            return False
+    return True
 
 
 def _semgrep_error_type(e: dict) -> str:
@@ -686,19 +732,25 @@ def _semgrep_error_type(e: dict) -> str:
     return str(t[0] if isinstance(t, list) and t else t or "error")
 
 
-def semgrep_not_scanned(data: dict) -> tuple[list[str], list[str]]:
+def semgrep_not_scanned(data: dict, read_source=None) -> tuple[list[str], list[str]]:
     """(not scanned, partly parsed) from a Semgrep JSON report (run with --verbose, so the skipped
     list is in it). Not scanned: any level-error entry, any error on a C# file (a timeout, out of
-    memory, a parse failure), and any C# target skipped for a reason in SEMGREP_NOT_SCANNED. Partly
-    parsed: a C# file with a PartialParsing warning; Semgrep scanned it except the span it could not
-    parse (a common case: `public partial class Program;`), so it is a note, not a failure."""
+    memory, a parse failure, a partial parse with a large unparsed span), and any C# target skipped
+    for a reason in SEMGREP_NOT_SCANNED. Partly parsed: a C# file with a PartialParsing warning whose
+    unparsed spans are all small and hold no string (a primary constructor, a list pattern); Semgrep
+    scanned the rest of it, so it is a note, not a failure. read_source(path) -> text reads the
+    scanned file: the span's own text decides, and without it every partial parse is not scanned."""
     hard, partial = [], []
     for e in (data or {}).get("errors") or []:
         if not isinstance(e, dict):
             continue
         kind, path, level = _semgrep_error_type(e), str(e.get("path") or ""), str(e.get("level", "")).lower()
         if kind == "PartialParsing" and level != "error" and path.endswith(SEMGREP_CODE_EXTS):
-            partial.append(path)
+            if _partial_ok(e, read_source):
+                partial.append(path)
+            else:
+                lines = sorted({str((s.get("start") or {}).get("line")) for s in e.get("spans") or [] if isinstance(s, dict)})
+                hard.append(f"PartialParsing {path}" + (f" (unparsed code at line {', '.join(lines)})" if lines else ""))
         elif level == "error":
             hard.append(f"{kind} {path or str(e.get('message', ''))[:120]}".strip())
         elif path.endswith(SEMGREP_CODE_EXTS):
@@ -741,7 +793,7 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     if fatal:
         o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
-    not_scanned, partial = semgrep_not_scanned(data)
+    not_scanned, partial = semgrep_not_scanned(data, read_source)
     if not_scanned:
         # A file Semgrep left out (too big, timed out, out of memory, could not parse) is not a
         # clean file: the rules never saw it (3.3.0 fix I16).

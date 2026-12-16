@@ -299,7 +299,7 @@ anywhere in the repo, with the file and line:
 | `NuGetAudit`, `NoWarn`, `nowarn`, `WarningsNotAsErrors` or `CustomAfterMicrosoftCommonProps` in a response file | `.rsp` (`Directory.Build.rsp`, `*.rsp`) | PR-01, PR-01-MED |
 | A security analyser rule (guard.yml `ca_security_rule_pattern`) set to `none`, `silent`, `suggestion` or `default` (`dotnet_diagnostic.CA3001.severity`), or excluded with `dotnet_code_quality.<rule>.excluded_symbol_names` | `*.editorconfig`, `*.globalconfig` | PR-01-CA (an active PR-01-CA entry for the rule accepts it) |
 | A security analyser rule in `<NoWarn>`, `NoWarn="..."`, `<WarningsNotAsErrors>`, a rule set (`Action="None"`, `Hidden` or `Info`), a `#pragma warning disable` (`#Disable Warning` in VB) or a `[SuppressMessage]` (GlobalSuppressions.cs included) | MSBuild files, `.ruleset`, `.rsp`, `.cs`, `.vb` | PR-01-CA (an active PR-01-CA entry for the rule, and the file when it names one, accepts it) |
-| The analysers or the security mode switched off: `EnableNETAnalyzers`, `RunAnalyzers` or `RunAnalyzersDuringBuild` not `true`; `AnalysisModeSecurity` not `All`; `AnalysisLevel` `none` or `-minimum`/`-none`; `AnalysisLevelSecurity` not `latest`; `WarningLevel` 0; `CodeAnalysisRuleSet`; `<Analyzer Remove>`; `TreatAsLocalProperty` naming an analyser property; a `GlobalAnalyzerConfigFiles`/`EditorConfigFiles` item not named `*.globalconfig`/`*.editorconfig`; these in a response file; `dotnet_analyzer_diagnostic.severity` or `dotnet_analyzer_diagnostic.category-Security.severity` below warning; `generated_code = true`; a `#pragma warning disable` with no rule ids | MSBuild files, `.rsp`, config files, `.cs`, `.vb` | PR-01-CA (no exception) |
+| The analysers or the security mode switched off: `EnableNETAnalyzers`, `RunAnalyzers` or `RunAnalyzersDuringBuild` not `true`; `AnalysisModeSecurity` not `All`; `AnalysisLevel` other than `latest` or `preview` (a version number such as `5` pins an older rule set; `-none` and `-minimum` modes too); `AnalysisLevelSecurity` not `latest`; `WarningLevel` 0; `CodeAnalysisRuleSet`; `<Analyzer Remove>`; `TreatAsLocalProperty` naming an analyser property; a `GlobalAnalyzerConfigFiles`/`EditorConfigFiles` item not named `*.globalconfig`/`*.editorconfig`; these in a response file; `dotnet_analyzer_diagnostic.severity` or `dotnet_analyzer_diagnostic.category-Security.severity` below warning; `generated_code = true`; a `#pragma warning disable` with no rule ids | MSBuild files, `.rsp`, config files, `.cs`, `.vb` | PR-01-CA (no exception) |
 | A login allowlist line (`anonymous_allowlist_file`, or `harness_anonymous_allowlist` in `.harness/guard.yml`) with no active PR-05 entry for the method | that file | PR-05 and the security test UnauthenticatedRejectionTests |
 
 **Proof that the analysers ran (PR-01-CA canary).** "No analyser warnings" is only a pass when
@@ -406,6 +406,16 @@ Current dates (set 14 Dec 2026; suggestions until the backlog is sized on the re
 default branch runs a full scan: its run summary shows the whole backlog per check (PR-02,
 PR-02-HX, PR-05), and that push turns red on any check in `block` mode that has findings. Checkov,
 NuGet Audit and the analysers always see the whole tree.
+
+Semgrep scans every tracked C# file, test projects included: the harness writes its own root
+`.semgrepignore` before each scan, which turns Semgrep's default ignore list (`test/`, `tests/`,
+`build/`, `vendor/` and others, at any depth) off (3.3.0). A C# file Semgrep still leaves out (too
+big, timed out, a `.semgrepignore` of the pull request, or code it could not parse) makes PR-02,
+PR-02-HX and PR-05 INFRA `semgrep_file_not_scanned`, never a pass. The one exception is a small
+unparsed span: one line, at most 80 characters, no quote, `$`, `@`, `+` or backtick in it (a
+primary constructor header, a list pattern). That is a note in the detail: Semgrep scanned the rest
+of the file. A `$$"""...{{x}}..."""` raw string is a 1-character span (`$`) whose contents Semgrep
+did not always see in testing, so it is not scanned. Findings in test code are findings; except one through `suppressions.yml`.
 
 **PR-02-HX** ("Injection flaws", always blocks) is the harness's own Semgrep rules (`harness-*`
 other than the ABP guard, today `harness-efcore-raw-sql-concatenation`: SQL text built from
@@ -939,7 +949,7 @@ applies: with one required approval, someone must still approve each pull reques
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
 access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
-Administration, Metadata, Variables, Environments, Actions, Issues, Webhooks, Code scanning alerts, Secret
+Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
 the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
 secret works too); `ESTATE_READER_TOKEN` is only needed if
@@ -1014,6 +1024,28 @@ the gate the same way, from `.github/workflows/gate.yml`: `pr-gate.yml` has no t
 own, so each pull request runs the gate once. The baseline ruleset binds the check to the GitHub
 Actions app (`status_checks_integration_id = 15368`): a "Final verdict" status from another app or the
 commit status API does not satisfy it.
+
+<a id="required-check-trust"></a>
+**What "Final verdict" proves, and what protects it (tested live in 3.3.0).** The ruleset requires
+"Final verdict" from GitHub Actions (app 15368). That binding keeps out other GitHub Apps, but not a
+workflow job's own token: a job with `checks: write` can post a check run named "Final verdict", and
+one with `statuses: write` a commit status of that name, and GitHub counts both as the required
+check. What holds:
+
+- Fork pull requests: the job token is read-only whatever the workflow asks for, so a fork cannot post
+  a check or a status at all; fork workflows also wait for approval (repo-baseline floor).
+- Same-repo pull requests: WF-01 (`wf-check-write`) fails any job holding `checks: write`,
+  `statuses: write` or `write-all`, so the real "Final verdict" turns red, and a red real check blocks
+  the merge whether a fake was posted before or after it. A job cannot rewrite the real check run
+  either: GitHub refuses (HTTP 403) a change to a check run that Actions created for a job.
+- What WF-01 cannot cover: the real "Final verdict" exists only from the moment its job starts, after
+  all the scan jobs. Until then a fake passing check is the only one, and the pull request reads as
+  mergeable. A pull request can also switch the gate off (edit the caller's `on:`) and post its own
+  check, and then no real verdict ever comes. Both need a change under `/.github/`, so the control is
+  code owner review of `/.github/` with approval of the last push: the repo-baseline floor requires
+  both (`ruleset.branch.floor.approvals`, `codeowners.floor`). A repo with one maintainer cannot have
+  that and verify reports it as NOT_CONFIGURED, never PASS. In an organisation, a ruleset that
+  requires a workflow to pass from a central repo closes this fully (SETUP-GUIDE 1.8).
 
 <a id="trust-boundaries"></a>
 **How the verdict trusts the results.** Each check belongs to one job (`job:` in `checks.yml`).

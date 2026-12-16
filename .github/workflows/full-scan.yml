@@ -170,6 +170,9 @@ jobs:
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
           excl=$(python -m harnesslib semgrep-excludes) || exit 3
           if [ -n "$excl" ]; then extra+=("$excl"); fi
+          # The harness's own root .semgrepignore: it turns Semgrep's default ignore list (test/, tests/,
+          # build/, vendor/, ...) off, so a C# file in such a folder is scanned (3.3.0 fix A2).
+          python -m harnesslib semgrep-ignorefile --dir . || exit 3
           docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
              --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \

@@ -49,6 +49,7 @@ PERMISSIONS = [
     ("/private-vulnerability-reporting", "Administration: read"),
     ("/rulesets", "Administration: read"),
     ("/actions/permissions", "Administration: read"),
+    ("/contents/", "Contents: read"),
 ]
 
 
@@ -266,7 +267,8 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict) -> list[Row]:
     ruleset.branch.floor: active; applies to the default branch with no exclude and no other
     condition; no bypass actor; "Final verdict" required from GitHub Actions (15368); a pull request
     rule that dismisses stale approvals; force pushes and deletion blocked.
-    ruleset.branch.floor.approvals: at least one approval and code owner review."""
+    ruleset.branch.floor.approvals: at least one approval, code owner review and approval of the last
+    push (else a workflow change pushed after the approval merges unreviewed; 3.3.0 fix A2)."""
     if d is None:
         return [Row("ruleset.branch.floor", FAIL, "default-branch ruleset not readable or not found: no floor"),
                 Row("ruleset.branch.floor.approvals", FAIL, "default-branch ruleset not readable or not found")]
@@ -305,17 +307,18 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict) -> list[Row]:
                                            "pull request rule, force push and deletion blocked")]
     n = (pr or {}).get("required_approving_review_count", 0) or 0
     cor = (pr or {}).get("require_code_owner_review") is True
-    if pr is not None and n >= 1 and cor:
-        rows.append(Row("ruleset.branch.floor.approvals", PASS, f"{n} approval(s), code owner review"))
+    lpa = (pr or {}).get("require_last_push_approval") is True
+    floor = "the floor is 1 approval, code owner review and last push approval"
+    if pr is not None and n >= 1 and cor and lpa:
+        rows.append(Row("ruleset.branch.floor.approvals", PASS, f"{n} approval(s), code owner review, last push approval"))
     else:
-        detail = f"required_approving_review_count={n}, require_code_owner_review={cor}"
+        detail = f"required_approving_review_count={n}, require_code_owner_review={cor}, require_last_push_approval={lpa}"
         br = cfg["branch_ruleset"]
         if br.get("single_maintainer") and str(br.get("single_maintainer_reason") or "").strip():
             rows.append(Row("ruleset.branch.floor.approvals", NOT_CONFIGURED,
-                            f"single maintainer: {br['single_maintainer_reason'].strip()} ({detail}; the floor is "
-                            "1 approval and code owner review)"))
+                            f"single maintainer: {br['single_maintainer_reason'].strip()} ({detail}; {floor})"))
         else:
-            rows.append(Row("ruleset.branch.floor.approvals", FAIL, f"{detail} (the floor is 1 approval and code owner review)"))
+            rows.append(Row("ruleset.branch.floor.approvals", FAIL, f"{detail} ({floor})"))
     return rows
 
 
@@ -511,6 +514,7 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             live: dict = {}
             rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin, live)
             rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg)
+            rows.append(codeowners_floor_row(runner, base, ctx.default_branch, cfg))
             if not cs_wanted:
                 rows.append(Row("ruleset.branch.code_scanning", SKIPPED, f"not required: {cs_reason}"))
             rows += _check_ruleset("ruleset.tag", tag_exp, r.data, runner, base, admin)
@@ -647,6 +651,106 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
             rows.append(Row("oidc.subject_template", INFRA, w))
 
     return rows, ctx
+
+
+# Where GitHub looks for CODEOWNERS, in its order (the first one found is used).
+CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+# A file under /.github/ that every gate change touches: a workflow (the caller, the gate itself, or a
+# new workflow that posts its own "Final verdict").
+CODEOWNERS_PROBE_WORKFLOW = ".github/workflows/any-workflow.yml"
+
+
+def _codeowners_regex(pattern: str):
+    """A CODEOWNERS pattern (gitignore rules, without `!` and `[]`) as a regex over a repo path."""
+    import re as _re
+    pat = pattern.strip()
+    anchored = pat.startswith("/") or "/" in pat.rstrip("/")
+    pat = pat.lstrip("/")
+    is_dir = pat.endswith("/")
+    pat = pat.rstrip("/")
+    out, i = "", 0
+    while i < len(pat):
+        if pat.startswith("**/", i):
+            out += "(?:.*/)?"; i += 3
+        elif pat.startswith("/**", i) and i + 3 == len(pat):
+            out += "/.*"; i += 3
+        elif pat.startswith("**", i):
+            out += ".*"; i += 2
+        elif pat[i] == "*":
+            out += "[^/]*"; i += 1
+        elif pat[i] == "?":
+            out += "[^/]"; i += 1
+        else:
+            out += _re.escape(pat[i]); i += 1
+    head = "" if anchored else "(?:.*/)?"
+    tail = "/.*" if is_dir else "(?:/.*)?"
+    return _re.compile(f"^{head}{out}{tail}$")
+
+
+def codeowners_owner(text: str, path: str) -> list[str]:
+    """The owners of `path` under a CODEOWNERS text: the last matching line wins (an empty owner list
+    there means nobody owns it)."""
+    owners: list[str] | None = None
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        try:
+            rx = _codeowners_regex(parts[0])
+        except Exception:  # noqa: BLE001 - an unreadable pattern owns nothing
+            continue
+        if rx.match(path):
+            owners = parts[1:]
+    return owners or []
+
+
+def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> Row:
+    """codeowners.floor (3.3.0 fix A2): the default branch's CODEOWNERS names an owner for every file
+    under /.github/ and for the baseline config's folder. A pull request that adds a workflow posting
+    its own "Final verdict", or switches the gate off, changes /.github/; code owner review of that
+    folder is what stops it in a same-repo pull request (GitHub counts a check or status posted with a
+    job's own token as the required check). The ruleset's code owner review is checked in
+    ruleset.branch.floor.approvals; this row checks what it binds to."""
+    import base64
+    rid = "codeowners.floor"
+    br = cfg["branch_ruleset"]
+    single = str(br.get("single_maintainer_reason") or "").strip() if br.get("single_maintainer") else ""
+
+    def gap(detail: str) -> Row:
+        # The single-maintainer escape (no second person to own anything): NOT_CONFIGURED, never PASS.
+        return Row(rid, NOT_CONFIGURED, f"single maintainer: {single} ({detail})") if single else Row(rid, FAIL, detail)
+    text, where = None, ""
+    for loc in CODEOWNERS_LOCATIONS:
+        r = runner.get(f"{base}/contents/{loc}?ref={default_branch}")
+        if r.ok and isinstance(r.data, dict) and r.data.get("type") == "file":
+            try:
+                text = base64.b64decode(r.data.get("content") or "").decode("utf-8", "replace")
+            except (ValueError, TypeError):
+                return Row(rid, INFRA, f"{loc}: content not readable")
+            where = loc
+            break
+        if r.status != 404:
+            k, w = classify(r, True, f"{base}/contents/{loc}")
+            return Row(rid, INFRA, f"{loc}: {w or 'unexpected response'}")
+    if text is None:
+        # 404 at every location: absent only if the token can read the repo's files at all (a token
+        # without Contents: read may get 404 on a private repo); else INFRA, never a guess.
+        root = runner.get(f"{base}/contents/?ref={default_branch}")
+        if not root.ok:
+            k, w = classify(root, False, f"{base}/contents/")
+            return Row(rid, INFRA, f"cannot read the repo's files to find CODEOWNERS: {w or 'HTTP ' + str(root.status)}; "
+                                   "give the token the fine-grained permission 'Contents: read'")
+        return gap("no CODEOWNERS on the default branch (.github/, root or docs/): code owner review binds "
+                   "to nothing, so a change to the workflows needs no code owner")
+    cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")
+    probes = [CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])
+    # An owner still named CHANGE-ME is nobody.
+    missing = [p for p in probes if not [o for o in codeowners_owner(text, p) if C.PLACEHOLDER not in o]]
+    if missing:
+        return gap(f"{where}: no code owner for {', '.join(missing)} (add /.github/ and the settings folder "
+                   "with an owner team; repo-baseline init writes that block)")
+    return Row(rid, PASS, f"{where}: /.github/ and {cfg_path or 'the settings'} have code owners")
 
 
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:

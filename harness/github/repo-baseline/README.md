@@ -28,13 +28,19 @@ Actions with OIDC.
 - **Nothing is deleted.** Extra deployment branch policies are reported, not removed.
 - **The floor cannot be configured away** (3.3.0). `baseline.toml` is refused, so neither `plan`
   nor `--apply` runs, unless the default-branch ruleset requires "Final verdict" from GitHub Actions
-  (`status_checks_integration_id = 15368`; 0 = "any source" is refused), at least one approval
-  and code owner review, dismisses stale approvals, blocks force pushes and deletion, and the
+  (`status_checks_integration_id = 15368`; 0 = "any source" is refused), at least one approval,
+  code owner review and approval of the last push (3.3.0 fix A2), dismisses stale approvals, blocks force pushes and deletion, and the
   release-tag ruleset blocks update and deletion. The ruleset is always active, applies to the
   default branch with nothing excluded, and has no bypass actor. `verify` checks the live ruleset
   against the same floor without reading those config values (`ruleset.branch.floor`,
   `ruleset.branch.floor.approvals`), so a weakened config that matches a weakened ruleset still
   FAILs.
+- **Code owners for `/.github/`** (3.3.0 fix A2). A workflow job's own token can post a check run or
+  commit status named "Final verdict" that the ruleset counts (tested live), and a pull request can
+  switch its gate off; both need a change under `/.github/`. `generate` always lists `/.github/` in
+  CODEOWNERS, and `verify` reads the default branch's CODEOWNERS (`.github/`, root or `docs/`;
+  the last matching line wins) and FAILs `codeowners.floor` unless `/.github/` and the baseline
+  config have an owner that is not a CHANGE-ME placeholder. The token needs Contents: read.
 - **The floor also covers** the Actions settings (read-only default token that cannot approve pull
   requests, `allowed_actions` selected or local_only, no fork pull request runs, approval for fork
   runs), Dependabot alerts and security updates, secret scanning and push protection (where the
@@ -46,9 +52,10 @@ Actions with OIDC.
   check can exist"), or NOT_CONFIGURED with `branch_ruleset.rulesets_unavailable_reason` set.
 - **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
   approve their own pull request): `single_maintainer = true` with a non-empty
-  `single_maintainer_reason` in `[branch_ruleset]` allows 0 approvals and no code owner review.
-  `plan` and `--apply` print a WARNING, and `verify` reports `ruleset.branch.floor.approvals` as
-  NOT_CONFIGURED with the reason, never PASS. **A team repo must not use it**; the shipped
+  `single_maintainer_reason` in `[branch_ruleset]` allows 0 approvals, no code owner review and no
+  last push approval. `plan` and `--apply` print a WARNING, and `verify` reports
+  `ruleset.branch.floor.approvals` (and `codeowners.floor` when it would fail) as NOT_CONFIGURED
+  with the reason, never PASS. **A team repo must not use it**; the shipped
   `baseline.toml` does not have the key.
 - **`--apply` shows the diff against the live rulesets before writing**, and refuses (exit 3,
   nothing changed) when a ruleset would get weaker (a lower approval count, a boolean protection
@@ -411,7 +418,8 @@ these lines to its `.harness/baseline.toml` `[labels]` and runs `plan --apply` o
 
 `verify` reads settings only. With a fine-grained token (the nightly's `BASELINE_TOKEN`) give it
 these repository permissions, all **Read**: Administration, Metadata, Variables, Environments,
-Actions, Issues, Code scanning alerts, Secret scanning alerts, Dependabot alerts (and Webhooks for
+Actions, Issues, Contents (the CODEOWNERS file, `codeowners.floor`), Code scanning alerts, Secret
+scanning alerts, Dependabot alerts (and Webhooks for
 the nightly GH-ACCESS check, which uses the same token). On an organisation repo the
 `access.two_factor_required` row also needs an organisation owner's token or the organisation
 permission Administration: read; without it the row is INFRA.
