@@ -3,6 +3,8 @@
 # authentication. One fully qualified Type.Method per line, then " # " and the reason.
 # Entries are method level on purpose: a new method on an allowlisted class is not allowed by default.
 # An entry that no longer matches a method fails UnauthenticatedRejectionTests, so the list cannot go stale.
+# Each line needs an active PR-05 suppression for the same method in suppressions.yml (owner, reason,
+# expiry), or HX-SUPPRESS fails: this file mirrors the dated exceptions for the security test.
 
 HarnessSample.Sessions.SessionAppService.GetCurrentLoginInformations # returns only the caller's own session; the login page needs it before sign-in
 HarnessSample.Authorization.Accounts.AccountAppService.IsTenantAvailable # tenant switcher on the login page

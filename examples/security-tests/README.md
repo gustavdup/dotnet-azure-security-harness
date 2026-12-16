@@ -11,7 +11,7 @@ classes (`HarnessSampleTestBase`) and helpers that are not in this folder.
 | `TenantIsolationTests.cs` | A user in tenant A cannot read tenant B's rows |
 | `ConfigGuardTests.cs` | No committed configuration ships a template default (JWT key, pass phrase, admin password) |
 | `ProductionExposureTests.cs` | Run as Production, the host exposes no developer-only surface (Swagger, job dashboard) |
-| `anonymous-allowlist.txt` | The allowlist format `UnauthenticatedRejectionTests` reads: one `Type.Method # reason` per line |
+| `anonymous-allowlist.txt` | The allowlist format `UnauthenticatedRejectionTests` reads: one `Type.Method # reason` per line. Each line needs an active PR-05 entry in suppressions.yml (owner, reason, expiry), or HX-SUPPRESS fails |
 
 **Why they are not compiled here.** They need the sample app (ABP modules, Entity Framework,
 seeded tenants), which is not in this repo. The harness's own fixture (`fixture-app/`) has
