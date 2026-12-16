@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import config as C
+
 
 # The harness's product template, the one file every repo's dependabot.yml starts from. It follows
 # <settings>/updates.yml (WF-01 and HX-VERSIONS check), so it is copied, not built from baseline.toml.
@@ -24,6 +26,10 @@ def codeowners(cfg: dict) -> str:
     cfg_path = "/" + cfg["config_path_in_repo"].lstrip("/")
     if not any(cfg_path.startswith(p.rstrip("/") + "/") or cfg_path == p for p in paths):
         paths.append(cfg_path)
+    # The settings folder too (3.3.0 fix G): its exception and routing files (codeowners.floor).
+    sdir = C.settings_dir_in_repo(cfg)
+    if sdir and not any(p.rstrip("/") in ("/" + sdir, "/" + sdir + "/**") for p in paths):
+        paths.append(f"/{sdir}/")
     # The floor (3.3.0 fix A2): /.github/ always has a code owner (verify: codeowners.floor).
     if not any(p.rstrip("/") in ("/.github", "/.github/**") for p in paths):
         paths.insert(0, "/.github/")

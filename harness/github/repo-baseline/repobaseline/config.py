@@ -50,6 +50,9 @@ DEFAULTS: dict = {
     "expected_visibility": "private",
     "default_branch_fallback": "main",
     "config_path_in_repo": "tools/repo-baseline/baseline.toml",
+    # The harness settings folder in the target repo (codeowners.floor checks its exception and
+    # routing files). Empty: the folder holding config_path_in_repo (.harness in a product repo).
+    "settings_path_in_repo": "",
     "check_id": "GH-BASELINE",
     "repo": {
         "allow_auto_merge": False,
@@ -230,6 +233,15 @@ def find_up(rel: str, start: Path) -> Path | None:
         if (d / rel).is_file():
             return d / rel
     return None
+
+
+def settings_dir_in_repo(cfg: dict) -> str:
+    """The harness settings folder in the target repo, without slashes ("" for the repo root)."""
+    own = str(cfg.get("settings_path_in_repo") or "").strip().strip("/")
+    if own:
+        return own
+    cfg_path = str(cfg.get("config_path_in_repo") or "").strip().lstrip("/")
+    return cfg_path.rsplit("/", 1)[0] if "/" in cfg_path else ""
 
 
 def load_config(path: str | Path) -> dict:
