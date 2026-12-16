@@ -65,7 +65,8 @@ for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not ins
 # ------------------------------------------------------------------------------------- answers
 KEYS="SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_NAME WORKSPACE_ID RETENTION_DAYS
 FREQUENCY_MINUTES EMAILS PAGE_SMS PAGE_VOICE BACKUP_SMS BACKUP_VOICE USE_TEAMS PIPELINE_CALLER_IDS GITHUB_REPO
-GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ENTRA_EXPORT ENTRA_SETTING ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
+GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_EXPORT ENTRA_SETTING
+ENTRA_SETTING_CREATED ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
 MISSED_RUN_RULES SECURITY_ALERT_RULES HARNESS_TABLE_RETENTION_DAYS HARNESS_ACTIVITY_RETENTION_DAYS RECOMMENDED
 DCR_NAME AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME RULE_NAMES DASHBOARD_NAME"
 
@@ -92,7 +93,7 @@ validate_keys() {
   local k re v
   for k in SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_ID WORKSPACE_NAME IDENTITY_NAME DCR_NAME \
            AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME RULE_NAMES \
-           ACTIVITY_LOG_SETTING ENTRA_SETTING GITHUB_REPO GITHUB_ENVIRONMENT; do
+           ACTIVITY_LOG_SETTING ENTRA_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_SETTING_CREATED GITHUB_REPO GITHUB_ENVIRONMENT; do
     v="$(get "$k")"; [ -n "$v" ] || continue
     case "$k" in
       SUBSCRIPTION_ID|TENANT_ID) re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ;;
@@ -108,6 +109,7 @@ validate_keys() {
       DASHBOARD_NAME) re='^[A-Za-z0-9][-A-Za-z0-9]{1,29}$' ;;
       RULE_NAMES) re='^(legacy|caf)$' ;;
       ACTIVITY_LOG_SETTING|ENTRA_SETTING) re='^[A-Za-z0-9_-]{1,64}$' ;;
+      *_CREATED) re='^(yes|no)$' ;;
       GITHUB_REPO) re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ;;
       GITHUB_ENVIRONMENT) re='^[A-Za-z0-9_.-]{1,255}$' ;;
     esac
@@ -468,11 +470,21 @@ export_name() {  # export_name activity|entra
   n="$(printf '%s' "$n" | tr -c 'A-Za-z0-9_-' '-')"
   printf '%s' "${n:0:64}"
 }
-export_to_ws() {  # export_to_ws "<lines>" [any]: the name of a setting that sends to this workspace
-  # Without "any" only a harness name (harness-activity-log, harness-entra and their 3.1.3 per-install
-  # forms, diag-...): a setting someone else made stays theirs. --adopt takes any name.
-  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v any="${2:-}" \
-    'tolower($2) == w && (any != "" || $1 ~ /^(harness-activity-log|harness-entra|diag-)/) {print $1; exit}'
+owned_names() {  # owned_names activity|entra: the exact names this install's export can have
+  # 3.3.0 (I12): exact names, never a prefix. A setting someone else made (diag-entra-central, ...)
+  # is never taken as this install's, also not with --adopt: it is only ever read.
+  if [ "$1" = activity ]; then printf '%s\n' harness-activity-log "harness-activity-log-$RG-$WS" "$(export_name activity)"
+  else printf '%s\n' harness-entra "harness-entra-$RG-$WS" "$(export_name entra)"; fi
+}
+export_to_ws() {  # export_to_ws "<lines>" activity|entra: this install's setting that sends to this workspace
+  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v own="$(owned_names "$2" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')" \
+    'BEGIN {n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1}
+     tolower($2) == w && (tolower($1) in mine) {print $1; exit}'
+}
+foreign_to_ws() {  # foreign_to_ws "<lines>" activity|entra: another setting (not this install's) that sends here
+  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v own="$(owned_names "$2" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')" \
+    'BEGIN {n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1}
+     tolower($2) == w && !(tolower($1) in mine) {print $1; exit}'
 }
 export_target() {  # export_target "<lines>" NAME: the workspace id that setting sends to, or nothing
   printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print $2; exit}'
@@ -504,15 +516,23 @@ resolve_exports() {
   ENTRA_RULES=no; ENTRA_SOURCE=""
   if [ "$(get ENTRA_EXPORT)" = yes ]; then ENTRA_RULES=yes
   else ENTRA_EXPORTS="$(entra_exports)" || { ENTRA_READ=no; ENTRA_EXPORTS=""; }; fi
-  local adopt_any=""; [ "$ADOPT" = 1 ] && adopt_any=any
+  # 3.3.0 (I12): when another team's setting already sends the Activity Log or AuditLogs here,
+  # this install creates no second export (every row would arrive twice) and never changes or
+  # deletes that one: it is the source, read only (ACT_FOREIGN / ENTRA_FOREIGN).
+  ACT_FOREIGN=""; ENTRA_FOREIGN=""
   if [ -z "$(get ACTIVITY_LOG_SETTING)" ]; then
-    ACT_NAME="$(export_to_ws "$SUB_EXPORTS" $adopt_any)"; ACT_NAME="${ACT_NAME:-$(export_name activity)}"
-    put ACTIVITY_LOG_SETTING "$ACT_NAME"
+    ACT_NAME="$(export_to_ws "$SUB_EXPORTS" activity)"
+    [ -n "$ACT_NAME" ] || ACT_FOREIGN="$(foreign_to_ws "$SUB_EXPORTS" activity)"
+    ACT_NAME="${ACT_NAME:-$(export_name activity)}"
+    [ -n "$ACT_FOREIGN" ] || put ACTIVITY_LOG_SETTING "$ACT_NAME"
   fi
   if [ -z "$(get ENTRA_SETTING)" ]; then
-    ENTRA_NAME="$(export_to_ws "$ENTRA_EXPORTS" $adopt_any)"; ENTRA_NAME="${ENTRA_NAME:-$(export_name entra)}"
-    put ENTRA_SETTING "$ENTRA_NAME"
+    ENTRA_NAME="$(export_to_ws "$ENTRA_EXPORTS" entra)"
+    [ -n "$ENTRA_NAME" ] || ENTRA_FOREIGN="$(foreign_to_ws "$ENTRA_EXPORTS" entra)"
+    ENTRA_NAME="${ENTRA_NAME:-$(export_name entra)}"
+    [ -n "$ENTRA_FOREIGN" ] || put ENTRA_SETTING "$ENTRA_NAME"
   fi
+  [ -n "$ENTRA_FOREIGN" ] && [ "$(get ENTRA_EXPORT)" = yes ] && ENTRA_SOURCE="$ENTRA_FOREIGN"
   if [ "$ENTRA_RULES" = no ] && [ "$ENTRA_READ" = yes ]; then
     ENTRA_SOURCE="$(printf '%s\n' "$ENTRA_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
     [ -n "$ENTRA_SOURCE" ] && ENTRA_RULES=yes
@@ -541,7 +561,7 @@ resolve_exports() {
   # Activity Log: from this install's export, or from another subscription setting that already
   # sends it here.
   ACTIVITY_RULES=no; ACTIVITY_SOURCE=""
-  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then ACTIVITY_RULES=yes; ACTIVITY_SOURCE="$ACT_NAME"
+  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then ACTIVITY_RULES=yes; ACTIVITY_SOURCE="${ACT_FOREIGN:-$ACT_NAME}"
   else
     ACTIVITY_SOURCE="$(printf '%s\n' "$SUB_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
     [ -n "$ACTIVITY_SOURCE" ] && ACTIVITY_RULES=yes
@@ -605,13 +625,19 @@ stage_remove_stale() {
   az resource delete $(S) --ids $STALE_IDS -o none
 }
 
+b_text() {  # b_text FOREIGN KEY WHAT SUFFIX: the plan's B1/B2 state
+  if [ -n "$1" ] && [ "$(get "$2")" = yes ]; then
+    printf 'not created: setting %s (not this install'"'"'s) already sends %s here; used as the source, never changed or deleted' "$1" "$3"
+  else printf '%s%s' "$(get "$2")" "$( [ "$(get "$2")" = yes ] && printf '%s' "$4")"; fi
+}
+
 plan() {
   step "Plan (subscription $SUB, tenant $(get TENANT_ID))"
   print_names
   cat <<EOF
  A  Resource group $RG ($LOC$( [ -n "$RG_EXISTS" ] && echo ', exists' || echo ', new')) and workspace $WS, $(get RETENTION_DAYS) days default retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
- B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(get ACTIVITY_LOG_EXPORT)
- B2 Entra export, diagnostic setting $ENTRA_NAME: $(get ENTRA_EXPORT) (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'))
+ B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(b_text "$ACT_FOREIGN" ACTIVITY_LOG_EXPORT "the Activity Log" "")
+ B2 Entra export, diagnostic setting $ENTRA_NAME: $(b_text "$ENTRA_FOREIGN" ENTRA_EXPORT AuditLogs " (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'); categories already on stay on)")
  C  harness/azure/alerts/main.bicep: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME),
     rules every $(get FREQUENCY_MINUTES) minutes: Entra (W-1, W-2, N-4, N-8): $ENTRA_RULES$( [ -n "$ENTRA_SOURCE" ] && echo " (the workspace already receives AuditLogs from setting $ENTRA_SOURCE)"), AzureActivity (W-3, W-4, N-5, N-6): $ACTIVITY_RULES$( [ -n "$ACTIVITY_SOURCE" ] && [ "$(get ACTIVITY_LOG_EXPORT)" = no ] && echo " (the workspace already receives the Activity Log from setting $ACTIVITY_SOURCE)"),
     Teams Logic App: $(get USE_TEAMS)
@@ -685,26 +711,47 @@ stage_a() {
 }
 
 stage_b() {
-  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
+  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] && [ -n "$ACT_FOREIGN" ]; then
+    say "B1 skipped: setting $ACT_FOREIGN (not this install's) already sends the Activity Log to $WS"
+  elif [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     step "B1 Activity Log export"
+    local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
     az deployment sub create $(S) -n "$ACT_NAME" -l "$LOC" -f "$ROOT/harness/azure/alerts/activity-log.bicep" \
       -p workspaceId="$WS_ID" settingName="$ACT_NAME" --query properties.provisioningState -o tsv
+    # Recorded so teardown deletes only an export this install created (3.3.0, I12).
+    [ -n "$had" ] || { put ACTIVITY_LOG_SETTING_CREATED yes; save_config; }
   fi
-  if [ "$(get ENTRA_EXPORT)" = yes ]; then
+  if [ "$(get ENTRA_EXPORT)" = yes ] && [ -n "$ENTRA_FOREIGN" ]; then
+    say "B2 skipped: Entra setting $ENTRA_FOREIGN (not this install's) already sends to $WS; it is never changed"
+  elif [ "$(get ENTRA_EXPORT)" = yes ]; then
     step "B2 Entra export (az rest PUT, tenant level, no elevated access needed)"
-    local body; body="$(mktemp)"
-    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" > "$body" <<'PY'
+    local body cur had; body="$(mktemp)"; cur="$(mktemp)"
+    had="$(export_target "$ENTRA_EXPORTS" "$ENTRA_NAME")"
+    # An existing setting keeps every category that is on (3.3.0, I12): the PUT replaces the whole
+    # setting, so a body with AuditLogs alone would switch off sign-in and risk logs tenant-wide.
+    if [ -n "$had" ]; then
+      az rest --method get --url "$ENTRA_URL" -o json > "$cur" 2>/dev/null \
+        || { rm -f "$body" "$cur"; die "B2: could not read Entra setting $ENTRA_NAME before changing it; nothing changed"; }
+    else printf '{}' > "$cur"; fi
+    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" "$cur" > "$body" <<'PY'
 import json, sys
-print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": [
-    {"category": "AuditLogs", "enabled": True},
-    {"category": "SignInLogs", "enabled": sys.argv[2] == "yes"}]}}))
+cur = json.load(open(sys.argv[3])) or {}
+logs = {l["category"]: dict(l) for l in (cur.get("properties") or {}).get("logs") or [] if l.get("category")}
+logs.setdefault("AuditLogs", {"category": "AuditLogs"})["enabled"] = True
+if sys.argv[2] == "yes":
+    logs.setdefault("SignInLogs", {"category": "SignInLogs"})["enabled"] = True
+else:
+    logs.setdefault("SignInLogs", {"category": "SignInLogs", "enabled": False})
+print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": list(logs.values())}}))
 PY
+    rm -f "$cur"
     if ! az rest --method put --url "$ENTRA_URL" --body @"$body" --query name -o tsv; then
       say "   Entra export failed. Needs Security Administrator or Global Administrator. SignInLogs need Entra ID P1."
       say "   Portal: Entra admin centre > Monitoring and health > Diagnostic settings (harness/docs/SETUP-GUIDE.md 2.3)."
       rm -f "$body"; return 1
     fi
     rm -f "$body"
+    [ -n "$had" ] || { put ENTRA_SETTING_CREATED yes; save_config; }
   fi
 }
 
@@ -1042,6 +1089,7 @@ adopt() {
   step "Adopt: names of the install in $RG (subscription $SUB)"
   print_names
   say "    Activity Log export: $ACT_NAME   Entra export: $ENTRA_NAME"
+  [ -z "$ACT_FOREIGN$ENTRA_FOREIGN" ] || say "    Not this install's, read only (never changed or deleted): ${ACT_FOREIGN:+Activity Log setting $ACT_FOREIGN }${ENTRA_FOREIGN:+Entra setting $ENTRA_FOREIGN}"
   say "    Retention: workspace $(get RETENTION_DAYS) days, HarnessResults_CL $(get HARNESS_TABLE_RETENTION_DAYS) days"
   [ -z "${ADOPTED// /}" ] && say "NOTE: no resource of an install from before 3.2.0 found in $RG; the names above are the derived ones."
   [ -z "$NAME_PROBLEMS" ] || die "names are not clear:$NAME_PROBLEMS"
@@ -1092,12 +1140,18 @@ teardown_ids() {
       if (sel) print $3 }'
 }
 
+created_export() {  # created_export activity|entra: setup created this export (3.3.0, I12)
+  # Recorded at creation; an export with this install's own per-install name (diag-<stem>-...) is
+  # also its own, from before the record existed.
+  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] || [ "$ACT_NAME" = "$(export_name activity)" ]
+  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] || [ "$ENTRA_NAME" = "$(export_name entra)" ]; fi
+}
 teardown() {
   teardown_mode
   step "Teardown plan$( [ "$DRY" = 1 ] && echo ' (dry run: nothing is deleted)')"
   cat <<EOF
- 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS
- 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS
+ 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS and this install created it
+ 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it
  3 Subscription-scope role assignments of the escalation Logic App identity
  4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the names from before 3.2.0 of the harness resource types: rules, action groups, Logic Apps, web tests, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)')")
  5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
@@ -1112,6 +1166,7 @@ EOF
     if [ "$t" = "-" ]; then :
     elif [ -z "$t" ]; then say "$ENTRA_NAME: not found (or no rights to read it)"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ENTRA_NAME: kept, it sends to another workspace ($t)"
+    elif ! created_export entra; then say "$ENTRA_NAME: kept, this install did not create it (ENTRA_SETTING_CREATED is not yes)"
     else az rest --method delete --url "$ENTRA_URL" -o none && say "deleted $ENTRA_NAME" || say "$ENTRA_NAME: not deleted (no rights)"; fi
   fi
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
@@ -1120,6 +1175,7 @@ EOF
     if [ "$t" = "-" ]; then :
     elif [ -z "$t" ]; then say "$ACT_NAME: not found"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ACT_NAME: kept, it sends to another workspace ($t)"
+    elif ! created_export activity; then say "$ACT_NAME: kept, this install did not create it (ACTIVITY_LOG_SETTING_CREATED is not yes)"
     else az monitor diagnostic-settings subscription delete $(S) -n "$ACT_NAME" --yes -o none && say "deleted $ACT_NAME" || say "$ACT_NAME: not deleted"; fi
   fi
   local la_pid

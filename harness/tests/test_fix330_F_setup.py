@@ -39,6 +39,8 @@ for i, x in enumerate(a):
     if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
         f = a[i + 1][1:]
         rec.setdefault("param_files", []).append({"text": open(f).read(), "mode": stat.S_IMODE(os.stat(f).st_mode)})
+    if x == "--body" and i + 1 < len(a) and a[i + 1].startswith("@"):
+        rec["body"] = open(a[i + 1][1:]).read()
 with open(os.path.join(d, "calls.jsonl"), "a") as fh:
     fh.write(json.dumps(rec) + "\n")
 s = " ".join(a)
@@ -63,6 +65,15 @@ if s.startswith("monitor log-analytics workspace table show"):
     out("365")
 if s.startswith("provider show"):
     out("Registered")
+# Diagnostic settings (3.3.0, I12): "name|workspace id" lines from the environment.
+if s.startswith("monitor diagnostic-settings subscription list"):
+    out(os.environ.get("STUB_SUB_EXPORTS", "").replace("|", "\t"))
+if s.startswith("rest --method get") and "diagnosticSettings?" in s:
+    out(os.environ.get("STUB_ENTRA_EXPORTS", "").replace("|", "\t"))
+if s.startswith("rest --method get") and "diagnosticSettings/" in s:
+    out(os.environ.get("STUB_ENTRA_SETTING", "{}"))
+if s.startswith("resource list"):
+    out(os.environ.get("STUB_RESOURCES", "").replace("|", "\t"))
 out("")
 '''
 
@@ -131,7 +142,7 @@ echo "repo:o/app:environment:harness-main"
 '''
 
 
-def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False):
+def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False, cfg_over=None):
     tree = tmp_path / "tree"
     (tree / "harness" / "azure").mkdir(parents=True)
     shutil.copy(SETUP, tree / "harness" / "azure" / "setup.sh")
@@ -163,18 +174,22 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
         "ACTIVITY_LOG_EXPORT='no'", "ENTRA_EXPORT='no'", "ENTRA_SIGNIN_LOGS='no'", "ESCALATION='no'",
         "ESCALATION_WAIT_MINUTES='15'", "MISSED_RUN_RULES='yes'", "SECURITY_ALERT_RULES='yes'", "RECOMMENDED='yes'",
         "RULE_NAMES='caf'", "DASHBOARD_NAME='security-harness'"]) + "\n")
+    if cfg_over:
+        lines = [l for l in cfg.read_text().splitlines() if l.split("=", 1)[0] not in cfg_over]
+        cfg.write_text("\n".join(lines + [f"{k}='{v}'" for k, v in cfg_over.items() if v is not None]) + "\n")
     cfg.chmod(0o600)
     return tree / "harness" / "azure" / "setup.sh", cfg, stub, bin_
 
 
-def _run(tmp_path, args, env_state, policies=(), use_teams="no", trace=False, url=None):
+def _run(tmp_path, args, env_state, policies=(), use_teams="no", trace=False, url=None, cfg_over=None, stub_env=None, yes=True):
     # The M11 run logs every process (slow: a Python start per sed or grep); the others only az, gh and python3.
-    script, cfg, stub, bin_ = _sandbox(tmp_path, env_state, policies, use_teams, wrap_all=trace)
+    script, cfg, stub, bin_ = _sandbox(tmp_path, env_state, policies, use_teams, wrap_all=trace, cfg_over=cfg_over)
     env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "STUB_DIR": str(stub), "STUB_SUB": SUB,
            "STUB_TENANT": TENANT, "STUB_REPO": REPO, "LANG": "C"}
     if url:
         env["TEAMS_WEBHOOK_URL"] = url
-    cmd = ["bash"] + (["-x"] if trace else []) + [str(script), "--config", str(cfg), "--yes"] + args
+    env.update(stub_env or {})
+    cmd = ["bash"] + (["-x"] if trace else []) + [str(script), "--config", str(cfg)] + (["--yes"] if yes else []) + args
     p = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
     calls = [json.loads(x) for x in (stub / "calls.jsonl").read_text().splitlines()] if (stub / "calls.jsonl").exists() else []
     calls += _wrapped_calls(stub)

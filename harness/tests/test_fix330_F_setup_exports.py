@@ -1,0 +1,91 @@
+"""3.3.0 review, bucket F (part 2): setup.sh never takes, narrows or deletes another team's
+diagnostic setting (I12). Same sandbox as test_fix330_F_setup.py: stub az and gh, the real setup.sh."""
+from __future__ import annotations
+
+import json
+
+from test_fix330_F_setup import SELECTED, _run
+
+WS_ID = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-harness"
+CENTRAL = "diag-entra-central"
+CENTRAL_LOGS = {"properties": {"workspaceId": WS_ID, "logs": [
+    {"category": c, "enabled": True} for c in ("AuditLogs", "SignInLogs", "NonInteractiveUserSignInLogs",
+                                               "ServicePrincipalSignInLogs", "RiskyUsers")]}}
+
+
+def _az(calls, *prefix):
+    return [c for c in calls if c["tool"] == "az" and c["argv"][:len(prefix)] == list(prefix)]
+
+
+def _puts(calls):
+    return [c for c in _az(calls, "rest") if "put" in c["argv"] and any("diagnosticSettings/" in x for x in c["argv"])]
+
+
+def _deletes(calls):
+    return ([c for c in _az(calls, "rest") if "delete" in c["argv"]]
+            + _az(calls, "monitor", "diagnostic-settings", "subscription", "delete"))
+
+
+def _cfg(tmp_path):
+    return dict(line.split("=", 1) for line in (tmp_path / "setup.env").read_text().splitlines() if "=" in line)
+
+
+def test_another_teams_entra_export_is_used_as_the_source_and_never_changed(tmp_path):
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"ENTRA_EXPORT": "yes"},
+                       stub_env={"STUB_ENTRA_EXPORTS": f"{CENTRAL}|{WS_ID}", "STUB_ENTRA_SETTING": json.dumps(CENTRAL_LOGS)})
+    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
+    assert _puts(calls) == [] and _deletes(calls) == []
+    assert f"not created: setting {CENTRAL} (not this install's)" in p.stdout
+    assert "Entra (W-1, W-2, N-4, N-8): yes" in p.stdout                 # its AuditLogs still feed the rules
+    assert CENTRAL not in _cfg(tmp_path).get("ENTRA_SETTING", "")
+
+
+def test_another_teams_activity_log_export_is_used_as_the_source_and_never_redeployed(tmp_path):
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"ACTIVITY_LOG_EXPORT": "yes"},
+                       stub_env={"STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"})
+    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
+    assert _az(calls, "deployment", "sub", "create") == []
+    assert "not created: setting diag-platform-activity (not this install's)" in p.stdout
+    assert "diag-platform-activity" not in _cfg(tmp_path).get("ACTIVITY_LOG_SETTING", "")
+
+
+def test_adopt_never_takes_another_teams_export(tmp_path):
+    p, calls, _ = _run(tmp_path, ["--adopt"], SELECTED, ("branch:main",), cfg_over={"ENTRA_EXPORT": "yes", "ACTIVITY_LOG_EXPORT": "yes"},
+                       stub_env={"STUB_ENTRA_EXPORTS": f"{CENTRAL}|{WS_ID}", "STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"})
+    cfg = _cfg(tmp_path)
+    assert CENTRAL not in cfg.get("ENTRA_SETTING", "") and "diag-platform-activity" not in cfg.get("ACTIVITY_LOG_SETTING", "")
+    assert _puts(calls) == [] and _deletes(calls) == []
+
+
+def test_this_installs_existing_entra_export_keeps_the_categories_that_are_on(tmp_path):
+    own = "harness-entra"                                                # the fixed name from before 3.1.3
+    cur = json.loads(json.dumps(CENTRAL_LOGS))
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"ENTRA_EXPORT": "yes"},
+                       stub_env={"STUB_ENTRA_EXPORTS": f"{own}|{WS_ID}", "STUB_ENTRA_SETTING": json.dumps(cur)})
+    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
+    [put] = _puts(calls)
+    assert any(x.endswith(f"/diagnosticSettings/{own}?api-version=2017-04-01") for x in put["argv"])
+    on = {l["category"] for l in json.loads(put["body"])["properties"]["logs"] if l["enabled"]}
+    assert on == {"AuditLogs", "SignInLogs", "NonInteractiveUserSignInLogs", "ServicePrincipalSignInLogs", "RiskyUsers"}
+    assert _cfg(tmp_path).get("ENTRA_SETTING_CREATED", "''") == "''"     # it existed: not created by this run
+
+
+def test_a_new_export_is_recorded_as_created(tmp_path):
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"ENTRA_EXPORT": "yes", "ACTIVITY_LOG_EXPORT": "yes"})
+    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
+    [put] = _puts(calls)
+    assert {l["category"] for l in json.loads(put["body"])["properties"]["logs"] if l["enabled"]} == {"AuditLogs"}
+    cfg = _cfg(tmp_path)
+    assert cfg["ENTRA_SETTING_CREATED"] == "'yes'" and cfg["ACTIVITY_LOG_SETTING_CREATED"] == "'yes'"
+
+
+def test_teardown_deletes_only_exports_this_install_created(tmp_path):
+    over = {"ENTRA_EXPORT": "yes", "ACTIVITY_LOG_EXPORT": "yes", "ENTRA_SETTING": CENTRAL, "ACTIVITY_LOG_SETTING": "diag-platform-activity"}
+    stub = {"STUB_ENTRA_EXPORTS": f"{CENTRAL}|{WS_ID}", "STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"}
+    p, calls, _ = _run(tmp_path / "foreign", ["--teardown"], SELECTED, cfg_over=over, stub_env=stub)
+    assert _deletes(calls) == [], p.stdout[-2000:]
+    assert f"{CENTRAL}: kept, this install did not create it" in p.stdout
+    assert "diag-platform-activity: kept, this install did not create it" in p.stdout
+    over.update(ENTRA_SETTING_CREATED="yes", ACTIVITY_LOG_SETTING_CREATED="yes")
+    p, calls, _ = _run(tmp_path / "own", ["--teardown"], SELECTED, cfg_over=over, stub_env=stub)
+    assert len(_deletes(calls)) == 2, p.stdout[-2000:]
