@@ -1,6 +1,7 @@
 # Expected T2 scenarios (harness/docs/TESTING.md). The runner fails a suite when a name here did
 # not run, or when a suite prints a name missing here: add a scenario in the same change as its
-# plant. known_issues: the only rows allowed another status than BLOCKED or OK, each with its reason.
+# plant. WARNED: a plant found that warns as its scenario declares (ROW-WARN, 3.3.1). known_issues: the
+# only rows allowed another status than BLOCKED, WARNED or OK, each with its reason.
 suites:
   gate:
     - gitleaks-allow
@@ -112,6 +113,7 @@ suites:
     - y-checkov-first-baseline-ok
     - a2-bicep-outside-infra-dir
     - a2-project-outside-solution
+    - y-project-outside-solution-after-window
     - a2-projects-not-built-same-pr
     - a2-projects-not-built-on-base-ok
     - a2-deleted-security-test

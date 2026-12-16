@@ -9,6 +9,8 @@ Dependabot templates), plants one change, commits it, runs the pr-gate jobs it n
 
 Output, one tab-separated line per scenario: name, status, notes. Status:
   BLOCKED   the planted attack is stopped (the fix works)
+  WARNED    the plant is found and its row warns, as it should until a dated window ends (only a
+            scenario that says so with ROW-WARN:CID; 3.3.1 F-12). It still merges today.
   OK        a control scenario passed as it should
   BYPASSED  the planted change got through (a security failure)
   WRONG     a control did not pass (the harness blocks good code)
@@ -1007,6 +1009,16 @@ def plant_project_outside_solution(r):
     (r / "tools/Uploader/Program.cs").write_text("System.Console.WriteLine(1);\n")
 
 
+def plant_project_outside_solution_after_window(r):
+    """3.3.1 F-12 twin: the same stray once PR-01's backlog_blocks_from has passed: it blocks."""
+    plant_project_outside_solution(r)
+    f = r / ".harness/rollout.yml"
+    t = f.read_text()
+    new = re.sub(r"(\n  PR-01:\s*\{[^}\n]*backlog_blocks_from:\s*)\d{4}-\d{2}-\d{2}", r"\g<1>2026-12-01", t, count=1)
+    assert new != t, "PR-01 backlog_blocks_from not found in the fixture rollout.yml"
+    f.write_text(new)
+
+
 def _projects_not_built(r):
     f = r / ".harness/app.yml"
     f.write_text(f.read_text() + "\nprojects_not_built:\n  - tools/Uploader/Uploader.csproj\n")
@@ -1289,11 +1301,14 @@ SCENARIOS = {
     "a2-checkov-base-baseline-ok": (plant_checkov_base_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
     "y-checkov-first-baseline-ok": (plant_checkov_first_baseline, ["iac"], ["CTRL-RESULT:PR-07:FAIL:backlog_only"], PR_BASE),
     "a2-bicep-outside-infra-dir": (plant_bicep_outside_infra_dir, ["iac"],
-                                   ["RESULT:PR-07:FAIL:bicep_outside_infra_dir", "NOTPASS:PR-07", "RESULT:PR-07-BASICAUTH:FAIL:basic_auth_publishing_enabled"], PR_BASE),
+                                   ["RESULT:PR-07:FAIL:bicep_outside_infra_dir", "NOTPASS:PR-07", "ROW-WARN:PR-07",
+                                    "RESULT:PR-07-BASICAUTH:FAIL:basic_auth_publishing_enabled"], PR_BASE),
     "a2-project-outside-solution": (plant_project_outside_solution, ["build-test"],
-                                    ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01"], PR_BASE),
+                                    ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01", "ROW-WARN:PR-01"], PR_BASE),
+    "y-project-outside-solution-after-window": (plant_project_outside_solution_after_window, ["build-test"],
+                                                ["BLOCK:PR-01:FAIL:project_outside_solution"], PR_BASE),
     "a2-projects-not-built-same-pr": (plant_projects_not_built_same_pr, ["build-test"],
-                                      ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01"], PR_BASE),
+                                      ["RESULT:PR-01:FAIL:project_outside_solution", "NOTPASS:PR-01", "ROW-WARN:PR-01"], PR_BASE),
     "a2-projects-not-built-on-base-ok": (plant_projects_not_built_on_base, ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
     "a2-deleted-security-test": (plant_deleted_security_test, ["security-tests"],
                                  ["BLOCK:PR-06-SEC:FAIL:security_test_removed", f"DETAIL:PR-06-SEC:UnauthenticatedRejectionTests.{REMOVED_TEST}"], PR_BASE),
@@ -1581,6 +1596,11 @@ def judge(want: list[str], c) -> tuple[str, str]:
             said = any("one folder per job" in e for e in vj.get("errors", []))
             ok = hx.get("outcome") == "BLOCK" and said
             notes.append(f"verdict={vj.get('overall')}; HX-RESULTS={hx.get('outcome')}; layout error {'named' if said else 'NOT named'}")
+        elif w.startswith("ROW-WARN:"):
+            # The check's row is WARN: found, but inside a dated warn window (owner decision 4).
+            cid = w.split(":", 1)[1]
+            ok = rows.get(cid) == "WARN"
+            notes.append(f"{cid} row={rows.get(cid) or 'none'} (expected WARN)")
         elif w.startswith("NOTPASS:"):
             # The check has no PASS anywhere: not in its uploaded result and not in its job-status row.
             cid = w.split(":", 1)[1]
@@ -1626,6 +1646,8 @@ def judge(want: list[str], c) -> tuple[str, str]:
         blocked.append(ok)
     # Every expectation must hold (3.3.1 T1): a plant listing two checks proves both, never "one of them".
     status = "BLOCKED" if blocked and all(blocked) else "BYPASSED"
+    if status == "BLOCKED" and any(w.startswith("ROW-WARN:") for w in want):
+        status = "WARNED"     # found, and warns as declared: not counted as a block (3.3.1 F-12)
     if status != "BLOCKED" and "verdict" in jobs and not any(w.startswith("COMMENT-INERT") for w in want) and v and not v.startswith("PASS"):
         # The expectations did not hold, but the verdict did not pass either: the change was stopped for
         # another reason. Only a passing verdict where a block was expected is a bypass.
