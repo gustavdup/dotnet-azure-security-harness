@@ -215,7 +215,7 @@ fi
 section "A4 delivery records (notify writes one per send attempt)"
 KQL_A4='HarnessResults_CL | where TimeGenerated > ago(7d) | where RecordType == "delivery" | summarize n = count() by channel, outcome'
 if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): $KQL_A4"; else
-  out=$(q "$KQL_A4"); log "deliveries: $(tr -d '\n ' <<<"$out")"
+  q "$KQL_A4" > "$LOG.a4.json"; out=$(cat "$LOG.a4.json"); log "deliveries: $(tr -d '\n ' <<<"$out")"
   grep -q '"outcome": "failed"' <<<"$out" && result FAIL "A4 failed deliveries in the last 7 days" || result PASS "A4 no failed deliveries"
   grep -q '"channel"' <<<"$out" || log "A4 note: no delivery records at all in 7 days (nothing was sent: expected only when no alert was due)"
 fi
