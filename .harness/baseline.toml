@@ -44,6 +44,7 @@ check_id = "GH-BASELINE"
 # update job; "Final verdict" must then be a required check (branch_ruleset below), or a Dependabot
 # pull request would merge without the gate. The auto-merge workflow refuses in that case.
 allow_auto_merge = false
+delete_branch_on_merge = true
 
 [harness_variables]
 # The repo variables the harness workflows read: HARNESS_SECRET_PROTECTION and
@@ -99,11 +100,17 @@ require_last_push_approval = false  # TEST REPO: needs a second reviewer
 # Three-person trade-off: every code owner team must hold at least two people,
 # or the only owner cannot get their own change to .github/ or infra/ merged.
 require_code_owner_review = false  # TEST REPO: the only code owner is also the PR author
+# TEST REPO: the escape from the approvals floor (approvals >= 1, code owner review). verify reports
+# ruleset.branch.floor.approvals as NOT_CONFIGURED with this reason, never PASS. A team must not use it.
+single_maintainer = true
+single_maintainer_reason = "one maintainer; GitHub does not let an author approve their own pull request"
 require_conversation_resolution = true
 # Names of required status checks. The harness plan has one: the always-running
 # "Final verdict" (the caller's `verdict` job). Keep this list short. A check that never reports
 # (renamed job, skipped workflow) blocks every merge.
 required_status_checks = ["Final verdict"]
+# GitHub Actions. The floor allows only 15368.
+status_checks_integration_id = 15368
 # Branch must be up to date with main before merging. Costs a rebase now and
 # then; with three people that is rare.
 strict_status_checks = true
@@ -138,7 +145,9 @@ block_force_push = true
 # automation included, from making release tags. Off by default: anyone with
 # write access can create a v* tag, but once made it cannot be moved or
 # deleted. Turn on only together with a bypass for the release identity.
-restrict_creation = false
+restrict_creation = true  # only a repo admin creates v* tags (release.yml never pushes one)
+# The Repository admin role is the only bypass actor: only the owner can create, move or delete v*.
+admin_bypass = true
 
 [environments.dev]
 # Deploys to dev come from the default branch only. Setting "any" lets any
@@ -172,6 +181,19 @@ deploy_from = "default_branch"
 deploy_tag_patterns = []
 required_reviewers = []
 reviewer_teams = []
+prevent_self_review = false
+wait_timer = 0
+
+[environments.harness-release]
+# Harness releases (release.yml): both release runs are on main, so no tag patterns. A person
+# approves each release run. Required reviewers on a PRIVATE repo need GitHub Enterprise; on a
+# plan without them verify reports the reviewer rows NOT_CONFIGURED with that reason, never PASS.
+deploy_from = "default_branch"
+deploy_tag_patterns = []
+required_reviewers = ["gustavdup"]  # TEST REPO
+reviewer_teams = []
+# TEST REPO: single maintainer, who also starts the release run; with prevent_self_review the
+# only reviewer could never approve it. A team sets true and lists two people.
 prevent_self_review = false
 wait_timer = 0
 

@@ -125,7 +125,7 @@ def test_the_teams_own_security_test_shows_name_assertion_and_line(tmp_path, con
     body = P.render(v, _hints(), _ctx())
     line = next(x for x in body.splitlines() if "T05_export_needs_permission" in x)
     assert "`T05_InvoiceTests.T05_export_needs_permission` failed: invoiceMethods should be empty" in line
-    assert "Add [AbpAuthorize(PermissionNames.Invoices_Export)] to InvoiceAppService.Export" in line
+    assert "Add \\[AbpAuthorize(PermissionNames.Invoices_Export)\\] to InvoiceAppService.Export" in line   # brackets escaped (I4)
     assert "`test/App.SecurityTests/T05_InvoiceTests.cs:31`" in line
     assert P.TEST_FALLBACK in line
     # Annotations and the report still name the test only.
@@ -226,7 +226,7 @@ def test_assertion_messages_are_masked(tmp_path, config_dir):
     body = P.render(v, _hints(), _ctx())
     for s in values:
         assert s not in body and s not in stored, s
-    assert "TemplatePassPhrases should not contain \"[redacted]\" but did" in body
+    assert "TemplatePassPhrases should not contain \"\\[redacted\\]\" but did" in body
     # Readable text survives.
     assert P.esc(R.redact('"/swagger" answered in Production; ExternalLoginCallback')) == '"/swagger" answered in Production; ExternalLoginCallback'
 

@@ -67,7 +67,9 @@ def main(argv=None) -> int:
             result_file=Path(args.result_file) if args.result_file else None,
         )
         http_cfg = cfg.get("http") or {}
-        http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)))
+        http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)),
+                    max_bytes=int(http_cfg.get("max_response_mb", 64)) * 1024 * 1024,
+                    deadline=float(http_cfg.get("deadline_seconds", 120)))
         code, summary = run(manifest, rules, state_dir / "state.json", sinks, http, opts)
     except ConfigError as exc:
         print(f"advisory-watch: configuration error: {exc}", file=sys.stderr)
