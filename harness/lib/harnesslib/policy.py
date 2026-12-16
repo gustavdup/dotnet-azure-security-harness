@@ -71,6 +71,9 @@ APPLIED = {
     "PR-07": "Checkov failed checks and checkov:skip comments (finding: CHECK_ID, or CHECK_ID:resource)",
     "EST-07": "open GitHub alerts (finding: GHSA id)",
     "PR-02-HX": "Semgrep findings by fingerprint (finding: the 24-character fingerprint harnesslib locked-findings prints)",
+    "PR-01-CA": "security analyser warnings, and the pragma, SuppressMessage, NoWarn or severity line that silences them "
+                "(finding: CAxxxx, or CAxxxx:path/in/repo)",
+    "PR-05": "methods that may be called without a login; the login allowlist file mirrors them (finding: Namespace.Class.Method)",
 }
 # PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
 # edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
@@ -78,6 +81,7 @@ APPLIED = {
 FINGERPRINT_CHECKS = {"PR-02-HX"}
 _FINGERPRINT = re.compile(r"^[0-9a-f]{24}$")
 NEEDS_ADVISORY_URL = {"PR-01", "PR-01-MED"}
+
 
 
 class PolicyError(ValueError):
@@ -396,6 +400,11 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             out.errors.append(f"{where}: a {s.check} suppression needs nuget_advisory_url (the advisory link NuGet Audit "
                               f"reports); without it nothing is suppressed")
             continue
+        if s.check in FINDING_SHAPE:
+            problem = FINDING_SHAPE[s.check](s.finding)
+            if problem:
+                out.errors.append(f"{where}: {problem}")
+                continue
         if s.check in FINGERPRINT_CHECKS:
             problem = fingerprint_suppression_problem(s)
             if problem:
@@ -425,6 +434,32 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
                                       "expires": s.expires.isoformat(), "days_left": days})
         out.active.append(s)
     return out
+
+
+_CA_FINDING = re.compile(r"^(?P<id>CA\d{4})(?::(?P<path>[^\s:][^:]*))?$")
+_METHOD_FINDING = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_][\w`]*)+$")
+
+
+def ca_finding_problem(finding: str) -> str:
+    """'' when a PR-01-CA suppression's finding is `CAxxxx` or `CAxxxx:repo/relative/file`."""
+    m = _CA_FINDING.match(finding.strip())
+    if not m:
+        return f"a PR-01-CA suppression names one analyser rule, `CAxxxx` or `CAxxxx:path/in/repo`, not {finding[:60]!r}"
+    p = m.group("path")
+    if p and (p.startswith("/") or ".." in p.replace("\\", "/").split("/") or "*" in p):
+        return f"a PR-01-CA suppression path is one repo-relative file (no leading /, no .., no *), not {p!r}"
+    return ""
+
+
+def method_finding_problem(finding: str) -> str:
+    """'' when a PR-05 suppression's finding is one method, Namespace.Class.Method."""
+    if not _METHOD_FINDING.match(finding.strip()):
+        return f"a PR-05 suppression names one method, Namespace.Class.Method, not {finding[:60]!r}"
+    return ""
+
+
+# check -> finding validator ('' when the finding is well formed).
+FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem}
 
 
 def fingerprint_suppression_problem(s: Suppression) -> str:

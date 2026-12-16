@@ -108,6 +108,7 @@ reasons:
   "PR-01:nuget_audit_source_NU1900": { what: "NuGet Audit could not read its vulnerability source.", fix: "Re-run the job. If it repeats, see harness/docs/SETUP-GUIDE.md section 7." }
   "PR-01-CA:build_failed_before_analysis": { what: "The build failed before the analysers ran.", fix: "Fix the build first (see PR-01), then the analysers run." }
   "PR-01:restore_failed": { what: "dotnet restore failed (not because of a vulnerable package).", fix: "Open the {job} log, find the first restore error (a missing package or feed, a lock file out of date) and fix it." }
+  "PR-01-CA:analysers_did_not_run": { what: "The .NET security analysers did not run in every project, so no warnings proves nothing.", fix: "Remove the setting that turns them off or lowers them (EnableNETAnalyzers, RunAnalyzers, AnalysisModeSecurity, AnalysisLevel, a .globalconfig; HX-SUPPRESS names it) and push." }
   "PR-01-CA:build_failed": { what: "The build failed, so the analysers and the unit tests did not run.", fix: "Fix the first compile error (listed below when known, else in the {job} log) and push." }
   "PR-03:dependency_review_failed": { what: "Dependency review found a dependency change it does not allow (a known High or Critical vulnerability, or a licence).", fix: "Open the {job} log for the package and advisory. Upgrade to a fixed version or drop the change." }
   "PR-06:no_trx_files": { what: "The unit tests produced no results: usually the build failed, so they never ran.", fix: "Fix the build first (see the build check above), or open the {job} log." }
