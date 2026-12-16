@@ -172,20 +172,32 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
 # --------------------------------------------------------------------------- state
 
 
+# Delivery records that could not go with their own run's Azure batch (3.3.0, M28): the batch's
+# own record when the batch failed, and the heartbeat's, which is sent after notify. They go with
+# the next run's batch, so "Delivery failures" and the Heartbeat table see all three channels.
+CARRIED_MAX = 200
+
+
 class NotifyState:
-    """open alerts and pending (failed) deliveries, persisted with actions/cache."""
+    """open alerts, pending (failed) deliveries and carried delivery records, persisted with actions/cache."""
 
     def __init__(self, path: Path | None):
         self.path = path
-        self.data = {"open": {}, "pending": {}}
+        self.data = {"open": {}, "pending": {}, "carried": []}
         if path and path.exists():
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     self.data["open"] = loaded.get("open") or {}
                     self.data["pending"] = loaded.get("pending") or {}
+                    carried = loaded.get("carried")
+                    self.data["carried"] = [r for r in carried if isinstance(r, dict)][-CARRIED_MAX:] if isinstance(carried, list) else []
             except (OSError, json.JSONDecodeError):
                 path.rename(path.with_name(path.name + ".corrupt"))
+
+    def carry(self, row: dict) -> None:
+        """Keep a delivery record for the next run's Azure batch (newest CARRIED_MAX kept)."""
+        self.data["carried"] = (self.data["carried"] + [row])[-CARRIED_MAX:]
 
     def save(self) -> None:
         if self.path:
@@ -419,13 +431,18 @@ def notify(
     if azure is not None:
         for d in run.deliveries:
             azure.add({**envelope_base, **d.row()})
+        carried = list(state.data["carried"])
+        for r in carried:
+            azure.add(r)          # their own run's envelope and time (timestamp); TimeGenerated is now
         n = len(azure.rows)
         d = azure.flush()
         run.deliveries.append(d)
         if d.outcome == "sent":
             run.azure_rows = n
+            state.data["carried"] = state.data["carried"][len(carried):]
         elif d.outcome == "failed":
             run.failed_final += 1
+            state.carry({**envelope_base, **d.row()})
     else:
         run.deliveries.append(Delivery("batch", "azure_monitor", "skipped", error=run.azure))
     with (archive_dir / "deliveries.jsonl").open("a", encoding="utf-8") as fh:
@@ -440,8 +457,10 @@ def notify(
 HEARTBEAT_HOSTS = ("heartbeat.uptimerobot.com",)
 
 
-def heartbeat(url: str, archive_dir: Path, getter=None) -> Delivery:
-    """One GET to the UptimeRobot heartbeat URL. Call only when the run completed."""
+def heartbeat(url: str, archive_dir: Path, getter=None, state: "NotifyState | None" = None, workflow: str = "",
+              env: dict | None = None) -> Delivery:
+    """One GET to the UptimeRobot heartbeat URL. Call only when the run completed. With a notify
+    state, the record also goes with the next run's Azure batch (3.3.0, M28)."""
     parsed = urlparse(url)
     if parsed.scheme != "https" or (parsed.hostname or "") not in HEARTBEAT_HOSTS:
         d = Delivery("heartbeat", "heartbeat", "failed", error="URL is not https on an UptimeRobot heartbeat host")
@@ -458,4 +477,9 @@ def heartbeat(url: str, archive_dir: Path, getter=None) -> Delivery:
     archive_dir.mkdir(parents=True, exist_ok=True)
     with (archive_dir / "deliveries.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(d.row(), sort_keys=True) + "\n")
+    if state is not None:
+        env = dict(os.environ if env is None else env)
+        state.carry({"workflow": workflow, "run_id": env.get("GITHUB_RUN_ID", "local"), "repo": env.get("GITHUB_REPOSITORY", ""),
+                     "commit": env.get("GITHUB_SHA", ""), **d.row()})
+        state.save()
     return d

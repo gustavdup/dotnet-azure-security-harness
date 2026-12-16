@@ -58,3 +58,12 @@ def test_heartbeat_lists_a_scheduled_workflow_that_never_sent_a_row():
     q = query(p)
     assert "$__timeFilter" not in q and p["targets"][0]["azureLogAnalytics"]["dashboardTime"] is False
     assert '| union (expectedRuns | where isnull(LastCompleted) | extend Freshness = "LATE")' in q
+
+
+def test_open_alerts_keep_an_undecided_advisory_item_past_seven_days():
+    """I13: an advisory item stays until its advisory_item row says Resolved, one row per dedup_key."""
+    q = query(panel("action", "Open alerts (pages first)"))
+    assert B.OPEN_ITEMS in q and f"{B.STATE_TIME}\n| where RecordType == \"advisory_item\"" in q
+    assert "| union (items | join kind=leftanti alerts on dedup_key" in q
+    assert "| extend state = coalesce(ItemState, state)" in q
+    assert q.index("coalesce(ItemState, state)") < q.index('"$state" == "All" or state == "$state"')

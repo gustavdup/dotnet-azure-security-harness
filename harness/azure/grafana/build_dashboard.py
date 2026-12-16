@@ -639,13 +639,28 @@ ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc"
                "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
 
 
+# Advisory items the watch tracks until a decision (3.3.0, I13): an open item stays in the alerts
+# table past the 7 days of its alert row, until its advisory_item row says Resolved. One row per
+# dedup_key: the alert row when there is one, with the item's state, else the item itself.
+OPEN_ITEMS = f"""let items = {T}
+{STATE_TIME}
+| where RecordType == "advisory_item"
+{F_ALL}
+| summarize arg_max(TimeGenerated, *) by dedup_key;"""
+
+
 def alerts_table(title: str, internal: bool, grid: dict, description: str) -> dict:
     return table(title, f"""{CHECK_NAMES}
-{T}
+{OPEN_ITEMS}
+let alerts = {T}
 | where TimeGenerated > ago(7d)
 | where RecordType == "alert"
 {F_ALL}
-| summarize arg_max(TimeGenerated, *) by dedup_key
+| summarize arg_max(TimeGenerated, *) by dedup_key;
+alerts
+| union (items | join kind=leftanti alerts on dedup_key | extend route = "teams", status = "FAIL")
+| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key
+| extend state = coalesce(ItemState, state)
 | where "$state" == "All" or state == "$state"
 {NAMED}
 | where Internal == {'true' if internal else 'false'}
@@ -663,7 +678,8 @@ def alerts_table(title: str, internal: bool, grid: dict, description: str) -> di
 
 ACTION = [
     alerts_table("Open alerts (pages first)", False, pos(0, 4, 24, 9),
-                 "Last 7 days, pages first, then most severe. State: the State variable (default Open). Sent to: the "
+                 "Last 7 days, pages first, then most severe; an advisory the watch tracks stays until it is decided "
+                 "(advisory-decisions.yml). State: the State variable (default Open). Sent to: the "
                  "latest delivery per channel; pages go through Azure Monitor (see Alert history). The harness's own "
                  "health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for "
                  "the response card, When for the run."),
@@ -784,7 +800,8 @@ HEALTH_TILES = [
 | where RecordType == "delivery" and outcome == "failed"
 {F_ALL}
 | summarize Value = count(), link_value = take_any({RUN_URL})""", pos(12, 0, 4, 4),
-         "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). Click: a run.",
+         "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). A failed Azure "
+         "Monitor batch and every heartbeat are counted with the next run's batch. Click: a run.",
          "GitHub Actions run"),
     stat("Tokens expiring", f"""{LAST_ROW_STATE}
 {T}

@@ -346,7 +346,7 @@ jobs:
         run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"
       - name: Heartbeat (only when the run completed, whatever the verdict)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
-        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow nightly-estate
       - name: Save notify state
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

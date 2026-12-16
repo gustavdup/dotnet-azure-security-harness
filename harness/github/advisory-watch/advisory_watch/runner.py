@@ -195,7 +195,7 @@ def run(
             due = (now + timedelta(hours=hours)).replace(microsecond=0)
             tracked[key] = {"check_id": check, "feed": feed_id, "advisory_id": m.advisory.advisory_id,
                             "component_id": m.component.id, "severity": m.severity, "title": m.advisory.title[:200],
-                            "url": m.advisory.url or None, "rule": (nrule or {}).get("name", "unnamed rule"),
+                            "kev": bool(m.advisory.kev), "url": m.advisory.url or None, "rule": (nrule or {}).get("name", "unnamed rule"),
                             "first_seen": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                             "due": due.isoformat().replace("+00:00", "Z")}
         upgrade = False

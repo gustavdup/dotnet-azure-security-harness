@@ -216,7 +216,7 @@ jobs:
         run: bash "$HARNESS_HOME/bin/notify.sh" advisory-watch "" "harness-out/archive/advisory-watch-alerts.jsonl"
       - name: Heartbeat (only when the run completed)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
-        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow advisory-watch
       - # "Seen" means delivered (3.3.0 review I9): the watch marks a match seen once the file sink
         # has it, so its state is saved only when notify delivered everything (Teams, and Azure when
         # it is on). Otherwise the next run finds the same matches and sends them again.
