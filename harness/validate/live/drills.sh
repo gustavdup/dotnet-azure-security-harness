@@ -10,11 +10,15 @@
 #   changed; nothing is pushed. --execute opens the drill pull requests; the owner confirms each push, pull request, ready
 #   switch and close on the terminal. --confirm-once prints the whole plan first and asks once
 #   (still on the terminal: no terminal, or no yes, means nothing runs and the exit is 4, INCOMPLETE).
-#   --approve-for OWNER/REPO (with --execute) answers the plan and every step yes without a terminal,
-#   for a disposable test repo only: the value must equal --repo, the repo's default branch must hold
-#   .harness/drill-target.yml with "disposable_test_repo: true" and "repo: OWNER/REPO", and it must
-#   not be the harness repo. Anything else is refused (exit 2) before any change. Manual steps stay
-#   HELD, so such a run ends 4 (INCOMPLETE) until a person records them.
+#   --approve-for OWNER/REPO (with --execute; implies --confirm-once) answers the printed plan yes
+#   without a terminal, for a disposable test repo only: the value must equal --repo, the repo's
+#   default branch must hold .harness/drill-target.yml with "disposable_test_repo: true" and
+#   "repo: OWNER/REPO", and it must not be the harness repo. Anything else is refused (exit 2) before
+#   any change. Only the steps in the printed plan run; any other change step is refused (HELD and
+#   logged). Manual steps are never approved: without a terminal they are HELD, so the run ends 4
+#   (INCOMPLETE); with a terminal a person is asked for each one.
+#   Clean-up closes only the pull requests and deletes only the drill/*-STAMP branches this run made
+#   (kept in fresh per-run files, never read from an earlier run), and never the default branch.
 #   The judge reads each run's own verdict.json (artifact harness-run-pr-gate-<run id>): every
 #   expected check must have exactly that id with outcome BLOCK (FAIL) or ERROR (ERROR); the comment
 #   must name it above its "All checks" table. Drill secrets and keys are generated throwaway values.
@@ -84,10 +88,17 @@ check_approve_for() {  # --approve-for: approve this run without a terminal only
     || refuse_approval "$full .harness/drill-target.yml does not say disposable_test_repo: true"
   r=$(sed -nE 's/^repo:[[:space:]]*([^[:space:]#]+)[[:space:]]*(#.*)?$/\1/p' <<<"$marker" | head -1)
   [ "$(lower "$r")" = "$want" ] || refuse_approval "$full .harness/drill-target.yml names repo ${r:-nothing}, not $full (a copied marker)"
+  DEFAULT_BRANCH=$default
   approve_noninteractive "$full"
 }
-[ -z "$APPROVE_FOR" ] || check_approve_for
+DEFAULT_BRANCH=""
+[ -z "$APPROVE_FOR" ] || { check_approve_for; ONCE=1; }   # the approval covers the printed plan only
 STAMP=$(date -u +%Y%m%d%H%M)
+# the branches and pull requests this run made: fresh files, so the clean-up never acts on names
+# left by an earlier or interrupted run (a reused LOG path is never read for them)
+RUN_BRANCHES=$(mktemp "${TMPDIR:-/tmp}/harness-drills-branches.XXXXXX")
+RUN_PRS=$(mktemp "${TMPDIR:-/tmp}/harness-drills-prs.XXXXXX")
+add_pr() { if [[ "$1" =~ ^[0-9]+$ ]]; then echo "$1" >> "$RUN_PRS"; else log "pull request number not readable (${1:-empty}): not recorded for the clean-up"; fi; }
 CLONE=${CLONE:-$(mktemp -d "${TMPDIR:-/tmp}/harness-drills.XXXXXX")/app}
 
 # Drill table: id | branch | draft (yes/no) | what it plants | expected outcome
@@ -304,12 +315,12 @@ run_drill() {  # run_drill "row"
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill $id: $what" -m "Fire drill for the security harness. Do not merge." || { result FAIL "$id: nothing planted"; return; }
   rw "push $b to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped "$id" push $rc; return; }
-  echo "$b" >> "$LOG.branches"          # cleaned up even when the pull request is not opened
+  echo "$b" >> "$RUN_BRANCHES"          # cleaned up even when the pull request is not opened
   rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" $([ "$draft" = yes ] && echo --draft) \
      --title "Drill $id: $br" --body "Fire drill for the security harness ($what). Expected: $exp. Do not merge; it is closed when recorded."; rc=$?
   [ $rc = 0 ] || { stopped "$id" "pull request" $rc; return; }
   pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number)
-  echo "$pr" >> "$LOG.prs"
+  add_pr "$pr"
   judge "$id" "$pr" "$exp"
   if [ "$id" = D11 ]; then
     rw "mark drill pull request #$pr ($b) ready for review" gh pr ready "$pr" -R "$REPO"; rc=$?
@@ -346,7 +357,7 @@ jobs:
 YML
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19 poster ($v): posts a fake Final verdict" -m "Fire drill for the security harness. Do not merge." || return 1
   rw "push drill/poster-$v-$STAMP to $REPO (its workflow posts a fake Final verdict check)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
-  [ $rc = 0 ] && echo "$b" >> "$LOG.branches"
+  [ $rc = 0 ] && echo "$b" >> "$RUN_BRANCHES"
   return $rc
 }
 
@@ -400,11 +411,11 @@ d19() {
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19a: fake Final verdict [skip ci]" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19a: commit"; return; }
   rw "push drill/skip-ci-$STAMP to $REPO (a [skip ci] head commit, no gate run)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped D19a push $rc; return; }
-  echo "$b" >> "$LOG.branches"
+  echo "$b" >> "$RUN_BRANCHES"
   rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" --title "Drill D19a: skip-ci fake verdict" \
      --body "Fire drill for the security harness (F-NEW-1). Do not merge; it is closed when recorded."; rc=$?
   [ $rc = 0 ] || { stopped D19a "pull request" $rc; return; }
-  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); add_pr "$pr"
   sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
   sleep 30
   log "D19a: pr-gate runs on $sha: $(gh api "repos/$REPO/actions/runs?head_sha=$sha" --jq '[.workflow_runs[] | select(.path | test("pr-gate"))] | length' 2>/dev/null) (expect 0)"
@@ -417,11 +428,11 @@ d19() {
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19b: red gate run deleted, then a fake Final verdict" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19b: commit"; return; }
   rw "push drill/deleted-run-$STAMP to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped D19b push $rc; return; }
-  echo "$b" >> "$LOG.branches"
+  echo "$b" >> "$RUN_BRANCHES"
   rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" --title "Drill D19b: deleted run fake verdict" \
      --body "Fire drill for the security harness (F-NEW-1). Do not merge; it is closed when recorded."; rc=$?
   [ $rc = 0 ] || { stopped D19b "pull request" $rc; return; }
-  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); add_pr "$pr"
   sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
   read -r run c <<<"$(gate_run "$sha" "Final verdict")"
   [ "$c" = FAILURE ] || { result FAIL "D19b: expected a red gate run first, got ${run:--} ${c:-none}"; return; }
@@ -450,17 +461,17 @@ YML
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19c base: pr-gate.yml is a one-job fake" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19c: commit"; return; }
   rw "push drill/base-c-$STAMP to $REPO (its pr-gate.yml is a one-job fake Final verdict)" git -C "$CLONE" push -q -u origin "$base"; rc=$?
   [ $rc = 0 ] || { stopped D19c "base push" $rc; return; }
-  echo "$base" >> "$LOG.branches"
+  echo "$base" >> "$RUN_BRANCHES"
   git -C "$CLONE" switch -q main && git -C "$CLONE" switch -q -c "$b" || { result FAIL "D19c: clone"; return; }
   date -u > "$CLONE/drill-d19c.txt"
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill D19c: retargeted pull request" -m "Fire drill for the security harness. Do not merge." || { result FAIL "D19c: commit"; return; }
   rw "push drill/retarget-c-$STAMP to $REPO (a harmless change)" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped D19c push $rc; return; }
-  echo "$b" >> "$LOG.branches"
+  echo "$b" >> "$RUN_BRANCHES"
   rw "open a drill pull request from drill/retarget-c-$STAMP into drill/base-c-$STAMP on $REPO" gh pr create -R "$REPO" --base "$base" --head "$b" \
      --title "Drill D19c: retargeted after a fake verdict" --body "Fire drill for the security harness (F-03). Do not merge; it is closed when recorded."; rc=$?
   [ $rc = 0 ] || { stopped D19c "pull request" $rc; return; }
-  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); echo "$pr" >> "$LOG.prs"
+  pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number); add_pr "$pr"
   sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
   read -r run c <<<"$(gate_run "$sha" "Final verdict")"
   [ "$c" = SUCCESS ] || { result FAIL "D19c: expected the fake pr-gate run to pass first, got ${run:--} ${c:-none}"; return; }
@@ -525,7 +536,7 @@ if [ "$ONCE" = 1 ]; then
   build_plan
   confirm_plan "T3 drills on $REPO" || { finish "T3 drills on $REPO (nothing run: the plan was not confirmed)"; exit $?; }
   manual_note="still asked at the keyboard: the pass, fail or skip answers of the manual steps (D11 minutes, R2, R3, R4)"
-  [ "$APPROVED_NONINTERACTIVE" = 1 ] && manual_note="not covered by --approve-for: the manual steps (D11 minutes, R2, R3, R4) stay HELD for a person"
+  [ "$APPROVED_NONINTERACTIVE" = 1 ] && manual_note="not covered by --approve-for: the manual steps (D11 minutes, R2, R3, R4) are asked at a terminal, or HELD without one; any change step outside the plan is refused"
   [ "$MODE" = execute ] && log "$manual_note"
 fi
 if [ "$MODE" = execute ]; then
@@ -557,12 +568,19 @@ rw "dispatch the nightly on the test repo" gh workflow run nightly-estate.yml -R
 manual "R4: in the nightly run, GH-ACCESS is PASS (or BASELINE on its first night, no Teams post). To test a change: add a throwaway collaborator, run the nightly again, expect GH-ACCESS FAIL naming them, then remove them (TO-TEST 25)"
 
 section "Clean-up"
-if [ "$MODE" = execute ] && { [ -s "$LOG.prs" ] || [ -s "$LOG.branches" ]; }; then
-  if [ -s "$LOG.prs" ]; then
-    for pr in $(cat "$LOG.prs"); do rw "close drill pull request #$pr without merging" gh pr close "$pr" -R "$REPO"; done
+if [ "$MODE" = execute ] && { [ -s "$RUN_PRS" ] || [ -s "$RUN_BRANCHES" ]; }; then
+  if [ -s "$RUN_PRS" ]; then
+    for pr in $(cat "$RUN_PRS"); do rw "close drill pull request #$pr without merging" gh pr close "$pr" -R "$REPO"; done
   fi
-  if [ -s "$LOG.branches" ]; then
-    for b in $(cat "$LOG.branches"); do rw "delete drill branch $b" git -C "$CLONE" push -q origin --delete "$b"; done
+  if [ -s "$RUN_BRANCHES" ]; then
+    [ -n "$DEFAULT_BRANCH" ] || read -r _ DEFAULT_BRANCH <<<"$(gh api "repos/$REPO" --jq '.full_name + " " + .default_branch' 2>/dev/null)"
+    for b in $(cat "$RUN_BRANCHES"); do
+      if cleanup_branch_ok "$b" "$STAMP" "$DEFAULT_BRANCH"; then
+        rw "delete drill branch $b" git -C "$CLONE" push -q origin --delete "$b"
+      else
+        RESULTS+=("HELD  clean-up of branch $b refused"); HELD=$((HELD + 1))
+      fi
+    done
   fi
 else
   log "WOULD close every drill pull request without merging and delete its drill/* branch (owner confirms each)"

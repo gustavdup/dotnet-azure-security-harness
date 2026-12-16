@@ -4,8 +4,11 @@ The default stays: every owner question is asked on /dev/tty. --approve-for answ
 the per-step questions yes without a terminal only when all hold: --execute; the value equals --repo
 (case ignored); the repo's default branch has .harness/drill-target.yml saying
 disposable_test_repo: true and naming the repo; it is not the harness repo. Anything else is
-refused (exit 2) before any change. Manual steps stay HELD. gh and git are stubs: nothing reaches
-GitHub.
+refused (exit 2) before any change. --approve-for implies --confirm-once, and only the steps the
+printed plan names run: any other change step is refused (HELD and logged), never answered yes.
+Manual steps are never approved (HELD without a terminal). The clean-up acts only on the branches and
+pull requests of this run, never on a reused LOG path's files and never on the default branch. gh
+and git are stubs: nothing reaches GitHub.
 """
 from __future__ import annotations
 
@@ -197,17 +200,83 @@ def test_approved_with_the_marker_runs_and_logs_it(tmp_path):
     assert "the whole plan above" in r.stderr
     # manual steps stay HELD: never answered for the owner, so the run is INCOMPLETE at best
     assert "HELD  R2:" in r.stdout and "HELD  R3:" in r.stdout and "HELD  R4:" in r.stdout
-    assert "stay HELD for a person" in r.stderr
+    assert "or HELD without one; any change step outside the plan is refused" in r.stderr
     assert r.returncode in (1, 4), out                        # never 0 while manual steps are held
 
 
-def test_approved_per_step_without_confirm_once(tmp_path):
+def test_approve_for_implies_confirm_once(tmp_path):
+    """Without --confirm-once the plan is still built and printed: the approval covers that plan only."""
     args = [a for a in APPROVED if a != "--confirm-once"]
     r = run(tmp_path, args)
     assert "OWNER STEP" not in r.stdout + r.stderr
+    assert "PLAN: T3 drills on" in r.stderr and "the whole plan above" in r.stderr
     assert f"gh workflow run nightly-estate.yml -R {TEST_REPO}" in calls(tmp_path)
-    assert "yes to (dispatch the nightly on the test repo" in r.stderr
+    assert "in the plan the owner confirmed" in r.stderr
     assert "HELD  R4:" in r.stdout
+
+
+# ------------------------------------------------------------------------------ 3.3.1 recheck R-03
+
+def test_stale_log_side_files_are_never_cleaned_up(tmp_path):
+    """A reused LOG path: branch and pull request names left by an earlier run are never touched."""
+    (tmp_path / "live.log.branches").write_text("main\nrelease/1.0\n")
+    (tmp_path / "live.log.prs").write_text("123\n")
+    r = run(tmp_path, APPROVED)
+    c = calls(tmp_path)
+    assert "--delete" not in c, c
+    assert "pr close" not in c, c
+    assert "yes to (" not in r.stderr
+
+
+def _common(tmp_path, body: str) -> subprocess.CompletedProcess:
+    script = f'''
+        . "{LIVE}/common.sh"; MODE=execute
+        {body}
+    '''
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp_path,
+                          env={**os.environ, "LOG": str(tmp_path / "live.log")}, start_new_session=True, timeout=60)
+
+
+def test_a_step_outside_the_plan_is_refused_under_approve_for(tmp_path):
+    """The approval answers the printed plan; a step it does not name is HELD, never run or asked."""
+    r = _common(tmp_path, '''
+        approve_noninteractive o/app
+        plan_step "make a" "make a"
+        confirm_plan "T"
+        rw "make a" touch a
+        rw "delete drill branch main" touch deleted-main; echo "rc=$?"
+        finish T
+    ''')
+    out = r.stdout + r.stderr
+    assert (tmp_path / "a").exists()
+    assert not (tmp_path / "deleted-main").exists(), out
+    assert "rc=3" in out and "not in the confirmed plan, refused under --approve-for" in r.stderr
+    assert "HELD  not in the plan (--approve-for): delete drill branch main" in r.stdout
+    assert r.returncode == 4, out
+    assert "not in the confirmed plan" in (tmp_path / "live.log").read_text()
+
+
+def test_owner_ok_says_no_under_approve_for(tmp_path):
+    r = _common(tmp_path, '''
+        approve_noninteractive o/app
+        rw "anything" touch x; echo "rc=$?"
+    ''')
+    assert "rc=3" in r.stdout and not (tmp_path / "x").exists(), r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("branch,default,ok", [
+    ("drill/clean-202612170000", "main", True),
+    ("drill/base-c-202612170000", "main", True),
+    ("main", "main", False),                               # the default branch: never
+    ("drill/clean-202612170000", "drill/clean-202612170000", False),  # a default branch named like a drill one
+    ("release/1.0", "main", False),
+    ("drill/clean-202501010000", "main", False),           # another run's stamp
+    ("drill/../main-202612170000", "main", False),
+    ("drill/clean-202612170000", "", False),               # default branch unknown: refuse
+])
+def test_cleanup_branch_ok(tmp_path, branch, default, ok):
+    r = _common(tmp_path, f'cleanup_branch_ok "{branch}" 202612170000 "{default}" && echo YES || echo NO')
+    assert r.stdout.strip() == ("YES" if ok else "NO"), r.stdout + r.stderr
 
 
 # ------------------------------------------------------------------------------ default unchanged
@@ -230,10 +299,11 @@ def test_an_exported_variable_approves_nothing(tmp_path):
 
 
 def test_common_manual_is_held_even_when_approved(tmp_path):
-    """approve_noninteractive answers owner questions only, never a manual pass or fail."""
+    """approve_noninteractive answers the printed plan only, never a manual pass or fail."""
     script = f'''
         . "{LIVE}/common.sh"; MODE=execute
         approve_noninteractive o/app
+        plan_step "make a" "make a"; confirm_plan T
         rw "make a" touch a
         manual "look at the screen"
         finish T
