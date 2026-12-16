@@ -312,3 +312,25 @@ def test_notify_with_unloadable_routes_and_no_teams_still_exits_3(tmp_path, monk
     code = M.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
                    "--archive", str(tmp_path / "arch"), "--state", str(tmp_path / "state.json")])
     assert code == 3
+
+
+def test_the_verdict_step_reads_the_product_manifest_with_a_relative_settings_dir(tmp_path):
+    """As the product verdict job runs Aggregate: cwd outside the checkout (runner.temp),
+    settings-dir `.harness` (relative), HARNESS_CENTRAL=0. A product with its manifest passes HX-POLICY."""
+    import json
+    d = _product_settings(tmp_path)
+    repo = d.parent
+    work = tmp_path / "runner-temp"
+    work.mkdir()
+    env = {**os.environ, "PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo), "HARNESS_SETTINGS_DIR": ".harness",
+           "HARNESS_HOME": str(HARNESS), "HARNESS_CENTRAL": "0", "PYTHONSAFEPATH": "1"}
+    def policy_row():
+        subprocess.run([sys.executable, "-m", "harnesslib", "aggregate", "--workflow", "pr-gate", "--event", "pull_request",
+                        "--results", str(tmp_path / "res"), "--out-dir", str(tmp_path / "arch"), "--findings", str(tmp_path / "f"),
+                        "--no-step-summary"], env=env, cwd=work, capture_output=True, text=True)
+        v = json.loads((tmp_path / "arch" / "verdict.json").read_text())
+        return next(r for r in v["rows"] if r["check_id"] == "HX-POLICY")
+    assert policy_row()["outcome"] == "PASS"
+    (d / "stack-manifest.yml").unlink()
+    row = policy_row()
+    assert row["outcome"] == "BLOCK" and "stack-manifest.yml is missing" in row["reason"]
