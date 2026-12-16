@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Docs checks (T7 of harness/docs/TESTING.md) that the unit suites do not already make.
 
-  docs_check.py [--root DIR] [--denylist FILE]
+  docs_check.py [--root DIR] [--denylist FILE | --skip-names]
 
 1. Every relative link in every tracked Markdown file (not only the README) opens a file, and a
    #anchor in it exists (GitHub's heading slugs and <a id> anchors).
@@ -10,6 +10,8 @@
 3. With --denylist (or HARNESS_DOCS_DENYLIST): a file kept outside the repo with one word or
    regular expression per line (client, company and people names that must never be published).
    Matched case-insensitively against the same files. The list itself is never committed.
+   Without a list the run FAILS (names were not checked); --skip-names accepts that for a
+   development run, prints "names NOT checked" and is never a release pass.
 
 The unit suites already check: backticked paths, README check names, code-to-doc anchors
 (test_docs.py), doclinks (test_doclinks.py), the check tables (test_check_tables.py), plain names
@@ -29,8 +31,6 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 DASHES = re.compile("[" + chr(0x2013) + chr(0x2014) + "]")   # en dash, em dash
 TEXT_SUFFIXES = {".md", ".py", ".yml", ".yaml", ".sh", ".toml", ".json", ".bicep", ".txt", ".html", ".cs", ".kql", ".in"}
 SCOPE = (".github/", "harness/", "examples/", "README.md")
-# A test that checks for the dash itself has to contain it.
-DASH_EXEMPT = {"harness/tests/test_check_names.py"}
 
 
 def slug(text: str) -> str:
@@ -99,8 +99,6 @@ def scoped_text(root: Path, files: list[str], fixtures: bool = False):
 def check_dashes(root: Path, files: list[str]) -> list[str]:
     bad = []
     for rel, text in scoped_text(root, files):
-        if rel in DASH_EXEMPT:
-            continue
         for no, line in enumerate(text.splitlines(), 1):
             if DASHES.search(line):
                 bad.append(f"{rel}:{no}: em or en dash")
@@ -124,6 +122,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[2]))
     ap.add_argument("--denylist", default=os.environ.get("HARNESS_DOCS_DENYLIST", ""))
+    ap.add_argument("--skip-names", action="store_true",
+                    help="development run: do not fail when there is no denylist (the names stay unchecked)")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     files = tracked(root)
@@ -135,13 +135,16 @@ def main() -> int:
     failed = False
     for name, bad in results:
         if bad is None:
-            print(f"{name:9s} NOT_CONFIGURED (no --denylist or HARNESS_DOCS_DENYLIST): names were not checked")
+            print(f"{name:9s} {'SKIPPED' if a.skip_names else 'FAIL'} (no --denylist or HARNESS_DOCS_DENYLIST): "
+                  "names NOT checked" + ("" if a.skip_names else "; a release run needs the names file"))
+            failed |= not a.skip_names
             continue
         failed |= bool(bad)
         print(f"{name:9s} {'FAIL' if bad else 'PASS'} {len(bad)} problem(s)")
         for b in bad[:50]:
             print("  " + b)
-    print(f"T7 {'FAIL' if failed else 'PASS'}")
+    unchecked = any(bad is None for _, bad in results)
+    print(f"T7 {'FAIL' if failed else 'PASS'}" + (" (names NOT checked: not a release pass)" if unchecked else ""))
     return 1 if failed else 0
 
 

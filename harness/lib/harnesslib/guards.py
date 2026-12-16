@@ -463,6 +463,8 @@ WF_RULES = (
     ("wf-persist-credentials", "without persist-credentials: false"),
     ("wf-yaml", "not valid YAML"),
 )
+# Not in WF_RULES (fix-hints.yml has no entry for it yet): any rule outside WF_HYGIENE_RULES is WF-01.
+# wf-settings-dir (3.3.1, G8): a caller passes another settings-dir than the base commit's callers.
 
 
 # WF-02, workflow hygiene: rules whose problem weakens one workflow but not the gate itself. Every
@@ -520,6 +522,70 @@ def wf_baseline(o: Outcome, note: str = "") -> dict:
                    if f.get("rule") in WF_HYGIENE_RULES and _SAFE_PATH.fullmatch(str(f.get("file") or ""))})
     return {"note": note or "WF-02 workflow hygiene backlog (harnesslib wf-baseline). Expiry in rollout.yml baselines.workflows.",
             "findings": keys}
+
+
+# --------------------------------------------------------------------------- WF-01: the settings folder (3.3.1, G8)
+
+DEFAULT_SETTINGS_DIR = ".harness"
+
+
+def gate_settings_dirs(files: dict[str, str]) -> dict[str, str]:
+    """'<file>:<job>' -> the settings-dir each job that calls the harness pr-gate passes (the
+    workflow input's default, .harness, when it passes none). Unreadable files are WF-01's other rules' business."""
+    out = {}
+    for path, text in sorted(files.items()):
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for jname, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict) or "uses" not in job:
+                continue
+            target = str(job["uses"]).partition("@")[0].rsplit("/", 1)[-1].lower()
+            if target != "pr-gate.yml":
+                continue
+            value = (job.get("with") or {}).get("settings-dir")
+            out[f"{path}:{jname}"] = str(value).strip() if value not in (None, "") else DEFAULT_SETTINGS_DIR
+    return out
+
+
+def settings_dir_problems(head: dict[str, str], base: dict[str, str] | None, used: str = "") -> list:
+    """WF-01 wf-settings-dir: the gate's settings folder (rollout.yml, suppressions.yml, app.yml, the
+    baselines) is the one the base commit's callers pass. A pull request that points the gate at
+    another folder would be judged by settings nobody reviewed as such: it changes only with an
+    approved repo-baseline change, merged on its own (an administrator merge). base None or empty: the
+    base has no caller (the first install), nothing to compare."""
+    if not base:
+        return []
+    allowed = sorted(set(base.values()))
+    out = []
+    for where, value in sorted(head.items()):
+        if value not in allowed:
+            path = where.rsplit(":", 1)[0]
+            out.append(_P("wf-settings-dir", path, f"{where}: passes settings-dir {value!r}, the base commit passes "
+                                                   f"{', '.join(map(repr, allowed))}: the gate's settings folder changes only "
+                                                   "in a pull request of its own, merged by an administrator"))
+    if used and used not in allowed and not any(v == used for v in head.values()):
+        out.append(_P("wf-settings-dir", None, f"this run reads settings-dir {used!r}, the base commit's callers pass "
+                                               f"{', '.join(map(repr, allowed))}"))
+    return out
+
+
+def with_problems(o: Outcome, problems: list) -> Outcome:
+    """workflow_hardening's outcome with more WF problems added (each a Problem with its rule)."""
+    if not problems:
+        return o
+    found = _findings(problems)
+    if o.status == "FAIL":
+        return Outcome("FAIL", o.reason, o.passed, o.total, new_findings=o.new_findings + len(problems),
+                       backlog_findings=o.backlog_findings, detail=("; ".join(problems[:4]) + "; " + o.detail)[:900],
+                       findings=list(o.findings) + found)
+    if o.status != "PASS":
+        return o
+    return Outcome("FAIL", "workflow_hardening", 0, max(1, o.total), new_findings=len(problems),
+                   detail="; ".join(problems[:8])[:900], findings=found)
 
 
 def read_tree(root: Path, pattern: str) -> dict[str, str]:
@@ -587,7 +653,47 @@ _NUGET_RULES = (
     (re.compile(r"TreatAsLocalProperty\s*=\s*\"[^\"]*(NuGetAudit|NoWarn|WarningsAsErrors|WarningsNotAsErrors|"
                 r"CustomAfterMicrosoftCommonProps)", re.I), "overrides the harness's global NuGet Audit properties (TreatAsLocalProperty)"),
 )
-_RSP = re.compile(r"(NuGetAudit|nowarn|NoWarn|WarningsNotAsErrors|CustomAfterMicrosoftCommonProps)", re.I)
+_RSP = re.compile(r"(NuGetAudit|nowarn|NoWarn|WarningsNotAsErrors|CustomAfterMicrosoftCommonProps|RestoreSources)", re.I)
+# NuGet Audit reads vulnerability data from the audit sources, or from the package sources when none
+# are set. A feed without that data (a local folder, most private mirrors) leaves it silent, with no
+# warning (3.3.1, G9). nuget.org has the data.
+NUGET_ORG = "api.nuget.org"
+_RESTORE_SOURCES = re.compile(r"<RestoreSources\b[^>]*>(?P<val>[^<]*)<", re.I)
+_NUGET_FIX = ("add nuget.org as an audit source: <auditSources><clear /><add key=\"nuget.org\" "
+              "value=\"https://api.nuget.org/v3/index.json\" /></auditSources>")
+
+
+def _xml_section(text: str, name: str) -> str | None:
+    m = re.search(rf"<{name}\b[^>]*?(?:/>|>(?P<body>.*?)</{name}\s*>)", text, re.I | re.S)
+    return None if m is None else (m.group("body") or "")
+
+
+def _sources(body: str) -> list[tuple[str, str]]:
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"<add\b[^>]*?\bkey\s*=\s*\"([^\"]*)\"[^>]*?\bvalue\s*=\s*\"([^\"]*)\"",
+                                                           body, re.I)]
+
+
+def nuget_config_problems(files: dict[str, str]) -> list[str]:
+    """HX-SUPPRESS: a NuGet.Config (any case, anywhere in the tree) that leaves NuGet Audit without
+    vulnerability data: audit sources without nuget.org, or package sources cleared to feeds without
+    nuget.org and no audit source (3.3.1, G9). NuGet stays silent then, so PR-01 would read "no
+    vulnerable package"."""
+    out = []
+    for path, raw in sorted(files.items()):
+        text = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+        audit = _xml_section(text, "auditSources")
+        if audit is not None:
+            if not any(NUGET_ORG in v.lower() for _, v in _sources(audit)):
+                out.append(f"{path}: <auditSources> does not list nuget.org, so NuGet Audit has no vulnerability data; {_NUGET_FIX}")
+            continue
+        pkg = _xml_section(text, "packageSources")
+        if pkg is None or not re.search(r"<clear\s*/?>", pkg, re.I):
+            continue   # the sources add to NuGet's defaults, which hold nuget.org
+        disabled = {k.lower() for k, v in _sources(_xml_section(text, "disabledPackageSources") or "") if v.strip().lower() == "true"}
+        if not any(NUGET_ORG in v.lower() and k.lower() not in disabled for k, v in _sources(pkg)):
+            out.append(f"{path}: <packageSources> is cleared to feeds without nuget.org and there is no <auditSources>, so "
+                       f"NuGet Audit has no vulnerability data; {_NUGET_FIX}")
+    return out
 _SUPPRESS = re.compile(r"<NuGetAuditSuppress\b[^>]*\bInclude\s*=\s*\"([^\"]+)\"", re.I)
 
 
@@ -606,6 +712,10 @@ def nuget_audit_problems(files: dict[str, str], active_urls: set) -> list[str]:
         for rx, what in _NUGET_RULES:
             for m in rx.finditer(text):
                 out.append(f"{path}:{line(m.start())} {what}")
+        for m in _RESTORE_SOURCES.finditer(text):
+            if NUGET_ORG not in m.group("val").lower():
+                out.append(f"{path}:{line(m.start())} sets RestoreSources without nuget.org, so NuGet Audit has no "
+                           f"vulnerability data; {_NUGET_FIX} in NuGet.Config")
         for m in _SUPPRESS.finditer(text):
             if m.group(1).strip() not in active_urls:
                 out.append(f"{path}:{line(m.start())} suppresses {m.group(1).strip()} without an active suppressions.yml entry "

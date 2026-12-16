@@ -36,6 +36,114 @@ def S(name: str) -> Path:
     own = SETTINGS / name
     return own if own.exists() else CENTRAL / name
 
+
+# --------------------------------------------------------------------------- the pull request's base commit (3.3.1)
+# On a pull request the gate reads what it scans (app.yml's scope keys), its dated baselines and its
+# clock (rollout.yml timezone_offset_hours) from the base commit, so a pull request cannot narrow the
+# scan, baseline its own finding or move "today" for the run that judges it (owner decision 2). The
+# base commit comes from the event (HARNESS_BASE_REF, set by pr-gate.yml from
+# github.event.pull_request.base.sha; empty on a push, which reads the checkout).
+
+_BASE_OK: set[str] = set()
+_SHA40 = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, check=False)
+
+
+def _base(explicit: str = "") -> str:
+    """The base commit, or '' on a push. A base that is not a commit in this checkout is a
+    configuration error (never a quiet fallback to the pull request's own settings)."""
+    ref = (explicit or os.environ.get("HARNESS_BASE_REF", "")).strip()
+    if not ref or ref in _BASE_OK:
+        return ref
+    if not _SHA40.match(ref):
+        raise policy.PolicyError(f"the pull request's base commit {ref[:60]!r} is not a commit id")
+    if _git("cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
+        raise policy.PolicyError(f"the pull request's base commit {ref[:12]} is not in this checkout, so the gate cannot read "
+                                 "what it checks from it: the job's checkout needs fetch-depth: 0")
+    _BASE_OK.add(ref)
+    return ref
+
+
+def _git_exists(ref: str, rel: str) -> bool:
+    return _git("cat-file", "-e", f"{ref}:{rel}").returncode == 0
+
+
+def _settings_rel() -> str | None:
+    """The settings folder, repo-relative, or None when it is not in the repo (the harness defaults)."""
+    try:
+        return SETTINGS.resolve().relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        return None
+
+
+def _base_settings_raw(name: str, ref: str):
+    """(state, mapping) for one settings file on the base commit: 'file' (it had one), 'default' (it had
+    the settings folder but not this file: the harness default applied), 'absent' (no settings folder:
+    the harness was not installed there) or 'outside' (the settings are not in the repo)."""
+    rel = _settings_rel()
+    if rel is None:
+        return "outside", None
+    text = _git_show(ref, f"{rel}/{name}")
+    if text is not None:
+        raw = yaml_text(text)
+        if raw is None and text.strip():
+            raise policy.PolicyError(f"{rel}/{name} on the base commit is not valid YAML")
+        if raw is not None and not isinstance(raw, dict):
+            raise policy.PolicyError(f"{rel}/{name} on the base commit: top level must be a mapping")
+        return "file", raw or {}
+    if _git_exists(ref, rel):
+        f = CENTRAL / name
+        return "default", (policy.load_yaml(f) if f.exists() else {})
+    return "absent", None
+
+
+def _base_app_raw():
+    """The base commit's app.yml (scope keys), or None on a push, on a first install (no settings
+    folder on the base) and when the settings are not in the repo."""
+    ref = _base()
+    if not ref:
+        return None
+    state, raw = _base_settings_raw("app.yml", ref)
+    return raw if state in ("file", "default") else None
+
+
+def _base_offset(explicit_base: str = "") -> float | None:
+    """rollout.yml timezone_offset_hours on the base commit (G11), or None (a push, no rollout there,
+    or a value load_rollout would refuse: the pull request's own, already checked, applies)."""
+    ref = _base(explicit_base)
+    if not ref:
+        return None
+    state, raw = _base_settings_raw("rollout.yml", ref)
+    if raw is None:
+        return None
+    try:
+        off = float(raw.get("timezone_offset_hours", 2))
+    except (TypeError, ValueError):
+        return None
+    return off if -12 <= off <= 14 else None
+
+
+def _policy_now(explicit_base: str = "") -> tuple[datetime, str]:
+    """The clock for a verdict: now, moved so that "today" under the pull request's rollout.yml offset
+    is "today" under the base commit's (G11). With the same offset, or on a push, plain now."""
+    now = datetime.now(timezone.utc)
+    try:
+        head = policy.load_rollout(S("rollout.yml")).offset_hours
+    except policy.PolicyError:
+        return now, ""      # aggregate reports the configuration error itself
+    try:
+        base = _base_offset(explicit_base)
+    except policy.PolicyError as exc:
+        return now, f"{exc}; today's date is taken with this pull request's own offset"
+    if base is None or base == head:
+        return now, ""
+    return now + timedelta(hours=base - head), (f"rollout.yml timezone_offset_hours {head:g} in this pull request, {base:g} on "
+                                                "the base commit: today's date is taken with the base commit's offset")
+
+
 RESULTS = Path(os.environ.get("HARNESS_RESULTS_DIR", "harness-out/results"))
 # Display-only findings (file, line, message) for annotations and the report. Kept apart from
 # the result files: they never decide an outcome.
@@ -200,7 +308,12 @@ def _azure_creds() -> bool:
 
 
 def _today():
-    return policy.load_rollout(S("rollout.yml")).today()
+    r = policy.load_rollout(S("rollout.yml"))
+    try:
+        off = _base_offset()
+    except policy.PolicyError:
+        off = None     # no base commit here (a sparse checkout): the scope reads say so loudly; the clock moves 14 hours at most
+    return policy.today_local(r.offset_hours if off is None else off)
 
 
 # --------------------------------------------------------------------------- commands
@@ -257,15 +370,18 @@ def cmd_parse_dotnet(a):
             if missing:
                 vulnerable = None
     active = policy.load_suppressions(S("suppressions.yml"), _today()).active
-    urls = {s.nuget_advisory_url for s in active if s.nuget_advisory_url}
+    # url -> (severity, id): an entry that states a lower severity than the advisory's is not applied (F-NEW-4).
+    urls = {s.nuget_advisory_url: (s.severity, s.id) for s in active if s.nuget_advisory_url}
     missing_canary, projects = None, []
     if a.phase == "build" and text:
         # PR-01-CA (3.3.0): suppressions.yml exceptions, then the canary proof that the security
         # analysers ran in every C# project of the solution (harnesslib analysers).
+        # The canary lines come out first (3.3.1, G5): a PR-01-CA exception for CA5351 or CA5350
+        # must never drop the canary's own warning and so read as "analysers did not run".
+        text, hits = analysers.split_canaries(text, str(REPO))
         text, excepted = analysers.apply_suppressions(text, analysers.exceptions(active), str(REPO))
         for e in excepted:
             print(f"PR-01-CA excepted by suppressions.yml: {e}")
-        text, hits = analysers.split_canaries(text, str(REPO))
         app = _app()
         projects = analysers.solution_projects((REPO / app.solution).read_text(encoding="utf-8", errors="replace"),
                                                str(Path(app.solution).parent))
@@ -284,11 +400,41 @@ def cmd_parse_dotnet(a):
         for k in ("PR-01", "PR-01-MED"):
             if k in outs and outs[k].status == "PASS":
                 outs[k] = scanners.Outcome("ERROR", "vulnerable_package_list_missing", detail=missing)
+    if "PR-01" in outs and text:
+        outs = _pr01_scope(outs)
     ids = a.only or list(outs)
     for cid in ids:
         target = a.rename.get(cid, cid) if a.rename else cid
         _finish(target, outs[cid])
     return 0
+
+
+def _nuget_configs() -> dict[str, str]:
+    out = {}
+    for f in _tracked_files():
+        if f.rsplit("/", 1)[-1].lower() == "nuget.config":
+            t = _head_read(f)
+            if t is not None:
+                out[f] = t[:500000]
+    return out
+
+
+def _pr01_scope(outs: dict) -> dict:
+    """PR-01 cannot pass when NuGet Audit had no vulnerability data (G9), and it lists the projects
+    the restore never saw (F-NEW-3) as backlog findings (owner decision 4: they wait while PR-01's
+    rollout lets backlog wait, then block)."""
+    o = outs["PR-01"]
+    no_data = guards.nuget_config_problems(_nuget_configs())
+    if no_data and o.status == "PASS":
+        o = scanners.Outcome("ERROR", "nuget_audit_no_vulnerability_source", detail="; ".join(no_data)[:400])
+    try:
+        outside = _projects_outside()
+    except policy.PolicyError as exc:
+        return {**outs, "PR-01": scanners.Outcome("ERROR", "harness_config_error", detail=str(exc)[:300])}
+    o = scanners.with_scope_backlog(o, outside, "project_outside_solution",
+                                    "not in the app.yml solution, so never restored, audited, analysed or tested "
+                                    "(add it to the solution, or list it in app.yml projects_not_built)")
+    return {**outs, "PR-01": o}
 
 
 def _manifest(arg: str) -> Path:
@@ -308,7 +454,45 @@ def _manifest(arg: str) -> Path:
 
 
 def _app() -> appcfg.App:
-    return appcfg.load(REPO, S("app.yml").parent)
+    """app.yml. On a pull request the scope keys (appcfg.SCOPE_KEYS) come from the base commit."""
+    base_raw = _base_app_raw()
+    try:
+        app = appcfg.load(REPO, S("app.yml").parent, base_raw=base_raw)
+    except policy.PolicyError as exc:
+        if base_raw is None:
+            raise
+        raise policy.PolicyError(f"{exc}. On a pull request {', '.join(appcfg.SCOPE_KEYS)} are read from the base commit: "
+                                 "change them in a pull request of their own first, then move or rename the files") from None
+    return app
+
+
+def _skip_prefixes() -> tuple[str, ...]:
+    """Folders the scope checks leave out: the harness tree, in the harness repo only (as semgrep-excludes)."""
+    return ("harness/",) if paths.is_central() else ()
+
+
+def _head_read(rel: str) -> str | None:
+    try:
+        return (REPO / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _base_read(ref: str):
+    return lambda rel: _git_show(ref, rel)
+
+
+def _projects_outside() -> list[str]:
+    """F-NEW-3: tracked projects outside the solution's closure, less app.yml projects_not_built
+    (read from the base commit on a pull request)."""
+    app = _app()
+    return scanners.projects_outside_solution(_tracked_files(), app.solution, _head_read, app.projects_not_built, _skip_prefixes())
+
+
+def _bicep_outside() -> list[str]:
+    """G3: tracked .bicep files outside app.yml infra_dir (read from the base commit on a pull request)."""
+    app = _app()
+    return scanners.bicep_outside(_tracked_files(), app.infra_dir, _skip_prefixes()) if app.infra_dir else []
 
 
 def _guard() -> dict:
@@ -329,25 +513,122 @@ def _guard() -> dict:
 def _test_projects() -> tuple[list[str], list[str]]:
     """(security, unit) test project paths, repo-relative (app.yml decides where and which)."""
     app = _app()
-    sln_dir = str(Path(app.solution).parent)
+    return _split_test_projects(app.root, app.solution, app.test_globs, app.security_test_projects, _head_read)
 
-    def read(rel):
-        try:
-            return (REPO / sln_dir / rel).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
-    text = (REPO / app.solution).read_text(encoding="utf-8", errors="replace")
-    security, unit = scanners.test_projects(text, read, app.security_test_projects)
 
-    def keep(paths):
+def _split_test_projects(root: str, solution: str, globs, patterns, read) -> tuple[list[str], list[str]]:
+    """(security, unit) test projects of one tree (read: repo-relative path -> text or None)."""
+    sln_dir = str(Path(solution).parent)
+
+    def read_rel(rel):
+        return read(scanners.norm_path(f"{sln_dir}/{rel}") if sln_dir != "." else scanners.norm_path(rel)) or ""
+    security, unit = scanners.test_projects(read(solution) or "", read_rel, patterns)
+
+    def from_root(rel):
+        return rel if root == "." else str(Path(rel).relative_to(root)) if Path(rel).is_relative_to(root) else rel
+
+    def keep(found):
         # .sln paths are relative to the .sln folder; return them repo-relative, filtered by test_globs
         out = []
-        for p in paths:
+        for p in found:
             rel = str(Path(sln_dir) / p) if sln_dir != "." else p
-            if any(_glob_match(app.from_root(rel), g) for g in app.test_globs):
+            if any(_glob_match(from_root(rel), g) for g in globs):
                 out.append(rel)
         return out
     return keep(security), keep(unit)
+
+
+def _base_tree_app(ref: str, raw: dict):
+    """(root, solution, test_globs, security_test_projects) as the base commit's own run saw them, or
+    None when its app.yml does not resolve there (then nothing is compared)."""
+    data = dict(appcfg.DEFAULTS)
+    data.update({k: v for k, v in (raw or {}).items() if v is not None and k != "version"})
+    try:
+        root = appcfg._clean("root", data["root"])
+        sln = str(data["solution"] or "")
+        if not sln:
+            listed = _git("ls-tree", "--name-only", "-z", ref, "--", "." if root == "." else root + "/").stdout.decode()
+            found = [n.rsplit("/", 1)[-1] for n in listed.split("\0") if n.lower().endswith((".sln", ".slnx"))]
+            if len(found) != 1:
+                return None
+            sln = found[0]
+        sln = appcfg._join(root, appcfg._clean("solution", sln))
+    except policy.PolicyError:
+        return None
+    return root, sln, list(data["test_globs"] or []), list(data["security_test_projects"] or [])
+
+
+def _tests_in(project_paths: list[str], files: list[str], read) -> set[str]:
+    """Class.Method of the test methods in the C# files under each project's folder."""
+    dirs = {str(Path(p).parent).replace("\\", "/") for p in project_paths}
+    out: set[str] = set()
+    for f in files:
+        if not f.lower().endswith(".cs") or "/bin/" in f or "/obj/" in f:
+            continue
+        if any(d == "." or f.startswith(d + "/") for d in dirs):
+            out |= scanners.test_names(read(f) or "")
+    return out
+
+
+def _allowed_removals(check: str) -> set[str]:
+    """Findings an active, approved entry allows to disappear (check PR-06-SEC: Class.Method or a project
+    name; PR-06: a project name). approved_by must be someone other than the owner."""
+    active = policy.load_suppressions(S("suppressions.yml"), _today()).active
+    return {s.finding.strip() for s in active if s.check == check and s.approved_by.strip()
+            and s.approved_by.strip().lower() != s.owner.strip().lower()}
+
+
+def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
+    """(removed projects, removed tests, kept tests) for one kind of test project, compared with the base
+    commit (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the
+    source) are compared for the security tests only; a unit test may come and go, a unit test project
+    may not. kept: the base's security tests the pull request still has (each must run)."""
+    ref = _base()
+    raw = _base_app_raw()
+    if not ref or raw is None:
+        return [], [], set()
+    base_app = _base_tree_app(ref, raw)
+    if base_app is None:
+        # Never a quiet skip: the comparison could not be made.
+        raise policy.PolicyError("app.yml on the base commit does not name a solution that exists there (set solution:), "
+                                 "so the test projects cannot be compared with it")
+    b_root, b_sln, _, _ = base_app
+    app = _app()   # the scope keys are the base commit's already
+    base_read = _base_read(ref)
+    b_sec, b_unit = _split_test_projects(b_root, b_sln, app.test_globs, app.security_test_projects, base_read)
+    h_sec, h_unit = _test_projects()
+    base_p, head_p = (b_sec, h_sec) if kind == "security" else (b_unit, h_unit)
+    check = "PR-06-SEC" if kind == "security" else "PR-06"
+    allowed = _allowed_removals(check)
+    head_names = {Path(p).stem.lower() for p in head_p}
+    gone = sorted({Path(p).stem for p in base_p if Path(p).stem.lower() not in head_names} - allowed)
+    tests: list[str] = []
+    kept: set[str] = set()
+    if kind == "security":
+        base_files = [f for f in _git("ls-tree", "-r", "--name-only", "-z", ref).stdout.decode().split("\0") if f]
+        b_tests, h_tests = _tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read)
+        tests = scanners.removed_tests(b_tests, h_tests, allowed)
+        kept = {t for t in b_tests & h_tests if t not in allowed}
+    return gone, tests, kept
+
+
+def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[str], not_run: list[str] = ()) -> scanners.Outcome:
+    if not gone and not tests and not not_run:
+        return o
+    check = "PR-06-SEC" if kind == "security" else "PR-06"
+    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
+             + [(t, f"security test {t} is in the source but did not run") for t in not_run])
+    what = [x for _, x in items]
+    reason = "security_test_removed" if kind == "security" else "unit_test_project_removed"
+    found = [{"file": None, "line": None, "rule": reason, "test": name,
+              "message": f"{x} (the base commit has it). A removal needs an approved, dated {check} entry in "
+                         "suppressions.yml (approved_by someone other than the owner)"} for name, x in items]
+    detail = "removed since the base commit: " + scanners._short(what, 8)
+    if o.status == "ERROR":
+        return scanners.Outcome("ERROR", o.reason, detail=(detail + "; " + o.detail)[:400], findings=list(o.findings) + found)
+    return scanners.Outcome("FAIL", reason if o.status != "FAIL" else o.reason, o.passed, max(o.total, 1),
+                            new_findings=o.new_findings + len(what), backlog_findings=o.backlog_findings,
+                            detail=(detail + (f"; {o.detail}" if o.detail else ""))[:400], findings=list(o.findings) + found)
 
 
 def _glob_match(path: str, pattern: str) -> bool:
@@ -388,16 +669,26 @@ def cmd_parse_trx(a):
         def run():
             security, unit = _test_projects()
             projects = security if a.projects == "security" else unit
+            gone, tests, kept = _removed_tests(a.projects)
+            # A base security test still in the source must also run: a class made internal or a method
+            # behind #if stays in the source but leaves the run (matched by method name).
+            ran = scanners.trx_method_names(paths) if paths else set()
+            not_run = sorted(t for t in kept if t.rsplit(".", 1)[-1] not in ran) if ran else []
             if not projects:
-                return scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
-                                        detail=("no test project name matches app.yml security_test_projects"
-                                                if a.projects == "security" else
-                                                "the solution has no test project other than the security tests "
-                                                "(app.yml require_unit_tests: true)"))
-            return scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
+                o = scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
+                                     detail=("no test project name matches app.yml security_test_projects"
+                                             if a.projects == "security" else
+                                             "the solution has no test project other than the security tests "
+                                             "(app.yml require_unit_tests: true)"))
+            else:
+                o = scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
+            # A test or test project the base commit has and this pull request does not (G6, F-NEW-5).
+            return _with_removed(o, a.projects, gone, tests, not_run)
         if a.projects == "unit":
             try:
-                none = not _test_projects()[1] and not _app().require_unit_tests
+                # NOT_CONFIGURED only when no unit test project disappeared since the base commit (F-NEW-5):
+                # removing them is not a way to switch PR-06 off.
+                none = not _test_projects()[1] and not _app().require_unit_tests and not _removed_tests("unit")[0]
             except Exception:  # noqa: BLE001 - run() reports it as ERROR
                 none = False
             if none:
@@ -505,10 +796,20 @@ def cmd_semgrep_baseline(a):
 
 
 def cmd_parse_checkov(a):
-    keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
-    sup = policy.load_suppressions(S("suppressions.yml"), _today())
-    return _finish("PR-07", scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir,
-                                                   suppressions=sup.active))
+    def run():
+        base = _base(getattr(a, "base_ref", "") or "")
+        if base:
+            # A pull request is judged against the base commit's dated baseline (G2): a key only the pull
+            # request's baseline has is a new finding, as for WF-02.
+            keys = scanners.checkov_baseline_keys_text(_base_baseline_text("checkov", base))
+        else:
+            keys = scanners.checkov_baseline_keys(Path(a.baseline)) if a.baseline else set()
+        sup = policy.load_suppressions(S("suppressions.yml"), _today())
+        o = scanners.parse_checkov(Path(a.report), baseline_keys=keys, scan_dir=a.dir or _app().infra_dir, suppressions=sup.active)
+        # Bicep outside infra_dir (G3): Checkov never saw it. Backlog findings (owner decision 4).
+        return scanners.with_scope_backlog(o, _bicep_outside(), "bicep_outside_infra_dir",
+                                           "outside app.yml infra_dir, so Checkov never scans it (move it under infra_dir)")
+    return _with_start("PR-07", run)
 
 
 def cmd_checkov_canary(a):
@@ -528,7 +829,7 @@ def cmd_iac_scope(a):
     if app.infra_dir:
         print(app.infra_dir)
         return 0
-    bicep = sorted(f for f in _tracked_files() if f.lower().endswith(".bicep"))
+    bicep = sorted(f for f in _tracked_files() if f.lower().endswith(".bicep") and not f.startswith(_skip_prefixes() or ("\0",)))
     if bicep:
         detail = (f"app.yml says infra_dir: none, but the repo holds {len(bicep)} .bicep file(s), e.g. "
                   f"{', '.join(bicep[:5])}: set infra_dir to their folder")
@@ -545,7 +846,27 @@ def cmd_iac_scope(a):
 def cmd_bicep_guard(a):
     if not _app().infra_dir:
         return 0                       # recorded by iac-scope
-    return _with_start("PR-07-BASICAUTH", lambda: guards.bicep_basic_auth(guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep")))
+
+    def run():
+        o = guards.bicep_basic_auth(guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep"))
+        # The basic-auth guard is a static read, so it reads the Bicep outside infra_dir too (G3), on its
+        # own (a policy there must never cover a site in infra_dir). A web app there that allows basic
+        # auth is a finding; one the guard cannot read only adds a note: PR-07 lists the file already
+        # (bicep_outside_infra_dir), under owner decision 4's warn window.
+        strays = {f: t for f in _bicep_outside() if (t := _head_read(f)) is not None}
+        if not strays:
+            return o
+        so = guards.bicep_basic_auth(strays)
+        if so.status == "FAIL":
+            if o.status == "PASS":
+                return so
+            if o.status == "FAIL":
+                return scanners.Outcome("FAIL", o.reason, o.passed, o.total + so.total, new_findings=o.new_findings + so.new_findings,
+                                        detail=f"{o.detail}; {so.detail}"[:400], findings=list(o.findings) + list(so.findings))
+        elif so.status == "ERROR" and o.status in ("PASS", "FAIL"):
+            o.detail = (o.detail + "; " if o.detail else "") + f"outside infra_dir, not read: {so.detail}"[:200]
+        return o
+    return _with_start("PR-07-BASICAUTH", run)
 
 
 def cmd_wf_guard(a):
@@ -559,8 +880,19 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         result.start(RESULTS, cid)
     try:
+        base = _base(getattr(a, "base_ref", "") or "")
         both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
-        outs = guards.split_workflow_outcome(both, _wf_baseline(getattr(a, "base_ref", "") or ""))
+        if base:
+            # The settings folder the gate reads must be the one the base commit's callers pass (G8).
+            base_files = {}
+            for f in _git("ls-tree", "--name-only", "-z", base, "--", ".github/workflows/").stdout.decode().split("\0"):
+                if f.lower().endswith((".yml", ".yaml")):
+                    base_files[f.split("/", 2)[-1]] = _git_show(base, f) or ""
+            used = os.environ.get("HARNESS_SETTINGS_DIR", "").strip()
+            both = guards.with_problems(both, guards.settings_dir_problems(
+                guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
+                guards.gate_settings_dirs(base_files), used))
+        outs = guards.split_workflow_outcome(both, _wf_baseline(base))
     except tokens.TokenRejected as exc:
         o = scanners.Outcome("ERROR", "token_rejected", detail=str(exc)[:300])
         outs = {"WF-01": o, "WF-02": o}
@@ -577,11 +909,11 @@ def _git_show(ref: str, rel: str) -> str | None:
     return out.stdout.decode("utf-8", errors="replace") if out.returncode == 0 else None
 
 
-def _wf_baseline(base_ref: str = "") -> set[str]:
-    """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one.
-    On a pull request (base_ref: the base commit) both rollout.yml and the baseline file are read
-    from the base, so a pull request cannot baseline its own new findings. HX-POLICY fails when the
-    baseline is listed but expired, missing or more than 90 days ahead."""
+def _base_baseline_text(name: str, base_ref: str = "") -> str | None:
+    """A dated baseline file (rollout.yml baselines.<name>.file) as text. On a pull request (base_ref:
+    the base commit) both rollout.yml and the baseline file are read from the base, so a pull request
+    cannot baseline its own new findings (WF-02 from 3.2.0, Checkov from 3.3.1). None: no baseline,
+    which is the stricter reading."""
     rollout_path = S("rollout.yml")
     if base_ref:
         try:
@@ -592,19 +924,60 @@ def _wf_baseline(base_ref: str = "") -> set[str]:
         raw = (yaml_text(text) if text else None) or {}
     else:
         raw = policy.load_yaml(rollout_path) or {}
-    b = ((raw if isinstance(raw, dict) else {}).get("baselines") or {}).get("workflows") or {}
+    b = ((raw if isinstance(raw, dict) else {}).get("baselines") or {}).get(name) or {}
     rel = b.get("file") if isinstance(b, dict) else None
     if not rel:
-        return set()
+        return None
     if base_ref:
-        text = _git_show(base_ref, str(rel))
-    else:
-        f = REPO / rel
-        text = f.read_text(encoding="utf-8") if f.is_file() else None
+        return _git_show(base_ref, str(rel))
+    f = REPO / rel
+    return f.read_text(encoding="utf-8") if f.is_file() else None
+
+
+def _wf_baseline(base_ref: str = "") -> set[str]:
+    """WF-02 keys from the dated baseline (rollout.yml baselines.workflows), if the repo has one,
+    read from the base commit on a pull request. HX-POLICY fails when the baseline is listed but
+    expired, missing or more than 90 days ahead."""
+    text = _base_baseline_text("workflows", base_ref)
     if not text:
         return set()
     data = json.loads(text)
     return {str(k) for k in (data.get("findings") or [])}
+
+
+def cmd_scope_changes(a):
+    """Display only (owner decision 2): what this pull request changes in what the gate checks. The run
+    used the base commit's values; the new ones apply from the next pull request after this one merges.
+    One ::warning line each, in the policy job. Never decides, always exit 0."""
+    try:
+        ref = _base(a.base_ref or "")
+        if not ref:
+            return 0
+        lines = []
+        state, base_app = _base_settings_raw("app.yml", ref)
+        if state == "absent":
+            print("::notice title=gate scope::the base commit has no harness settings folder (a first install): this run "
+                  "reads app.yml from the pull request")
+        elif base_app is not None:
+            head_app = appcfg.read_raw(appcfg.config_file(REPO, S("app.yml").parent))
+            lines += [f"app.yml {c}" for c in appcfg.scope_changes(head_app, base_app)]
+        state, base_roll = _base_settings_raw("rollout.yml", ref)
+        if base_roll is not None:
+            head_roll = policy.load_yaml(S("rollout.yml")) or {}
+            b, h = base_roll.get("timezone_offset_hours", 2), head_roll.get("timezone_offset_hours", 2)
+            if b != h:
+                lines.append(f"rollout.yml timezone_offset_hours: {b!r} -> {h!r}")
+        for name in ("checkov", "semgrep", "workflows"):
+            if (_base_baseline_text(name, ref) or "") != (_base_baseline_text(name) or ""):
+                lines.append(f"the dated {name} baseline (rollout.yml baselines.{name})")
+        for x in lines:
+            print(f"::warning title=This pull request changes what the gate checks::{x}. This run used the base "
+                  "commit's value; the change applies from the next pull request after this one merges")
+        if not lines:
+            print("gate scope: unchanged from the base commit")
+    except (policy.PolicyError, OSError, ValueError) as exc:
+        print(f"::warning title=gate scope::could not compare with the base commit: {str(exc)[:300]}")
+    return 0
 
 
 def cmd_wf_baseline(a):
@@ -679,6 +1052,8 @@ def cmd_suppression_audit(a):
             if analysers.wanted(f):
                 analyser_files[f] = text
         problems = guards.nuget_audit_problems(msbuild, urls)
+        # G9 (3.3.1): a NuGet.Config that leaves NuGet Audit without vulnerability data.
+        problems += guards.nuget_config_problems(_nuget_configs())
         # PR-01-CA (3.3.0): security analyser rules silenced outside suppressions.yml.
         problems += analysers.silencing_problems(analyser_files, _guard()["ca_security_rule_pattern"], analysers.exceptions(active))
         # PR-05 (3.3.0): login allowlist lines without an active PR-05 suppression (owner, reason, expiry).
@@ -894,7 +1269,11 @@ def cmd_automerge(a):
 def cmd_job_status(a):
     tiers = policy.tiers_from_env(os.environ)
     fdir = Path(a.findings) if a.findings else FINDINGS
-    js = A.job_status(Path(a.results), SETTINGS, a.workflow, a.event, tiers, a.check, repo_root=REPO, findings_dir=fdir,
+    try:
+        now, _ = _policy_now()
+    except policy.PolicyError:
+        now = None     # a base commit the checkout lacks: the check that read it is ERROR already
+    js = A.job_status(Path(a.results), SETTINGS, a.workflow, a.event, tiers, a.check, now=now, repo_root=REPO, findings_dir=fdir,
                       central_dir=CENTRAL)
     found = {cid: result.read_findings(fdir, cid) for cid in a.check if cid in {r.check_id for r in js.rows}}
     for line in report.job_annotations(js, found, a.max_annotations):
@@ -980,8 +1359,13 @@ def cmd_aggregate(a):
         for x in a.digest:
             job, _, value = x.partition("=")
             digests[job] = result.DUPLICATE if job in digests else value
-    v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, repo_root=REPO, central_dir=CENTRAL,
+    real_now = datetime.now(timezone.utc)
+    now, moved = _policy_now(getattr(a, "base_ref", "") or "")
+    if moved:
+        print(f"::warning title=rollout.yml::{moved}")
+    v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
                     findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft)
+    v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "verdict.json").write_text(report.verdict_json(v), encoding="utf-8")
@@ -1275,6 +1659,7 @@ def main(argv=None) -> int:
     s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
     s.set_defaults(fn=cmd_semgrep_baseline)
     s = sub.add_parser("parse-checkov"); s.add_argument("--report", required=True); s.add_argument("--baseline")
+    s.add_argument("--base-ref", default="", help="pull request base commit: read the dated baseline from it (else HARNESS_BASE_REF)")
     s.add_argument("--dir", help="the folder Checkov scanned (-d), for repo-relative finding paths; default app.yml infra_dir")
     s.set_defaults(fn=cmd_parse_checkov)
     s = sub.add_parser("checkov-canary", help="exit 3 unless every harness custom Checkov check failed on the canary")
@@ -1285,6 +1670,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)")
     s.add_argument("--base-ref", default="", help="pull request base commit: read the WF-02 baseline from it")
     s.set_defaults(fn=cmd_wf_guard)
+    s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")
+    s.add_argument("--base-ref", default=""); s.set_defaults(fn=cmd_scope_changes)
     s = sub.add_parser("wf-baseline", help="write a WF-02 dated-baseline file from the workflows as they are now")
     s.add_argument("--out", required=True); s.add_argument("--merge", action="store_true"); s.set_defaults(fn=cmd_wf_baseline)
     s = sub.add_parser("locked-findings", help="print ready-to-paste PR-02-HX suppressions for the locked findings in a Semgrep JSON report")
@@ -1338,6 +1725,8 @@ def main(argv=None) -> int:
                    "quick-check jobs ran; the others show not run: draft and the verdict is never a pass")
     s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
                    "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
+    s.add_argument("--base-ref", default="", help="pull request base commit: today's date with its rollout.yml offset "
+                   "(else HARNESS_BASE_REF)")
     s.set_defaults(fn=cmd_aggregate)
     s = sub.add_parser("verdict-output", help="the fix-it summary on the verdict check run: job summary and annotations")
     s.add_argument("--verdict", required=True); s.add_argument("--report", help="report.md, shown collapsed under the summary")
