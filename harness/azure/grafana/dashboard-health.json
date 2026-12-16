@@ -190,7 +190,7 @@
     "label": "Status",
     "type": "custom",
     "multi": true,
-    "query": "PASS,WARN,BLOCK,FAIL,ERROR : INFRA,NOT_CONFIGURED",
+    "query": "PASS,WARN,BLOCK,FAIL,ERROR,NOT_CONFIGURED",
     "includeAll": true,
     "allValue": "all",
     "options": [
@@ -216,7 +216,7 @@
      },
      {
       "text": "ERROR",
-      "value": "INFRA",
+      "value": "ERROR",
       "selected": false
      },
      {
@@ -319,7 +319,7 @@
      },
      "options": {
       "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
      }
     }
    ]
@@ -344,7 +344,7 @@
    "id": 4,
    "type": "stat",
    "title": "Checks in ERROR",
-   "description": "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
+   "description": "Checks that could not run on their latest run (ERROR: permission, outage, timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -364,7 +364,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"INFRA\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
@@ -1028,7 +1028,7 @@
    "id": 10,
    "type": "table",
    "title": "Heartbeat: latest run and last success per workflow and repo",
-   "description": "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). LATE: no completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
+   "description": "Latest run: the newest run of the workflow and its overall result. LATE: no completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1088,10 +1088,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -1261,13 +1260,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -1506,10 +1501,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -1679,13 +1673,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -1934,7 +1924,7 @@
    "id": 13,
    "type": "table",
    "title": "Checks in ERROR (latest run)",
-   "description": "ERROR (stored as INFRA): the check could not run. Never a pass. Click Check for its response card, Last run for the run.",
+   "description": "ERROR: the check could not run. Never a pass. Click Check for its response card, Last run for the run.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -1954,7 +1944,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"INFRA\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
       "resources": [
        "$workspace"
       ],
@@ -1994,10 +1984,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -2167,13 +2156,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -2376,10 +2361,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -2549,13 +2533,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -2794,10 +2774,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -2967,13 +2946,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -3158,10 +3133,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -3331,13 +3305,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -3540,10 +3510,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -3713,13 +3682,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -3940,10 +3905,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -4113,13 +4077,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -4340,10 +4300,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -4513,13 +4472,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -4698,10 +4653,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -4871,13 +4825,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -5074,10 +5024,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -5247,13 +5196,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -5538,10 +5483,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -5711,13 +5655,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -5950,10 +5890,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -6123,13 +6062,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }
@@ -6350,10 +6285,9 @@
          "color": "red",
          "index": 5
         },
-        "INFRA": {
+        "ERROR": {
          "color": "orange",
-         "index": 6,
-         "text": "ERROR"
+         "index": 6
         },
         "WARN": {
          "color": "yellow",
@@ -6523,13 +6457,9 @@
          "color": "red",
          "index": 48
         },
-        "ERROR": {
-         "color": "orange",
-         "index": 49
-        },
         "PASS with warnings": {
          "color": "yellow",
-         "index": 50
+         "index": 49
         }
        }
       }

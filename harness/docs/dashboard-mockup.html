@@ -14,7 +14,7 @@
   --line: #2c3235; --line-2: #3d4247; --hover: #22252b; --input: #111217;
   --accent: #6e9fff;
   --green: #1a7f4b; --red: #c4162a; --dark-red: #8b0d1e; --orange: #e55400; --yellow: #c9a500; --blue: #1f60c4; --grey: #464c54;
-  --s-pass: #73bf69; --s-fail: #f2495c; --s-infra: #ff9830; --s-warn: #fade2a;
+  --s-pass: #73bf69; --s-fail: #f2495c; --s-error: #ff9830; --s-warn: #fade2a;
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -111,7 +111,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
       <div class="panel w24"><h3>Glossary</h3><div class="body"><table><tbody>
         <tr><td><b>PASS</b></td><td>The check ran and found nothing that blocks.</td></tr>
         <tr><td><b>FAIL / BLOCK</b></td><td>The check found a problem. In the PR gate, BLOCK stops the merge.</td></tr>
-        <tr><td><b>ERROR</b> (stored as INFRA)</td><td>The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code.</td></tr>
+        <tr><td><b>ERROR</b></td><td>The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code.</td></tr>
         <tr><td><b>WARN</b></td><td>A gate in warn mode: reports, does not block yet. Blocks from its date.</td></tr>
         <tr><td><b>NOT_CONFIGURED</b></td><td>Switched off for this repo. A skipped check never counts as a pass.</td></tr>
         <tr><td><b>Open / Acknowledged / Resolved</b></td><td>Harness alert states. Azure alerts say New, Acknowledged, Closed.</td></tr>
@@ -179,7 +179,7 @@ code { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
 <script>
 // ---------- Colours: the value mappings in build_dashboard.py (STATUS_COLOURS) ----------
 const COLOUR = { PASS: 'green', OK: 'green', Resolved: 'green', Closed: 'green', FAIL: 'red', BLOCK: 'red', LATE: 'red',
-  Open: 'red', New: 'red', INFRA: 'orange', WARN: 'yellow', BEHIND: 'blue', Acknowledged: 'blue',
+  Open: 'red', New: 'red', ERROR: 'orange', WARN: 'yellow', BEHIND: 'blue', Acknowledged: 'blue',
   NOT_CONFIGURED: 'grey', NOT_TRACKED: 'grey', critical: 'dark-red', high: 'red', medium: 'orange', low: 'blue' };
 const c = v => `<td class="c" style="background:var(--${COLOUR[v] || 'grey'})">${v}</td>`;
 const $ = id => document.getElementById(id);
@@ -192,7 +192,7 @@ const alerts = [
   ['critical', '2026-12-14 03:58', 'KEV: FortiOS SSL VPN entry added, component we run', 'AW-KEV', 'Teams: sent 03:58; Azure alert: see Alert history', true, 'Read the KEV entry, record affected or not, mitigate by the due date. [Network owner]', 'Open'],
   ['high', '2026-12-14 02:06', '.NET SDK behind latest security patch', 'EST-DOTNET', 'Teams: sent 02:07', false, 'Bump global.json to the latest patch and redeploy. [Dev lead]', 'Open'],
   ['high', '2026-12-13 16:02', 'Secret found in a pull request', 'PR-SECRETS', 'Teams: sent 16:03', false, 'Treat as leaked: rotate the key, then fix the pull request. [Dev lead]', 'Resolved'],
-  ['medium', '2026-12-12 09:00', 'GH-BASELINE INFRA: repo settings baseline could not read every setting', 'GH-BASELINE', 'Teams: not set up', false, 'Give BASELINE_TOKEN the permission named in the row. [Security owner]', 'Acknowledged'],
+  ['medium', '2026-12-12 09:00', 'GH-BASELINE ERROR: repo settings baseline could not read every setting', 'GH-BASELINE', 'Teams: not set up', false, 'Give BASELINE_TOKEN the permission named in the row. [Security owner]', 'Acknowledged'],
   ['medium', '2026-12-11 12:17', 'Fortinet feed unreachable twice in a row', 'AW-FEEDS', 'Teams: failed (HTTP 429); Teams: sent 16:17', false, 'Check the feed URL and runner network. [Security owner]', 'Resolved'],
 ];
 function renderAlerts() {
@@ -209,7 +209,7 @@ const checks = [
   ['PR-03', 'NuGet Audit', 'pr-gate', 'PASS', 100, ''], ['PR-04', 'IaC (Checkov)', 'pr-gate', 'PASS', 96, ''],
   ['PR-06-SEC', 'Security tests T01-T04', 'pr-gate', 'PASS', 100, ''], ['AW-FEEDS', 'Advisory watch feeds', 'advisory-watch', 'PASS', 94, ''],
   ['EST-01', 'CISA KEV watch', 'nightly-estate', 'PASS', 100, ''], ['EST-02', '.NET runtime currency', 'nightly-estate', 'FAIL', 87, 'global.json pins an SDK behind the latest security patch'],
-  ['GH-BASELINE', 'GitHub settings baseline', 'nightly-estate', 'INFRA', 80, 'github_api_error'], ['EST-07', 'GitHub security alerts summary', 'nightly-estate', 'INFRA', 77, 'github_api_error'],
+  ['GH-BASELINE', 'GitHub settings baseline', 'nightly-estate', 'ERROR', 80, 'github_api_error'], ['EST-07', 'GitHub security alerts summary', 'nightly-estate', 'ERROR', 77, 'github_api_error'],
   ['EST-05', 'Deployed runtime and hash', 'nightly-estate', 'NOT_CONFIGURED', null, 'Disabled in estate.yml'], ['HX-VERSIONS', 'Versions and updates', 'nightly-estate', 'PASS', 100, ''],
 ];
 fill('checkGrid', checks.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td>${c(r[3])}<td class="num">${r[4] ?? ''}</td><td class="wrap">${r[5]}</td><td>2026-12-14 02:06</td></tr>`));
@@ -218,8 +218,8 @@ fill('checkGrid', checks.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2
 (function chart() {
   const svg = $('chart'), W = svg.clientWidth || 700, H = 190, L = 32, B = 20, T = 6;
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const order = [['PASS', 'var(--s-pass)'], ['WARN', 'var(--s-warn)'], ['INFRA', 'var(--s-infra)'], ['FAIL', 'var(--s-fail)']];
-  const days = Array.from({ length: 30 }, () => { const o = { PASS: 8 + Math.round(rnd() * 3), WARN: 1, INFRA: rnd() < 0.3 ? 1 : 0, FAIL: rnd() < 0.15 ? 1 : 0 }; return o; });
+  const order = [['PASS', 'var(--s-pass)'], ['WARN', 'var(--s-warn)'], ['ERROR', 'var(--s-error)'], ['FAIL', 'var(--s-fail)']];
+  const days = Array.from({ length: 30 }, () => { const o = { PASS: 8 + Math.round(rnd() * 3), WARN: 1, ERROR: rnd() < 0.3 ? 1 : 0, FAIL: rnd() < 0.15 ? 1 : 0 }; return o; });
   const max = 15, bw = (W - L) / 30, y = v => T + (H - T - B) * (1 - v / max);
   let g = '';
   for (const v of [0, 5, 10, 15]) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--text-3)">${v}</text>`;

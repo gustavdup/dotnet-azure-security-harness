@@ -96,14 +96,14 @@ class HarnessEnvFloorTests(unittest.TestCase):
 
         def denied(r):
             r[f"{B}/actions/variables/AZURE_CLIENT_ID"] = Response(403, {"message": "Resource not accessible"})
-        self.assertEqual(row(rows_for(vcfg(), denied), "env.harness-main.floor").status, V.INFRA)
+        self.assertEqual(row(rows_for(vcfg(), denied), "env.harness-main.floor").status, V.ERROR)
 
 
 class RulesetsUnavailableTests(unittest.TestCase):
     def test_free_private_is_never_pass(self):
         cfg = base_cfg(plan="free")
         rows = rows_for(cfg)
-        self.assertEqual(row(rows, "ruleset.branch").status, V.INFRA)
+        self.assertEqual(row(rows, "ruleset.branch").status, V.ERROR)
         self.assertIn("no required check", row(rows, "ruleset.branch").detail)
         self.assertNotEqual(V.summarise(rows)["status"], V.PASS)
 
@@ -147,7 +147,7 @@ class CodeqlTests(unittest.TestCase):
         old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=20)).isoformat()
         for resp, want in ((Response(200, [{"created_at": old}]), V.FAIL),
                            (Response(200, []), V.FAIL),
-                           (Response(403, {"message": "Resource not accessible by integration"}), V.INFRA)):
+                           (Response(403, {"message": "Resource not accessible by integration"}), V.ERROR)):
             with self.subTest(want=want, status=resp.status):
                 rows = rows_for(self.cfg(), lambda r, resp=resp: r.__setitem__(ANALYSES, resp))
                 self.assertEqual(row(rows, "security.code_scanning_recent").status, want)

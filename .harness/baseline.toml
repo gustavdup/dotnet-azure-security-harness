@@ -49,7 +49,7 @@ delete_branch_on_merge = true
 [harness_variables]
 # The repo variables the harness workflows read: HARNESS_SECRET_PROTECTION and
 # HARNESS_CODE_SECURITY. plan prints the calls, --apply sets them, verify fails when a variable
-# disagrees (INFRA when it cannot be read). Do not set them by hand.
+# disagrees (ERROR when it cannot be read). Do not set them by hand.
 #   "auto"  = true when the feature is available: tier = "ghas", or a PUBLIC repo, where secret
 #             scanning, push protection, CodeQL and dependency review are free without the
 #             paid tier. On a private repo with tier = "free": false.

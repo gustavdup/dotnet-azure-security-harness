@@ -12,7 +12,8 @@ from harnesslib import notify as N
 from test_notify import TEAMS, pay
 
 AZ = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dce.westeurope-1.ingest.monitor.azure.com",
-      "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_REPOSITORY": "o/r"}
+      "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_REPOSITORY": "o/r",
+      "HARNESS_AZURE_SCHEMA": "3"}
 
 
 @pytest.fixture

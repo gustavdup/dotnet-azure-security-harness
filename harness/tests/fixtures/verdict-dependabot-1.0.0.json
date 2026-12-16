@@ -178,13 +178,13 @@
       "mode": "block",
       "name": "xUnit unit tests (all test projects except the security tests)",
       "new_findings": 0,
-      "outcome": "INFRA",
+      "outcome": "ERROR",
       "owner": "[Dev lead]",
       "page": false,
       "passed": 0,
       "reason": "no_trx_files",
       "severity": "high",
-      "status": "INFRA",
+      "status": "ERROR",
       "total": 0
     },
     {

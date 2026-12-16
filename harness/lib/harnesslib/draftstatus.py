@@ -7,7 +7,7 @@ so GitHub shows it as expected, never as passed. Marking the pull request ready 
 full gate, which reports "Final verdict".
 
 `draft-pass` needs all three: the aggregator's draft exit code, an overall DRAFT and no quick check
-that blocks or could not finish (INFRA). Anything else, a missing or unreadable verdict included,
+that blocks or could not finish (ERROR). Anything else, a missing or unreadable verdict included,
 is `draft-fail`.
 
     python -m harnesslib.draftstatus --verdict harness-out/archive/verdict.json --exit "$VERDICT_EXIT"
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 EXIT_DRAFT = 4  # aggregate.EXIT_DRAFT: quick checks found nothing that blocks
-PROBLEM_OUTCOMES = ("BLOCK", "INFRA")
+PROBLEM_OUTCOMES = ("BLOCK", "ERROR")
 DRAFT_CHECK_NAME = "Draft verdict"
 FINAL_CHECK_NAME = "Final verdict"  # the required check
 NEXT_STEP = ("The full security checks run when you mark this pull request ready for review (gh pr ready). "

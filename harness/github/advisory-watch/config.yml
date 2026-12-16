@@ -7,7 +7,7 @@ state_dir: .state            # state.json lives here; persisted by actions/cache
 http:
   timeout_seconds: 30
   retries: 2                 # network fetches only, with backoff
-  max_response_mb: 64        # a larger body is refused (INFRA for that feed, never retried)
+  max_response_mb: 64        # a larger body is refused (ERROR for that feed, never retried)
   deadline_seconds: 120      # one fetch in all (redirect hops and the whole body); slower is refused
 
 feeds:
@@ -48,7 +48,7 @@ feeds:
       request_delay_seconds: 6
 
 # Sinks and the routes each one takes: page, teams, status.
-# status = one PASS/FAIL/INFRA record per feed per run (too chatty for Teams).
+# status = one PASS/FAIL/ERROR record per feed per run (too chatty for Teams).
 sinks:
   - type: stdout
     routes: [page, teams, status]

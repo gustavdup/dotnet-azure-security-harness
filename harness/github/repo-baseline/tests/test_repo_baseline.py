@@ -609,7 +609,7 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.FAIL)
         denied = GraphqlFakeRunner(routes, Response(403, {"message": "Resource not accessible"}))
         rows, _ = V.run_verify(cfg, "o", "r", denied)
-        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.ERROR)
 
     def test_graphql_refuses_mutations(self):
         from repobaseline.gh import GhRunner, WriteRefused
@@ -624,7 +624,7 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.FAIL)
         routes["repos/o/r"].data.pop("allow_auto_merge")
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
-        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
+        self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.ERROR)
         step = next(s for s in PL.build_plan(cfg, ctx()) if (s.body or {}).get("allow_auto_merge") is False)
         self.assertEqual((step.method, step.path), ("PATCH", "repos/o/r"))
         bad = copy.deepcopy(cfg)
@@ -655,7 +655,7 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(by["variables.HARNESS_SECRET_PROTECTION"], V.FAIL)   # not set reads as false
         routes["repos/o/r/actions/variables/HARNESS_CODE_SECURITY"] = Response(403)
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
-        self.assertEqual(next(r for r in rows if r.id == "variables.HARNESS_CODE_SECURITY").status, V.INFRA)
+        self.assertEqual(next(r for r in rows if r.id == "variables.HARNESS_CODE_SECURITY").status, V.ERROR)
 
     def test_harness_variable_plan_steps(self):
         steps = PL.build_plan(base_cfg(), ctx(tier="ghas"))
@@ -687,7 +687,7 @@ class VerifyTests(unittest.TestCase):
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual({r.id: r.status for r in rows}["ruleset.branch.required_status_checks"], "FAIL")
 
-    def test_no_permission_is_infra_not_pass(self):
+    def test_no_permission_is_error_not_pass(self):
         cfg = self.cfg()
         routes = compliant_routes(cfg, admin=False)
         del routes["repos/o/r/vulnerability-alerts"]          # 404 without admin
@@ -695,11 +695,11 @@ class VerifyTests(unittest.TestCase):
         routes["repos/o/r"].data.pop("security_and_analysis")
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         status = {r.id: r.status for r in rows}
-        self.assertEqual(status["security.dependabot_alerts"], "INFRA")
-        self.assertEqual(status["actions.allowed_actions"], "INFRA")
-        self.assertEqual(status["security.secret_scanning"], "INFRA")
+        self.assertEqual(status["security.dependabot_alerts"], "ERROR")
+        self.assertEqual(status["actions.allowed_actions"], "ERROR")
+        self.assertEqual(status["security.secret_scanning"], "ERROR")
         s = V.summarise(rows)
-        self.assertEqual((s["status"], s["exit"]), ("INFRA", 2))
+        self.assertEqual((s["status"], s["exit"]), ("ERROR", 2))
 
     def test_plan_upgrade_403_is_fail(self):
         cfg = self.cfg()
@@ -718,10 +718,10 @@ class VerifyTests(unittest.TestCase):
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual({r.id: r.status for r in rows}["security.dependabot_alerts"], "FAIL")
 
-    def test_unreadable_repo_is_infra(self):
+    def test_unreadable_repo_is_error(self):
         rows, ctx_ = V.run_verify(self.cfg(), "o", "r", FakeRunner({}))
         self.assertIsNone(ctx_)
-        self.assertEqual([r.status for r in rows], ["INFRA"])
+        self.assertEqual([r.status for r in rows], ["ERROR"])
         self.assertEqual(V.summarise(rows)["exit"], 2)
 
     def test_free_tier_skips_are_not_counted(self):
@@ -757,14 +757,14 @@ class VerifyTests(unittest.TestCase):
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual({r.id: r.status for r in rows}["oidc.subject_template"], "FAIL")
 
-    def test_code_scanning_403_from_token_is_infra_naming_permission(self):
+    def test_code_scanning_403_from_token_is_error_naming_permission(self):
         cfg = self.cfg()
         routes = compliant_routes(cfg)
         routes["repos/o/r/code-scanning/default-setup"] = Response(
             403, {"message": "Resource not accessible by personal access token"})
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         row = {r.id: r for r in rows}["security.code_scanning"]
-        self.assertEqual(row.status, "INFRA")
+        self.assertEqual(row.status, "ERROR")
         self.assertIn("Code scanning alerts: read", row.detail)
 
     def test_code_scanning_403_feature_off_is_fail(self):
@@ -783,7 +783,7 @@ class VerifyTests(unittest.TestCase):
             if path != "repos/o/r":
                 routes[path] = denied
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
-        infra = [r for r in rows if r.status == "INFRA"]
+        infra = [r for r in rows if r.status == "ERROR"]
         self.assertTrue(infra)
         for r in infra:
             self.assertRegex(r.detail, r"'[A-Z][A-Za-z ]+: read'", r.id)
@@ -801,22 +801,22 @@ class VerifyTests(unittest.TestCase):
 
     def test_summarise_rules(self):
         R = V.Row
-        self.assertEqual(V.summarise([])["status"], "INFRA")
+        self.assertEqual(V.summarise([])["status"], "ERROR")
         self.assertEqual(V.summarise([R("a", "SKIPPED", "")])["reason"], "no_checks")
-        self.assertEqual(V.summarise([R("a", "PASS", ""), R("b", "INFRA", "")])["exit"], 2)
-        self.assertEqual(V.summarise([R("a", "FAIL", ""), R("b", "INFRA", "")])["exit"], 1)
+        self.assertEqual(V.summarise([R("a", "PASS", ""), R("b", "ERROR", "")])["exit"], 2)
+        self.assertEqual(V.summarise([R("a", "FAIL", ""), R("b", "ERROR", "")])["exit"], 1)
 
     def test_result_file_contract(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "r" / "GH-BASELINE.result"
-            V.write_result(p, "GH-BASELINE", "INFRA", "check_started")
+            V.write_result(p, "GH-BASELINE", "ERROR", "check_started")
             text = p.read_text()
-            self.assertIn("STATUS=INFRA", text)
+            self.assertIn("STATUS=ERROR", text)
             self.assertIn("REASON=check_started", text)
             V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=3, total=4)
-            self.assertIn("STATUS=INFRA", p.read_text())   # PASS refused
+            self.assertIn("STATUS=ERROR", p.read_text())   # PASS refused
             V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=0, total=0)
-            self.assertIn("STATUS=INFRA", p.read_text())
+            self.assertIn("STATUS=ERROR", p.read_text())
             V.write_result(p, "GH-BASELINE", "PASS", "ok", passed=4, total=4)
             self.assertIn("STATUS=PASS", p.read_text())
             for key in ("CHECK_ID", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS", "RUN_ID", "COMMIT"):
@@ -824,7 +824,7 @@ class VerifyTests(unittest.TestCase):
 
 
 class TwoFactorTests(unittest.TestCase):
-    """access.two_factor_required (3.3.0): org PASS/FAIL/INFRA; personal account NOT_CONFIGURED, never PASS."""
+    """access.two_factor_required (3.3.0): org PASS/FAIL/ERROR; personal account NOT_CONFIGURED, never PASS."""
 
     def cfg(self, **over):
         return base_cfg(tier="ghas", plan="enterprise", **over)
@@ -845,7 +845,7 @@ class TwoFactorTests(unittest.TestCase):
         self.assertEqual(self.row(rows).status, V.FAIL)
         self.assertEqual(V.summarise(rows)["status"], "FAIL")
 
-    def test_org_field_hidden_or_unreadable_is_infra(self):
+    def test_org_field_hidden_or_unreadable_is_error(self):
         """Non-owners get the org object without the field; 403 and 404 cannot be read either."""
         cfg = self.cfg()
         for resp in (Response(200, {"login": "o"}), Response(403, {"message": "Resource not accessible by integration"}),
@@ -854,7 +854,7 @@ class TwoFactorTests(unittest.TestCase):
             routes["orgs/o"] = resp
             rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
             row = self.row(rows)
-            self.assertEqual(row.status, V.INFRA, resp)
+            self.assertEqual(row.status, V.ERROR, resp)
             self.assertIn("Administration: read", row.detail)
             self.assertNotEqual(V.summarise(rows)["status"], "PASS")
 
@@ -884,10 +884,10 @@ class TwoFactorTests(unittest.TestCase):
         routes = compliant_routes(cfg)
         routes["repos/o/r"].data["owner"] = {"type": "User"}
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
-        rows.append(V.Row("labels", V.INFRA, "x"))
+        rows.append(V.Row("labels", V.ERROR, "x"))
         d = V.result_detail(rows)
         self.assertIn("access.two_factor_required NOT_CONFIGURED: personal account: GitHub has no setting", d)
-        self.assertIn("INFRA: labels", d)
+        self.assertIn("ERROR: labels", d)
         self.assertLessEqual(len(d), 400)
         with tempfile.TemporaryDirectory() as t:
             p = Path(t) / "GH-BASELINE.result"
@@ -900,7 +900,7 @@ class TwoFactorTests(unittest.TestCase):
 
     def test_not_configured_alone_is_never_pass(self):
         s = V.summarise([V.Row("access.two_factor_required", V.NOT_CONFIGURED, "personal account")])
-        self.assertEqual((s["status"], s["reason"]), ("INFRA", "no_checks"))
+        self.assertEqual((s["status"], s["reason"]), ("ERROR", "no_checks"))
 
     def test_off_in_config_is_skipped(self):
         cfg = self.cfg(access={"require_two_factor": False})

@@ -13,7 +13,7 @@
 #      the suppression audit. Same scanner images and the same harnesslib commands as pr-gate.
 #
 # Informational: it blocks nothing and is no required check. The report job fails only when a scan
-# could not run (INFRA). Its results are not sealed (no verdict reads them). No secrets, no cloud
+# could not run (ERROR). Its results are not sealed (no verdict reads them). No secrets, no cloud
 # identity, read-only token.
 name: full-scan
 

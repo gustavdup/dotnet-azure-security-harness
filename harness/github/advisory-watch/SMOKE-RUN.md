@@ -21,9 +21,9 @@ Exit code 0. Result file: `STATUS=FAIL REASON=ok PASSED=7 TOTAL=7 NEW_FINDINGS=1
 | dotnet_releases | FAIL (matches) | 26 releases | 14 | 14 | 0 | 0 | 10.0 latest 10.0.16, security release |
 | abp_github | FAIL (matches) | 10 | 3 | 0 | 3 | 0 | no repo advisories; 3 releases mention security |
 | github_advisories | FAIL (matches) | 23 | 23 | 23 | 0 | 1 | 30-day lookback |
-| **Total** | | | **173** | | **7** | **30** | 0 INFRA, 0 delivery failures |
+| **Total** | | | **173** | | **7** | **30** | 0 ERROR, 0 delivery failures |
 
-No feed was INFRA in the final run.
+No feed was ERROR in the final run.
 
 ### What would have paged (30)
 
@@ -50,7 +50,7 @@ Run again straight after, on the same state: all seven feeds PASS, 0 new alerts,
 
 ## Problems found by the smoke run and fixed
 
-1. **Fortinet INFRA on the first attempt.** FG-IR-26-278 (a third-party Java CVE) has a valid CSAF document with no products and no `vulnerabilities` section. The adapter treated that as malformed, so the whole feed was INFRA. It now accepts it and keyword-matches the item on its RSS text (low confidence). A regression test and fixture were added.
+1. **Fortinet ERROR on the first attempt.** FG-IR-26-278 (a third-party Java CVE) has a valid CSAF document with no products and no `vulnerabilities` section. The adapter treated that as malformed, so the whole feed was ERROR. It now accepts it and keyword-matches the item on its RSS text (low confidence). A regression test and fixture were added.
 2. **Keyword noise.** "SSL-VPN" and "SSLVPN" matched SonicWall KEV entries on `fortigate-vpn`. They were removed from the FortiGate keywords.
 3. **KEV "Multiple Products".** Seven Fortinet KEV entries, including CVE-2022-40684, use product "Multiple Products" and only matched on keyword (low, no page). The KEV adapter now offers the entry's own text as a product name, so `\bFortiOS\b` names it while the vendor still has to match exactly. It is a config switch (`multiple_products_text_match`) with tests.
 4. **MSRC document choice** (found while probing the feeds, before the smoke run). Ordering `/updates` by `CurrentReleaseDate` put 2026-May (revised the same day) above 2026-Nov. Documents are now chosen by `InitialReleaseDate` within 45 days.

@@ -29,9 +29,9 @@ def test_dotnet_log_high_fails_and_moderate_warns():
     assert o["PR-01-CA"].new_findings == 1 and "CA5350" in o["PR-01-CA"].detail
 
 
-def test_dotnet_log_audit_source_down_is_infra():
+def test_dotnet_log_audit_source_down_is_error():
     o = S.parse_dotnet_log("warning NU1900: Error occurred while getting package vulnerability data", 0, CA)
-    assert o["PR-01"].status == "INFRA"
+    assert o["PR-01"].status == "ERROR"
 
 
 def test_dotnet_log_clean_and_build_failure():
@@ -55,7 +55,7 @@ def test_trx_skip_is_not_pass(tmp_path):
     o = S.parse_trx([_trx(tmp_path, "b.trx", ["Passed", "NotExecuted"])])
     assert o.status == "FAIL" and o.reason == "tests_skipped" and (o.passed, o.total) == (1, 2)
     assert S.parse_trx([_trx(tmp_path, "c.trx", ["Failed"])]).reason == "tests_failed"
-    assert S.parse_trx([]).status == "INFRA"
+    assert S.parse_trx([]).status == "ERROR"
     assert S.parse_trx([_trx(tmp_path, "d.trx", [])]).reason == "no_tests_ran"
 
 
@@ -81,7 +81,7 @@ def test_gitleaks(tmp_path):
     assert o.status == "FAIL" and o.new_findings == 1 and "rotate" in o.detail
     (tmp_path / "e.json").write_text("[]")
     assert S.parse_gitleaks({"git": tmp_path / "e.json"}).status == "PASS"
-    assert S.parse_gitleaks({"git": tmp_path / "missing.json"}).status == "INFRA"
+    assert S.parse_gitleaks({"git": tmp_path / "missing.json"}).status == "ERROR"
 
 
 def test_key_files():
@@ -127,9 +127,9 @@ def test_semgrep_allowlist_from_message_without_metavars(tmp_path):
     assert out["PR-05"].status == "PASS"
 
 
-def test_semgrep_rule_error_is_infra(tmp_path):
+def test_semgrep_rule_error_is_error(tmp_path):
     out = S.parse_semgrep(_semgrep(tmp_path, [], [{"level": "error", "type": "Rule parse error", "message": "bad"}]), False, set(), set())
-    assert out["PR-02"].status == out["PR-05"].status == "INFRA"
+    assert out["PR-02"].status == out["PR-05"].status == "ERROR"
 
 
 def test_checkov(tmp_path):
@@ -144,7 +144,7 @@ def test_checkov(tmp_path):
     assert S.parse_checkov(tmp_path / "c.json", 2).reason == "backlog_only"
     rep["summary"]["parsing_errors"] = 1
     (tmp_path / "c.json").write_text(json.dumps(rep))
-    assert S.parse_checkov(tmp_path / "c.json", 0).status == "INFRA"
+    assert S.parse_checkov(tmp_path / "c.json", 0).status == "ERROR"
     (tmp_path / "b.json").write_text(json.dumps({"failed_checks": [{"file": "/main.bicep", "findings": [{"resource": "r", "check_ids": ["A", "B"]}]}]}))
     assert S.checkov_baseline_count(tmp_path / "b.json") == 2
     # Baseline applied by the parser: a baselined failure is backlog, an unknown one is new.
@@ -250,7 +250,7 @@ def test_junit_failure_skip_missing_suite_and_empty(tmp_path):
     assert S.parse_junit([ok], ["harness", "repo-baseline"]).reason == "test_suite_missing"
     assert S.parse_junit([_junit(tmp_path / "e.xml", [])]).reason == "no_tests_ran"
     (tmp_path / "bad.xml").write_text("<not xml")
-    assert S.parse_junit([tmp_path / "bad.xml"]).status == "INFRA"
+    assert S.parse_junit([tmp_path / "bad.xml"]).status == "ERROR"
 
 
 def test_selftest_job_feeds_the_verdict():
@@ -306,10 +306,10 @@ def test_checkov_failed_check_covered_by_a_suppression_does_not_count(tmp_path):
     assert S.parse_checkov(tmp_path / "c.json", 0, suppressions=[_sup07("CKV_AZURE_35")]).status == "PASS"
 
 
-def test_semgrep_full_scan_of_no_file_is_infra(tmp_path):
+def test_semgrep_full_scan_of_no_file_is_error(tmp_path):
     (tmp_path / "s.json").write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": []}}))
     out = S.parse_semgrep(tmp_path / "s.json", False, set(), set())
-    assert out["PR-02"].status == "INFRA" and out["PR-02"].reason == "semgrep_nothing_scanned" and out["PR-05"].status == "INFRA"
+    assert out["PR-02"].status == "ERROR" and out["PR-02"].reason == "semgrep_nothing_scanned" and out["PR-05"].status == "ERROR"
     # Diff-aware (pull request): Semgrep scans the changed files only, so none is fine.
     assert S.parse_semgrep(tmp_path / "s.json", True, set(), set())["PR-02"].status == "PASS"
     (tmp_path / "s.json").write_text(json.dumps({"results": [], "errors": [], "paths": {"scanned": ["a.cs"]}}))
@@ -407,6 +407,6 @@ def test_the_build_job_records_restore_and_build_checks_separately():
     assert out["PR-01"].status == "PASS"
     ok = S.split_dotnet_phase(S.parse_dotnet_log("Build succeeded.\n    0 Error(s)", 0, CA), "build", 0)
     assert set(ok) == {"PR-01-CA"} and ok["PR-01-CA"].status == "PASS"
-    # A failed build blocks through PR-01-CA (INFRA), whatever PR-01-CA's rollout mode.
+    # A failed build blocks through PR-01-CA (ERROR), whatever PR-01-CA's rollout mode.
     bad = S.split_dotnet_phase(S.parse_dotnet_log("error CS1002: ; expected\nBuild FAILED.", 1, CA), "build", 1)
-    assert bad["PR-01-CA"].status == "INFRA" and bad["PR-01-CA"].reason == "build_failed"
+    assert bad["PR-01-CA"].status == "ERROR" and bad["PR-01-CA"].reason == "build_failed"

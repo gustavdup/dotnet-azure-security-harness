@@ -16,7 +16,7 @@ vulnerabilities[].scores[].cvss_v3.baseSeverity.
   baselined and are never reported later.
 - A CSAF document with no products is valid (informational advisories); the
   item is then keyword-matched on its RSS text, so at most low confidence.
-- If a CSAF fetch or parse fails, the whole feed is INFRA for this run and the
+- If a CSAF fetch or parse fails, the whole feed is ERROR for this run and the
   item is retried next run. It is not silently dropped.
 """
 from __future__ import annotations

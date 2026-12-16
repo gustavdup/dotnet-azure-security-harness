@@ -1,4 +1,4 @@
-"""Dedup and INFRA-streak state, kept in one JSON file.
+"""Dedup and ERROR-streak state, kept in one JSON file.
 
 Shape:
 {
@@ -8,8 +8,8 @@ Shape:
     "<feed_id>": {
       "seen": {"<dedup_key>": "<first seen, ISO 8601 UTC>"},          # alerted (delivered)
       "seen_baseline": {"<dedup_key>": "<absorbed, ISO 8601 UTC>"}, # absorbed by a baseline, never alerted
-      "consecutive_infra": 0,
-      "last_status": "PASS|FAIL|INFRA",
+      "consecutive_errors": 0,
+      "last_status": "PASS|FAIL|ERROR",
       "last_run": "...",
       "last_success": "...",
       "baselined_at": "...",
@@ -68,7 +68,7 @@ class State:
         f = self.data["feeds"].setdefault(feed_id, {})
         f.setdefault("seen", {})
         f.setdefault("seen_baseline", {})
-        f.setdefault("consecutive_infra", 0)
+        f.setdefault("consecutive_errors", 0)
         f.setdefault("cache", {})
         return f
 
@@ -92,17 +92,17 @@ class State:
     def record_success(self, feed_id: str, status: str) -> None:
         f = self.feed(feed_id)
         now = utcnow_iso()
-        f["consecutive_infra"] = 0
+        f["consecutive_errors"] = 0
         f["last_status"] = status
         f["last_run"] = now
         f["last_success"] = now
 
-    def record_infra(self, feed_id: str) -> int:
+    def record_error(self, feed_id: str) -> int:
         f = self.feed(feed_id)
-        f["consecutive_infra"] = int(f.get("consecutive_infra", 0)) + 1
-        f["last_status"] = "INFRA"
+        f["consecutive_errors"] = int(f.get("consecutive_errors", 0)) + 1
+        f["last_status"] = "ERROR"
         f["last_run"] = utcnow_iso()
-        return f["consecutive_infra"]
+        return f["consecutive_errors"]
 
     def save(self) -> None:
         """Write atomically so a crash never leaves a half-written file."""

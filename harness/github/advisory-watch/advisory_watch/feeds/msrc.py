@@ -35,7 +35,7 @@ def _text(html: str) -> str:
     return re.sub(r"\s+", " ", _TAGS.sub(" ", html or "")).strip()
 
 
-MAX_UNRESOLVED_SHARE = 0.1   # product ids missing from the ProductTree above this share: INFRA
+MAX_UNRESOLVED_SHARE = 0.1   # product ids missing from the ProductTree above this share: ERROR
 
 
 def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advisory]:

@@ -16,7 +16,7 @@ of permission is a new key, so read -> admin shows as a new admin entry.
 Decision (harness/README.md, "GH-ACCESS"):
 
 - The first run that can read a category records its baseline: NOT_RUN baseline_recorded (shown
-  as INFRA, never a pass). The detail lists the unaccepted high entries it absorbed. The owner
+  as ERROR, never a pass). The detail lists the unaccepted high entries it absorbed. The owner
   removes what is not expected, accepts every expected high entry, then commits
   `baseline_recorded_at: YYYY-MM-DD` to accepted-access.yml.
 - With that marker present, a category with no saved state (the cache was cleared or evicted, the
@@ -32,7 +32,7 @@ Decision (harness/README.md, "GH-ACCESS"):
   accepted-access.yml or removed. High (admin, maintain or write access, a write deploy key, a
   webhook, an app, a runner) counts as NEW_FINDINGS; warn (triage or read access, a read deploy
   key) as BACKLOG_FINDINGS. The GH-ACCESS gate is block-new, so warn-only shows WARN.
-- A category the token cannot read (401, 403, 404, a body that is not a list) is INFRA naming the
+- A category the token cannot read (401, 403, 404, a body that is not a list) is ERROR naming the
   permission it needs, never "none". A category GitHub cannot show for this owner (apps on a
   personal account) is NOT_CONFIGURED with the reason; it is never counted as passed.
 - PASS only when every readable category was read in full, has a baseline, and nothing is pending.
@@ -99,7 +99,7 @@ FIX = {
 
 
 class AccessConfigError(ValueError):
-    """accepted-access.yml is unreadable or an entry is invalid: INFRA configuration_error, never PASS."""
+    """accepted-access.yml is unreadable or an entry is invalid: ERROR configuration_error, never PASS."""
 
 
 @dataclass
@@ -331,7 +331,7 @@ def baseline_marker(data, today: date) -> date | None:
 
 def load_accepted(data, today: date) -> tuple[dict[str, Accepted], list[str]]:
     """({key: entry} for active entries, notes). Raises AccessConfigError for an invalid file or
-    entry (the check is then INFRA, never PASS). Expired entries are notes and accept nothing."""
+    entry (the check is then ERROR, never PASS). Expired entries are notes and accept nothing."""
     if data is None:
         return {}, []
     if not isinstance(data, dict):
@@ -430,7 +430,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
         marker = baseline_marker(accepted_raw, today)
     except AccessConfigError as exc:
         prev = valid_state(prev_raw)
-        return (Outcome("INFRA", "configuration_error", detail=str(exc)[:300]),
+        return (Outcome("ERROR", "configuration_error", detail=str(exc)[:300]),
                 prev or {"version": STATE_VERSION, "recorded_at": "", "categories": {}}, {"error": str(exc)})
     prev = valid_state(prev_raw)
     if prev_raw is not None and prev is None:
@@ -575,7 +575,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
         return (Outcome("FAIL", reason, passed, max(total, 1), new_findings=len(high), backlog_findings=len(warn),
                         detail=detail, findings=findings), new_state, report)
     if infra:
-        return Outcome("INFRA", "token_cannot_read", detail=tail_s), new_state, report
+        return Outcome("ERROR", "token_cannot_read", detail=tail_s), new_state, report
     if lost_kinds:
         # Nothing unaccepted and high, but the state was lost: said once, never a quiet pass.
         return Outcome("NOT_RUN", "state_lost", detail=tail_s), new_state, report
@@ -584,7 +584,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
                      "message": f"absorbed into the baseline, not accepted: {a}"} for a in absorbed]
         return Outcome("NOT_RUN", "baseline_recorded", detail=tail_s, findings=findings), new_state, report
     if total == 0:
-        return Outcome("INFRA", "nothing_read", detail=tail_s or "no category could be read"), new_state, report
+        return Outcome("ERROR", "nothing_read", detail=tail_s or "no category could be read"), new_state, report
     return (Outcome("PASS", "ok" if not not_conf else "ok_" + "_".join(sorted(k.split(":")[0] for k in not_conf)) + "_not_configured",
                     total, total, detail=(f"{total} categories read, nothing new. {tail_s}").strip()), new_state, report)
 
@@ -598,7 +598,7 @@ def run(gh_pages, repo: str, prev_raw, accepted_raw, today: date, now: datetime 
     """Read and decide. The state is None when nothing may be saved (the repo itself was unreadable)."""
     code, meta, _ = gh_pages(f"/repos/{repo}")
     if code != 200 or not isinstance(meta, dict):
-        return (Outcome("INFRA", "token_cannot_read", detail=f"cannot read {repo}: HTTP {code}; {TOKEN_HELP}"),
+        return (Outcome("ERROR", "token_cannot_read", detail=f"cannot read {repo}: HTTP {code}; {TOKEN_HELP}"),
                 None, {"repository": repo, "error": f"HTTP {code}"})
     cats = inventory(gh_pages, repo, meta)
     return evaluate(cats, repo, meta, prev_raw, accepted_raw, today, now)
@@ -674,7 +674,7 @@ def main(argv=None) -> int:
         try:
             acc = yaml.safe_load(acc_path.read_text(encoding="utf-8")) if acc_path.exists() else None
         except (OSError, yaml.YAMLError) as exc:
-            return Outcome("INFRA", "configuration_error", detail=f"accepted-access.yml unreadable: {type(exc).__name__}")
+            return Outcome("ERROR", "configuration_error", detail=f"accepted-access.yml unreadable: {type(exc).__name__}")
         o, st, rep = run(lambda p: M.gh_get_page(p, reader), repo, prev, acc, M._today())
         if st is not None:
             state_path.parent.mkdir(parents=True, exist_ok=True)

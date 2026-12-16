@@ -419,20 +419,20 @@ def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints
     rows, statuses = [], {}
     if problems:
         # A result file the scan could not read is a scan that could not run, not a silent gap (3.3.0 fix M20).
-        statuses["result files"] = {"status": "INFRA", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
+        statuses["result files"] = {"status": "ERROR", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
     for cid in EXPECTED:
         r = found.get(cid)
         if r is None:
-            statuses[cid] = {"status": "INFRA", "reason": "no_result", "detail": "the scan job did not record this check"}
+            statuses[cid] = {"status": "ERROR", "reason": "no_result", "detail": "the scan job did not record this check"}
             continue
         # The report knows three states besides a result: not configured (NOT_RUN not_configured),
-        # and could not run (any other status that is not PASS, FAIL or WARN: INFRA, NOT_RUN, SKIPPED).
+        # and could not run (any other status that is not PASS, FAIL or WARN: ERROR, NOT_RUN, SKIPPED).
         # Neither may read as zero findings (3.3.0 fix M20).
         status = r.status
         if r.not_configured:
             status = "NOT_CONFIGURED"
         elif status not in ("PASS", "FAIL", "WARN"):
-            status = "INFRA"
+            status = "ERROR"
         statuses[cid] = {"status": status, "reason": r.reason if status == r.status or status == "NOT_CONFIGURED" else f"{r.status.lower()}: {r.reason}",
                          "detail": r.detail, "new": r.new_findings, "backlog": r.backlog_findings}
         if r.status not in ("FAIL", "WARN"):
@@ -524,7 +524,7 @@ def do_first(secrets: dict | None, rows: list[dict], failed: list[str], limit: i
 def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, names: dict, modes: dict,
            summary_rows: int = SUMMARY_ROWS) -> tuple[str, str]:
     """(job summary, report.md). The summary caps the detail rows; report.md has all of them."""
-    failed = [c for c, s in statuses.items() if s["status"] == "INFRA"]
+    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"]
     if secrets is not None and "error" in secrets:
         failed = ["secrets in history"] + failed
     head = []
@@ -599,7 +599,7 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
             rs = [r for r in rows if r["check"] == cid]
             st = statuses.get(cid, {})
             c = Counter(r["severity"] for r in rs)
-            if st.get("status") == "INFRA":
+            if st.get("status") == "ERROR":
                 cells = "could not run | | | | "
             elif st.get("status") == "NOT_CONFIGURED":
                 cells = "not configured | | | | "
@@ -703,7 +703,7 @@ def cmd_report(a) -> int:
     if step:
         with open(step, "a", encoding="utf-8") as fh:
             fh.write(summary)
-    failed = [c for c, s in statuses.items() if s["status"] == "INFRA"] + (["secrets in history"] if "error" in secrets else [])
+    failed = [c for c, s in statuses.items() if s["status"] == "ERROR"] + (["secrets in history"] if "error" in secrets else [])
     print(headline(secrets, rows, failed))
     for c in failed:
         print(f"::error title=full scan::{c} could not run; the scan is incomplete (see that job's log)")

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "harness/alert-payload/1.0",
+  "$id": "harness/alert-payload/2.0",
   "title": "Harness alert payload",
   "description": "One alert or status record from any harness check. Shared by every check and every sink.",
   "type": "object",
@@ -11,11 +11,11 @@
     "dedup_key", "page", "timestamp"
   ],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"const": "2.0"},
     "check_id": {"type": "string", "minLength": 1},
     "source": {"type": "string", "description": "The feed or sub-check that produced the record"},
     "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
-    "status": {"enum": ["PASS", "FAIL", "INFRA"]},
+    "status": {"enum": ["PASS", "FAIL", "ERROR"]},
     "confidence": {"enum": ["high", "low"]},
     "title": {"type": "string", "minLength": 1},
     "summary": {"type": "string"},

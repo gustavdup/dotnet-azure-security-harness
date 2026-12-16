@@ -562,10 +562,10 @@ def test_dependabot_drift_is_wf02():
     assert outs["WF-02"].reason == "dependabot_config_drift" and outs["WF-02"].new_findings == 1
 
 
-def test_split_keeps_infra_for_both():
-    o = S.Outcome("INFRA", "harness_error", detail="x")
+def test_split_keeps_error_for_both():
+    o = S.Outcome("ERROR", "harness_error", detail="x")
     outs = G.split_workflow_outcome(o)
-    assert outs["WF-01"].status == outs["WF-02"].status == "INFRA"
+    assert outs["WF-01"].status == outs["WF-02"].status == "ERROR"
 
 
 def test_unknown_problem_is_integrity():

@@ -15,7 +15,7 @@ Notes:
   days); it was seen to work on 14 Dec 2026. # VERIFY the filter syntax stays
   supported, since GitHub documents it as a search-style date range.
 - Results are paged through the Link header. Hitting max_pages while a next
-  page still exists is INFRA, never a silent truncation.
+  page still exists is ERROR, never a silent truncation.
 - This overlaps with Dependabot for packages in the repo. The point here is the
   packages Dependabot cannot see, such as the per-RID runtime packs that App
   Service supplies.

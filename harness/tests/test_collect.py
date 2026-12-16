@@ -119,13 +119,13 @@ def test_security_pr_rows_shape(monkeypatch):
     assert m["conclusion"] is None and m["pr_state"] is None
 
 
-def test_security_pr_failed_read_is_infra(tmp_path):
+def test_security_pr_failed_read_is_error(tmp_path):
     api = FakeApi({f"/repos/{REPO}/pulls?state=open": None})
     out = tmp_path / "prs.jsonl"
     code = C._collect("security_pr", lambda: (C.security_pr_rows(api, REPO, NOW), []), REPO, out)
     rows = [json.loads(x) for x in out.read_text().splitlines()]
     assert code == 2 and rows == [rows[0]] and rows[0]["RecordType"] == "inbox_snapshot"
-    assert rows[0]["outcome"] == "INFRA" and rows[0]["row_count"] == 0 and "HTTP 500" in rows[0]["reason"]
+    assert rows[0]["outcome"] == "ERROR" and rows[0]["row_count"] == 0 and "HTTP 500" in rows[0]["reason"]
 
 
 # ----------------------------------------------------------------------------------- runs
@@ -345,7 +345,7 @@ def test_batches_stay_under_the_ingestion_limit():
 
 def _env(**kw):
     return {"AZURE_MONITOR_DCR_ENDPOINT": "https://dce.example", "AZURE_MONITOR_DCR_ID": "dcr-1",
-            "AZURE_MONITOR_TOKEN": "tok", "HARNESS_AZURE_SCHEMA": "2", "GITHUB_EVENT_NAME": "schedule", **kw}
+            "AZURE_MONITOR_TOKEN": "tok", "HARNESS_AZURE_SCHEMA": "3", "GITHUB_EVENT_NAME": "schedule", **kw}
 
 
 def test_send_posts_every_batch_and_fails_on_a_failed_one(monkeypatch):
@@ -359,10 +359,11 @@ def test_send_posts_every_batch_and_fails_on_a_failed_one(monkeypatch):
     assert code == 2 and "failed" in msg
 
 
-def test_send_needs_schema_2_and_azure(monkeypatch):
+def test_send_needs_schema_3_and_azure(monkeypatch):
     rows = [C.clean_row(C.marker("security_pr", REPO, "PASS", 0))]
     boom = lambda *a: pytest.fail("must not post")  # noqa: E731
-    assert C.send(rows, _env(HARNESS_AZURE_SCHEMA=""), poster=boom)[0] == 0
+    assert C.send(rows, _env(HARNESS_AZURE_SCHEMA=""), poster=boom)[0] == 2    # Azure set up, schema too old: a failure
+    assert C.send(rows, _env(HARNESS_AZURE_SCHEMA="2"), poster=boom)[0] == 2
     assert C.send(rows, _env(AZURE_MONITOR_TOKEN=""), poster=boom)[0] == 0
 
 
@@ -376,7 +377,7 @@ def test_send_marks_a_collector_job_that_left_no_rows(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     assert C.main(["send", "--rows", str(tmp_path / "rows"), "--result", "prs=success", "--result", "runs=failure"]) == 0
     got = {(r["RecordType"], r["source"], r["outcome"]) for r in seen["rows"]}
-    assert got == {("inbox_snapshot", "security_pr", "PASS"), ("inbox_snapshot", "workflow_run", "INFRA")}
+    assert got == {("inbox_snapshot", "security_pr", "PASS"), ("inbox_snapshot", "workflow_run", "ERROR")}
 
 
 # ----------------------------------------------------------------------------------- least privilege

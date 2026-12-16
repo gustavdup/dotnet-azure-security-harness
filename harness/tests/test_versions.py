@@ -235,12 +235,12 @@ def test_failed_run_does_not_count(monkeypatch):
     assert next(j for j in rep.jobs if j["id"] == "github-actions")["state"] == "FAIL"
 
 
-def test_unreadable_titles_are_infra_not_fail(monkeypatch):
+def test_unreadable_titles_are_error_not_fail(monkeypatch):
     _dotnet(monkeypatch)
     runs = [{"path": "dynamic/dependabot/dependabot-updates", "conclusion": "success", "created_at": _iso(1),
              "display_title": "Something new"}]
     o, rep = _run(Fake(runs=runs, releases=_current_releases(), pypi=_pypi_current()))
-    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs if j["kind"] == "harness")
+    assert o.status == "ERROR" and all(j["state"] == "ERROR" for j in rep.jobs if j["kind"] == "harness")
 
 
 def test_security_fix_waiting_fails(monkeypatch):
@@ -292,15 +292,15 @@ def test_old_update_pr_warns(monkeypatch):
     assert o.status == "FAIL" and o.new_findings == 0 and o.backlog_findings >= 1
 
 
-def test_lookup_failure_is_infra_never_pass(monkeypatch):
+def test_lookup_failure_is_error_never_pass(monkeypatch):
     _dotnet(monkeypatch)
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"/repos/gitleaks/gitleaks/releases"}))
-    assert next(c for c in rep.components if c["id"] == "gitleaks")["state"] == "INFRA"
-    assert o.status == "INFRA"
+    assert next(c for c in rep.components if c["id"] == "gitleaks")["state"] == "ERROR"
+    assert o.status == "ERROR"
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"actions/runs"}))
-    assert o.status == "INFRA" and all(j["state"] == "INFRA" for j in rep.jobs if j["kind"] == "harness")
+    assert o.status == "ERROR" and all(j["state"] == "ERROR" for j in rep.jobs if j["kind"] == "harness")
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current(), fail={"/advisories?"}))
-    assert o.status == "INFRA"
+    assert o.status == "ERROR"
 
 
 def test_token_expiry(monkeypatch):
@@ -313,7 +313,7 @@ def test_token_expiry(monkeypatch):
     rows = V.token_rows(probe, {"A": "soon", "B": "later", "C": "app", "D": "dead", "E": ""}, NOW, 14)
     by = {r["name"]: r for r in rows}
     assert by["A"]["state"] == "WARN" and by["A"]["days_left"] == 6
-    assert by["B"]["state"] == "PASS" and by["C"]["state"] == "NOT_TRACKED" and by["D"]["state"] == "INFRA"
+    assert by["B"]["state"] == "PASS" and by["C"]["state"] == "NOT_TRACKED" and by["D"]["state"] == "ERROR"
     assert "copy it again" in by["D"]["note"] and "gh secret set D" in by["D"]["note"]
     assert "E" not in by  # a secret that is not set is not probed
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()), tokens={"ESTATE_READER_TOKEN": "soon"},
@@ -342,15 +342,15 @@ def test_token_with_trailing_newline_is_cleaned_and_errors_are_plain(monkeypatch
     assert seen == ["good", "bad"]
     assert by["BASELINE_TOKEN"]["state"] == "PASS"
     bad = by["ESTATE_READER_TOKEN"]
-    assert bad["state"] == "INFRA" and "ValueError" not in bad["note"] and "Bearer" not in bad["note"]
+    assert bad["state"] == "ERROR" and "ValueError" not in bad["note"] and "Bearer" not in bad["note"]
     assert "gh secret set ESTATE_READER_TOKEN" in bad["note"]
 
 
-def test_rejected_token_makes_the_check_infra_not_pass(monkeypatch):
+def test_rejected_token_makes_the_check_error_not_pass(monkeypatch):
     _dotnet(monkeypatch)
     o, rep = _run(Fake(runs=_ok_runs(), releases=_current_releases(), pypi=_pypi_current()),
                   tokens={"BASELINE_TOKEN": "dead"}, probe=lambda t: (401, {}))
-    assert o.status == "INFRA" and "BASELINE_TOKEN is set but GitHub rejects it" in o.detail
+    assert o.status == "ERROR" and "BASELINE_TOKEN is set but GitHub rejects it" in o.detail
 
 
 # ---------------------------------------------------------------- grouped pull requests

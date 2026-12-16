@@ -142,8 +142,8 @@ def test_server_error_is_retried_then_feed_error():
     assert len(h._session.calls) == 3
 
 
-def test_refused_fetch_is_infra_for_that_feed(tmp_path, components, rules):
-    """End to end: a feed whose host redirects off the list is INFRA, named, never a pass."""
+def test_refused_fetch_is_error_for_that_feed(tmp_path, components, rules):
+    """End to end: a feed whose host redirects off the list is ERROR, named, never a pass."""
     from advisory_watch.feeds.base import FetchContext
     from advisory_watch.feeds.cisa_kev import CisaKev
 

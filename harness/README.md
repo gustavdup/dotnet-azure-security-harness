@@ -107,7 +107,7 @@ the quick checks pass, red when they find something), and the required "Final ve
 "expected" until the full run (3.3). Mark the pull request ready for review to run the full gate
 (SETUP-GUIDE 1.13).
 
-A job is red when one of its checks would block, or could not finish (INFRA). It stays green
+A job is red when one of its checks would block, or could not finish (ERROR). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the
 file and line where the tool gives them. Findings at the same file and line share one annotation.
 GitHub shows at most 10 errors and 10 warnings per step (the harness caps a job at 50), so the job
@@ -119,7 +119,7 @@ comment on the pull request and edits it on every push (it finds its own comment
 marker `<!-- harness-verdict -->`). It starts with the verdict, then a table of the blocking
 checks: what is wrong in plain language, where (file and line, at most 10 per check, then "+N
 more"), and how to fix it. Each check links to its job log. Then the checks that could not run
-(INFRA), the warnings with the date each starts blocking, and every check in one table grouped as
+(ERROR), the warnings with the date each starts blocking, and every check in one table grouped as
 Secrets, Dependencies, Code, Tests, Infrastructure, Pipeline and exceptions (Check, Protects
 against, Mode, Result; the harness's own internal checks collapsed unless one fails). It never
 decides anything: "Final verdict" does.
@@ -163,7 +163,7 @@ decides anything: "Final verdict" does.
     manifest file from the dependency review step.
   - WF-01 and WF-02 give a fix for the exact problem (continue-on-error on the verdict job,
     pull_request_target, a harness call at a branch, an unpinned action, and so on).
-  - A failed build (PR-01-CA INFRA `build_failed`) lists the first compile errors with file and
+  - A failed build (PR-01-CA ERROR `build_failed`) lists the first compile errors with file and
     line under "Could not run".
   - A check with no result says so ("No result: the job that runs this check did not report it"),
     not the text of a finding.
@@ -202,7 +202,7 @@ of every check that did not pass (for example each failed security test under PR
 | **PASS** | The check ran and found nothing it blocks on. | Nothing. |
 | **BLOCK** (bold FAIL) | The check found something, and its gate is in blocking mode. | Fix it, or add a suppression (section 3). The response card for the check is in section 7. |
 | WARN | The check found something, but its gate is still in warn mode. The table shows the date it starts blocking. | Fix it before that date. |
-| **INFRA** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
+| **ERROR** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
 The pull request's own copy of `harness/config/` and `.github/` decides how it is checked. So a
@@ -219,9 +219,9 @@ Rules the verdict always applies:
 - PR-06 is NOT_CONFIGURED (`no_unit_test_projects`, under "Not running in this repo") when the
   solution has no test project besides the security tests. With `require_unit_tests: true` in
   `.harness/app.yml` it fails instead (`no_unit_tests_found`); set it in a repo that has unit tests.
-- A failed build is PR-01-CA INFRA (`build_failed`); it blocks whatever PR-01-CA's rollout mode.
+- A failed build is PR-01-CA ERROR (`build_failed`); it blocks whatever PR-01-CA's rollout mode.
 - An expired suppression or baseline fails the verdict (row `HX-POLICY`).
-- The PR gate exit codes: 0 pass, 1 blocking failure, 2 INFRA, 3 configuration error.
+- The PR gate exit codes: 0 pass, 1 blocking failure, 2 ERROR, 3 configuration error.
 
 Every run also uploads a **run archive** artefact named
 `harness-run-<workflow>-<run id>-<attempt>`. It holds the raw result files, the findings files
@@ -307,7 +307,7 @@ the analysers ran. The harness props file compiles two canary files from
 `harness/github/pr-gate/PR-01-CA-analysers/canary` into every C# project: one uses MD5 (CA5351),
 the other, marked as generated code, TripleDES (CA5350). Both rules are warnings only when the
 security analysers run in `AnalysisModeSecurity` All. A solution project whose build log lacks
-either canary warning makes PR-01-CA INFRA `analysers_did_not_run`, naming the project (so a
+either canary warning makes PR-01-CA ERROR `analysers_did_not_run`, naming the project (so a
 project that turns its analysers off, lowers the security mode, or skips generated code cannot
 look clean). The canary warnings are never findings.
 
@@ -411,7 +411,7 @@ Semgrep scans every tracked C# file, test projects included: the harness writes 
 `.semgrepignore` before each scan, which turns Semgrep's default ignore list (`test/`, `tests/`,
 `build/`, `vendor/` and others, at any depth) off (3.3.0). A C# file Semgrep still leaves out (too
 big, timed out, a `.semgrepignore` of the pull request, or code it could not parse) makes PR-02,
-PR-02-HX and PR-05 INFRA `semgrep_file_not_scanned`, never a pass. The one exception is a small
+PR-02-HX and PR-05 ERROR `semgrep_file_not_scanned`, never a pass. The one exception is a small
 unparsed span: one line, at most 80 characters, no quote, `$`, `@`, `+` or backtick in it (a
 primary constructor header, a list pattern). That is a note in the detail: Semgrep scanned the rest
 of the file. A `$$"""...{{x}}..."""` raw string is a 1-character span (`$`) whose contents Semgrep
@@ -558,7 +558,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | Id | What | Owner | First step |
 | --- | --- | --- | --- |
 | N-1 | PR gate failure, including a secret in a PR | PR author; [Security owner] for secrets | A secret found in CI is leaked: rotate it the same day, then remove it. |
-| N-2 | Nightly FAIL or INFRA | Check owner (`checks.yml`) | Read the check's response card (section 7). |
+| N-2 | Nightly FAIL or ERROR | Check owner (`checks.yml`) | Read the check's response card (section 7). |
 | N-3 | Exposure URL finding (Swagger, Hangfire) | [Dev lead] | Turn the feature off in app settings, then find the change that enabled it. |
 | N-4 | New user or guest invite | [Entra admin] | Confirm with the inviter the same working day. |
 | N-5 | Role assignment at resource group scope | [Entra admin] | Confirm with the actor; remove if not approved. |
@@ -576,7 +576,7 @@ The notify step (`harnesslib notify`) sends each alert to one route:
   `EST-01`, `dependabot-kev`), only with `page=true`. EST-07 sends `dependabot-kev` the first night
   it sees an app Dependabot alert whose CVE is in KEV (one page per alert; later nights go to the
   summary only), not when the alert is overdue. No page when the KEV catalogue cannot be read
-  (EST-07 is then INFRA `kev_join_unavailable`). A critical advisory on an internet-facing component
+  (EST-07 is then ERROR `kev_join_unavailable`). A critical advisory on an internet-facing component
   that is not in KEV does not page: it goes to `teams` and is escalated when still open after 24
   hours (`advisory_watch.notify_when` in `alert-routes.yml`, the one place since 3.3.0). "Open"
   means no decision in `<settings>/advisory-decisions.yml` (see the advisory watch README).
@@ -597,7 +597,7 @@ Delivery records: every send attempt (Teams, Azure Monitor, heartbeat, escalatio
 with the dedup key, channel, time, outcome (HTTP status or error) and retry count, in
 `deliveries.jsonl` in the run archive and as `RecordType=delivery` rows in `HarnessResults_CL`.
 A failed Teams post is retried on the next run. After 3 attempts it is a final failure, and the
-run reports INFRA.
+run reports ERROR.
 
 ### Exposure monitoring (Swagger and Hangfire)
 
@@ -669,7 +669,7 @@ workflow, or put existing findings in older workflows in the dated baseline (sec
 **access-change** (GH-ACCESS, nightly, 3.3.0). Who and what can get into the repo changed since the
 last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
 webhooks (URL host only), GitHub Apps on the organisation, and self-hosted runners. The first run
-records a baseline (`baseline_recorded`, shown as INFRA, never a pass). After that, access that was
+records a baseline (`baseline_recorded`, shown as ERROR, never a pass). After that, access that was
 not in the baseline is a finding every night until it is removed or accepted. High findings block the
 nightly: admin, maintain or write access, a write deploy key, a webhook, an app or a runner. Read or
 triage access and read-only keys only warn (GH-ACCESS is `block-new` unless rollout.yml lists it).
@@ -679,7 +679,7 @@ secret), uninstall the app, or remove the runner. If it was expected, add its ke
 `.harness/accepted-access.yml` with an owner, an approver who is not the owner, and an expiry of at
 most 365 days. The key is the one shown in the detail or in `access.json` in the run archive. A
 key includes the permission, so a later change from read to admin is new again. A category
-the token cannot read is INFRA and names the permission. Give BASELINE_TOKEN read-only Administration
+the token cannot read is ERROR and names the permission. Give BASELINE_TOKEN read-only Administration
 and Webhooks (SETUP-GUIDE 1.2). An organisation's apps need an owner's token or the organisation
 permission Administration: read. On a personal account, apps are NOT_CONFIGURED because GitHub has
 no API for them, so review Settings > Applications by hand. After the first baseline, remove what is not
@@ -690,7 +690,7 @@ entries it absorbed. With it, a category with no saved state (a lost or malforme
 that could not be read on the night the state was rebuilt) is never a new baseline: the run compares with
 `accepted-access.yml` only, and every high entry not accepted there is FAIL `state_lost` and stays a
 finding every night until it is accepted or removed (read and triage entries are taken into the new
-baseline and listed; with nothing unaccepted the run is still `state_lost`, shown as INFRA). The cache
+baseline and listed; with nothing unaccepted the run is still `state_lost`, shown as ERROR). The cache
 can be cleared by anyone with write access; `accepted-access.yml` changes only through a reviewed pull
 request, which is why the marker lives there and not in the cache or the run archive (both can be
 deleted by the same people). To re-baseline on purpose, remove the line in a reviewed pull request, let
@@ -916,7 +916,7 @@ image by hand, change that one line. No workflow pins an image itself.
 | A newer release fixes a GitHub advisory that affects the pinned version (.NET: a newer security release) | FAIL |
 | A workflow uses an action, runner or image not in `versions.yml`; `updates.yml` and `dependabot.yml` disagree (jobs, schedule, groups, app settings); a manifest in the repo that no `dependabot.yml` entry covers | FAIL |
 | More than 60 days behind the first newer release; a Dependabot pull request (single or grouped) open more than 14 days; a reader token expiring within 14 days | WARN |
-| A lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be read, or `ESTATE_READER_TOKEN` / `BASELINE_TOKEN` rejected by GitHub | INFRA, never PASS |
+| A lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be read, or `ESTATE_READER_TOKEN` / `BASELINE_TOKEN` rejected by GitHub | ERROR, never PASS |
 
 The update jobs view shows, per job, how many pull requests are open and of which kind (for
 example "1 minor-patch, 1 security"); a grouped pull request is tied to its job by its group name.
@@ -927,7 +927,7 @@ within two hours of the next one opening.
 
 Dependabot runs are read from `GET /repos/{owner}/{repo}/actions/runs?event=dynamic`. Their titles
 (`pip in /harness - Update #123`) are not a documented format: a title the check cannot read makes
-that job INFRA, not PASS. Release notes are not read for "security": only GitHub advisories count.
+that job ERROR, not PASS. Release notes are not read for "security": only GitHub advisories count.
 A component with no advisory source (the Bicep CLI) shows "not detectable". The limits live in
 `.harness/estate.yml` under `versions:`.
 
@@ -962,20 +962,20 @@ the team wants a separate token for the alerts. Each reader takes the first one 
 | HX-VERSIONS | the job token; the secrets only for their expiry date |
 
 Surrounding whitespace in a secret (a trailing newline from a paste) is removed before use. When
-GitHub still rejects a secret, the check reports INFRA with "`<NAME>` is set but GitHub rejects it:
+GitHub still rejects a secret, the check reports ERROR with "`<NAME>` is set but GitHub rejects it:
 copy it again and re-run `gh secret set <NAME>`", never an exception name. With the job token only,
-secret scanning alerts and some repo settings cannot be read, so EST-07 and GH-BASELINE show INFRA
+secret scanning alerts and some repo settings cannot be read, so EST-07 and GH-BASELINE show ERROR
 for those parts (expected, never PASS).
 
 Before CodeQL has analysed the default branch once, GitHub answers the code scanning alerts call
-with 404. EST-07 then shows INFRA with the reason `no_codeql_analysis_on_default_branch` ("no CodeQL
+with 404. EST-07 then shows ERROR with the reason `no_codeql_analysis_on_default_branch` ("no CodeQL
 analysis on the default branch yet"). It clears by itself on the first nightly after the `codeql`
 workflow has run on the default branch (the first push or merge there, or run it by hand).
 
 **Semgrep rule packs.** `semgrep_rules: live` (default) fetches `p/csharp` and `p/secrets` from the
 Semgrep registry on every run, so rules can change without a pull request. `vendored` (a snapshot
 in the repo with a monthly update pull request) is not implemented yet: choosing it stops the
-Semgrep job with a configuration error, and PR-02 and PR-05 report INFRA.
+Semgrep job with a configuration error, and PR-02 and PR-05 report ERROR.
 
 <a id="central-harness"></a>
 ## 11. Central harness: product repos call it
@@ -1098,7 +1098,7 @@ harness step, before any scanner runs; the folder is removed first, so no Record
 report this run did not write. The comment and notify jobs use the run archive only when it matches
 the digest the verdict job published, and the nightly takes EST-06 the same way. Semgrep runs with
 no size limit and lists the files it left out: a C# file it could not scan (timeout, out of memory,
-a parse failure) makes PR-02, PR-02-HX and PR-05 INFRA, never a pass. A file it parsed in part
+a parse failure) makes PR-02, PR-02-HX and PR-05 ERROR, never a pass. A file it parsed in part
 (`public partial class Program;` is a common case) is scanned except that span, and the result says
 so.
 

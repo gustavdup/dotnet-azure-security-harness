@@ -52,7 +52,7 @@ def fetch_kev(url: str, http=None) -> dict:
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict) -> Outcome:
     """FAIL: a high-confidence manifest match in KEV that the advisory watch never alerted (not in
     its state's "seen"; a match a baseline run absorbed is kev_match_absorbed_by_baseline).
-    INFRA: format changed, too few entries, catalogue too old, or no (or an older schema of the)
+    ERROR: format changed, too few entries, catalogue too old, or no (or an older schema of the)
     advisory-watch state."""
     from advisory_watch.feeds.base import FeedError
     from advisory_watch.feeds.cisa_kev import CisaKev
@@ -75,29 +75,29 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     try:
         comps = load_manifest(manifest_path)
     except ConfigError as exc:
-        return Outcome("INFRA", "manifest_unreadable", detail=str(exc)[:300])
+        return Outcome("ERROR", "manifest_unreadable", detail=str(exc)[:300])
     from advisory_watch.feeds.base import FetchContext
 
     try:
         res = CisaKev().fetch(FetchContext(http=_Http(kev_json), components=comps, cache={}, options={}))
-    except (FeedError, Exception) as exc:  # format change is INFRA
-        return Outcome("INFRA", "kev_format", detail=f"{type(exc).__name__}: {exc}"[:300])
+    except (FeedError, Exception) as exc:  # format change is ERROR
+        return Outcome("ERROR", "kev_format", detail=f"{type(exc).__name__}: {exc}"[:300])
     if res.items_fetched < int(cfg.get("min_entries", 1000)):
-        return Outcome("INFRA", "kev_entry_count_dropped", detail=f"{res.items_fetched} entries")
+        return Outcome("ERROR", "kev_entry_count_dropped", detail=f"{res.items_fetched} entries")
     released = str(kev_json.get("dateReleased") or "")
     try:
         age = (now - _parse_ts(released if "T" in released else released + "T00:00:00Z")).days
     except ValueError:
-        return Outcome("INFRA", "kev_date_unreadable", detail=released)
+        return Outcome("ERROR", "kev_date_unreadable", detail=released)
     if age > int(cfg.get("max_catalogue_age_days", 14)):
-        return Outcome("INFRA", "kev_catalogue_stale", detail=f"dateReleased {released}, {age} days old")
+        return Outcome("ERROR", "kev_catalogue_stale", detail=f"dateReleased {released}, {age} days old")
     from advisory_watch.state import STATE_SCHEMA_VERSION
     if not aw_state or not isinstance(aw_state.get("feeds"), dict):
-        return Outcome("INFRA", "advisory_watch_state_missing",
+        return Outcome("ERROR", "advisory_watch_state_missing",
                        detail="the nightly compares with the advisory watch's state; restore it from the cache")
     if aw_state.get("schema_version") != STATE_SCHEMA_VERSION:
         # Before schema 2 "seen" also held matches a baseline absorbed without an alert (3.3.0 review I5).
-        return Outcome("INFRA", "advisory_watch_state_missing",
+        return Outcome("ERROR", "advisory_watch_state_missing",
                        detail=f"the advisory watch's state has schema {aw_state.get('schema_version')!r}, not "
                               f"{STATE_SCHEMA_VERSION}; the next advisory watch run re-seeds it")
     feed = (aw_state["feeds"].get("cisa_kev") or {})
@@ -117,11 +117,11 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
     matched_cves = {(a, c) for a, c in pairs}
     canary_missing = sorted(f"{cv} {c.id}" for c in comps for cv in c.kev_canary if (cv, c.id) not in matched_cves)
     if canary_missing:
-        return Outcome("INFRA", "kev_canary_not_matched",
+        return Outcome("ERROR", "kev_canary_not_matched",
                        detail="KEV canary entries the manifest must match did not match (spelling or manifest changed): "
                               + "; ".join(canary_missing[:10]))
     if not pairs:
-        return Outcome("INFRA", "kev_no_matches",
+        return Outcome("ERROR", "kev_no_matches",
                        detail="no KEV entry matches any manifest component, so nothing could be compared; a mis-spelt "
                               "manifest looks the same. Add kev_canary (a historic KEV CVE) to a component")
     missed, by_baseline = set(), set()
@@ -154,7 +154,7 @@ def kev_alert_pages(rep: dict, run_url: str | None = None) -> list[dict]:
     """One page payload (source dependabot-kev) per open, unsuppressed Dependabot alert whose CVE
     is in KEV (3.3.0 review D5), from the EST-07 report. Sent every night; the notify step pages
     the first time (stable dedup_key and summary: a repeat goes to the summary route only). When
-    the KEV catalogue cannot be read there are no KEV rows, so no page; EST-07 is then INFRA."""
+    the KEV catalogue cannot be read there are no KEV rows, so no page; EST-07 is then ERROR."""
     from advisory_watch import payload as AWP
     from advisory_watch.state import utcnow_iso
     out = []
@@ -382,7 +382,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     security update (GraphQL dependabotUpdate.error with no pull request) FAILs too: nothing will
     fix that alert on its own. gh_graphql(query, variables) -> (status, JSON); kev_json: the CISA
     catalogue, to class alerts whose CVE is in KEV. A missing GraphQL answer only adds a note. A KEV
-    catalogue that could not be read, or has fewer than kev_min_entries entries, is INFRA
+    catalogue that could not be read, or has fewer than kev_min_entries entries, is ERROR
     kev_join_unavailable while any Dependabot alert is open (an alert in KEV would get a severity
     deadline instead of 2 days; 3.3.0 review M32), never a quiet pass.
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
@@ -390,7 +390,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     try:
         days, cfg_notes = deadlines(cfg)
     except DeadlineError as exc:  # a bad deadline is a configuration error, never a pass
-        return Outcome("INFRA", "configuration_error", detail=str(exc)[:300])
+        return Outcome("ERROR", "configuration_error", detail=str(exc)[:300])
     notes += cfg_notes
     vulns = (kev_json or {}).get("vulnerabilities") if isinstance(kev_json, dict) else None
     kev_ok = isinstance(vulns, list) and len(vulns) >= int(kev_min_entries)
@@ -473,7 +473,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
             reasons.append("security_update_failed")
         # The summary first: the result file keeps 400 characters of the detail.
         detail = (f"{head}. " if head else "") + "; ".join(problems[:8]) + (f". {tail}" if tail else "") \
-            + (f" (also INFRA: {'; '.join(infra)})" if infra else "")
+            + (f" (also ERROR: {'; '.join(infra)})" if infra else "")
         return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(problems), detail=detail,
                        findings=[{"file": None, "line": None, "message": p} for p in problems
                                  if not p.startswith("Dependabot could not fix")]
@@ -483,9 +483,9 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                           for r in failed_rows])
     if infra:
         reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
-        return Outcome("INFRA", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
+        return Outcome("ERROR", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
     if kev_due is None and summary.get("open"):
-        return Outcome("INFRA", "kev_join_unavailable",
+        return Outcome("ERROR", "kev_join_unavailable",
                        detail=f"the CISA KEV catalogue could not be read (or was too small), so open alerts could not be "
                               f"checked against KEV (2-day deadline). {head}".strip())
     return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
@@ -509,7 +509,7 @@ def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict) -> Outcome:
     if code == 404:
         return Outcome("FAIL", "watch_workflow_missing", 0, 1, new_findings=1, detail=f"{wf} not found")
     if code != 200 or not isinstance(body, dict):
-        return Outcome("INFRA", "github_api_error", detail=f"HTTP {code}")
+        return Outcome("ERROR", "github_api_error", detail=f"HTTP {code}")
     runs = body.get("workflow_runs") or []
     if not runs:
         return Outcome("FAIL", "watch_never_succeeded", 0, 1, new_findings=1, detail=f"no successful {wf} run")
@@ -531,13 +531,13 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
         return not_configured("deployed_runtime.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
     apps = cfg.get("apps") or []
     if not creds_present:
-        return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
+        return Outcome("ERROR", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
     if not apps:
-        return Outcome("INFRA", "no_apps_configured", detail="enabled with an empty apps list")
+        return Outcome("ERROR", "no_apps_configured", detail="enabled with an empty apps list")
     missing = [str(a.get("name") or "?") for a in apps if not str(a.get("expected_runtime") or "").strip()]
     if missing:
         # Without it the runtime half would count as passed unchecked (3.3.0 review M32).
-        return Outcome("INFRA", "expected_runtime_missing",
+        return Outcome("ERROR", "expected_runtime_missing",
                        detail=f"deployed_runtime.apps: no expected_runtime for {', '.join(missing)} in .harness/estate.yml")
     problems, total = [], 0
     for app in apps:
@@ -546,7 +546,7 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
             conf = az(["webapp", "config", "show", "--name", name, "--resource-group", rg])
             res = az(["resource", "show", "--name", name, "--resource-group", rg, "--resource-type", "Microsoft.Web/sites"])
         except Exception as exc:
-            return Outcome("INFRA", "azure_unreadable", detail=f"{name}: {type(exc).__name__}: {exc}"[:300])
+            return Outcome("ERROR", "azure_unreadable", detail=f"{name}: {type(exc).__name__}: {exc}"[:300])
         total += 1
         runtime = conf.get("linuxFxVersion") or conf.get("netFrameworkVersion") or ""
         exp = app.get("expected_runtime", "")
@@ -556,7 +556,7 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
         tag = ((res.get("tags") or {}).get(cfg.get("hash_tag", "harness-package-sha256")) or "").lower()
         code, deps = gh_get(f"/repos/{repo}/deployments?environment={app.get('environment', 'prod')}&per_page=1")
         if code != 200 or not isinstance(deps, list):
-            return Outcome("INFRA", "github_api_error", detail=f"deployments: HTTP {code}")
+            return Outcome("ERROR", "github_api_error", detail=f"deployments: HTTP {code}")
         recorded = ""
         if deps:
             payload = deps[0].get("payload") or {}
@@ -613,23 +613,23 @@ def _edit_names(lines: list[str]) -> set[str]:
 
 def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_present: bool) -> Outcome:
     """source.latest_two() -> [(name, last_modified datetime, text), ...] newest first.
-    FAIL on an unapproved change in a watched section. INFRA when a backup is missing, old or
+    FAIL on an unapproved change in a watched section. ERROR when a backup is missing, old or
     much smaller: shown red on the first night (EST-04)."""
     if not cfg.get("enabled"):
         return not_configured("fortigate_diff.enabled is false in .harness/estate.yml (harness/config/estate.yml in the harness repo)")
     if not creds_present or not cfg.get("storage_account"):
-        return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login or storage_account")
+        return Outcome("ERROR", "credentials_missing", detail="enabled, but no Azure login or storage_account")
     try:
         blobs = source.latest_two()
     except Exception as exc:
-        return Outcome("INFRA", "backup_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300])
+        return Outcome("ERROR", "backup_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300])
     if len(blobs) < 2:
-        return Outcome("INFRA", "backup_missing", detail=f"{len(blobs)} backup(s) found; two are needed")
+        return Outcome("ERROR", "backup_missing", detail=f"{len(blobs)} backup(s) found; two are needed")
     (n_new, t_new, new), (n_old, _t_old, old) = blobs[0], blobs[1]
     if now - t_new > timedelta(hours=float(cfg.get("max_age_hours", 26))):
-        return Outcome("INFRA", "backup_stale", detail=f"newest backup {n_new} is from {t_new:%Y-%m-%d %H:%M}Z")
+        return Outcome("ERROR", "backup_stale", detail=f"newest backup {n_new} is from {t_new:%Y-%m-%d %H:%M}Z")
     if len(new) < float(cfg.get("min_size_ratio", 0.5)) * len(old):
-        return Outcome("INFRA", "backup_shrunk", detail=f"{n_new} is {len(new)} bytes, previous {len(old)}")
+        return Outcome("ERROR", "backup_shrunk", detail=f"{n_new} is {len(new)} bytes, previous {len(old)}")
     a, b = fortios_sections(old), fortios_sections(new)
     watched = cfg.get("watched_sections") or []
     changes = []

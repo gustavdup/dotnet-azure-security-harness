@@ -3,7 +3,7 @@
 Checked 14 Dec 2026:
 - GET https://api.github.com/repos/aspnetboilerplate/aspnetboilerplate/security-advisories
   returns [] (no published repository advisories). An empty list is valid; any
-  other shape is INFRA. Entries, when present, follow the GitHub repository
+  other shape is ERROR. Entries, when present, follow the GitHub repository
   advisory format: ghsa_id, cve_id, summary, severity, html_url, published_at,
   vulnerabilities[{package{ecosystem,name}, vulnerable_version_range}].
 - https://github.com/aspnetboilerplate/aspnetboilerplate/releases.atom is an

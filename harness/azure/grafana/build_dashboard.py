@@ -157,7 +157,7 @@ ALERTS_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/A
 STATUS_COLOURS = {
     # check results
     "PASS": "green", "OK": "green", "FAIL": "red", "BLOCK": "red", "LATE": "red", "CONFIG_ERROR": "red",
-    "INFRA": "orange", "WARN": "yellow", "BEHIND": "blue", "NOT_CONFIGURED": "text", "NOT_TRACKED": "text",
+    "ERROR": "orange", "WARN": "yellow", "BEHIND": "blue", "NOT_CONFIGURED": "text", "NOT_TRACKED": "text",
     # alert state: harness alerts (Open, Acknowledged, Resolved) and Azure alerts (New, Acknowledged, Closed)
     "Open": "red", "New": "red", "Acknowledged": "orange", "Resolved": "green", "Closed": "green",
     # severity: harness words and Azure Sev0 (most severe) to Sev4
@@ -174,12 +174,9 @@ STATUS_COLOURS = {
     # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
     "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow",
 }
-# Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
-# not run (permission, outage, timeout, no results); never a pass.
-DISPLAY = {"INFRA": "ERROR"}
+# Every stored word is shown as it is (3.3.0: ERROR is stored and shown; there is no display map).
 STATUS_MAPPINGS = [{"type": "value", "options": {
-    k: {"color": c, "index": i, **({"text": DISPLAY[k]} if k in DISPLAY else {})}
-    for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
+    k: {"color": c, "index": i} for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
 LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
@@ -296,7 +293,7 @@ def stat(title: str, kql: str, grid: dict, description: str, link_title: str, wa
                         "textMode": "value", "orientation": "auto"}}
 
 
-# Series of a chart of check results: the shown name (DISPLAY applied in the query) and its colour.
+# Series of a chart of check results: the stored outcome and its colour.
 OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("WARN", "yellow"),
                   ("NOT_CONFIGURED", "text")]
 
@@ -457,7 +454,7 @@ def source_error(name: str, rows: str, good: str) -> str:
 | project repo, link_error = {GH}, "/actions/workflows/nightly-estate.yml");"""
 
 
-EST07_ERROR = source_error("est07Error", '| where RecordType == "check" and check_id == "EST-07"', 'outcome != "INFRA"')
+EST07_ERROR = source_error("est07Error", '| where RecordType == "check" and check_id == "EST-07"', 'outcome != "ERROR"')
 PRS_ERROR = source_error("prsError", '| where RecordType == "inbox_snapshot" and source == "security_pr"', 'outcome == "PASS"')
 
 
@@ -481,7 +478,7 @@ LATEST_CHECKS = f"""{T}
 # (EST-07 in ERROR sends no rows, so its run is skipped, not read as "no alerts").
 VULNS = f"""let nightly = {T}
 | where TimeGenerated > ago(3d)
-| where RecordType == "check" and check_id == "EST-07" and outcome != "INFRA"
+| where RecordType == "check" and check_id == "EST-07" and outcome != "ERROR"
 {F_REPO}
 | summarize arg_max(TimeGenerated, run_id) by repo
 | project repo, run_id;
@@ -547,11 +544,11 @@ PR_URL = f'iff(isnotempty(repo) and isnotnull(pr_number), {GH}, "/pull/", tostri
 SETTINGS_DOC = doc_url("response-cards")
 
 # Access drift (GH-ACCESS, 3.3.0): access_entry rows of the newest nightly per repo whose GH-ACCESS
-# ran (an INFRA run sends no rows, so it is skipped, not read as "nothing open"). State: New (not
+# ran (an ERROR run sends no rows, so it is skipped, not read as "nothing open"). State: New (not
 # accepted yet), Pending, Accepted, Baseline (recorded on the first run).
 ACCESS = f"""let accessRun = {T}
 | where TimeGenerated > ago(3d)
-| where RecordType == "check" and check_id == "GH-ACCESS" and outcome != "INFRA"
+| where RecordType == "check" and check_id == "GH-ACCESS" and outcome != "ERROR"
 {F_REPO}
 | summarize arg_max(TimeGenerated, run_id) by repo
 | project repo, run_id;
@@ -580,7 +577,7 @@ ACTION_TILES = [
 | where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
 {F_REPO}
 | summarize arg_max(TimeGenerated, overall, run_id, run_url, workflow) by repo
-| where overall in ("FAIL", "INFRA", "CONFIG_ERROR")
+| where overall in ("FAIL", "ERROR", "CONFIG_ERROR")
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
          pos(4, 0, 4, 4), "Repos whose latest gate run on the main branch did not pass: deploys are held. The latest run "
@@ -694,7 +691,7 @@ let latestRun = {T}
 {STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate"
 | join kind=inner (latestRun) on repo, run_id
-| where outcome in ("BLOCK", "FAIL", "INFRA")
+| where outcome in ("BLOCK", "FAIL", "ERROR")
 {NAMED}
 | project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,
     Commit = substring(commit, 0, 7), link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_commit = {COMMIT_URL}
@@ -771,10 +768,10 @@ HEALTH_TILES = [
     stat("Checks in ERROR", f"""{CHECK_NAMES}
 {LAST_ROW_STATE}
 {LATEST_CHECKS.replace(F_TIME, STATE_TIME)}
-| where outcome == "INFRA"
+| where outcome == "ERROR"
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
-         pos(0, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
+         pos(0, 0, 4, 4), "Checks that could not run on their latest run (ERROR: permission, outage, "
          "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
          "GitHub Actions run", colour="orange", state=True),
     stat("Late workflows", f"""{LAST_ROW_STATE}
@@ -846,7 +843,7 @@ HEALTH = [
     ["Heartbeat outcome"] = outcome, link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL},
     link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")
 | order by Freshness desc, Repository asc, Workflow asc""", pos(0, 4, 24, 8),
-          "Latest run: the newest run of the workflow and its overall result (ERROR is stored as INFRA). LATE: no "
+          "Latest run: the newest run of the workflow and its overall result. LATE: no "
           "completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click "
           "Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
           links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
@@ -876,11 +873,11 @@ HEALTH = [
          "Setup guide"),
     table("Checks in ERROR (latest run)", f"""{CHECK_NAMES}
 {LATEST_CHECKS}
-| where outcome == "INFRA"
+| where outcome == "ERROR"
 | project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, ["Last run"] = TimeGenerated,
     link_doc = {CHECK_DOC}, link_run = {RUN_URL}
 | order by Check asc""", pos(0, 17, 24, 6),
-          "ERROR (stored as INFRA): the check could not run. Never a pass. Click Check for its response card, Last run "
+          "ERROR: the check could not run. Never a pass. Click Check for its response card, Last run "
           "for the run.", links={"Check": ("link_doc", "Response card"), "Last run": RUN_LINK}),
     table("Latest status per check", f"""{CHECK_NAMES}
 {T}
@@ -1077,10 +1074,9 @@ union (p | where $__timeFilter(opened_at) | summarize PRs = count() by TimeGener
 | where RecordType == "check"
 {F_ALL}
 {F_STATUS}
-| extend outcome = iff(outcome == "INFRA", "ERROR", outcome)
 | summarize Results = count() by bin(TimeGenerated, 1d), outcome
 | order by TimeGenerated asc""", pos(0, 44, 14, 8), "Check results per status per day (check rows: pushes to main and "
-         "scheduled workflows). ERROR is stored as INFRA.", series="outcome"),
+         "scheduled workflows).", series="outcome"),
     table("Main branch gate runs (pr-gate on push)", f"""{CHECK_NAMES}
 {T}
 {F_TIME}
@@ -1088,7 +1084,7 @@ union (p | where $__timeFilter(opened_at) | summarize PRs = count() by TimeGener
 {F_REPO}
 {NAMED}
 | summarize Finished = max(TimeGenerated), Verdict = take_anyif(overall, isnotempty(overall)),
-    FailedGates = strcat_array(make_set_if(CheckName, outcome in ("BLOCK", "FAIL", "INFRA")), ", "), commit = take_any(commit),
+    FailedGates = strcat_array(make_set_if(CheckName, outcome in ("BLOCK", "FAIL", "ERROR")), ", "), commit = take_any(commit),
     run_url = take_anyif(run_url, isnotempty(run_url)), workflow = take_any(workflow) by run_id, repo
 | order by Finished desc
 | project Run = run_id, Repository = repo, Commit = substring(commit, 0, 7), Verdict, ["Failed gates"] = FailedGates, Finished,
@@ -1248,7 +1244,7 @@ GLOSSARY = """\
 | --- | --- |
 | **PASS** | The check ran and found nothing that blocks. |
 | **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |
-| **ERROR** (stored as INFRA) | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |
+| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |
 | **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date ("Flips on"). |
 | **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
 | **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |
@@ -1307,8 +1303,7 @@ VARIABLES = [
      "query": {"refId": "A", "datasource": DS, "queryType": "Azure Workspaces", "subscription": "$sub"}},
     la_var("repository", "Repository", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(repo) | distinct repo | order by repo asc"),
     la_var("workflow", "Workflow", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(workflow) | distinct workflow | order by workflow asc"),
-    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "INFRA", "NOT_CONFIGURED"], None, multi=True,
-               labels=DISPLAY),
+    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "ERROR", "NOT_CONFIGURED"], None, multi=True),
     custom_var("state", "State", ["Open", "Acknowledged", "Resolved", "All"], "Open"),
     custom_var("show", "Show", ["Needs attention", "All"], "Needs attention"),
 ]

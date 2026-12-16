@@ -9,7 +9,7 @@ Sub-checks, each one PASS or FAIL:
 3. target frameworks: no project targets an end-of-life channel.
 
 Metadata comes from builds.dotnet.microsoft.com (releases-index.json and the channel's
-releases.json). If it cannot be fetched or parsed, the check is INFRA, never PASS.
+releases.json). If it cannot be fetched or parsed, the check is ERROR, never PASS.
 """
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def evaluate(
             elif trow.get("support-phase") == "eol":
                 problems.append(f"{tfm} is out of support since {trow.get('eol-date')} ({len(paths)} project(s), e.g. {paths[0]})")
     except (MetadataError, KeyError, TypeError, ValueError) as exc:
-        return Outcome("INFRA", "release_metadata_unreadable", detail=str(exc)[:300])
+        return Outcome("ERROR", "release_metadata_unreadable", detail=str(exc)[:300])
     if problems:
         return Outcome("FAIL", "runtime_behind", checks - len(problems), checks, new_findings=len(problems),
                        detail="; ".join(problems))
@@ -163,5 +163,5 @@ def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: i
         row = _channel(index, f"{t[0]}.{t[1]}")
         rel = fetch_json(http_get, row["releases.json"]) if row else {"releases": [{"release-date": "1970-01-01", "security": False}]}
     except Exception as exc:  # network or format: fail closed
-        return Outcome("INFRA", "release_metadata_unavailable", detail=f"{type(exc).__name__}: {exc}"[:300])
+        return Outcome("ERROR", "release_metadata_unavailable", detail=f"{type(exc).__name__}: {exc}"[:300])
     return evaluate(pinned, index, rel, today, target_frameworks(projects), grace_days, eol_warn_days)

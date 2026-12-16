@@ -32,14 +32,14 @@ def _payload(field: str) -> str:
 
 
 def _hostile(tmp_path, config_dir, advisory_id: bool = False) -> dict:
-    """A real verdict from sealed results, with raw hostile sidecars for PR-01, PR-02, PR-06-SEC and PR-06 (INFRA)."""
+    """A real verdict from sealed results, with raw hostile sidecars for PR-01, PR-02, PR-06-SEC and PR-06 (ERROR)."""
     res, fdir = tmp_path / "res", tmp_path / "findings"
     fdir.mkdir()
     ids = ("PR-01", "PR-02", "PR-06", "PR-06-SEC")
     _all_pass(res, [i for i in PR_IDS + ["PR-03"] if i not in ids])
     R.finish(res, "PR-01", "FAIL", "new_findings", 0, 2, new_findings=2)
     R.finish(res, "PR-02", "FAIL", "new_findings", 0, 2, new_findings=2)
-    R.finish(res, "PR-06", "INFRA", "build_failed", 0, 0, new_findings=0, detail=_payload("detail"))
+    R.finish(res, "PR-06", "ERROR", "build_failed", 0, 0, new_findings=0, detail=_payload("detail"))
     R.finish(res, "PR-06-SEC", "FAIL", "tests_failed", 0, 2, new_findings=2)
     every = {f: _payload(f) for f in FIELDS}
     every["line"] = 7

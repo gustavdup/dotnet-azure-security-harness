@@ -20,7 +20,7 @@ def good(**over):
 
 def test_good_payload():
     p = good()
-    assert p["schema_version"] == "1.0" and list(p) == list(P.FIELDS)
+    assert p["schema_version"] == "2.0" and list(p) == list(P.FIELDS)
 
 
 @pytest.mark.parametrize(
@@ -33,7 +33,7 @@ def test_good_payload():
         {"page": "yes"},
         {"title": ""},
         {"confidence": "low"},  # low confidence with page=True
-        {"status": "INFRA"},  # INFRA with page=True
+        {"status": "ERROR"},  # ERROR with page=True
     ],
 )
 def test_bad_values_rejected(change):
@@ -55,7 +55,7 @@ def test_json_schema_file_agrees_with_validator():
     schema = json.loads((ROOT / "alert-payload.schema.json").read_text())
     assert set(schema["required"]) == set(P.FIELDS) == set(schema["properties"])
     assert schema["properties"]["severity"]["enum"] == ["critical", "high", "medium", "low", "info"]
-    assert schema["properties"]["status"]["enum"] == ["PASS", "FAIL", "INFRA"]
+    assert schema["properties"]["status"]["enum"] == ["PASS", "FAIL", "ERROR"]
     assert schema["properties"]["schema_version"]["const"] == P.SCHEMA_VERSION
     assert schema["additionalProperties"] is False
 

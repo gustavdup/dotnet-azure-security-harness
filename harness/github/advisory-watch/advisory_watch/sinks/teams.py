@@ -10,7 +10,7 @@ received" trigger expects: a message with one Adaptive Card attachment.
 
 At most max_posts_per_run posts are sent per run (pages first). Anything over
 the cap raises SinkDeferred, so it is not marked seen and is sent on a later
-run. A deferral is not INFRA: on a Patch Tuesday the backlog drains over a few
+run. A deferral is not ERROR: on a Patch Tuesday the backlog drains over a few
 hourly runs.
 """
 from __future__ import annotations

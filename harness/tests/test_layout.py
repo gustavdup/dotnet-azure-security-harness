@@ -137,7 +137,7 @@ case "$*" in
   "monitor log-analytics workspace table show"*) echo "${FAKE_TABLE_RET:-}" ;;
   "identity show"*clientId*) echo cid-123 ;;
   "identity federated-credential list"*) printf '%b' "${FAKE_FICS:-}" ;;
-  "deployment group show"*schemaVersion*) echo "${FAKE_SCHEMA-2}" ;;
+  "deployment group show"*schemaVersion*) echo "${FAKE_SCHEMA-3}" ;;
   "deployment group show"*dcrEndpoint*) echo https://dce.example.invalid ;;
   "deployment group show"*dcrImmutableId*) echo dcr-imm ;;
   "deployment group show"*) echo /subscriptions/x/ag ;;
@@ -308,26 +308,27 @@ def test_setup_passes_retention_and_security_rules_to_the_results_template(tmp_p
 def test_setup_sets_the_schema_variable_after_the_results_deploy(tmp_path):
     fics = "repo:owner/app:environment:harness-main\\nrepo:Other@12/second@34:environment:harness-main\\ncustom:thing\\n"
     p, calls, _ = _setup(tmp_path, "--dry-run", env={"FAKE_FICS": fics})
-    assert "HARNESS_AZURE_SCHEMA=2 (after D succeeds)" in p.stdout
-    assert "HARNESS_AZURE_SCHEMA=2 also on the other connected repos: Other/second" in p.stdout
+    assert "HARNESS_AZURE_SCHEMA=3 (after D succeeds)" in p.stdout
+    assert "HARNESS_AZURE_SCHEMA=3 also on the other connected repos: Other/second" in p.stdout
     assert "gh variable set" not in calls
     p, calls, _ = _setup(tmp_path, env={"FAKE_FICS": fics})
     assert p.returncode == 0, p.stdout + p.stderr
     lines = calls.splitlines()
     results = max(i for i, c in enumerate(lines) if "deployment group create" in c and "-n harness-results" in c)
     sets = [i for i, c in enumerate(lines) if c.startswith("gh variable set HARNESS_AZURE_SCHEMA")]
-    assert [lines[i] for i in sets] == ["gh variable set HARNESS_AZURE_SCHEMA --repo owner/app --body 2",
-                                        "gh variable set HARNESS_AZURE_SCHEMA --repo Other/second --body 2"]
+    assert [lines[i] for i in sets] == ["gh variable set HARNESS_AZURE_SCHEMA --repo owner/app --body 3",
+                                        "gh variable set HARNESS_AZURE_SCHEMA --repo Other/second --body 3"]
     assert all(i > results for i in sets)
-    # A results deployment from before 3.2.0 (no schemaVersion output): never marked schema 2.
-    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/third", env={"FAKE_SCHEMA": ""})
-    assert p.returncode == 0 and "HARNESS_AZURE_SCHEMA: not set (harness-results is at schema 1)" in p.stdout
-    assert "HARNESS_AZURE_SCHEMA" not in calls
+    # A results deployment from before 3.3.0 (schema 2, or no schemaVersion output): never marked 3.
+    for old, shown in (("", "1"), ("2", "2")):
+        p, calls, _ = _setup(tmp_path, "--add-repo", "owner/third", env={"FAKE_SCHEMA": old})
+        assert p.returncode == 0 and f"HARNESS_AZURE_SCHEMA: not set (harness-results is at schema {shown})" in p.stdout
+        assert "HARNESS_AZURE_SCHEMA" not in calls
     p, calls, _ = _setup(tmp_path, "--add-repo", "owner/third")
-    assert "gh variable set HARNESS_AZURE_SCHEMA --repo owner/third --body 2" in calls
+    assert "gh variable set HARNESS_AZURE_SCHEMA --repo owner/third --body 3" in calls
 
 
-def test_results_template_declares_schema_2():
+def test_results_template_declares_schema_3():
     text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
     for col in ("event", "pr_number", "duration_s", "conclusion", "age_days", "kev", "fix_version", "pr_state", "due",
                 "warnings", "package", "ecosystem", "ghsa", "cve", "dependency_scope", "update_error", "issue_number",
@@ -335,7 +336,7 @@ def test_results_template_declares_schema_2():
         assert f"{{ name: '{col}', type: '" in text, col
     for rt in ("security_pr", "vuln_alert", "inbox_snapshot", "workflow_run", "pr_run", "pr_check", "finding_issue"):
         assert rt in text, rt
-    assert "output schemaVersion int = 2" in text
+    assert "output schemaVersion int = 3" in text
     # The main-branch verdict rule reads push check rows only; missed-run rules read check rows only.
     import re
     verdict = re.search(r"legacy: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)

@@ -5,7 +5,7 @@
 # Never used by pull_request jobs (they hold no secrets).
 #   notify.sh <workflow> <verdict.json or ""> <extra payloads JSONL or "">
 # Env: TEAMS_WEBHOOK_URL, AZURE_MONITOR_TOKEN, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID.
-# Prints code=<n> to $GITHUB_OUTPUT: 0 delivered or nothing to deliver, 2 a delivery failed (INFRA).
+# Prints code=<n> to $GITHUB_OUTPUT: 0 delivered or nothing to deliver, 2 a delivery failed (ERROR).
 set -uo pipefail
 wf="$1" verdict="${2:-}" payloads="${3:-}"
 args=(--workflow "$wf" --event "${GITHUB_EVENT_NAME:-}" --archive harness-out/archive --state harness-state/notify/state.json)

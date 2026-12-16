@@ -3,17 +3,17 @@
 Every workflow reports through this module. Checks never talk to a channel directly.
 
 - Payloads follow the contract in harness/github/advisory-watch/alert-payload.schema.json
-  (schema 1.0) and are validated with that tool's own validator before any send.
+  (schema 2.0) and are validated with that tool's own validator before any send.
 - Each payload is routed page / teams / summary by <settings>/alert-routes.yml.
-- Alert state: Open when a FAIL or INFRA alert is first sent, Resolved automatically when the
+- Alert state: Open when a FAIL or ERROR alert is first sent, Resolved automatically when the
   same check reports PASS again. Acknowledged is set by a person (Azure portal or mobile app on
   the Azure side); the GitHub side does not set it yet (later item).
-  State is an envelope field, not part of the 1.0 payload, so the schema stays unchanged.
+  State is an envelope field, not part of the payload, so the schema stays unchanged.
 - Every send attempt writes a delivery record: dedup_key, channel, timestamp, outcome
   (HTTP status or error), retry count. Records go to the run archive (deliveries.jsonl) and,
   when Azure is configured, to HarnessResults_CL as RecordType=delivery rows.
 - A failed Teams post stays pending in the notify state and is retried on later runs; after
-  retry.max_attempts it is a final failure and the notify result is INFRA.
+  retry.max_attempts it is a final failure and the notify result is ERROR.
 
 Sinks: stdout (always), file (run archive, always), teams (only if TEAMS_WEBHOOK_URL is set),
 azure_monitor (only if AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID and a token are set,
@@ -41,7 +41,7 @@ from advisory_watch.sinks.teams import ALLOWED_HOST_SUFFIXES, build_card  # noqa
 
 from . import paths  # noqa: E402
 from . import policy as P  # noqa: E402
-from .result import Result  # noqa: E402
+from .result import ERROR_TEXT, Result  # noqa: E402
 
 STREAM = "Custom-HarnessResults_CL"
 INGEST_API_VERSION = "2023-01-01"
@@ -58,9 +58,19 @@ def schema_level(env: dict | None = None) -> int:
     """The HarnessResults_CL schema this install accepts, from the Actions variable
     HARNESS_AZURE_SCHEMA (setup.sh sets it after deploying harness/azure/results). 1 when unset or
     not a number: an install from before 3.2.0, whose stream drops columns it does not declare.
-    Rows with schema 2 RecordTypes or columns are sent only when this is 2 or more."""
+    Nothing is sent to Azure below MIN_SCHEMA."""
     raw = str((os.environ if env is None else env).get("HARNESS_AZURE_SCHEMA", "")).strip()
     return int(raw) if raw.isdigit() and int(raw) >= 1 else 1
+# 3.3.0: rows say ERROR (a new word); the rules and dashboards of a workspace below
+# this level read the old words, so nothing is sent to it (a named failure, see notify()).
+MIN_SCHEMA = 3
+
+
+def schema_too_old(env: dict | None = None) -> str:
+    return (f"HARNESS_AZURE_SCHEMA is {schema_level(env)}, this harness needs {MIN_SCHEMA}: redeploy with "
+            "harness/azure/setup.sh (it sets the variable after harness-results is deployed)")
+
+
 STATES = ("Open", "Acknowledged", "Resolved")
 
 
@@ -82,7 +92,7 @@ class Routes:
     severity_route: dict
     workflow_route: dict
     pass_route: str
-    infra_route: str
+    error_route: str
     max_attempts: int
 
 
@@ -93,6 +103,9 @@ def load_routes(path: Path) -> Routes:
         # 3.3.0: the escalation is recorded once, in advisory_watch.notify_when.
         raise P.PolicyError("alert-routes.yml: github.notify_escalation was merged into advisory_watch.notify_when in 3.3.0. "
                             "Delete it (see harness/templates/settings/alert-routes.yml)")
+    if "infra_route" in g:
+        raise P.PolicyError("alert-routes.yml: github.infra_route was renamed to github.error_route in 3.3.0 (could not run is "
+                            "called ERROR everywhere). Rename it (see harness/templates/settings/alert-routes.yml)")
     sev = g.get("severity_route") or {}
     for k, v in sev.items():
         if v not in ("page", "teams", "summary"):
@@ -101,7 +114,7 @@ def load_routes(path: Path) -> Routes:
         page_allowed_checks=set(g.get("page_allowed_checks") or []),
         page_allowed_sources=set(g.get("page_allowed_sources") or []),
         severity_route=sev, workflow_route=g.get("workflow_route") or {},
-        pass_route=g.get("pass_route", "summary"), infra_route=g.get("infra_route", "teams"),
+        pass_route=g.get("pass_route", "summary"), error_route=g.get("error_route", "teams"),
         max_attempts=int((g.get("retry") or {}).get("max_attempts", 3)),
     )
 
@@ -120,8 +133,8 @@ def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
         return "summary" if p["status"] == "PASS" else wf[event]
     if p["status"] == "PASS":
         return routes.pass_route
-    if p["status"] == "INFRA":
-        return routes.infra_route
+    if p["status"] == "ERROR":
+        return routes.error_route
     return routes.severity_route.get(p["severity"], "teams")
 
 
@@ -149,13 +162,13 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
                         severity: str | None = None) -> dict:
     """severity: the real severity from the check's findings (finding_severity). A FAIL takes it when
     it is higher than the registry's per-check default (critical stays critical)."""
-    status = r.status if r.status in ("PASS", "FAIL", "INFRA") else "INFRA"
+    status = r.status if r.status in ("PASS", "FAIL", "ERROR") else "ERROR"
     if outcome == "PASS":
         status = "PASS"
     base = check_def.severity if check_def else "high"
     if severity in _SEV_RANK and _SEV_RANK[severity] > _SEV_RANK.get(base, 0):
         base = severity  # raised only: a low finding never moves a FAIL off its usual route
-    sev = base if status == "FAIL" else ("medium" if status == "INFRA" else "info")
+    sev = base if status == "FAIL" else ("medium" if status == "ERROR" else "info")
     name = check_def.name if check_def else r.check_id
     page = bool(check_def and check_def.page_on_fail and status == "FAIL")
     summary = f"{r.reason}. {r.detail}".strip(". ") if r.detail else r.reason
@@ -163,7 +176,7 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
         summary += f" Owner: {check_def.owner}. Card: {check_def.card or '-'}."
     return AWP.make(
         check_id=r.check_id, source=r.check_id, severity=sev, status=status, confidence="high",
-        title=f"{r.check_id} {status}: {name}"[:250], summary=summary[:1500], component_id=None,
+        title=f"{r.check_id} {ERROR_TEXT if status == 'ERROR' else status}: {name}"[:250], summary=summary[:1500], component_id=None,
         advisory_id=None, url=None, run_url=run_url, dedup_key=f"{workflow}:{r.check_id}",
         page=page, timestamp=utcnow(),
     )
@@ -365,6 +378,9 @@ def notify(
             run.teams = f"misconfigured: {exc}"
             run.failed_final += 1
     ok, why = azure_configured(env, event)
+    if ok and schema_level(env) < MIN_SCHEMA:
+        ok, why = False, schema_too_old(env)
+        run.failed_final += 1   # Azure is set up but would misread these rows: a final failure, never quiet
     azure = AzureMonitorSink(env["AZURE_MONITOR_DCR_ENDPOINT"], env["AZURE_MONITOR_DCR_ID"], env["AZURE_MONITOR_TOKEN"], azure_poster) if ok else None
     run.azure = why
     envelope_base = {"workflow": workflow, "run_id": env.get("GITHUB_RUN_ID", "local"), "repo": env.get("GITHUB_REPOSITORY", ""),
@@ -378,6 +394,16 @@ def notify(
     work += [(p, 0) for p in payloads]
 
     for p, attempts in work:
+        if attempts:
+            try:
+                AWP.validate(p)
+            except AWP.PayloadError as exc:
+                # A retry saved by an older harness (payload 1.0, old status word): never resent, never
+                # dropped quietly. A final failure the run reports (3.3.0: payload 2.0).
+                run.deliveries.append(Delivery(str((p or {}).get("dedup_key", "pending")), "teams", "failed", retry_count=attempts,
+                                               error=f"pending payload not valid any more, not resent: {exc}"[:300]))
+                run.failed_final += 1
+                continue
         AWP.validate(p)
         key = p["dedup_key"]
         route = route_for(p, routes, workflow, event)
@@ -444,7 +470,8 @@ def notify(
             run.failed_final += 1
             state.carry({**envelope_base, **d.row()})
     else:
-        run.deliveries.append(Delivery("batch", "azure_monitor", "skipped", error=run.azure))
+        run.deliveries.append(Delivery("batch", "azure_monitor", "failed" if run.azure.startswith("HARNESS_AZURE_SCHEMA") else "skipped",
+                                       error=run.azure))
     with (archive_dir / "deliveries.jsonl").open("a", encoding="utf-8") as fh:
         for d in run.deliveries:
             fh.write(json.dumps({**envelope_base, **d.row()}, sort_keys=True) + "\n")

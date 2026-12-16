@@ -2,7 +2,7 @@
 
     python -m harnesslib <command> [options]
 
-Every check command writes INFRA check_started first and a final result file last.
+Every check command writes ERROR check_started first and a final result file last.
 """
 from __future__ import annotations
 
@@ -89,9 +89,9 @@ def _with_start(check_id: str, fn) -> int:
     try:
         o = fn()
     except tokens.TokenRejected as exc:  # a token secret GitHub refuses: say what to do, not an exception name
-        o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
-    except Exception as exc:  # anything unexpected: the check stays INFRA, never PASS
-        o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
+        o = scanners.Outcome("ERROR", "token_rejected", detail=str(exc)[:300])
+    except Exception as exc:  # anything unexpected: the check stays ERROR, never PASS
+        o = scanners.Outcome("ERROR", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
     return _finish(check_id, o)
 
 
@@ -274,12 +274,12 @@ def cmd_parse_dotnet(a):
         # restore -> PR-01, PR-01-MED; build -> PR-01-CA (scanners.split_dotnet_phase).
         outs = scanners.split_dotnet_phase(outs, a.phase, a.exit_code)
     if not text:
-        outs = {k: scanners.Outcome("INFRA", "no_build_log") for k in outs}
+        outs = {k: scanners.Outcome("ERROR", "no_build_log") for k in outs}
     elif missing:
         # The independent package listing did not run: PR-01 and PR-01-MED cannot be a pass.
         for k in ("PR-01", "PR-01-MED"):
             if k in outs and outs[k].status == "PASS":
-                outs[k] = scanners.Outcome("INFRA", "vulnerable_package_list_missing", detail=missing)
+                outs[k] = scanners.Outcome("ERROR", "vulnerable_package_list_missing", detail=missing)
     ids = a.only or list(outs)
     for cid in ids:
         target = a.rename.get(cid, cid) if a.rename else cid
@@ -385,7 +385,7 @@ def cmd_parse_trx(a):
         if a.projects == "unit":
             try:
                 none = not _test_projects()[1] and not _app().require_unit_tests
-            except Exception:  # noqa: BLE001 - run() reports it as INFRA
+            except Exception:  # noqa: BLE001 - run() reports it as ERROR
                 none = False
             if none:
                 # Only security test projects, or none: PR-06 has nothing to run. Not a pass and not a
@@ -545,10 +545,10 @@ def cmd_wf_guard(a):
         both = guards.with_dependabot_sync(guards.workflow_hardening(files, harness_source=source, verdict_template=template), sync)
         outs = guards.split_workflow_outcome(both, _wf_baseline(getattr(a, "base_ref", "") or ""))
     except tokens.TokenRejected as exc:
-        o = scanners.Outcome("INFRA", "token_rejected", detail=str(exc)[:300])
+        o = scanners.Outcome("ERROR", "token_rejected", detail=str(exc)[:300])
         outs = {"WF-01": o, "WF-02": o}
-    except Exception as exc:  # anything unexpected: both checks stay INFRA, never PASS
-        o = scanners.Outcome("INFRA", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
+    except Exception as exc:  # anything unexpected: both checks stay ERROR, never PASS
+        o = scanners.Outcome("ERROR", "harness_error", detail=f"{type(exc).__name__}: {exc}"[:300])
         outs = {"WF-01": o, "WF-02": o}
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
@@ -743,7 +743,7 @@ def cmd_estate(a):
             from advisory_watch.feeds.cisa_kev import URL
             try:
                 kev = estate.fetch_kev(URL)
-            except Exception as exc:  # EST-07 is INFRA kev_join_unavailable when alerts are open
+            except Exception as exc:  # EST-07 is ERROR kev_join_unavailable when alerts are open
                 print(f"EST-07: KEV catalogue not read ({type(exc).__name__}: {exc})"[:300], file=sys.stderr)
                 kev = None
             rep: dict = {}
@@ -817,7 +817,7 @@ def cmd_semgrep_rules(a):
 
 def cmd_token_check(a):
     """For a check that hands the token to another tool (GH-BASELINE runs repo-baseline, which calls
-    `gh`): exit 1 and record INFRA with a plain message when the token secret it would use is
+    `gh`): exit 1 and record ERROR with a plain message when the token secret it would use is
     refused or unusable, so the tool never runs with it. The job token is not probed (exit 0)."""
     name, tok = tokens.pick(os.environ, a.check)
     if name == tokens.JOB_TOKEN:
@@ -834,7 +834,7 @@ def cmd_token_check(a):
         print(f"{a.check}: could not reach GitHub to probe {name}; the check runs and reports what it can", file=sys.stderr)
         return 0
     if msg:
-        _finish(a.check, scanners.Outcome("INFRA", "token_rejected", detail=msg))
+        _finish(a.check, scanners.Outcome("ERROR", "token_rejected", detail=msg))
         return 1
     print(f"{a.check}: using {name}", file=sys.stderr)
     return 0
@@ -992,10 +992,10 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
         # Build the payload from the verdict row itself, so notify never depends on the
         # results directory still being present (and an unknown status is never a PASS).
         status = row.get("status", "")
-        if row["outcome"] == "BLOCK" and status not in ("FAIL", "INFRA"):
+        if row["outcome"] == "BLOCK" and status not in ("FAIL", "ERROR"):
             status = "FAIL"
-        elif status not in ("PASS", "FAIL", "INFRA"):
-            status = "INFRA"
+        elif status not in ("PASS", "FAIL", "ERROR"):
+            status = "ERROR"
         r = result.Result(check_id=row["check_id"], status=status, reason=row.get("reason", ""), detail=row.get("detail", ""),
                           passed=row.get("passed", 0), total=row.get("total", 0))
         if row["outcome"] == "WARN":
@@ -1008,11 +1008,11 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
 
 
 def _dashboard_rows(v: dict) -> list[dict]:
-    """Rows for the Azure dashboard tiles that the 1.0 payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
+    """Rows for the Azure dashboard tiles that the payload cannot carry (NOT_CONFIGURED, WARN, dates)."""
     # 3.3: warnings (schema 2 column) on each check row of a passed verdict: the number of warned
     # checks, so the dashboards can show "passed with warnings" as its own state. 0 on any other verdict.
     warn = (sum(1 for r in v.get("rows") or [] if r.get("outcome") == "WARN") if v.get("overall") == "PASS" else 0)
-    extra = {"warnings": warn} if notify.schema_level() >= 2 else {}
+    extra = {"warnings": warn}
     rows = [{"RecordType": "check", "check_id": r["check_id"], "title": r["name"], "outcome": r["outcome"], "status": r["status"],
              "reason": r["reason"][:300], "mode": r["mode"], "owner": r["owner"], "new_findings": r["new_findings"],
              "backlog_findings": r["backlog_findings"], "overall": v["overall"],
@@ -1049,7 +1049,6 @@ MAX_VULN_ROWS = 500
 
 def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict], str]:
     """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
-    Sent only when notify.schema_level() >= 2 (see cmd_notify).
 
     dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
     harness/azure/results/main.bicep (overdueBase) see one item per alert. due is the end of the
@@ -1095,7 +1094,7 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
 def cmd_notify(a):
     routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
-    # pr-gate on main with no usable verdict: send HX-RESULTS INFRA instead of nothing (M15).
+    # pr-gate on main with no usable verdict: send HX-RESULTS ERROR instead of nothing (M15).
     vm = verdict_missing.synthetic_for(a.verdict, a.workflow, a.event)
     if vm is not None:
         a.verdict = a.rows_verdict = None
@@ -1116,10 +1115,9 @@ def cmd_notify(a):
     ver = Path(a.archive) / "versions.json"
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))
-    # Schema 2 rows only when the workspace declares their columns (HARNESS_AZURE_SCHEMA >= 2);
-    # a 3.1.3 install's stream would drop them.
+    # notify sends Azure rows only when HARNESS_AZURE_SCHEMA is at least notify.MIN_SCHEMA.
     alerts = Path(a.archive) / "dependabot-alerts.json"
-    if notify.schema_level() >= 2 and alerts.exists():
+    if alerts.exists():
         vrows, note = _vuln_alert_rows(json.loads(alerts.read_text(encoding="utf-8")))
         rows += vrows
         if note:
@@ -1133,10 +1131,10 @@ def cmd_notify(a):
         if note:
             print(f"::notice::{note}")
     # I13: open advisory items (advisory_item rows with a due), so overdueBase escalates undecided N-9
-    # matches. Only the watch's own archive file; a bad file is a named INFRA, never a partial set.
+    # matches. Only the watch's own archive file; a bad file is a named ERROR, never a partial set.
     items_bad = False
     items = Path(a.archive) / "advisory-open-items.json"
-    if notify.schema_level() >= 2 and items.exists():
+    if items.exists():
         from advisory_watch.tracking import read_open_items
         try:
             rows += read_open_items(items)
@@ -1160,7 +1158,7 @@ def cmd_heartbeat(a):
 
 
 def cmd_history(a):
-    if not Path(a.verdict).is_file():   # the verdict job died (M15): notify already sent HX-RESULTS INFRA
+    if not Path(a.verdict).is_file():   # the verdict job died (M15): notify already sent HX-RESULTS ERROR
         print("history: no verdict for this run; nothing appended")
         return 0
     v = json.loads(Path(a.verdict).read_text(encoding="utf-8"))
@@ -1272,7 +1270,7 @@ def main(argv=None) -> int:
     s.add_argument("--dependency-group", default="", help="fetch-metadata dependency-group; the updated-dependencies-json "
                    "is read from the UPDATED_DEPENDENCIES_JSON environment variable")
     s.set_defaults(fn=cmd_automerge)
-    s = sub.add_parser("token-check", help="probe the reader token a check will use; INFRA with a plain message when "
+    s = sub.add_parser("token-check", help="probe the reader token a check will use; ERROR with a plain message when "
                        "GitHub rejects a token secret (exit 1), else exit 0")
     s.add_argument("--check", required=True); s.set_defaults(fn=cmd_token_check)
     s = sub.add_parser("pr-comment", help="post or update the fix-it comment on a pull request (job summary on forks)")

@@ -6,7 +6,7 @@ decides anything: the "Final verdict" check (the caller's `verdict` job) does.
 
 Content: the verdict line ("PASSED WITH n WARNINGS" when checks warned); a table of the blocking
 checks (what is wrong in plain language, where, how to fix it, with a link to the job log); the
-checks that could not run (INFRA); the warnings (open on a pass); every check grouped (Check,
+checks that could not run (ERROR); the warnings (open on a pass); every check grouped (Check,
 Protects against, Mode, Result). Fix text comes from harness/config/fix-hints.yml. Below the latest
 run, the earlier runs of the pull request, one collapsed dropdown each (3.3, "run history").
 
@@ -346,7 +346,7 @@ def _result_text(r: dict) -> str:
         return f"Warning ({n})" if n else "Warning"
     if o == "BLOCK":
         return f"**Blocked ({n})**" if n else "**Blocked**"
-    if o == "INFRA":
+    if o == "ERROR":
         return "**Could not run**"
     if o == "NOT_RUN":
         return "Not run: draft" if r.get("reason") == "draft" else "**Not run**"
@@ -363,7 +363,7 @@ def grouped_table(rows: list[dict], ctx: Context) -> list[str]:
         m = _meta(r, ctx)
         small = " · ".join(x for x in (esc(r["check_id"], 20), esc(m["tool"], 40)) if x)
         return f"| {esc(m['title'], 90)}<br><sub>{small}</sub> | {esc(m['protects'], 200)} | {_mode_text(r)} | {_result_text(r)} |"
-    failing = ("BLOCK", "INFRA")
+    failing = ("BLOCK", "ERROR")
     shown = [r for r in rows if not _meta(r, ctx)["internal"] or r.get("outcome") in failing]
     internal = [r for r in rows if r not in shown]
     order = list(GROUPS) + sorted({_meta(r, ctx)["group"] for r in shown} - set(GROUPS))
@@ -540,7 +540,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     # Checks whose job's results were refused: listed with HX-RESULTS, never as findings.
     untrusted = [r for r in rows if r.get("outcome") == "BLOCK" and r.get("reason") in UNTRUSTED]
     block = [r for r in rows if r.get("outcome") == "BLOCK" and r not in untrusted and not (tampered and r is results_row)]
-    infra = [r for r in rows if r.get("outcome") == "INFRA"]
+    infra = [r for r in rows if r.get("outcome") == "ERROR"]
     warn = [r for r in rows if r.get("outcome") == "WARN"]
     passed = [r for r in rows if r.get("outcome") == "PASS"]
     not_running = [r for r in rows if r.get("outcome") == "NOT_CONFIGURED"]
@@ -552,7 +552,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         "FAIL": ("FAIL: the harness's results were changed by code in this pull request" if tampered else
                  f"FAIL: {len(block) + len(untrusted)} check{'s' if len(block) + len(untrusted) != 1 else ''} "
                  f"block{'' if len(block) + len(untrusted) != 1 else 's'} this pull request"),
-        "INFRA": f"INFRA: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run (not a pass)",
+        "ERROR": f"ERROR: {len(infra)} check{'s' if len(infra) != 1 else ''} could not run, not a pass",
         "CONFIG_ERROR": "CONFIGURATION ERROR: the harness could not read its settings",
     }.get(overall, esc(overall or "unknown"))
     not_run = [r for r in rows if r.get("outcome") == "NOT_RUN"]
@@ -603,7 +603,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
             lines += _row_lines(r, hints, ctx)
         lines.append("")
     if infra:
-        lines += ["**Could not run** (INFRA is never a pass)", ""]
+        lines += ["**Could not run** (ERROR is never a pass)", ""]
         for r in infra:
             h = hints.find(r["check_id"], r.get("reason", ""), dependabot=ctx.dependabot)
             job_link = _job_link(r["check_id"], ctx)
@@ -743,13 +743,13 @@ def run_result(verdict: dict | None) -> str:
         return "no verdict"
     rows = [r for r in verdict.get("rows") or [] if isinstance(r, dict)]
     blocking = sum(1 for r in rows if r.get("outcome") == "BLOCK")
-    infra = sum(1 for r in rows if r.get("outcome") == "INFRA")
+    infra = sum(1 for r in rows if r.get("outcome") == "ERROR")
     o, n = verdict.get("overall", ""), warned(verdict)
     if o == "PASS":
         return f"passed with {n} warning{'s' if n != 1 else ''}" if n else "passed"
     if o == "FAIL":
         return f"blocked ({blocking} check{'s' if blocking != 1 else ''})"
-    if o == "INFRA":
+    if o == "ERROR":
         return f"could not run ({infra} check{'s' if infra != 1 else ''})"
     if o == "DRAFT":
         return "quick checks passed"
@@ -1201,7 +1201,7 @@ def check_output(verdict_path: Path, hints_path: Path, report_path: Path | None 
     md = body + ("\n<details><summary>Full verdict report (every check)</summary>\n\n" + full + "\n</details>\n" if full else "")
     notes: list[str] = []
     for r in (verdict or {}).get("rows") or []:
-        if not isinstance(r, dict) or r.get("outcome") not in ("BLOCK", "INFRA"):
+        if not isinstance(r, dict) or r.get("outcome") not in ("BLOCK", "ERROR"):
             continue
         h = hints.find(r.get("check_id", ""), r.get("reason", ""), dependabot=ctx.dependabot)
         what = "blocks this pull request" if r["outcome"] == "BLOCK" else "could not run (not a pass)"

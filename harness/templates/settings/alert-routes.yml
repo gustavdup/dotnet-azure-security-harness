@@ -44,7 +44,7 @@ wake_up:
 # Not wake-up: Teams (and e-mail on ag-harness-notify) in working hours.
 not_wake_up:
   - { id: N-1, name: "PR gate failure, including a secret in a PR", owner: "PR author, [Security owner] for secrets", first_step: "The author is awake. A secret found in CI is leaked: rotate it the same day, then remove it." }
-  - { id: N-2, name: "Nightly FAIL or INFRA", owner: "Check owner (checks.yml)", first_step: "Read the check's response card in harness/README.md." }
+  - { id: N-2, name: "Nightly FAIL or ERROR", owner: "Check owner (checks.yml)", first_step: "Read the check's response card in harness/README.md." }
   - { id: N-3, name: "Exposure URL finding (Swagger, Hangfire) unless combined with an exploit", owner: "[Dev lead]", first_step: "Turn the feature off in app settings, then find the change that enabled it." }
   - { id: N-4, name: "New user or guest invite", owner: "[Entra admin]", first_step: "Confirm with the inviter the same working day." }
   - { id: N-5, name: "Role assignment at resource group scope", owner: "[Entra admin]", first_step: "Confirm with the actor; remove if not approved." }
@@ -84,9 +84,9 @@ github:
       pull_request: summary     # the author sees the failed check; no channel post
       push: teams               # a red verdict on main holds deploys
   pass_route: summary           # a PASS is summary only, except when it resolves an open alert (teams)
-  infra_route: teams
+  error_route: teams
   retry:
-    max_attempts: 3             # a failed Teams post is retried on the next runs; after 3 it is INFRA
+    max_attempts: 3             # a failed Teams post is retried on the next runs; after 3 it is ERROR
 
 # Advisory watch (harness/github/advisory-watch): when a match pages. Merged here from
 # paging-rules.yml in 3.3.0, so routing lives in one file. A match pages when ANY page_when rule
@@ -115,6 +115,6 @@ advisory_watch:
   # version "unknown", or the feed gives no range). "high" lets a KEV entry for FortiOS page while
   # the FortiOS version is still unknown. Set to "low" to page only on confirmed version matches.
   unknown_version_confidence: high
-  infra:
-    escalate_after_consecutive: 2     # two INFRA runs in a row for one feed -> Teams alert
+  error:
+    escalate_after_consecutive: 2     # two ERROR runs in a row for one feed -> Teams alert
     escalation_severity: high

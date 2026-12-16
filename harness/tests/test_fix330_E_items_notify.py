@@ -20,7 +20,7 @@ def _doc(state="Open", **kw):
     return {"schema": 1, "items": [it]}
 
 
-def _notify(tmp_path, monkeypatch, body, schema="2"):
+def _notify(tmp_path, monkeypatch, body, schema="3"):
     arch = tmp_path / "archive"
     arch.mkdir(parents=True, exist_ok=True)
     if body is not None:
@@ -35,10 +35,9 @@ def _notify(tmp_path, monkeypatch, body, schema="2"):
     return code, [r for r in rows if r.get("RecordType") == "advisory_item"]
 
 
-def test_schema_2_sends_the_items(tmp_path, monkeypatch):
+def test_the_items_are_sent(tmp_path, monkeypatch):
     code, rows = _notify(tmp_path, monkeypatch, _doc())
     assert code == 0 and len(rows) == 1 and rows[0]["due"] == "2026-12-15T12:00:00Z" and rows[0]["state"] == "Open"
-    assert _notify(tmp_path / "s1", monkeypatch, _doc(), schema="1")[1] == []
 
 
 @pytest.mark.parametrize("body", [

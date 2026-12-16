@@ -1,7 +1,7 @@
 # pr-gate: the blocking checks for every pull request to main and every push to main
 # (harness/README.md#what-runs-when). The caller's `verdict` job ("Final verdict") is the ONLY required status check. Each job writes
-# INFRA check_started before its tool runs and uploads its result files even when it fails, so a
-# crash shows as INFRA and a missing job as a missing result (FAIL), never as PASS.
+# ERROR check_started before its tool runs and uploads its result files even when it fails, so a
+# crash shows as ERROR and a missing job as a missing result (FAIL), never as PASS.
 #
 # Each scan job ends with `harnesslib job-status`: the verdict's own rules applied to that job's
 # checks. The job turns red when one of its checks would block the verdict (or could not finish),
@@ -262,7 +262,7 @@ jobs:
           fi
           # Registry packs p/csharp and p/secrets are fetched at run time (updates.yml
           # semgrep_rules: live). "vendored" is not implemented yet and stops here with a
-          # configuration error: no report is written, so PR-02, PR-02-HX and PR-05 stay INFRA (never PASS).
+          # configuration error: no report is written, so PR-02, PR-02-HX and PR-05 stay ERROR (never PASS).
           python -m harnesslib semgrep-rules || exit 3
           # The product repo's own extra rules: <settings>/semgrep-rules/, when it exists.
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
@@ -275,8 +275,8 @@ jobs:
           python -m harnesslib semgrep-ignorefile --dir . || exit 3
           # --disable-nosem: a `nosemgrep` comment is no exception (suppressions.yml is the only place).
           # --verbose puts the skipped files in the report and --max-target-bytes 0 lifts the size limit:
-          # a C# file Semgrep leaves out is INFRA, never clean (3.3.0 fix I16). Its log stays out of the job log.
-          # A .semgrepignore file fails HX-SUPPRESS; a full scan of 0 files is INFRA (parse-semgrep).
+          # a C# file Semgrep leaves out is ERROR, never clean (3.3.0 fix I16). Its log stays out of the job log.
+          # A .semgrepignore file fails HX-SUPPRESS; a full scan of 0 files is ERROR (parse-semgrep).
           docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
              --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \
@@ -642,7 +642,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/checkov"   # outside the checkout (3.3.0 fix I3)
           # Checkov says nothing when --external-checks-dir is wrong: the custom checks just do not
-          # run. Scan the canary first; every custom check must fail on it, or stop (PR-07 INFRA).
+          # run. Scan the canary first; every custom check must fail on it, or stop (PR-07 ERROR).
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
             --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov-canary.json"
           python -m harnesslib checkov-canary --report "$RUNNER_TEMP/checkov-canary.json" || exit 3
@@ -814,7 +814,7 @@ jobs:
           elif [ "$n" -gt 0 ]; then
             python -m harnesslib finish HX-ACTIONLINT FAIL actionlint_errors --total 1 --new "$n" --detail "$(head -c 400 harness-out/actionlint.txt)"
           else
-            python -m harnesslib finish HX-ACTIONLINT INFRA actionlint_did_not_run --total 1 --detail "exit $code"
+            python -m harnesslib finish HX-ACTIONLINT ERROR actionlint_did_not_run --total 1 --detail "exit $code"
           fi
       - name: Record HX-SELFTEST
         if: always() && env.HARNESS_CENTRAL == '1'
@@ -1228,7 +1228,7 @@ jobs:
       - *harness
       - name: Run archive from verdict
         # No archive (the verdict job died or was cancelled before writing it): notify still runs and
-        # sends HX-RESULTS INFRA verdict_missing (harnesslib/verdict_missing.py). Only this job;
+        # sends HX-RESULTS ERROR verdict_missing (harnesslib/verdict_missing.py). Only this job;
         # "Final verdict" is the verdict job's own result and stays red.
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1242,7 +1242,7 @@ jobs:
           got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
           if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
             # Not the archive the verdict job wrote (3.3.0 fix M34): nothing is sent from it. Notify
-            # still runs and sends HX-RESULTS INFRA: verdict_unreadable when something was downloaded
+            # still runs and sends HX-RESULTS ERROR: verdict_unreadable when something was downloaded
             # and refused, verdict_missing when there was nothing (3.3.0, M15).
             for d in archive results findings; do
               if [ -e "$GITHUB_WORKSPACE/harness-out/$d" ]; then echo "HARNESS_ARCHIVE_REFUSED=yes" >> "$GITHUB_ENV"; break; fi
@@ -1252,7 +1252,7 @@ jobs:
             exit 3
           fi
       - name: Restore notify state
-        if: always()                   # also after a refused archive: notify sends the INFRA row (M15)
+        if: always()                   # also after a refused archive: notify sends the ERROR row (M15)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/notify

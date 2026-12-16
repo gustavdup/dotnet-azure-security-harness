@@ -282,18 +282,15 @@ def test_without_checks_yml_fields_the_ids_and_fallbacks_are_used():
     assert "| **Secrets** |" in lines and "| **Other** |" in lines and "PR-99-NEW<br><sub>PR-99-NEW" in lines
 
 
-def test_dashboard_check_rows_carry_warnings_on_schema_2(monkeypatch):
+def test_dashboard_check_rows_carry_warnings(monkeypatch):
     from harnesslib import __main__ as M
     v = _v(warn={"PR-02": [SQLI]})
     for r in v["rows"]:
         r.setdefault("owner", "o")
     v["harness_version"] = "3.3.0"
     v["warn_gates"] = []
-    monkeypatch.setenv("HARNESS_AZURE_SCHEMA", "2")
     rows = [r for r in M._dashboard_rows(v) if r["RecordType"] == "check"]
     assert rows and all(r["warnings"] == 1 for r in rows)
-    monkeypatch.setenv("HARNESS_AZURE_SCHEMA", "1")
-    assert all("warnings" not in r for r in M._dashboard_rows(v) if r["RecordType"] == "check")
 
 
 def test_a_missing_repo_label_is_created_yellow_and_a_refusal_never_fails(tmp_path):

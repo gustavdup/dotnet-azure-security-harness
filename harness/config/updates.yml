@@ -64,7 +64,7 @@
 # semgrep_rules: live | vendored
 #   live      the pr-gate fetches p/csharp and p/secrets from the Semgrep registry each run (default)
 #   vendored  a snapshot in the repo with a monthly update pull request. NOT YET IMPLEMENTED:
-#             choosing it stops the Semgrep job with a configuration error (PR-02 and PR-05 INFRA).
+#             choosing it stops the Semgrep job with a configuration error (PR-02 and PR-05 ERROR).
 version: 1
 
 semgrep_rules: live

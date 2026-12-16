@@ -216,7 +216,7 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         top = d["panels"]
         glossary = top[0]
         assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
-        for word in ("PASS", "INFRA", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
+        for word in ("PASS", "ERROR", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
             assert word in glossary["panels"][0]["options"]["content"], word
         stats = [p for p in top if p["type"] == "stat" and p["title"] != "Results schema: 3.3.0 columns missing"]
         assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
@@ -243,9 +243,9 @@ def test_roadmap_panels_are_where_the_roadmap_puts_them():
 
 
 def test_snapshot_panels_read_the_newest_complete_collection():
-    """Dependabot alerts: the newest nightly whose EST-07 ran (not INFRA). Pull requests: the newest
+    """Dependabot alerts: the newest nightly whose EST-07 ran (not ERROR). Pull requests: the newest
     collector run whose marker says PASS. Runs: one row per run and attempt (the window overlaps)."""
-    assert 'check_id == "EST-07" and outcome != "INFRA"' in B.VULNS
+    assert 'check_id == "EST-07" and outcome != "ERROR"' in B.VULNS
     assert 'source == "security_pr" and outcome == "PASS"' in B.PRS
     assert "by repo, run_id, attempt" in B.RUNS and "by repo, run_id, attempt" in B.PR_RUNS
     assert "by repo, run_id, attempt, check_id" in B.PR_CHECKS
@@ -292,7 +292,7 @@ def test_colours_are_value_mappings_never_green_by_default():
     words = B.STATUS_COLOURS
     assert words["Sev0"] == "red" and words["Sev1"] == "orange" and words["Sev2"] == "yellow"
     assert words["Sev3"] == "blue" and words["New"] == "red" and words["Acknowledged"] == "orange"
-    assert words["Closed"] == "green" and words["INFRA"] == "orange" and words["FAIL"] == "red"
+    assert words["Closed"] == "green" and words["ERROR"] == "orange" and words["FAIL"] == "red"
     assert words["MISSING"] == "orange" and words["OVERDUE"] == "red"
     for d in DASHES.values():
         for p in all_panels(d["panels"]):
@@ -318,7 +318,7 @@ def test_tables_sort_newest_first_page_and_colour_statuses():
     for p in tables:
         assert p["options"]["footer"]["enablePagination"] is True
         words = p["fieldConfig"]["defaults"]["mappings"][0]["options"]
-        assert {"PASS", "FAIL", "INFRA", "WARN", "NOT_CONFIGURED"} <= set(words)
+        assert {"PASS", "FAIL", "ERROR", "WARN", "NOT_CONFIGURED"} <= set(words)
     assert by_title(ACTION, "Pages sent (alerts that paged the on-duty person)")["options"]["sortBy"] == [
         {"displayName": "Time", "desc": True}]
 
@@ -330,17 +330,18 @@ def test_outcome_chart_series_have_fixed_colours_and_error_label():
                for o in p["fieldConfig"]["overrides"][1:]}
     assert colours == {"PASS": "green", "FAIL": "red", "BLOCK": "red", "ERROR": "orange", "WARN": "yellow",
                        "NOT_CONFIGURED": "text"}
-    assert '"INFRA", "ERROR"' in p["targets"][0]["azureLogAnalytics"]["query"]
+    q = p["targets"][0]["azureLogAnalytics"]["query"]
+    assert "iff(outcome" not in q   # no mapping: the stored word is shown
     g = by_title(ACTIVITY, "Pull request gate outcomes per day")
     colours = {o["matcher"]["options"]: o["properties"][0]["value"]["fixedColor"] for o in g["fieldConfig"]["overrides"][1:]}
     assert colours == dict(B.GATE_SERIES)
 
 
-def test_infra_is_shown_as_error():
-    assert B.STATUS_MAPPINGS[0]["options"]["INFRA"]["text"] == "ERROR"
+def test_error_is_stored_and_shown_as_error():
+    assert "text" not in B.STATUS_MAPPINGS[0]["options"]["ERROR"]
     status = next(v for v in HEALTH["templating"]["list"] if v["name"] == "status")
-    assert {"text": "ERROR", "value": "INFRA", "selected": False} in status["options"]
-    assert "ERROR** (stored as INFRA)" in B.GLOSSARY
+    assert {"text": "ERROR", "value": "ERROR", "selected": False} in status["options"]
+    assert "| **ERROR** |" in B.GLOSSARY and "stored as" not in B.GLOSSARY
 
 
 def test_heartbeat_takes_result_from_the_latest_run_per_repo():
@@ -408,7 +409,7 @@ def test_access_panels_read_only_columns_the_gh_access_rows_carry():
 
 def test_open_access_findings_keep_new_and_pending_high_first_from_the_newest_good_run():
     q = by_title(ACTION, "Open access findings (GH-ACCESS)")["targets"][0]["azureLogAnalytics"]["query"]
-    assert 'check_id == "GH-ACCESS" and outcome != "INFRA"' in q and 'RecordType == "access_entry"' in q
+    assert 'check_id == "GH-ACCESS" and outcome != "ERROR"' in q and 'RecordType == "access_entry"' in q
     assert '| where state in ("New", "Pending")' in q and "| order by Rank asc" in q
     keep = [r for r in ACCESS_ROWS if r["RecordType"] == "access_entry" and r["state"] in ("New", "Pending")]
     assert [r["dedup_key"].split(":")[1] for r in keep] == ["collaborator"]

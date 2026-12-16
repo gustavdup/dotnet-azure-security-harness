@@ -161,10 +161,10 @@ def test_a_broken_build_shows_the_first_compile_errors():
            "Build FAILED.\n")
     outs = S.split_dotnet_phase(S.parse_dotnet_log(log, 1, r"^CA\d+$"), "build", 1)
     ca = outs["PR-01-CA"]
-    assert ca.status == "INFRA" and ca.reason == "build_failed"
+    assert ca.status == "ERROR" and ca.reason == "build_failed"
     assert ca.findings == [{"file": "/w/src/App/Program.cs", "line": 12, "rule": "CS1002", "message": "CS1002: ; expected"}]
     assert "first error CS1002: ; expected at Program.cs:12" in ca.detail
-    v = {"overall": "INFRA", "rows": [{"check_id": "PR-01-CA", "name": "Build", "outcome": "INFRA", "reason": "build_failed",
+    v = {"overall": "ERROR", "rows": [{"check_id": "PR-01-CA", "name": "Build", "outcome": "ERROR", "reason": "build_failed",
                                        "findings": [{**ca.findings[0], "file": "src/App/Program.cs"}]}]}
     body = P.render(v, _hints(), _ctx())
     assert "  - `src/App/Program.cs:12`: CS1002: ; expected" in body

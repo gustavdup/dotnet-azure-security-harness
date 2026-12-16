@@ -251,7 +251,7 @@ secret can be read by any workflow on any branch that names it.
 | `ESTATE_READER_TOKEN` | Secret | same | Optional: a separate token for the alerts | EST-07 uses it first when set |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
-| `HARNESS_AZURE_SCHEMA` | Variable | Variables | Set by part 2 (2.10) after the 3.2.0 results template is deployed | Which rows the Azure Monitor sink may send (empty: only 3.1.x rows) |
+| `HARNESS_AZURE_SCHEMA` | Variable | Variables | Set by part 2 (2.10) after the 3.3.0 results template is deployed | Must be 3: below 3 nothing is sent to Azure and notify fails (the rules and dashboards of an older template read other words) |
 
 One token serves every reader (optional but recommended; full table in
 `harness/README.md#versions-and-updates`, "Reader tokens"): GitHub > your avatar > Settings > Developer settings > Fine-grained
@@ -261,12 +261,12 @@ tokens > Generate. Resource owner: the org. Repository access: only this repo. E
   **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
   Issues (labels), Contents (CODEOWNERS, `codeowners.floor`), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
-  permission makes the rows that need it INFRA, and the row names the permission to add (for
+  permission makes the rows that need it ERROR, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
   reported as the feature being off. When the repo belongs to an organisation, also give the
   organisation permission **Administration: Read**. GH-BASELINE reads the organisation's
   two-factor requirement with it (`access.two_factor_required`), and GH-ACCESS reads the
-  organisation's installed GitHub Apps. Without it those rows are INFRA. Alternatively, set
+  organisation's installed GitHub Apps. Without it those rows are ERROR. Alternatively, set
   `[access] require_two_factor = false` in baseline.toml and review two-factor in the
   organisation's settings by hand. On a personal account neither exists: both report
   NOT_CONFIGURED with the reason.
@@ -274,13 +274,13 @@ tokens > Generate. Resource owner: the org. Repository access: only this repo. E
   (Dependabot, code scanning and secret scanning alerts: Read, Metadata: Read). EST-07 takes it
   first when it is set.
 
-Without a token those checks report INFRA ("could not read"), never PASS. The nightly job asks for
+Without a token those checks report ERROR ("could not read"), never PASS. The nightly job asks for
 `vulnerability-alerts: read` on the job token (`GITHUB_TOKEN`), so EST-07 may read Dependabot
 alerts without a token. This worked on the public sample repo; check it on yours: if
 EST-07 says HTTP 403, add the token. Dependabot alerts must be switched on for the repo either way (1.4).
 
 **Token expiry.** HX-VERSIONS reads the expiry date GitHub sends back for each token and warns
-14 days before it. A rejected token (expired or revoked) is INFRA in HX-VERSIONS, with what to do. Rotate it before the
+14 days before it. A rejected token (expired or revoked) is ERROR in HX-VERSIONS, with what to do. Rotate it before the
 date: generate a new token with the same permissions and replace the secret.
 
 **For a team, prefer a GitHub App to a personal token.** A personal token belongs to one person:
@@ -368,7 +368,7 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
 python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP
 ```
 Every row should say `PASS` (or `SKIPPED` with a reason, for a setting your plan or tier does not
-have). A row that says `INFRA` ("could not read") needs a token with more rights: run `verify` as
+have). A row that says `ERROR` ("could not read") needs a token with more rights: run `verify` as
 a repo admin (that is what `BASELINE_TOKEN` gives the nightly).
 
 **Order: dry run now, apply after the merge.** Do steps 1 to 3 now. Run step 4 (`--apply`) and
@@ -470,7 +470,7 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 default branch.
 
 Without seeding, the first run sees every existing advisory as new. `--baseline-if-missing`
-protects you (it seeds and raises one INFRA alert instead of flooding), but a clean seed is
+protects you (it seeds and raises one ERROR alert instead of flooding), but a clean seed is
 quieter.
 
 1. Actions > advisory-watch > **Run workflow** > the default branch > tick "Seed the state" > Run.
@@ -501,7 +501,7 @@ own result in the pull request's checks list. A job is red when one of its check
 verdict, or could not finish. It stays green, with a warning, when the check's gate is still in
 warn mode. Findings show as annotations on the files. These job results help the author see what
 failed. Do not make them required: "Final verdict" applies the same rules and also fails on missing
-results, skipped tests and INFRA.
+results, skipped tests and ERROR.
 
 **Check:** open any pull request. The merge box lists "Final verdict" as required.
 
@@ -1066,7 +1066,7 @@ died; notify), hourly. The first two missed-run rules resolve themselves when th
 arrives; the third alerts once per run. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
 finding opened by the nightly or the watch (notify), an item past its due date (notify, hourly)
 and an actively exploited (KEV) item past its due date (page, hourly). The template's
-`schemaVersion` output is 2: set it as `HARNESS_AZURE_SCHEMA` in 2.10.
+`schemaVersion` output is 3: set it as `HARNESS_AZURE_SCHEMA` in 2.10.
 
 **Check:** portal > Monitor > **Dashboards with Grafana** > `security-harness` opens with the
 tiles at the top (3.1). From the command line:
@@ -1113,12 +1113,13 @@ gh variable set AZURE_TENANT_ID --repo $REPO --body "$(az account show --subscri
 gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUB"
 gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo $REPO --body "$DCR_ENDPOINT"
 gh variable set AZURE_MONITOR_DCR_ID --repo $REPO --body "$DCR_IMMUTABLE_ID"   # dcr-..., not the resource id
-gh variable set HARNESS_AZURE_SCHEMA --repo $REPO --body 2   # only once the 3.2.0 results template is deployed
+gh variable set HARNESS_AZURE_SCHEMA --repo $REPO --body 3   # only once the 3.3.0 results template is deployed
 ```
 
-`HARNESS_AZURE_SCHEMA` tells the workflows which rows the table accepts: the ingestion API drops
-columns the DCR does not declare, so 3.2.0 rows (pull request runs, Dependabot alerts and pull
-requests, finding issues) are sent only when it is 2 or more. `setup.sh` sets it on every repo
+`HARNESS_AZURE_SCHEMA` tells the workflows which template the workspace runs: the ingestion API
+drops columns the DCR does not declare, and the 3.3.0 rules and dashboards read ERROR (the old status word is gone)
+and BASELINE. Below 3 the notify step and the collectors send nothing to Azure and fail, naming the
+variable, until setup.sh has redeployed. `setup.sh` sets it on every repo
 with a federated credential on the identity, after the results deploy succeeds.
 
 These are identifiers, not secrets. If you ever delete and recreate the DCR, its immutable id
@@ -1206,7 +1207,7 @@ Action needed.
 | Dashboard | Where | Shows |
 | --- | --- | --- |
 | All | Top bar | Time range (default last 30 days), Data source, Subscription, Workspace, Repository, and the Workflow, Status, State (default Open) and Show filters where a panel uses them |
-| All | Row: What the words mean | Folded glossary: PASS, FAIL, INFRA, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, KEV, GHSA, due dates, draft and full gate runs, estimated minutes, the check id prefixes |
+| All | Row: What the words mean | Folded glossary: PASS, FAIL, ERROR, WARN, NOT_CONFIGURED, alert states, Sev0 to Sev4, page and notify, KEV, GHSA, due dates, draft and full gate runs, estimated minutes, the check id prefixes |
 | Action needed | Tiles | Open page alerts, main blocked, overdue Dependabot alerts, critical and high alerts, security pull requests waiting, suppressions expiring |
 | Action needed | Tables | Open alerts (pages first), what blocks the latest gate run on main, open critical and high Dependabot alerts (severity, KEV, due date, overdue), failed security updates, Dependabot security pull requests waiting for approval (verdict on the head commit, review decision), suppressions expiring in 14 days |
 | Action needed | Rows | Advisories (matches by severity and component, pages sent); Identity (Azure alerts): alerts fired by the harness rules, Entra and control-plane changes, escalation steps |
@@ -1254,9 +1255,8 @@ Nothing else is clickable: the data source's own "View in Azure Portal" links (t
 query, not the thing) are switched off on every field of every panel, and a column not in this
 table has no link.
 
-**ERROR** is what the dashboard shows for a check result stored as `INFRA`: the check could not
-run (permission, outage, timeout, no results). It is never a pass; fix the setup, not the code.
-The Status filter lists it as ERROR. **Heartbeat** shows each workflow's latest run with its
+**ERROR** (ERROR: could not run, not a pass): the check could not run (permission, outage,
+timeout, no results). It is never a pass; fix the setup, not the code. **Heartbeat** shows each workflow's latest run with its
 overall result, the newest run whose result is PASS ("Last success"), and the hours since the
 last completed run (PASS or FAIL).
 
@@ -1269,7 +1269,7 @@ never by threshold, so a word that is not listed stays uncoloured instead of gre
 | --- | --- |
 | Red | FAIL, BLOCK, LATE, CONFIG_ERROR, Open, New (nobody acknowledged it), Sev0, high, failed |
 | Dark red | critical |
-| Orange | ERROR (stored as INFRA), Acknowledged, Sev1, medium, pending |
+| Orange | ERROR, Acknowledged, Sev1, medium, pending |
 | Yellow | WARN, Sev2 |
 | Blue | BEHIND, Sev3, low |
 | Green | PASS, OK, Resolved, Closed, sent |
@@ -1418,7 +1418,7 @@ warn mode show WARN with their dates; checks that do not apply show NOT_CONFIGUR
 reason (for example PR-07 with `infra_dir: none`).
 
 **If it differs:** a gate shows PASS on a plant, or a scanner-native suppression hides a
-finding: the gate is broken, stop and investigate before relying on it. A gate shows INFRA:
+finding: the gate is broken, stop and investigate before relying on it. A gate shows ERROR:
 re-run once; if it repeats, see part 7.
 
 ### 5.2 Run the nightly and the watch by hand
@@ -1426,10 +1426,10 @@ re-run once; if it repeats, see part 7.
 Actions > nightly-estate > **Run workflow** (the default branch). Then the same for advisory-watch.
 
 **Expected:** both finish in under 15 minutes. The nightly summary lists EST-04 and EST-05 under
-"Not configured". Without the optional tokens, EST-07 and parts of GH-BASELINE show INFRA. The
+"Not configured". Without the optional tokens, EST-07 and parts of GH-BASELINE show ERROR. The
 watch shows PASS (or matches, sent to Teams).
 
-### 5.3 Feed outage, expect INFRA
+### 5.3 Feed outage, expect ERROR
 
 **Where:** your machine, in the harness clone from 1.1 (the `harness-main` environment only
 allows the default branch, so a drill branch cannot run the scheduled jobs). **Who:** any
@@ -1448,9 +1448,9 @@ developer.
    cat /tmp/drill/aw.result
    ```
 
-**Expected:** `[STATUS] INFRA ... cisa_kev feed could not be read`, and the result file says
-`STATUS=INFRA REASON=feed_infra`. It is never PASS. (Proven locally on 14 Dec 2026.) In Actions
-the same result goes through the aggregator, so the run turns red and Teams gets an INFRA post.
+**Expected:** `[STATUS] ERROR ... cisa_kev feed could not be read`, and the result file says
+`STATUS=ERROR REASON=feed_error`. It is never PASS. (Proven locally on 14 Dec 2026.) In Actions
+the same result goes through the aggregator, so the run turns red and Teams gets an ERROR post.
 
 To see it end to end in Actions (VERIFY): in a test copy of the harness, merge the broken URL to
 its default branch, run the watch by hand, then revert.
@@ -1588,7 +1588,7 @@ Pull request jobs are refused on purpose.
   from this version so the table and the DCR use the same names.
 - The first rows into a new table can take 15 minutes or more.
 
-### 7.3 INFRA from missing token permissions
+### 7.3 ERROR from missing token permissions
 
 EST-07 says `HTTP 403` or `404` for Dependabot alerts: check that Dependabot alerts are on (1.4),
 then add `BASELINE_TOKEN` with the alert permissions (1.2).
@@ -1598,14 +1598,14 @@ nightly job needs `actions: read` (it has it; check nobody removed it).
 ### 7.4 The Actions cache state was lost
 
 Caches unused for 7 days are deleted, and the repo cache limit is 10 GB. The watch re-seeds
-itself (`--baseline-if-missing`) and sends one INFRA alert saying so. Open alerts are forgotten,
+itself (`--baseline-if-missing`) and sends one ERROR alert saying so. Open alerts are forgotten,
 so a still-failing check is announced again as new. The dashboard history restarts. Nothing is
 lost from Log Analytics.
 
 ### 7.5 Teams returns 429 (too many requests)
 
 The notify step records the failed post and retries it on the next run. After 3 failed attempts
-the run reports INFRA. If it repeats, the channel is overloaded: check that pull request
+the run reports ERROR. If it repeats, the channel is overloaded: check that pull request
 failures are not being sent (they go to `summary` only) and that the watch was seeded (7.6).
 
 ### 7.6 First-run flood
@@ -1619,9 +1619,9 @@ A job did not upload its result files, often because it was cancelled or timed o
 failed jobs. If the same check is always missing, the job's `harness-results-*` artefact upload
 failed: check the job log.
 
-### 7.8 PR-06 or PR-06-SEC INFRA "no_trx_files", or PR-06-SEC FAIL "no_security_tests_found"
+### 7.8 PR-06 or PR-06-SEC ERROR "no_trx_files", or PR-06-SEC FAIL "no_security_tests_found"
 
-INFRA "no_trx_files": the build failed, so no tests ran. Fix the build first (PR-01 tells you
+ERROR "no_trx_files": the build failed, so no tests ran. Fix the build first (PR-01 tells you
 why). Note: a vulnerable package (PR-01) does not stop the build or the security tests; only a
 compile error or a failed locked restore does. The security tests job builds on its own, with
 NuGet Audit off, so a red build job never hides the security tests.
@@ -1692,7 +1692,7 @@ Part 3, Dashboard
 Part 5, Fire drill
 - [ ] Every plant blocked by its gate; scanner-native suppressions refused; the default branch passes
 - [ ] Nightly and watch run by hand
-- [ ] Feed outage gives INFRA
+- [ ] Feed outage gives ERROR
 - [ ] Expired suppression fails the verdict
 - [ ] Teams card received
 - [ ] SMS and voice confirmed by the people
@@ -1710,7 +1710,7 @@ Part 5, Fire drill
 | `AZURE_SUBSCRIPTION_ID` | Variable | Repo | For Azure | same | Subscription id |
 | `AZURE_MONITOR_DCR_ENDPOINT` | Variable | Repo | For Azure | same | `dcrEndpoint` output |
 | `AZURE_MONITOR_DCR_ID` | Variable | Repo | For Azure | same | `dcrImmutableId` output |
-| `HARNESS_AZURE_SCHEMA` | Variable | Repo | For Azure (3.2.0) | same | `schemaVersion` output (2) |
+| `HARNESS_AZURE_SCHEMA` | Variable | Repo | For Azure (3.3.0) | same | `schemaVersion` output (3) |
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Recommended | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | watch | `https://heartbeat.uptimerobot.com/...` |

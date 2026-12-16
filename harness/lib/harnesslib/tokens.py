@@ -9,7 +9,7 @@ first one that is set, then the job token:
     GH-BASELINE  BASELINE_TOKEN, then ESTATE_READER_TOKEN, then the job token
 
 A secret pasted with a trailing newline or spaces is cleaned before use (surrounding whitespace is
-never part of a GitHub token). When GitHub still refuses it, the check reports INFRA with a message
+never part of a GitHub token). When GitHub still refuses it, the check reports ERROR with a message
 that says what to do, never a bare exception name, and never the token or the request headers.
 """
 from __future__ import annotations

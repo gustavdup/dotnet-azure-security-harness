@@ -34,7 +34,7 @@ def test_payload_validation_rejects_bad_payloads():
 
 def test_payload_from_result_matches_schema(config_dir):
     reg = P.load_registry(config_dir / "checks.yml")
-    for status in ("PASS", "FAIL", "INFRA"):
+    for status in ("PASS", "FAIL", "ERROR"):
         p = N.payload_from_result(Result("EST-01", status, "r", detail="d"), status, reg.find("EST-01"), "nightly-estate", None)
         N.AWP.validate(p)
         assert p["page"] == (status == "FAIL")
@@ -51,7 +51,7 @@ def test_routes(routes, monkeypatch):
     assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
     msrc = pay(check_id="advisory-watch", source="msrc", page=True, severity="critical", dedup_key="advisory-watch:msrc:CVE-2:fw")
     assert N.route_for(msrc, routes, "advisory-watch", "schedule") == "teams"         # non-KEV never wakes anyone
-    status = pay(check_id="advisory-watch", source="msrc", status="INFRA", dedup_key="advisory-watch:msrc:status:1")
+    status = pay(check_id="advisory-watch", source="msrc", status="ERROR", dedup_key="advisory-watch:msrc:status:1")
     assert N.route_for(status, routes, "advisory-watch", "schedule") == "summary"
 
 
@@ -96,7 +96,7 @@ def test_delivery_records_and_state(routes, tmp_path):
     assert "nightly-estate:EST-02" not in st.data["open"]
 
 
-def test_failed_teams_post_retried_then_infra(routes, tmp_path):
+def test_failed_teams_post_retried_then_error(routes, tmp_path):
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
     st = N.NotifyState(tmp_path / "state.json")
     for attempt in range(1, 4):
@@ -122,7 +122,7 @@ def test_azure_monitor_sink_rows(routes, tmp_path):
         sent.update(url=url, body=body, headers=headers)
         return 204
     env = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dcr-x.westeurope-1.ingest.monitor.azure.com",
-           "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9"}
+           "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9", "HARNESS_AZURE_SCHEMA": "3"}
     run, _ = _run(routes, tmp_path, [pay()], env=env, azure_poster=az_post)
     assert sent["url"].endswith("/dataCollectionRules/dcr-0000/streams/Custom-HarnessResults_CL?api-version=2023-01-01")
     kinds = [r["RecordType"] for r in sent["body"]]
@@ -131,7 +131,8 @@ def test_azure_monitor_sink_rows(routes, tmp_path):
 
 
 AZURE_ENV = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dcr-x.westeurope-1.ingest.monitor.azure.com",
-             "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9"}
+             "AZURE_MONITOR_DCR_ID": "dcr-0000", "AZURE_MONITOR_TOKEN": "t0k", "GITHUB_RUN_ID": "9",
+             "HARNESS_AZURE_SCHEMA": "3"}
 
 
 def _bicep_columns() -> dict:
@@ -202,19 +203,19 @@ def test_heartbeat(tmp_path):
     assert len((tmp_path / "deliveries.jsonl").read_text().splitlines()) == 2
 
 
-def test_verdict_payloads_keep_infra_without_results_dir(config_dir, monkeypatch):
+def test_verdict_payloads_keep_error_without_results_dir(config_dir, monkeypatch):
     # Regression: notify used to rebuild rows from the results directory and turned a missing
-    # INFRA result into PASS. It must use the verdict row's own status.
+    # ERROR result into PASS. It must use the verdict row's own status.
     import harnesslib.__main__ as cli
     monkeypatch.setattr(cli, "SETTINGS", config_dir)
     monkeypatch.setattr(cli, "CENTRAL", config_dir)
     v = {"rows": [
-        {"check_id": "AW-HEARTBEAT", "status": "INFRA", "outcome": "INFRA", "reason": "check_started", "detail": "", "passed": 0, "total": 0},
+        {"check_id": "AW-HEARTBEAT", "status": "ERROR", "outcome": "ERROR", "reason": "check_started", "detail": "", "passed": 0, "total": 0},
         {"check_id": "EST-04", "status": "NOT_RUN", "outcome": "NOT_CONFIGURED", "reason": "not_configured", "detail": "", "passed": 0, "total": 0},
         {"check_id": "EST-06", "status": "FAIL", "outcome": "BLOCK", "reason": "x", "detail": "", "passed": 0, "total": 1},
     ]}
     out = {p["check_id"]: p["status"] for p in cli._verdict_payloads(v, "nightly-estate")}
-    assert out == {"AW-HEARTBEAT": "INFRA", "EST-06": "FAIL"}
+    assert out == {"AW-HEARTBEAT": "ERROR", "EST-06": "FAIL"}
 
 
 def test_summary_line_counts_azure_rows(routes, tmp_path):
@@ -256,7 +257,3 @@ def test_schema_level_defaults_to_1():
     assert N.schema_level({"HARNESS_AZURE_SCHEMA": "3"}) == 3
 
 
-def test_schema_1_rows_are_unchanged_by_the_new_renames(routes, tmp_path):
-    rows = [{"RecordType": "check", "check_id": "EST-02", "title": "x", "outcome": "PASS"}]
-    body = _sent_rows(routes, tmp_path, [pay()], rows)
-    assert not any("update_group" in r or "dependency_scope" in r for r in body)

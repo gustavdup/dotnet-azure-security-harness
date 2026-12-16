@@ -12,7 +12,7 @@
 // .harness/app.yml whose .csproj name matches `security_test_projects` (default `*.SecurityTests`,
 // `*.ProductionExposureTests`); `test_globs` limits where test projects are looked for.
 // Result rules: a failed test fails PR-06-SEC; a skipped or not-run test is a FAIL; a crash or a
-// build error of the test project is ERROR/INFRA (never a pass); no matching project is a FAIL
+// build error of the test project is ERROR (never a pass); no matching project is a FAIL
 // (no_security_tests_found).
 // ------------------------------------------------------------------------------------------------
 
