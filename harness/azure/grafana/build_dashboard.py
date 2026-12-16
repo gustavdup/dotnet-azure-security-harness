@@ -638,7 +638,7 @@ ACTION = [
                  "health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for "
                  "the response card, When for the run."),
     table("Main branch: what blocks the latest gate run", f"""{CHECK_NAMES}
-let latest = {T}
+let latestRun = {T}
 {STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
 {F_REPO}
@@ -647,7 +647,7 @@ let latest = {T}
 {T}
 {STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate"
-| join kind=inner (latest) on repo, run_id
+| join kind=inner (latestRun) on repo, run_id
 | where outcome in ("BLOCK", "FAIL", "INFRA")
 {NAMED}
 | project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,
@@ -722,7 +722,8 @@ prs
 SCHEMA_330 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
 
 HEALTH_TILES = [
-    stat("Checks in ERROR", f"""{LAST_ROW_STATE}
+    stat("Checks in ERROR", f"""{CHECK_NAMES}
+{LAST_ROW_STATE}
 {LATEST_CHECKS.replace(F_TIME, STATE_TIME)}
 | where outcome == "INFRA"
 | summarize Value = count(), link_value = take_any({RUN_URL})

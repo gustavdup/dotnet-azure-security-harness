@@ -8,7 +8,7 @@
 #   harness/azure/setup.sh --only dashboard     deploy only the three Grafana dashboards (with --config F --yes:
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
-#                                               turn on the two missed-run rules (after SETUP-GUIDE 2.11 passes):
+#                                               turn on the three missed-run rules (after SETUP-GUIDE 2.11 passes):
 #                                               redeploys harness/azure/results only, saves MISSED_RUN_RULES=yes
 #   harness/azure/setup.sh --adopt              existing install (before 3.2.0): read the names in the resource
 #                                               group and write them to setup.env, deploy nothing; the next
@@ -551,11 +551,12 @@ resolve_exports() {
   OTHER_W4="$(other_w4)"
   # Rules at the chosen frequency: W-6 and verdict failed on main (plus the open-finding rule); the 4 Entra rules (W-1, W-2, N-4,
   # N-8) with the Entra export; the 4 AzureActivity rules (W-3, W-4, N-5, N-6) when the workspace
-  # receives the Activity Log; the escalation rule. Plus the two hourly missed-run rules at USD 0.50
-  # when they are on (otherwise they are created disabled and not counted).
+  # receives the Activity Log; the escalation rule. Plus the three hourly missed-run rules at USD 0.50
+  # (advisory watch, nightly, a push to main with no gate result) when they are on (otherwise they
+  # are created disabled and not counted).
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
-  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 2 || echo 0 )
+  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
   nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
   TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
@@ -999,7 +1000,7 @@ PLAN
 only_missed_run_rules() {
   # Redeploys harness/azure/results/main.bicep with the missed-run rules on. It writes alert rules,
   # so this install's W-4 pages once: tell the on-call person first.
-  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed)) in $RG"
+  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing)) in $RG"
   say "   redeploys harness/azure/results/main.bicep only (table, DCR and dashboard unchanged); W-4 pages once"
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv 2>/dev/null || true)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv 2>/dev/null || true)"

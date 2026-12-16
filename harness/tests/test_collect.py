@@ -306,12 +306,19 @@ def _rules():
     return out
 
 
+# 3.3.0 (fix M15): the one rule a collector row fires. It fires on a pr-gate push run's workflow_run
+# row and is kept quiet only by check rows, which no collector sends.
+FIRED_BY_COLLECTOR = "harness-gate-result-missing"
+
+
 def test_no_alert_rule_can_fire_on_collector_rows():
     """Each rule either keeps one RecordType that no collector sends, or needs a due date, which no
     collector row carries (SEND_COLUMNS). harness-verdict-failed-main in particular reads check rows."""
     rules = _rules()
-    assert len(rules) == 7 and "harness-verdict-failed-main" in rules
+    assert len(rules) == 8 and "harness-verdict-failed-main" in rules
     for name, q in rules.items():
+        if name == FIRED_BY_COLLECTOR:
+            continue
         types = set(re.findall(r'RecordType == "(\w+)"', q))
         if types:
             assert not types & set(C.COLLECTOR_TYPES), name
@@ -534,3 +541,15 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
     assert ("OLD_CALLER", "text") in bd.GATE_SERIES and bd.STATUS_COLOURS["OLD_CALLER"] == "text"
     assert 'Gate !in ("DRAFT", "OLD_CALLER")' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
                                                             for p in bd.ACTIVITY_TILES if p["title"] == "Blocked runs %")
+
+
+def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages():
+    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    q = _rules()[FIRED_BY_COLLECTOR]
+    fire, _, quiet = q.partition("join kind=leftanti")
+    assert re.findall(r'RecordType == "(\w+)"', fire) == ["workflow_run"]
+    assert re.findall(r'RecordType == "(\w+)"', quiet) == ["check"]          # no collector type keeps it quiet
+    assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(1h)" in q
+    block = text[text.index(f"legacy: '{FIRED_BY_COLLECTOR}'"):]
+    block = block[:block.index("}")]
+    assert "actionGroup: notifyActionGroupId" in block and "severity: 2" in block

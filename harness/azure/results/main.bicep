@@ -115,7 +115,9 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 // (harnesslib/collect.py SEND_COLUMNS, tested in test_collect.py).
 //   finding_issue   the GitHub issue for a finding: issue_number, check_id, severity, kev, due, state
 // Rules below that read check rows (verdict failed on main, missed runs) filter on
-// RecordType == "check", so none of these new types can fire them or keep them quiet.
+// RecordType == "check", so none of these new types can fire them or keep them quiet. One rule
+// (main-verdict-missing, 3.3.0) fires on a workflow_run row of a pr-gate push with no check row:
+// a collector row can fire it, never keep it or another rule quiet.
 var columns = [
   { name: 'TimeGenerated', type: 'datetime' }
   { name: 'RecordType', type: 'string' }
@@ -303,7 +305,7 @@ module dashboard '../grafana/dashboard.bicep' = {
 // false until part E is done if you do not want that alert.
 // Overdue rules run every hour over 2 days and alert once per item (see overdueBase).
 
-@description('false: the two missed-run rules are created disabled (turn them on once GitHub sends rows).')
+@description('false: the three missed-run rules are created disabled (turn them on once GitHub sends rows).')
 param missedRunRulesEnabled bool = true
 
 @description('true: the three security rules (open critical or high alert, overdue item, overdue KEV item). Each costs about USD 0.50 a month (the open-alert rule follows evaluationFrequencyMinutes: USD 1.50 at 5 minutes).')
@@ -358,6 +360,28 @@ var rules = [
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
+    enabled: missedRunRulesEnabled
+    deploy: true
+  }
+  {
+    // A push to main whose gate run sent no result (3.3.0 fix M15): the nightly collector's
+    // workflow_run row for a completed pr-gate push run, with no check row of that run. notify sends
+    // HX-RESULTS INFRA itself when the verdict archive is missing; this catches the run whose notify
+    // job did not send at all (cancelled, runner lost, Azure refused). The only rule a collector row
+    // can fire: it reads workflow_run rows to fire and check rows to stay quiet, so a collector row
+    // can never keep it (or any other rule) quiet, and it goes to the notify group, never a page.
+    // Fires once per run: when its workflow_run row first arrives (the window overlaps). Push runs
+    // are never cancelled by concurrency (pr-gate.yml), so a missing result is never a superseded
+    // run. Seen after the next nightly (collect-runs), so within a day of the push.
+    legacy: 'harness-gate-result-missing'
+    suffix: 'main-verdict-missing'
+    display: 'Security harness: a push to main has no gate result (verdict job did not report)'
+    severity: 2
+    actionGroup: notifyActionGroupId
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(36h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(1h)'
+    window: 'P2D'
+    frequency: 'PT1H'
+    stateful: false
     enabled: missedRunRulesEnabled
     deploy: true
   }

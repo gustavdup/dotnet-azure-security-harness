@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, versions
+from . import dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -1025,6 +1025,11 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
 def cmd_notify(a):
     routes = notify.load_routes(S("alert-routes.yml"))
     payloads: list[dict] = []
+    # pr-gate on main with no usable verdict: send HX-RESULTS INFRA instead of nothing (M15).
+    vm = verdict_missing.synthetic_for(a.verdict, a.workflow, a.event)
+    if vm is not None:
+        a.verdict = a.rows_verdict = None
+        payloads += _verdict_payloads(vm, a.workflow)
     if a.verdict and Path(a.verdict).exists():
         payloads += _verdict_payloads(json.loads(Path(a.verdict).read_text(encoding="utf-8")), a.workflow)
     for jl in a.payloads or []:
@@ -1036,6 +1041,8 @@ def cmd_notify(a):
     # rows are not sent as payloads (the advisory watch sends per-advisory payloads instead).
     rows_src = a.verdict or a.rows_verdict
     rows = _dashboard_rows(json.loads(Path(rows_src).read_text(encoding="utf-8"))) if rows_src and Path(rows_src).exists() else []
+    if vm is not None:
+        rows = _dashboard_rows(vm)
     ver = Path(a.archive) / "versions.json"
     if ver.exists():
         rows += _versions_rows(json.loads(ver.read_text(encoding="utf-8")))

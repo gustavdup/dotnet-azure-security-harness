@@ -29,7 +29,9 @@ no alert rule reads pr_run or pr_check.
 
 Every row is a new RecordType (COLLECTOR_TYPES). The alert rules in
 harness/azure/results/main.bicep read RecordType check or alert, or need a due date, which no
-collector row carries (SEND_COLUMNS): none of them can fire on, or be kept quiet by, these rows.
+collector row carries (SEND_COLUMNS): none of them can be kept quiet by these rows, and only one
+can fire on them (main-verdict-missing, 3.3.0: a pr-gate push run's workflow_run row with no check
+row of that run; it notifies, never pages).
 The sender enforces both: a row of another type, or a column not listed for its type, is dropped.
 
 Every collector writes one inbox_snapshot marker row (outcome PASS or INFRA), so "no rows" on the

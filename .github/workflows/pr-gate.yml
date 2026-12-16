@@ -1192,6 +1192,10 @@ jobs:
       - *setup-python
       - *harness
       - name: Run archive from verdict
+        # No archive (the verdict job died or was cancelled before writing it): notify still runs and
+        # sends HX-RESULTS INFRA verdict_missing (harnesslib/verdict_missing.py). Only this job;
+        # "Final verdict" is the verdict job's own result and stays red.
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-run-pr-gate-${{ github.run_id }}
@@ -1218,12 +1222,15 @@ jobs:
           # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
           allow-no-subscriptions: true
       - name: Logs Ingestion token
-        if: env.AZURE_ON == 'true'
+        if: always() && env.AZURE_ON == 'true'
         run: |
           t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
           echo "::add-mask::$t"
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
       - id: notify
+        # Also after a failed Azure login: Teams needs nothing from Azure, and notify reports Azure
+        # as not delivered (the failed login step keeps the job red).
+        if: always()
         env:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
