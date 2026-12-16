@@ -1,0 +1,16 @@
+# Release settings for the harness repo (harness/README.md#releasing-the-harness). Changed only by a reviewed pull
+# request; the release workflow and harnesslib.releasecheck read it.
+#
+# attestation: required | unavailable
+#   required    (default) the release workflow attests the image's build provenance and its SBOM
+#               (GitHub artifact attestations), and releasecheck verifies both against the main
+#               commit the image was built from. GitHub offers artifact attestations on public
+#               repos on every current plan, and on private or internal repos only on GitHub
+#               Enterprise Cloud. On a private repo on Free, Pro or Team the attest step fails and
+#               the release stops.
+#   unavailable the repo cannot use attestations (private repo, plan without them). The release
+#               skips the attest steps; every other release check still runs; releasecheck shows
+#               the attestation row as NOT_CONFIGURED (never PASS), and the GitHub release notes say
+#               "Not attested: <reason>". attestation_unavailable_reason is then required.
+attestation: required
+attestation_unavailable_reason: ""
