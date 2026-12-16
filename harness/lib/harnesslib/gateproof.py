@@ -1,0 +1,257 @@
+"""GH-GATEPROOF: every merge and every main commit had a real gate run (3.3.1, G1, F-NEW-1, F-NEW-2).
+
+The required check "Final verdict" is a name. Any workflow with `checks: write` can post a check
+of that name, and a workflow on another branch is not in the pull request's diff, so WF-01 and the
+CODEOWNERS floor never see it. It counts whenever the real check is absent: the head commit says
+`[skip ci]`, the gate run was cancelled or deleted, or the fake lands before the real one exists
+(harness/README.md, required check trust). A merge or squash commit with `[skip ci]` likewise
+starts no push run on the default branch, so the main-branch alert rules never see it.
+
+This nightly check reads the Actions API (actions: read, contents: read, pull-requests: read; the
+nightly's job token has all three), never the check list, so a posted check proves nothing here:
+
+- Every pull request merged into the default branch in the window: the newest pr-gate run
+  (event pull_request) for its head commit must have exactly one outer job "Final verdict" that
+  succeeded. None (no run, a draft run only, a red or cancelled run, no "Final verdict" job) is
+  FAIL final_verdict_not_from_gate: the green check that let it merge did not come from the gate,
+  or an administrator merged past a red one.
+- Every update of the default branch in the window (the repository activity list: push, force
+  push, pull request merge, merge queue merge; its `after` commit) must have a pr-gate push run on
+  that branch, any conclusion (a red one is the main-verdict-failed alert's business). None is FAIL
+  main_commit_without_gate_run. One exception: a pull request merge made by auto-merge that the
+  job token armed (actor github-actions[bot]) starts no workflow at all (GitHub does not start
+  runs for events of the job token), so its push run is never there; it passes when that pull
+  request's own head has a real green "Final verdict", and the detail notes it.
+- A run that has not finished yet counts as present; updates from the last SETTLE_MINUTES are left
+  for the next night.
+- Anything GitHub does not answer (an HTTP error, an unexpected body, more than MAX_ITEMS in the
+  window) is ERROR github_api_error, never a pass. A FAIL wins over it and says "also ERROR".
+
+The harness repo's own gate is gate.yml (collect._gate_stems). The gate workflow is matched by its
+file path, never by its display name.
+
+    python -m harnesslib.gateproof [--days 2]
+
+Locked (policy.LOCKED): rollout.yml can never make it warn.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+from . import collect
+from .scanners import Outcome
+
+CHECK_ID = "GH-GATEPROOF"
+WINDOW_DAYS = 2            # two nights, so one missed night loses nothing (as the collector)
+SETTLE_MINUTES = 15        # updates this new may not have their run listed yet: next night
+MAX_ITEMS = 150            # merged pull requests, and default-branch updates, per night (2 calls a pull request)
+MAX_PAGES = 10
+UPDATE_TYPES = ("push", "force_push", "pr_merge", "merge_queue_merge")
+JOB_TOKEN_ACTOR = "github-actions[bot]"
+FINAL = collect.FINAL_CHECK
+
+
+class Unreadable(Exception):
+    """A GitHub answer the check cannot use: ERROR, never PASS."""
+
+
+def _ts(s) -> datetime | None:
+    return collect._ts(s)
+
+
+def _pages(get_page, path: str, key: str | None = None):
+    """Every item of a GitHub list (Link pagination), at most MAX_PAGES pages."""
+    n = 0
+    while path and n < MAX_PAGES:
+        status, body, nxt = get_page(path)
+        items = body.get(key) if (key and isinstance(body, dict)) else body
+        if status != 200 or not isinstance(items, list):
+            raise Unreadable(f"GET {path.split('?')[0]}: HTTP {status}")
+        yield from (i for i in items if isinstance(i, dict))
+        path, n = nxt, n + 1
+
+
+def _gate_runs(get_page, repo: str, sha: str, event: str) -> list[dict]:
+    """The gate's runs for one commit and event, newest first."""
+    q = urllib.parse.urlencode({"head_sha": sha, "event": event, "per_page": 100})
+    status, body, _ = get_page(f"/repos/{repo}/actions/runs?{q}")
+    if status != 200 or not isinstance(body, dict) or not isinstance(body.get("workflow_runs"), list):
+        raise Unreadable(f"runs of {sha[:12]}: HTTP {status}")
+    runs = [r for r in body["workflow_runs"] if isinstance(r, dict) and r.get("event") == event
+            and r.get("head_sha") == sha and collect._stem(r.get("path")) in collect._gate_stems()]
+    return sorted(runs, key=lambda r: (int(r.get("id") or 0), int(r.get("run_attempt") or 1)), reverse=True)
+
+
+def head_verdict(get_page, repo: str, sha: str) -> str:
+    """The real "Final verdict" of a pull request head, from the Actions jobs of its newest gate run:
+    PASS, or what it was instead (NONE no gate run, RUNNING, DRAFT, MISSING no outer job we know,
+    FAIL, CANCELLED, ...)."""
+    runs = _gate_runs(get_page, repo, sha, "pull_request")
+    if not runs:
+        return "NONE"
+    run = runs[0]
+    if run.get("status") != "completed":
+        return "RUNNING"
+    attempt = int(run.get("run_attempt") or 1)
+    jobs = list(_pages(get_page, f"/repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100", "jobs"))
+    mode, job = collect._gate_job(jobs)
+    if mode == "draft":
+        return "DRAFT"
+    if job is None:
+        return "MISSING"
+    return collect.CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
+
+
+def _push_run(get_page, repo: str, sha: str, branch: str) -> bool:
+    return any(r.get("head_branch") == branch for r in _gate_runs(get_page, repo, sha, "push"))
+
+
+def push_run_shas(get_page, repo: str, branch: str, since: datetime) -> tuple[set[str], bool]:
+    """(commits with a gate push run on branch created since `since`, complete). One listing instead
+    of a lookup per commit (the job token has 1000 calls an hour for the whole nightly). complete is
+    False when the list was longer than MAX_PAGES pages: the commits not found are then looked up
+    one by one."""
+    q = urllib.parse.urlencode({"event": "push", "branch": branch, "created": f">={since:%Y-%m-%d}", "per_page": 100})
+    path, n, shas = f"/repos/{repo}/actions/runs?{q}", 0, set()
+    while path and n < MAX_PAGES:
+        status, body, path = get_page(path)
+        if status != 200 or not isinstance(body, dict) or not isinstance(body.get("workflow_runs"), list):
+            raise Unreadable(f"push runs of {branch}: HTTP {status}")
+        shas |= {str(r.get("head_sha")) for r in body["workflow_runs"] if isinstance(r, dict) and r.get("event") == "push"
+                 and r.get("head_branch") == branch and collect._stem(r.get("path")) in collect._gate_stems()}
+        n += 1
+    return shas, not path
+
+
+WHY = {"NONE": "no gate run", "RUNNING": "gate still running", "DRAFT": "a draft run only, never the full gate",
+       "MISSING": f"no '{FINAL}' job in the gate run", "FAIL": f"the gate's '{FINAL}' failed",
+       "CANCELLED": "the gate run was cancelled", "SKIPPED": f"the gate's '{FINAL}' was skipped"}
+
+
+def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS) -> Outcome:
+    """get_page(path) -> (status, JSON, next path or None)."""
+    cutoff = now - timedelta(days=days)
+    settled = now - timedelta(minutes=SETTLE_MINUTES)
+    notes: list[str] = []
+    try:
+        status, info, _ = get_page(f"/repos/{repo}")
+        branch = info.get("default_branch") if status == 200 and isinstance(info, dict) else None
+        if not branch:
+            raise Unreadable(f"repository: HTTP {status}")
+        # Pull requests merged into the default branch in the window (updated_at >= merged_at, so
+        # the first page older than the window ends the list).
+        merged: list[dict] = []
+        q = urllib.parse.urlencode({"state": "closed", "base": branch, "sort": "updated", "direction": "desc", "per_page": 100})
+        for p in _pages(get_page, f"/repos/{repo}/pulls?{q}"):
+            if (_ts(p.get("updated_at")) or now) < cutoff:
+                break
+            at = _ts(p.get("merged_at"))
+            if at and cutoff <= at <= settled:
+                merged.append(p)
+        # Updates of the default branch in the window, newest first.
+        updates: list[dict] = []
+        q = urllib.parse.urlencode({"ref": f"refs/heads/{branch}", "direction": "desc", "per_page": 100})
+        for a in _pages(get_page, f"/repos/{repo}/activity?{q}"):
+            at = _ts(a.get("timestamp"))
+            if at is None:
+                raise Unreadable("activity: an entry without a timestamp")
+            if at < cutoff:
+                break
+            if a.get("activity_type") in UPDATE_TYPES and at <= settled:
+                updates.append(a)
+        if len(merged) > MAX_ITEMS or len(updates) > MAX_ITEMS:
+            raise Unreadable(f"{len(merged)} merged pull requests and {len(updates)} updates of {branch} in {days} days; "
+                             f"at most {MAX_ITEMS} of each are checked a night")
+    except Unreadable as exc:
+        return Outcome("ERROR", "github_api_error", detail=f"{exc}. The gate runs could not be checked; never a pass")
+
+    infra: list[str] = []
+    not_from_gate: list[str] = []
+    no_run: list[str] = []
+    green_heads: dict[str, bool] = {}   # merge commit -> its pull request head had a real green verdict
+    checked = 0
+    for p in merged:
+        sha = str((p.get("head") or {}).get("sha") or "")
+        num = p.get("number")
+        if not sha:
+            infra.append(f"pull request #{num}: no head commit")
+            continue
+        try:
+            v = head_verdict(get_page, repo, sha)
+        except Unreadable as exc:
+            infra.append(f"pull request #{num}: {exc}")
+            continue
+        checked += 1
+        if p.get("merge_commit_sha"):
+            green_heads[str(p["merge_commit_sha"])] = v == "PASS"
+        if v == "PASS":
+            continue
+        if v == "RUNNING":
+            notes.append(f"#{num} merged while its gate run was still running; checked again next night")
+            continue
+        not_from_gate.append(f"#{num} head {sha[:12]} merged {str(p.get('merged_at'))[:16]}: {WHY.get(v, v.lower())}")
+    try:
+        with_run, complete = push_run_shas(get_page, repo, branch, cutoff - timedelta(days=1)) if updates else (set(), True)
+    except Unreadable as exc:
+        infra.append(str(exc))
+        updates, with_run, complete = [], set(), True
+    for a in updates:
+        sha = str(a.get("after") or "")
+        if not sha:
+            infra.append("activity: an update without its commit")
+            continue
+        try:
+            ok = sha in with_run or (not complete and _push_run(get_page, repo, sha, branch))
+        except Unreadable as exc:
+            infra.append(f"{branch} {sha[:12]}: {exc}")
+            continue
+        checked += 1
+        if ok:
+            continue
+        actor = str((a.get("actor") or {}).get("login") or "?")
+        kind = str(a.get("activity_type"))
+        if kind == "pr_merge" and actor == JOB_TOKEN_ACTOR and green_heads.get(sha):
+            notes.append(f"{branch} {sha[:12]}: merged by auto-merge armed with the job token (GitHub starts no run for "
+                         "it); its pull request head had a real green verdict")
+            continue
+        no_run.append(f"{branch} {sha[:12]} ({kind.replace('_', ' ')} by {actor}, {str(a.get('timestamp'))[:16]})")
+    total = checked + len(infra)
+    head = f"{len(merged)} merged pull requests and {len(updates)} updates of {branch} in the last {days} days"
+    tail = ("; " + "; ".join(notes[:3])) if notes else ""
+    if not_from_gate or no_run:
+        parts = []
+        if not_from_gate:
+            parts.append(f"merged without a real '{FINAL}' from the gate: " + "; ".join(not_from_gate[:4]))
+        if no_run:
+            parts.append(f"no gate run on {branch}: " + "; ".join(no_run[:4]))
+        reason = "final_verdict_not_from_gate" if not_from_gate else "main_commit_without_gate_run"
+        detail = ". ".join(parts) + f". {head}{tail}" + (f" (also ERROR: {'; '.join(infra[:3])})" if infra else "")
+        bad = len(not_from_gate) + len(no_run)
+        return Outcome("FAIL", reason, total - bad - len(infra), total, new_findings=bad, detail=detail,
+                       findings=[{"file": None, "line": None, "rule": "final_verdict_not_from_gate", "message": m}
+                                 for m in not_from_gate]
+                       + [{"file": None, "line": None, "rule": "main_commit_without_gate_run", "message": m} for m in no_run])
+    if infra:
+        return Outcome("ERROR", "github_api_error", detail=("; ".join(infra[:4]) + f". {head}")[:400])
+    return Outcome("PASS", "ok", checked, checked, detail=f"{head}: each had a real gate run{tail}")
+
+
+def main(argv=None) -> int:
+    """python -m harnesslib.gateproof [--days N]: one GH-GATEPROOF run (job token, GH_API_TOKEN)."""
+    from . import __main__ as M
+
+    ap = argparse.ArgumentParser(prog="harnesslib.gateproof")
+    ap.add_argument("--days", type=int, default=WINDOW_DAYS, help=f"look back this many days (default {WINDOW_DAYS})")
+    a = ap.parse_args(argv)
+    if not 1 <= a.days <= 30:
+        ap.error("--days must be 1 to 30")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    return M._with_start(CHECK_ID, lambda: check(M.gh_get_page, repo, datetime.now(timezone.utc), a.days))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

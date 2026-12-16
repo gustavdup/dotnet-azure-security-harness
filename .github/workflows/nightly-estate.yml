@@ -10,6 +10,7 @@
 #   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
 #   GH-BASELINE   repo-baseline verify (settings drift)
 #   GH-ACCESS     access drift: collaborators, deploy keys, webhooks, apps, runners new since the last run
+#   GH-GATEPROOF  every merge had a real gate run (Final verdict job of a pr-gate run), every main commit a push run
 #   AW-HEARTBEAT  the advisory watch succeeded in the last 10 hours
 #   HX-VERSIONS   versions and updates: every Dependabot job ran in 8 days, no security fix
 #                 waiting, pins compared with the latest releases (harness/versions.yml),
@@ -89,8 +90,8 @@ jobs:
     environment: harness-main
     permissions:
       contents: read
-      actions: read            # AW-HEARTBEAT and HX-VERSIONS read workflow runs (Dependabot "dynamic" runs too)
-      pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age
+      actions: read            # AW-HEARTBEAT, HX-VERSIONS and GH-GATEPROOF read workflow runs (Dependabot "dynamic" runs too)
+      pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age; GH-GATEPROOF: merged ones
       security-events: read    # EST-07 code scanning alerts (Tier 1)
       vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
       deployments: read        # EST-05 deployment records
@@ -311,6 +312,15 @@ jobs:
           path: harness-state/access
           key: harness-access-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
       # ---- end GH-ACCESS ------------------------------------------------------------------------
+      # GH-GATEPROOF (3.3.1, harnesslib/gateproof.py): every pull request merged to the default
+      # branch in the last two days had a real green "Final verdict" job in a pr-gate run, and every
+      # update of the default branch had a pr-gate push run. Read from the Actions jobs, never the
+      # check list (another workflow can post a check named "Final verdict"). Job token only.
+      - name: GH-GATEPROOF every merge had a real gate run
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.gateproof
       # Optional checks: each step is named on or off from estate.yml, so an off check is visible
       # by name in the run, and the run summary lists it under "Not running in this repo" with why
       # and how to turn it on. An off check records NOT_CONFIGURED; it is never a pass.
