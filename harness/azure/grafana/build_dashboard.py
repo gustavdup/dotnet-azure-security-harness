@@ -423,17 +423,29 @@ LAST_ROW_STATE = LAST_ROW.replace(F_TIME, STATE_TIME)
 # Heartbeat table start from this list for every repo that sent any row in STATE_DAYS, so a
 # workflow that never sent a row, or went quiet before the time range, is LATE, not missing.
 SCHEDULED = (("advisory-watch", 10), ("nightly-estate", 26))
+# A run counts as completed when its overall is PASS, FAIL or BASELINE (3.3.0 final, R3-14: the
+# first GH-ACCESS night is BASELINE, a completed run, never LATE).
+COMPLETED = '("PASS", "FAIL", "BASELINE")'
+# Repos whose advisory watch runs once a day (the harness repo itself; 3.3.0 final, R3-8): limit
+# DAILY_WATCH_HOURS, as AW-HEARTBEAT (estate.CENTRAL_WATCH_MAX_HOURS). The list is a marker that
+# dashboard.bicep replaces with its dailyWatchRepos parameter (setup.sh: DAILY_WATCH_REPOS); left
+# as it is (a hand import) it matches no repo.
+DAILY_WATCH_MARKER = "'harness-daily-watch-repos'"
+DAILY_WATCH_HOURS = 30
+DAILY_WATCH = f"dynamic([{DAILY_WATCH_MARKER}])"
+WATCH_HOURS = f'iff(repo in~ ({DAILY_WATCH}), {DAILY_WATCH_HOURS}, {dict(SCHEDULED)["advisory-watch"]})'
 EXPECTED_LETS = f"""let expected = union {", ".join(f'(print workflow = "{w}", ExpectedHours = {h})' for w, h in SCHEDULED)};
 let repos = {T} {STATE_TIME} | where isnotempty(repo) {F_REPO} | distinct repo;
 let completed = {T}
 {STATE_TIME}
 | where RecordType == "check" and isnotempty(run_id)
 {F_REPO}
-| summarize LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")) by repo, workflow;
+| summarize LastCompleted = maxif(TimeGenerated, overall in {COMPLETED}) by repo, workflow;
 let expectedRuns = repos
 | extend k = 1
 | join kind=inner (expected | extend k = 1) on k
 | project repo, workflow, ExpectedHours
+| extend ExpectedHours = iff(workflow == "advisory-watch", {WATCH_HOURS}, ExpectedHours)
 | join kind=leftouter completed on repo, workflow
 | project repo, workflow, ExpectedHours, LastCompleted
 | where $__contains(workflow, $workflow);"""
@@ -567,12 +579,13 @@ ACCESS = f"""let accessRun = {T}
 ACTION_TILES = [
     stat("Open page alerts", f"""{T}
 {STATE_TIME}
-| where RecordType == "alert" and route == "page"
+| where RecordType == "alert"
 {F_ALL}
-| summarize arg_max(TimeGenerated, state) by dedup_key
-| where state == "Open"
+| summarize arg_max(TimeGenerated, state), paged = countif(route == "page") by dedup_key
+| where paged > 0 and state == "Open"
 | summarize Value = count()
-| extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open "
+| extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open: the "
+         "newest row of the alert, whatever its route (a Resolved row is sent with route teams), is Open "
          f"(last {STATE_DAYS} days, whatever the time range). Click: Azure Monitor alerts.", "Azure Monitor alerts", state=True),
     stat("Main blocked", f"""{LAST_ROW_STATE}
 {T}
@@ -781,7 +794,8 @@ HEALTH_TILES = [
 {EXPECTED_RUNS}
 | where LastCompleted < now() - ExpectedHours * 1h
 | summarize Value = count(), link_value = take_any({WORKFLOW_URL})""", pos(4, 0, 4, 4),
-         "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, nightly 26), "
+         "Scheduled workflows with no completed run (PASS, FAIL or BASELINE) within their interval (advisory watch 10 "
+         "hours, 30 for a repo whose watch runs once a day, nightly 26), "
          "for every repo that sent rows in 90 days: a workflow that never sent a row, or stopped before the time "
          "range, counts too. Click: its runs.", "Workflow runs", state=True),
     stat("Collectors failing", f"""{LAST_ROW}
@@ -835,8 +849,8 @@ HEALTH = [
 {F_ALL}
 | summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id
 | summarize arg_max(TimeGenerated, run_id, Overall, run_url),
-    LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in ("PASS", "FAIL")) by repo, workflow
-| extend ExpectedHours = case(workflow == "advisory-watch", 10, workflow == "pr-gate", int(null), 26)
+    LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in {COMPLETED}) by repo, workflow
+| extend ExpectedHours = case(workflow == "advisory-watch", {WATCH_HOURS}, workflow == "pr-gate", int(null), 26)
 | extend HoursSince = round((now() - LastCompleted) / 1h, 1)
 | extend Freshness = case(isnull(ExpectedHours), "", isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
 | union (expectedRuns | where isnull(LastCompleted) | extend Freshness = "LATE")
@@ -847,7 +861,7 @@ HEALTH = [
     link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")
 | order by Freshness desc, Repository asc, Workflow asc""", pos(0, 4, 24, 8),
           "Latest run: the newest run of the workflow and its overall result. LATE: no "
-          "completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click "
+          "completed run (PASS, FAIL or BASELINE) within the expected interval (pr-gate runs on demand: no interval). Click "
           "Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
           links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
                  "Last success": ("link_success", "Successful runs")}, dashboard_time=False),

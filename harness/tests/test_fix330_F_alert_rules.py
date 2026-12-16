@@ -80,8 +80,9 @@ def test_source_silent_rules():
     res = text[text.index("resource silentAlertRules"):]
     res = res[:res.index("\n}]")]
     b, c = _block(silent, "harness-w4b-audit-logs-silent"), _block(silent, "harness-w4c-activity-log-silent")
-    assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(24h)" in b and "window: 'P1D'" in b
-    assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(2d)" in c and "window: 'P2D'" in c
+    # 3.3.0 final (R3-20): the silence is a parameter (hours, 48 by default), the window the 2-day maximum.
+    assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(${auditLogsSilentHours}h)" in b and "window: 'P2D'" in b
+    assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(${activityLogSilentHours}h)" in c and "window: 'P2D'" in c
     for q in re.findall(r"query: '([^']*)'", silent):
         # A table that is missing altogether (the export never existed or was removed) also fires.
         assert q.startswith("union isfuzzy=true (") and q.endswith("| where rows == 0")
@@ -112,7 +113,10 @@ def test_w1_lists_the_privileged_roles_and_role_assignable_groups():
 
 def test_w2_sees_a_federated_credential_on_an_application():
     w2 = _block(ALERTS.read_text(), "harness-w2-sp-credential-added")
-    assert 'has "FederatedIdentityCredentials"' in w2 and "VERIFY" in w2
+    # 3.3.0 final: the property name is confirmed (no VERIFY left on W-2); W-1's group field keeps one.
+    assert 'has "FederatedIdentityCredentials"' in w2 and "VERIFY" not in w2 and "confirmed" in w2
+    w1 = _block(ALERTS.read_text(), "harness-w1-priv-role-added")
+    assert "VERIFY the\n    // property name Group.DisplayName" in w1 and "PIM activation)\" is a PIM service event" in w1
 
 
 def test_w3_sees_publish_profile_keys_and_functions():
