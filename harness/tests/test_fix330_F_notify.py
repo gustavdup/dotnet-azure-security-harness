@@ -89,41 +89,19 @@ def test_synthetic_verdict_is_in_the_aggregator_format():
     assert VM.problem(None) == (VM.MISSING, VM.problem(None)[1])
 
 
-# The seal (verdict job output verdict-sha256, passed by the notify step as HARNESS_VERDICT_SHA256).
-def _sha(text):
-    import hashlib
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-
-def test_a_sealed_verdict_is_used(tmp_path, monkeypatch):
-    good = _good_verdict()
-    monkeypatch.setenv(VM.SEAL_ENV, _sha(good).upper())
-    code, payloads, checks = _notify(tmp_path, good)
-    assert {c["overall"] for c in checks} == {"PASS"}
-
-
-def test_a_verdict_changed_after_its_seal_sends_verdict_unreadable_never_pass(tmp_path, monkeypatch):
-    """A well-formed PASS verdict that is not the file the verdict job sealed (a replaced archive)."""
-    monkeypatch.setenv(VM.SEAL_ENV, _sha(_good_verdict(overall="FAIL")))
-    code, payloads, checks = _notify(tmp_path, _good_verdict())
+# A's digest step (harness/bin/archive-digest.sh, verdict job output archive-digest) removes an
+# archive that does not match and sets HARNESS_ARCHIVE_REFUSED=yes: notify still reaches a channel.
+def test_a_refused_archive_sends_verdict_unreadable_never_pass(tmp_path, monkeypatch):
+    monkeypatch.setenv(VM.REFUSED_ENV, "yes")
+    code, payloads, checks = _notify(tmp_path)                     # the step removed the archive
+    _assert_synthetic(payloads, checks, "verdict_unreadable")
+    code, payloads, checks = _notify(tmp_path / "kept", _good_verdict())   # even if a PASS file is still there
     _assert_synthetic(payloads, checks, "verdict_unreadable")
     assert all(p["status"] != "PASS" for p in payloads)
 
 
-def test_no_seal_from_the_verdict_job_sends_verdict_unreadable(tmp_path, monkeypatch):
-    monkeypatch.setenv(VM.SEAL_ENV, "")
+def test_the_refusal_flag_is_only_yes(tmp_path, monkeypatch):
+    monkeypatch.setenv(VM.REFUSED_ENV, "")
     code, payloads, checks = _notify(tmp_path, _good_verdict())
-    _assert_synthetic(payloads, checks, "verdict_unreadable")
-
-
-def test_the_workflow_wires_the_seal():
-    import yaml
-    wf = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text())
-    jobs = wf["jobs"]
-    assert jobs["verdict"]["outputs"]["verdict-sha256"] == "${{ steps.verdict-seal.outputs.sha }}"
-    seal = next(s for s in jobs["verdict"]["steps"] if s.get("id") == "verdict-seal")
-    assert seal["if"] == "always()" and "sha256sum" in seal["run"]
-    names = [s.get("id") or s.get("name") for s in jobs["verdict"]["steps"]]
-    assert names.index("verdict-seal") < names.index("Run archive")      # sealed before it is uploaded
-    step = next(s for s in jobs["notify"]["steps"] if s.get("id") == "notify")
-    assert step["env"][VM.SEAL_ENV] == "${{ needs.verdict.outputs.verdict-sha256 }}"
+    assert {c["overall"] for c in checks} == {"PASS"}
