@@ -1,6 +1,7 @@
 # Expected T2 scenarios (harness/docs/TESTING.md). The runner fails a suite when a name here did
 # not run, or when a suite prints a name missing here: add a scenario in the same change as its
-# plant. known_issues: the only rows allowed another status than BLOCKED or OK, each with its reason.
+# plant. WARNED: a plant found that warns as its scenario declares (ROW-WARN, 3.3.1). known_issues: the
+# only rows allowed another status than BLOCKED, WARNED or OK, each with its reason.
 suites:
   gate:
     - gitleaks-allow
@@ -109,13 +110,17 @@ suites:
     - anon-allowlist-backed-ok
     - a2-checkov-self-baseline
     - a2-checkov-base-baseline-ok
+    - y-checkov-baseline-names-bicep
+    - y-checkov-first-baseline-ok
     - a2-bicep-outside-infra-dir
     - a2-project-outside-solution
+    - y-project-outside-solution-after-window
     - a2-projects-not-built-same-pr
     - a2-projects-not-built-on-base-ok
     - a2-deleted-security-test
     - a2-unit-project-removed
     - a2-settings-dir-changed
+    - y-settings-dir-symlink
     - a2-app-yml-narrowed
     - a2-nuget-local-only
     - a2-understated-severity
@@ -191,10 +196,18 @@ suites:
     - 'N gateproof: push run on another branch or workflow'
     - 'N gateproof: job token plain push without a run'
     - 'N gateproof: API answers 500'
+    - 'Y gateproof: gate run made for another base branch'
+    - 'Y gateproof: pull request retargeted after its gate run'
+    - 'Y gateproof: more than ten pages of closed pull requests'
     - 'N rollout GH-GATEPROOF warn-until or block-new'
+    - 'Y rollout PR-01 or PR-07 block-new without a date'
+    - 'Y NuGet.Config disables nuget.org without clear'
+    - 'Y RestoreConfigFile in an MSBuild file'
+    - 'Y security test under a custom Fact attribute removed'
     - 'N EST-07 suppression understates the alert'
     - 'N PR-06-SEC removal entry without an approver'
     - 'control: N gateproof good repo passes'
+    - 'control: Y gateproof quiet window passes'
     - "control: N EST-07 suppression at the alert's severity applies"
   watch:
     - I5-manual-baseline-kev

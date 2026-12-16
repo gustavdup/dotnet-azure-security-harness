@@ -12,7 +12,8 @@ Suites:
   gate      planted pull requests through the pr-gate jobs (wfrun.py, Docker)        1 to 2 hours
 --quick runs every suite except gate. --jobs splits the gate scenarios over N workers.
 
-Pass: every scenario in the manifest ran, every plant ended BLOCKED and every control OK; the only
+Pass: every scenario in the manifest ran, every plant ended BLOCKED (or WARNED where it declares
+ROW-WARN) and every control OK; the only
 other status allowed is the one a known issue in the manifest names. A scenario that did not run,
 or a name the manifest does not list, fails the run. Exit 0 on pass, 1 on fail.
 """
@@ -32,7 +33,9 @@ HERE = Path(__file__).resolve().parent
 SCRIPTS = {"baseline": ["baseline.py"], "watch": ["watch1.py", "watch2.py", "watch3.py"], "states": ["states.py", "gateproof_n.py"],
            "pipeline": ["pipeline.py"], "guards": ["guards.py"], "release": ["release.py"], "notify": ["notify.py"],
            "azsetup": ["azsetup.py"], "collect": ["collect.py"], "gate": ["gate.py"]}
-GOOD = {"BLOCKED", "OK"}
+# WARNED: gate.py prints it only for a scenario that declares ROW-WARN (found, warns inside a dated
+# window) and is counted apart from BLOCKED (3.3.1 F-12).
+GOOD = {"BLOCKED", "WARNED", "OK"}
 
 
 def parse(out: str) -> list[tuple[str, str, str]]:
@@ -123,7 +126,7 @@ def main() -> int:
         if a.only and s == "gate":
             lines.append("  partial gate run (--only): never a pass")
         for n in known:
-            if n in seen and seen[n][0] != "BLOCKED" and seen[n][0] != "OK":
+            if n in seen and seen[n][0] not in GOOD:
                 lines.append(f"  known issue {n}: {seen[n][0]} ({' '.join(known[n].get('why', '').split())[:160]})")
     after = tree_state()
     if after != before:

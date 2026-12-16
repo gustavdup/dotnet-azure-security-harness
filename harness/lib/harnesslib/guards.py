@@ -650,10 +650,12 @@ _NUGET_RULES = (
     (re.compile(r"<NoWarn\b[^>]*>[^<]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in NoWarn"),
     (re.compile(r"\bNoWarn\s*=\s*\"[^\"]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in a NoWarn attribute"),
     (re.compile(r"<WarningsNotAsErrors\b[^>]*>[^<]*NU19\d\d", re.I), "puts a NuGet Audit code (NU19xx) in WarningsNotAsErrors"),
+    (re.compile(r"<RestoreConfigFile\b[^>]*>", re.I), "sets RestoreConfigFile (restore reads a NuGet config the harness "
+                                                         "does not check; keep the sources in NuGet.Config)"),
     (re.compile(r"TreatAsLocalProperty\s*=\s*\"[^\"]*(NuGetAudit|NoWarn|WarningsAsErrors|WarningsNotAsErrors|"
                 r"CustomAfterMicrosoftCommonProps)", re.I), "overrides the harness's global NuGet Audit properties (TreatAsLocalProperty)"),
 )
-_RSP = re.compile(r"(NuGetAudit|nowarn|NoWarn|WarningsNotAsErrors|CustomAfterMicrosoftCommonProps|RestoreSources)", re.I)
+_RSP = re.compile(r"(NuGetAudit|nowarn|NoWarn|WarningsNotAsErrors|CustomAfterMicrosoftCommonProps|RestoreSources|RestoreConfigFile)", re.I)
 # NuGet Audit reads vulnerability data from the audit sources, or from the package sources when none
 # are set. A feed without that data (a local folder, most private mirrors) leaves it silent, with no
 # warning (3.3.1, G9). nuget.org has the data.
@@ -687,11 +689,17 @@ def nuget_config_problems(files: dict[str, str]) -> list[str]:
                 out.append(f"{path}: <auditSources> does not list nuget.org, so NuGet Audit has no vulnerability data; {_NUGET_FIX}")
             continue
         pkg = _xml_section(text, "packageSources")
-        if pkg is None or not re.search(r"<clear\s*/?>", pkg, re.I):
-            continue   # the sources add to NuGet's defaults, which hold nuget.org
         disabled = {k.lower() for k, v in _sources(_xml_section(text, "disabledPackageSources") or "") if v.strip().lower() == "true"}
-        if not any(NUGET_ORG in v.lower() and k.lower() not in disabled for k, v in _sources(pkg)):
-            out.append(f"{path}: <packageSources> is cleared to feeds without nuget.org and there is no <auditSources>, so "
+        cleared = pkg is not None and re.search(r"<clear\s*/?>", pkg, re.I) is not None
+        if pkg is None and not disabled:
+            continue
+        # The sources NuGet uses: its default nuget.org (key nuget.org) unless <clear /> removes it, plus
+        # those added here, less the disabled keys, which apply with or without <clear /> (3.3.1 F-06).
+        sources = ([] if cleared else [("nuget.org", "https://" + NUGET_ORG + "/v3/index.json")]) + _sources(pkg or "")
+        if not any(NUGET_ORG in v.lower() and k.lower() not in disabled for k, v in sources):
+            what = ("<packageSources> is cleared to feeds without nuget.org" if cleared else
+                    "<disabledPackageSources> switches nuget.org off")
+            out.append(f"{path}: {what} and there is no <auditSources>, so "
                        f"NuGet Audit has no vulnerability data; {_NUGET_FIX}")
     return out
 _SUPPRESS = re.compile(r"<NuGetAuditSuppress\b[^>]*\bInclude\s*=\s*\"([^\"]+)\"", re.I)

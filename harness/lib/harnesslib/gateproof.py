@@ -14,7 +14,11 @@ nightly's job token has all three), never the check list, so a posted check prov
   (event pull_request) for its head commit must have exactly one outer job "Final verdict" that
   succeeded. None (no run, a draft run only, a red or cancelled run, no "Final verdict" job) is
   FAIL final_verdict_not_from_gate: the green check that let it merge did not come from the gate,
-  or an administrator merged past a red one.
+  or an administrator merged past a red one. A run counts only when it was made for a pull request
+  into the default branch (3.3.1 F-03): a run whose pull_requests field names another base branch,
+  or one created before the pull request's last base change (issue event base_ref_changed), is left
+  out, because a pull_request run takes its workflow file from the base branch and another branch
+  is not protected. Only such runs is FAIL final_verdict_not_from_gate too.
 - Every update of the default branch in the window (the repository activity list: push, force
   push, pull request merge, merge queue merge; its `after` commit) must have a pr-gate push run on
   that branch, any conclusion (a red one is the main-verdict-failed alert's business). None is FAIL
@@ -22,10 +26,11 @@ nightly's job token has all three), never the check list, so a posted check prov
   job token armed (actor github-actions[bot]) starts no workflow at all (GitHub does not start
   runs for events of the job token), so its push run is never there; it passes when that pull
   request's own head has a real green "Final verdict", and the detail notes it.
+- A window with nothing merged and nothing pushed is PASS 1 of 1 (the window was read; 3.3.1 F-02).
 - A run that has not finished yet counts as present; updates from the last SETTLE_MINUTES are left
   for the next night.
 - Anything GitHub does not answer (an HTTP error, an unexpected body, more than MAX_ITEMS in the
-  window) is ERROR github_api_error, never a pass. A FAIL wins over it and says "also ERROR".
+  window, a list longer than MAX_PAGES pages) is ERROR github_api_error, never a pass. A FAIL wins over it and says "also ERROR".
 
 The harness repo's own gate is gate.yml (collect._gate_stems). The gate workflow is matched by its
 file path, never by its display name.
@@ -48,7 +53,7 @@ from .scanners import Outcome
 CHECK_ID = "GH-GATEPROOF"
 WINDOW_DAYS = 2            # two nights, so one missed night loses nothing (as the collector)
 SETTLE_MINUTES = 15        # updates this new may not have their run listed yet: next night
-MAX_ITEMS = 150            # merged pull requests, and default-branch updates, per night (2 calls a pull request)
+MAX_ITEMS = 150            # merged pull requests, and default-branch updates, per night (3 calls a pull request)
 MAX_PAGES = 10
 UPDATE_TYPES = ("push", "force_push", "pr_merge", "merge_queue_merge")
 JOB_TOKEN_ACTOR = "github-actions[bot]"
@@ -64,8 +69,10 @@ def _ts(s) -> datetime | None:
 
 
 def _pages(get_page, path: str, key: str | None = None):
-    """Every item of a GitHub list (Link pagination), at most MAX_PAGES pages."""
-    n = 0
+    """Every item of a GitHub list (Link pagination), at most MAX_PAGES pages. A list with more pages
+    than that is Unreadable (3.3.1 F-05): the items not read may be the ones that matter. A caller that
+    has what it needs stops reading early and never gets here."""
+    n, first = 0, path.split("?")[0]
     while path and n < MAX_PAGES:
         status, body, nxt = get_page(path)
         items = body.get(key) if (key and isinstance(body, dict)) else body
@@ -73,6 +80,8 @@ def _pages(get_page, path: str, key: str | None = None):
             raise Unreadable(f"GET {path.split('?')[0]}: HTTP {status}")
         yield from (i for i in items if isinstance(i, dict))
         path, n = nxt, n + 1
+    if path:
+        raise Unreadable(f"GET {first}: more than {MAX_PAGES} pages (the page cap); the rest of the list was not read")
 
 
 def _gate_runs(get_page, repo: str, sha: str, event: str) -> list[dict]:
@@ -86,13 +95,50 @@ def _gate_runs(get_page, repo: str, sha: str, event: str) -> list[dict]:
     return sorted(runs, key=lambda r: (int(r.get("id") or 0), int(r.get("run_attempt") or 1)), reverse=True)
 
 
-def head_verdict(get_page, repo: str, sha: str) -> str:
+def _for_other_base(run: dict, branch: str, number) -> bool:
+    """The run says it was made for a pull request into another branch (3.3.1 F-03). GitHub fills
+    pull_requests while a pull request is open (it may be empty after the merge)."""
+    prs = [p for p in (run.get("pull_requests") or []) if isinstance(p, dict)]
+    mine = [p for p in prs if number is None or p.get("number") == number] or prs
+    return bool(mine) and not any(str((p.get("base") or {}).get("ref") or "") == branch for p in mine)
+
+
+def _last_retarget(get_page, repo: str, number) -> datetime | None:
+    """When the pull request's base branch last changed (issue event base_ref_changed), or None."""
+    last = None
+    for e in _pages(get_page, f"/repos/{repo}/issues/{number}/events?per_page=100"):
+        if e.get("event") == "base_ref_changed":
+            at = _ts(e.get("created_at"))
+            if at is None:
+                raise Unreadable(f"events of #{number}: a base change without a time")
+            last = at if last is None or at > last else last
+    return last
+
+
+def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, number=None) -> str:
     """The real "Final verdict" of a pull request head, from the Actions jobs of its newest gate run:
-    PASS, or what it was instead (NONE no gate run, RUNNING, DRAFT, MISSING no outer job we know,
-    FAIL, CANCELLED, ...)."""
+    PASS, or what it was instead (NONE no gate run, OTHER_BASE only runs for another base branch,
+    RUNNING, DRAFT, MISSING no outer job we know, FAIL, CANCELLED, ...).
+
+    With branch and number (the nightly): a run counts only when it was made for a pull request into
+    `branch` (3.3.1 F-03). On a pull_request event GitHub takes the workflow file from the base
+    branch, and a branch other than the default branch is not protected, so a run made while the
+    pull request targeted another branch (then retargeted to the default branch, which starts no run)
+    proves nothing. Such a run is left out when its pull_requests field names another base, or when
+    it was created before the pull request's last base change."""
     runs = _gate_runs(get_page, repo, sha, "pull_request")
     if not runs:
         return "NONE"
+    if branch is not None:
+        found = len(runs)
+        runs = [r for r in runs if not _for_other_base(r, branch, number)]
+        if number is not None and runs:
+            moved = _last_retarget(get_page, repo, number)
+            if moved is not None:
+                # A run with no creation time cannot be placed after the change: left out.
+                runs = [r for r in runs if (_ts(r.get("created_at")) or moved) > moved]
+        if not runs:
+            return "OTHER_BASE" if found else "NONE"
     run = runs[0]
     if run.get("status") != "completed":
         return "RUNNING"
@@ -127,7 +173,9 @@ def push_run_shas(get_page, repo: str, branch: str, since: datetime) -> tuple[se
     return shas, not path
 
 
-WHY = {"NONE": "no gate run", "RUNNING": "gate still running", "DRAFT": "a draft run only, never the full gate",
+WHY = {"NONE": "no gate run",
+       "OTHER_BASE": "its only gate runs were made for another base branch (the pull request was retargeted after them)",
+       "RUNNING": "gate still running", "DRAFT": "a draft run only, never the full gate",
        "MISSING": f"no '{FINAL}' job in the gate run", "FAIL": f"the gate's '{FINAL}' failed",
        "CANCELLED": "the gate run was cancelled", "SKIPPED": f"the gate's '{FINAL}' was skipped"}
 
@@ -181,7 +229,7 @@ def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS) -> Outcom
             infra.append(f"pull request #{num}: no head commit")
             continue
         try:
-            v = head_verdict(get_page, repo, sha)
+            v = head_verdict(get_page, repo, sha, branch, num)
         except Unreadable as exc:
             infra.append(f"pull request #{num}: {exc}")
             continue
@@ -237,6 +285,10 @@ def check(get_page, repo: str, now: datetime, days: int = WINDOW_DAYS) -> Outcom
                        + [{"file": None, "line": None, "rule": "main_commit_without_gate_run", "message": m} for m in no_run])
     if infra:
         return Outcome("ERROR", "github_api_error", detail=("; ".join(infra[:4]) + f". {head}")[:400])
+    if checked == 0:
+        # A quiet window (3.3.1 F-02): nothing merged or pushed. Both listings were read, so the window
+        # itself is the one thing checked: PASS 1 of 1 (result.finish refuses a PASS of 0 of 0).
+        return Outcome("PASS", "ok", 1, 1, detail=f"nothing merged into or pushed to {branch} in the last {days} days{tail}")
     return Outcome("PASS", "ok", checked, checked, detail=f"{head}: each had a real gate run{tail}")
 
 

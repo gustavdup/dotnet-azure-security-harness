@@ -38,8 +38,9 @@ security_test_projects:
 
 # On a pull request, root, solution, infra_dir, test_globs, security_test_projects, require_unit_tests and
 # projects_not_built are read from the base commit: a change to them applies from the next pull request
-# after it merges (the pull request that makes it gets a warning naming the change). So rename or move
-# the solution, the infra folder or a test project in two steps: change this file first, then the files.
+# after it merges (the pull request that makes it gets a warning naming the change). To rename or move
+# the solution, the infra folder or a test project and keep main green: (1) add the new one next to the
+# old one (or the new value next to the old one in a list key), (2) change this file, (3) remove the old.
 
 # ABP-04 (PR-05): methods that may be called anonymously. Reuses the login allowlist (UnauthenticatedRejectionTests) from the app's
 # security tests when it exists (format: Namespace.Class.Method # reason). [none]

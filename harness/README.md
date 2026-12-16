@@ -398,7 +398,8 @@ new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until
 days ahead; `warn` on a check outside the short list; a `default` other than `block`. The 90 days
 are counted from the day of the run (3.3.1: 3.3.0 capped only the `warn-until` dates and the workflows
 baseline). A date in the past simply blocks, and `block-new` with no `backlog_blocks_from` stays
-allowed. 3.2.x ran these values as a "forced" mode with a note.
+allowed, except on PR-01 and PR-07 (3.3.1 F-07): their files outside the scan (a project outside the
+solution, Bicep outside `infra_dir`) are in no baseline, so without a date they would warn for ever. 3.2.x ran these values as a "forced" mode with a note.
 
 Two 3.2.x transitions ended in 3.3.0. A warn mode on WF-01 no longer carries to WF-02: WF-01 is
 `block` only, and an unlisted WF-02 runs as `block-new` (existing hygiene findings go in its dated
@@ -483,6 +484,13 @@ workflows lack timeouts or pins can record those findings once and fix them over
 owner: ... }` under `baselines:` in rollout.yml, `expires` at most 90 days ahead. A finding in the
 file warns; any other blocks. On a pull request the baseline is read from the base commit (3.3.1: the Checkov baseline too), so a
 pull request cannot baseline its own new findings: the baseline lands in its own reviewed change first.
+That change is green through the gate when the base commit has no baseline (or an empty one) and the
+pull request changes nothing but the baseline files (`.json` files inside the settings folder, named
+by `baselines.checkov`, `.semgrep` or `.workflows`) and the `baselines:` key of rollout.yml: it is
+then judged against its own baseline (3.3.1, F-04), since a pull request that changes no code, Bicep
+or workflow cannot add a finding. Any other file in the same pull request (or a base commit that has
+a baseline already) keeps the base-commit rule, so later additions to a baseline show as new findings
+until they merge; the policy job notes which baseline the run used.
 WF-01 (gate integrity) has no baseline.
 
 **What the gate scans comes from the base commit (3.3.1).** On a pull request the harness reads the
@@ -491,8 +499,18 @@ judges it: `app.yml` `root`, `solution`, `infra_dir`, `test_globs`, `security_te
 `require_unit_tests` and `projects_not_built`, the dated Checkov baseline and the `rollout.yml`
 time zone offset (and the workflows baseline, as before). A change to them applies from the next
 pull request after it merges, and the policy job shows a warning naming each changed key. Renaming
-or moving the solution, the infra folder or a test project therefore takes two pull requests:
-change `app.yml` first, then move the files. A first install (no settings folder on the base
+or moving the solution, the infra folder or a test project therefore takes more than one pull
+request, in an order that keeps the default branch green between merges (3.3.1 F-09): (1) add the
+new location next to the old one (`New.sln` beside `Old.sln`, the moved test project beside the old
+one, or for list keys `test_globs`, `security_test_projects` and `projects_not_built` the new value
+next to the old one); (2) change `app.yml` to the new value; (3) remove the old files or value.
+For the infra folder, Bicep in the new folder before step 2 is a PR-07 `bicep_outside_infra_dir`
+finding (a warning until PR-07's `backlog_blocks_from`).
+Changing `app.yml` first and moving the files second leaves the default branch red between the two
+merges (its push run reads `app.yml` from the checkout and finds the new solution or root missing)
+and blocks every other open pull request until the second one merges. A repo that leaves
+`solution:` unset can rename its only `.sln` in one pull request: the lookup runs on the checkout.
+`projects_not_built` written in a pull request does not apply to that pull request either. A first install (no settings folder on the base
 commit) reads the pull request's own `app.yml`. A base scope that no longer fits the pull request's
 files (the solution or root is gone) is a configuration error, never a fallback to the pull
 request's values. A gate caller that passes a `settings-dir` other than the base commit's callers is

@@ -470,6 +470,13 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 2. Set each gate's date: 2 to 4 weeks from switch-on for gates with a backlog.
 3. Gates with no backlog: `block`. PR-04, PR-04-KEYS and HX-SUPPRESS always block, whatever the
    file says.
+4. Dated baselines (Checkov, WF-02): on a pull request they are read from the base commit, so the
+   setup pull request (1.9) shows existing Checkov and WF-02 findings as new, blocking ones. Write
+   the baseline files in a pull request of their own after the setup pull request merges, changing
+   nothing but the baseline files and the `baselines:` key of rollout.yml: with no baseline on the
+   base commit such a pull request is judged against its own baseline and passes with a warning
+   (`harness/README.md#rollout-dates`). The setup pull request itself is red on those findings:
+   merge it before the ruleset that requires "Final verdict" is applied (1.3), or fix or suppress them.
 
 **Check:** the verdict summary shows "Gates in warn mode" with the dates and days left.
 
