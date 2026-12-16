@@ -194,3 +194,10 @@ def test_results_deploy_gets_the_expected_and_daily_watch_repos(tmp_path):
 def test_daily_watch_repos_is_validated(tmp_path):
     p, calls, _ = _run(tmp_path, ["--dry-run"], SELECTED, ("branch:main",), cfg_over={"DAILY_WATCH_REPOS": "o/x') or 1==1"})
     assert p.returncode != 0 and "DAILY_WATCH_REPOS" in p.stderr
+
+
+def test_help_shows_the_whole_header():
+    from test_fix330_F_setup import SETUP
+    p = subprocess.run(["bash", str(SETUP), "--help"], capture_output=True, text=True)
+    assert p.returncode == 0 and "Administrator or Global Administrator in Entra ID" in p.stdout
+    assert "AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID" in p.stdout and "set -euo" not in p.stdout

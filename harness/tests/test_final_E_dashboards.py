@@ -169,12 +169,14 @@ def test_committed_dashboards_are_the_generator_output():
 
 def test_missed_run_rules_are_per_repo_with_a_two_day_window():
     src = RESULTS.read_text()
-    for suffix in ("advisory-watch-missed", "nightly-check-missed"):
+    for suffix, wf in (("advisory-watch-missed", "advisory-watch"), ("nightly-check-missed", "nightly-estate")):
         r = _rule(src, suffix)
-        assert "missedBase" in r and "window: 'P2D'" in r and "byRepo: true" in r and "stateful: true" in r
-    base = re.search(r"var missedBase = '(.*)'\n", src).group(1)
-    assert "by repo = tolower(repo)" in base and "max(newest) by repo" in base and "dynamic(${expectedList})" in base
-    assert not re.search(r"\blast\s*=", base)                 # a reserved word in KQL
+        assert "window: 'P2D'" in r and "byRepo: true" in r and "stateful: true" in r
+        q = re.search(r"query: '(.*)'\n", r).group(1)
+        assert f'RecordType == "check" and workflow == "{wf}"' in q and "TimeGenerated > ago(2d)" in q
+        assert "by repo = tolower(repo)" in q and "max(newest) by repo" in q and "dynamic(${expectedList})" in q
+        assert q.endswith("| extend TimeGenerated = now()")
+        assert not re.search(r"\blast\s*=", q)              # a reserved word in KQL
     assert "dailyList" in _rule(src, "advisory-watch-missed") and "30, 10" in _rule(src, "advisory-watch-missed")
     assert "max_hours = 26" in _rule(src, "nightly-check-missed")
     assert "dimensions: contains(r, 'byRepo')" in src and "name: 'repo'" in src
@@ -185,6 +187,8 @@ def test_finding_opened_takes_a_scheduled_check_in_error():
     r = _rule(RESULTS.read_text(), "finding-opened")
     assert '(severity in ("critical", "high") and status == "FAIL") or status == "ERROR"' in r
     assert 'route == "teams" and workflow != "pr-gate"' in r
+    # Bucket D's one-off watch notices are ERROR alerts with an empty state: only an Open alert fires.
+    assert 'state == "Open"' in r
 
 
 def test_main_verdict_missing_covers_one_missed_collector_night():

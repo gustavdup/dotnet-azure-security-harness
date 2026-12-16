@@ -583,9 +583,10 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 }
 
 // ============================================================================ alert rules
-// Each query keeps only rows ingested since the previous run (__FRESH__ becomes
-// ingestion_time() > ago(<evaluationFrequencyMinutes>m)), over a 2-hour window, so a late AuditLogs
-// or AzureActivity row (ingestion delay) is still caught once. Stateless: every new row alerts.
+// Each query keeps only rows ingested since the previous run plus 5 minutes (__FRESH__ becomes
+// ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m), M29 below), over a 2-hour window, so a
+// late AuditLogs or AzureActivity row (ingestion delay) is still caught. Stateless: every new row
+// alerts, and a row ingested in the 5-minute overlap of two runs alerts twice, by design.
 //
 // W-4 and Entra: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
 // operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
@@ -617,6 +618,10 @@ var rules = [
 AuditLogs
 | where __FRESH__
 | where Category == "RoleManagement" and Result == "success"
+// "Add member to role completed (PIM activation)" is a PIM service event whose role name is the
+// target's displayName, not a Role.DisplayName property, so the filter below never matches it; the
+// activation is still caught through the directory's own "Add member to role" event (3.3.0 final
+// review). An eligible assignment pages only when it is activated.
 | where OperationName in ("Add member to role", "Add eligible member to role", "Add member to role completed (PIM activation)", "Add scoped member to role")
 | mv-expand Target = TargetResources
 | mv-expand Prop = Target.modifiedProperties
@@ -626,7 +631,10 @@ AuditLogs
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
 | project TimeGenerated, OperationName, Role, Actor, CorrelationId
 | union (
-    // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles.
+    // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles. VERIFY the
+    // property name Group.DisplayName in a test tenant: it matches every community example and the
+    // event shape (Group.ObjectID, Group.DisplayName on the user target), but no Microsoft page
+    // states it (3.3.0 final review). Empty privilegedGroups: this half matches nothing.
     AuditLogs
     | where __FRESH__
     | where Category == "GroupManagement" and Result == "success" and OperationName == "Add member to group"
@@ -654,8 +662,11 @@ AuditLogs
 | where OperationName in ("Add service principal credentials", "Update service principal credentials")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
     // 3.3.0 (M30): a federated identity credential (tokens for the app with no secret) is logged as
-    // a plain "Update application" whose modified property is FederatedIdentityCredentials (VERIFY
-    // the property name in a test tenant).
+    // a plain "Update application" whose modified property is FederatedIdentityCredentials. The
+    // property name is confirmed (3.3.0 final review) by two vendor detection rules written against
+    // real Entra audit events (Elastic "Entra ID Federated Identity Credential Issuer Modified",
+    // Datadog's default rule for the same event); Microsoft's audit reference lists activity names
+    // only. A credential on a user-assigned managed identity is an ARM write: W-4 has it.
     or (OperationName startswith "Update application" and tostring(TargetResources) has "FederatedIdentityCredentials")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor, CorrelationId

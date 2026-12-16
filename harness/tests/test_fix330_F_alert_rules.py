@@ -113,7 +113,10 @@ def test_w1_lists_the_privileged_roles_and_role_assignable_groups():
 
 def test_w2_sees_a_federated_credential_on_an_application():
     w2 = _block(ALERTS.read_text(), "harness-w2-sp-credential-added")
-    assert 'has "FederatedIdentityCredentials"' in w2 and "VERIFY" in w2
+    # 3.3.0 final: the property name is confirmed (no VERIFY left on W-2); W-1's group field keeps one.
+    assert 'has "FederatedIdentityCredentials"' in w2 and "VERIFY" not in w2 and "confirmed" in w2
+    w1 = _block(ALERTS.read_text(), "harness-w1-priv-role-added")
+    assert "VERIFY the\n    // property name Group.DisplayName" in w1 and "PIM activation)\" is a PIM service event" in w1
 
 
 def test_w3_sees_publish_profile_keys_and_functions():

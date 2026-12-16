@@ -338,12 +338,12 @@ var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinute
 // allows for an hourly rule.
 var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
 
-// Missed-run base (3.3.0 final, R3-2): the newest check row of a workflow per repo in 2 days, plus
+// Missed-run rules (3.3.0 final, R3-2): the newest check row of a workflow per repo in 2 days, plus
 // every expected repo with no row (repo names in lower case, as GitHub ignores case); kept when
-// that is older than the repo's limit in hours.
+// that is older than the repo's limit in hours. Each rule ends with a TimeGenerated column, which a
+// log alert split by a dimension may bin on.
 var expectedList = string(expectedRepos)
 var dailyList = string(dailyWatchRepos)
-var missedBase = 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "{WF}" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo'
 
 var rules = [
   {
@@ -365,7 +365,7 @@ var rules = [
     display: 'Security harness: advisory watch has not run for 10 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${replace(missedBase, '{WF}', 'advisory-watch')} | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "advisory-watch" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
@@ -379,7 +379,7 @@ var rules = [
     display: 'Security harness: nightly check has not run for 26 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${replace(missedBase, '{WF}', 'nightly-estate')} | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "nightly-estate" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true

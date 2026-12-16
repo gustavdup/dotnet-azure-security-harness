@@ -351,11 +351,9 @@ def test_results_template_declares_schema_3():
     import re
     verdict = re.search(r"legacy: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'RecordType == "check"' in verdict and '(isempty(event) or event == "push")' in verdict
-    missed = re.search(r"var missedBase = '(.*?)'\n", text).group(1)   # per repo (3.3.0 final)
-    assert 'RecordType == "check"' in missed
     for name in ("harness-watch-missed", "harness-nightly-missed"):
         q = re.search(rf"legacy: '{name}'.*?query: '(.*?)'\n", text, re.S).group(1)
-        assert q.startswith("${replace(missedBase, '{WF}', ")
+        assert 'RecordType == "check"' in q and "by repo = tolower(repo)" in q   # per repo (3.3.0 final)
     alert_open = re.search(r"legacy: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'route == "teams"' in alert_open and 'severity in ("critical", "high")' in alert_open
     assert "totalRetentionInDays: retentionDays" in text and "param retentionDays int = 365" in text

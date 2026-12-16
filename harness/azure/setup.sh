@@ -47,7 +47,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
 YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
 
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONFIG="$2"; CONFIG_GIVEN=1; shift 2 ;;
@@ -854,7 +854,7 @@ fic_name() {  # federated credential name for repo $1 (owner/name) and environme
   # 3.3.0 final (R3-18): with 8 characters of a hash of "owner/name:environment", so a-b/c and
   # a/b-c (both github-a-b-c-...) get two names and the second never replaces the first one's subject.
   local n h
-  h="$(printf '%s:%s' "$(lc "$1")" "$2" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')"
+  h="$(printf '%s:%s' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" "$2" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')"
   n="github-$(printf '%s-%s' "${1/\//-}" "$2" | tr -c 'A-Za-z0-9_-' '-')"
   printf '%s-%s' "${n:0:110}" "$h"
 }
