@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from test_fix330_F_setup import SELECTED, _run
+from test_fix330_F_setup import SELECTED, SUB, _run
 
-WS_ID = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-harness"
+WS_ID = f"/subscriptions/{SUB}/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-harness"
 CENTRAL = "diag-entra-central"
 CENTRAL_LOGS = {"properties": {"workspaceId": WS_ID, "logs": [
     {"category": c, "enabled": True} for c in ("AuditLogs", "SignInLogs", "NonInteractiveUserSignInLogs",
@@ -93,7 +93,7 @@ def test_teardown_deletes_only_exports_this_install_created(tmp_path):
 
 # --------------------------------------------------------------------------- M25: teardown removes only the harness
 
-RID = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-harness/providers/"
+RID = f"/subscriptions/{SUB}/resourceGroups/rg-harness/providers/"
 
 
 def _res(*items):
@@ -144,7 +144,7 @@ def _any_delete(calls):
 def test_unattended_teardown_needs_the_group_name(tmp_path):
     p, calls, _ = _run(tmp_path / "none", ["--teardown"], SELECTED)
     assert p.returncode != 0 and "--confirm-group rg-harness" in p.stderr and _any_delete(calls) == []
-    p, calls, _ = _run(tmp_path / "wrong", ["--teardown", "--confirm-group", "rg-other"], SELECTED)
+    p, calls, _ = _run(tmp_path / "wrong", ["--teardown", "--confirm-group", "not-this-group"], SELECTED)
     assert p.returncode != 0 and _any_delete(calls) == []
 
 
