@@ -240,7 +240,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
 
    ```yaml
    - id: EX-2027-001              # next free number
-     check: PR-01                 # PR-01, PR-01-MED, PR-03, PR-07 or EST-07 (see below)
+     check: PR-01                 # PR-01, PR-01-MED, PR-01-CA, PR-03, PR-05, PR-07 or EST-07 (see below)
      finding: GHSA-xxxx-xxxx-xxxx # the advisory (PR-01, PR-03, EST-07) or Checkov check (PR-07)
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 and PR-01-MED: required
      severity: high                    # required: critical, high, medium or low
@@ -266,6 +266,8 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
    | PR-03 | GHSA id | the dependency review action's `allow-ghsas` |
    | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
    | EST-07 | GHSA id | the open Dependabot alert no longer counts |
+   | PR-01-CA | an analyser rule (`CA3001`), or `CA3001:src/App/Orders.cs` for one file | the analyser warning no longer counts, and HX-SUPPRESS accepts a `#pragma warning disable`, `[SuppressMessage]`, `NoWarn` or config severity for that rule (in that file) |
+   | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry |
    | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
 
    An entry for any other check fails HX-POLICY: an exception that is accepted but never applied
@@ -295,6 +297,19 @@ anywhere in the repo, with the file and line:
 | `TreatAsLocalProperty` naming `NuGetAudit*`, `NoWarn`, `WarningsAsErrors`, `WarningsNotAsErrors` or `CustomAfterMicrosoftCommonProps` (it would override the gate's global properties) | same | PR-01, PR-01-MED |
 | A `<NuGetAuditSuppress Include="...">` item whose URL is not the `nuget_advisory_url` of an active suppressions.yml entry | same | PR-01, PR-01-MED |
 | `NuGetAudit`, `NoWarn`, `nowarn`, `WarningsNotAsErrors` or `CustomAfterMicrosoftCommonProps` in a response file | `.rsp` (`Directory.Build.rsp`, `*.rsp`) | PR-01, PR-01-MED |
+| A security analyser rule (guard.yml `ca_security_rule_pattern`) set to `none`, `silent`, `suggestion` or `default` (`dotnet_diagnostic.CA3001.severity`), or excluded with `dotnet_code_quality.<rule>.excluded_symbol_names` | `*.editorconfig`, `*.globalconfig` | PR-01-CA (an active PR-01-CA entry for the rule accepts it) |
+| A security analyser rule in `<NoWarn>`, `NoWarn="..."`, `<WarningsNotAsErrors>`, a rule set (`Action="None"`, `Hidden` or `Info`), a `#pragma warning disable` (`#Disable Warning` in VB) or a `[SuppressMessage]` (GlobalSuppressions.cs included) | MSBuild files, `.ruleset`, `.rsp`, `.cs`, `.vb` | PR-01-CA (an active PR-01-CA entry for the rule, and the file when it names one, accepts it) |
+| The analysers or the security mode switched off: `EnableNETAnalyzers`, `RunAnalyzers` or `RunAnalyzersDuringBuild` not `true`; `AnalysisModeSecurity` not `All`; `AnalysisLevel` `none` or `-minimum`/`-none`; `AnalysisLevelSecurity` not `latest`; `WarningLevel` 0; `CodeAnalysisRuleSet`; `<Analyzer Remove>`; `TreatAsLocalProperty` naming an analyser property; a `GlobalAnalyzerConfigFiles`/`EditorConfigFiles` item not named `*.globalconfig`/`*.editorconfig`; these in a response file; `dotnet_analyzer_diagnostic.severity` or `dotnet_analyzer_diagnostic.category-Security.severity` below warning; `generated_code = true`; a `#pragma warning disable` with no rule ids | MSBuild files, `.rsp`, config files, `.cs`, `.vb` | PR-01-CA (no exception) |
+| A login allowlist line (`anonymous_allowlist_file`, or `harness_anonymous_allowlist` in `.harness/guard.yml`) with no active PR-05 entry for the method | that file | PR-05 and the security test UnauthenticatedRejectionTests |
+
+**Proof that the analysers ran (PR-01-CA canary).** "No analyser warnings" is only a pass when
+the analysers ran. The harness props file compiles two canary files from
+`harness/github/pr-gate/PR-01-CA-analysers/canary` into every C# project: one uses MD5 (CA5351),
+the other, marked as generated code, TripleDES (CA5350). Both rules are warnings only when the
+security analysers run in `AnalysisModeSecurity` All. A solution project whose build log lacks
+either canary warning makes PR-01-CA INFRA `analysers_did_not_run`, naming the project (so a
+project that turns its analysers off, lowers the security mode, or skips generated code cannot
+look clean). The canary warnings are never findings.
 
 Inline markers need no audit, because the scanners ignore them: `gitleaks:allow` (Gitleaks runs
 with `--ignore-gitleaks-allow`) and `nosemgrep` (Semgrep runs with `--disable-nosem`). A
@@ -605,10 +620,11 @@ version in the advisory, regenerate `packages.lock.json` (`dotnet restore --forc
 push. If no fix exists, add a suppression with a compensating control.
 
 **code-finding** (PR-01-CA, PR-02, PR-02-HX, PR-05). Read the rule message. For PR-05 (ABP guard), add
-`[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add it to
-the login allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
+`[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add a PR-05
+suppression for it (`finding: Namespace.Class.Method`, owner, reason, expiry; section 3) and the same
+line to the login allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
 `examples/security-tests/anonymous-allowlist.txt`) with a reason; `UnauthenticatedRejectionTests` then
-agrees. That test is the authority; the Semgrep rule is the early warning.
+agrees. An allowlist line without an active PR-05 entry fails HX-SUPPRESS. That test is the authority; the Semgrep rule is the early warning.
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
 in their own job "Security tests (access, tenants, secrets)". A security test failing is a real finding,
