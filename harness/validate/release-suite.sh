@@ -62,7 +62,7 @@ if want T2; then
   t0=$SECONDS
   extra=(); [ "$QUICK" = 1 ] && extra+=(--quick)
   "$PY" "$ROOT/harness/validate/plants/run.py" --tree "$ROOT" --jobs "$JOBS" --work "$OUT/t2" \
-    --report "$OUT/t2-summary.txt" "${extra[@]}" | tee "$OUT/t2.log"
+    --report "$OUT/t2-summary.txt" ${extra[@]+"${extra[@]}"} | tee "$OUT/t2.log"
   code=${PIPESTATUS[0]}
   last=$(tail -1 "$OUT/t2-summary.txt" 2>/dev/null)
   [ "$QUICK" = 1 ] && last="$last (quick: gate scenarios not run)"
