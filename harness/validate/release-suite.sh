@@ -9,7 +9,8 @@
 #   --tier    run only these tiers
 # Needs: python 3.12 with harness/requirements-dev.txt installed (set PYTHON to pick it), git;
 # for the full T2 also Docker (the scanner images and mcr.microsoft.com/dotnet/sdk:10.0).
-# Set HARNESS_DOCS_DENYLIST to a names file kept outside the repo for the T7 names check.
+# Set HARNESS_DOCS_DENYLIST to a names file kept outside the repo for the T7 names check; without it
+# T7 fails (a --quick run skips only the names check and says "names NOT checked").
 # Exit 0 only when every tier run passed.
 set -uo pipefail
 
@@ -71,7 +72,8 @@ fi
 
 if want T7; then
   echo "== T7 docs"
-  "$PY" "$ROOT/harness/validate/docs_check.py" --root "$ROOT" | tee "$OUT/t7.log"
+  t7extra=(); [ "$QUICK" = 1 ] && t7extra+=(--skip-names)
+  "$PY" "$ROOT/harness/validate/docs_check.py" --root "$ROOT" ${t7extra[@]+"${t7extra[@]}"} | tee "$OUT/t7.log"
   code=${PIPESTATUS[0]}
   [ "$code" = 0 ] && record T7 PASS "$(grep -v '^T7' "$OUT/t7.log" | grep -E '^[a-z]' | tr -s ' ' | paste -sd ';' -)" \
                   || record T7 FAIL "see $OUT/t7.log"
