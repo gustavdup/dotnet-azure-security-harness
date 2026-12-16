@@ -1,16 +1,20 @@
-# advisory-watch (prototype)
+# advisory-watch
 
-An hourly watcher for new vulnerabilities in the parts of the stack that
+A watcher for new vulnerabilities in the parts of the stack that
 Dependabot cannot see: the FortiGate, the .NET runtime that App Service and
 Functions supply, ASP.NET Boilerplate and ASP.NET Zero, Azure platform services,
 Entra ID and GitHub Actions. It is part of the preventive security harness
 (harness/README.md#what-runs-when). Dependabot stays responsible for the NuGet
-packages in the repo.
+packages in the repo. A product repo runs it every 4 hours (the cron in its
+caller, `harness/templates/caller/advisory-watch.yml`); the harness repo itself
+runs it once a day.
 
 Each run:
 
 1. reads every enabled public feed;
-2. matches each advisory against `stack-manifest.yml`;
+2. matches each advisory against the stack manifest (in a product repo
+   `.harness/stack-manifest.yml`, required; `stack-manifest.yml` here is the
+   harness repo's own example);
 3. drops anything already alerted (dedup state);
 4. decides per match whether it pages, using the `advisory_watch` section of `alert-routes.yml`;
 5. sends alerts to the configured sinks as the shared harness payload;
@@ -23,14 +27,13 @@ the other feeds still run.
 
 | Path | What it is |
 |---|---|
-| `stack-manifest.yml` | The components the team runs (example values) |
+| `stack-manifest.yml` | The components the team runs (example values; the harness repo's own manifest) |
 | `config.yml` | Feeds on or off, feed options, sinks, state directory |
 | `alert-payload.schema.json` | JSON Schema for the shared alert payload |
 | `advisory_watch/feeds/` | One module per feed, all `FeedAdapter` subclasses |
 | `advisory_watch/sinks/` | `stdout`, `file`, `teams`, and the stubs `azure_monitor` and `uptimerobot_heartbeat` |
 | `advisory_watch/matching.py`, `rules.py`, `state.py`, `runner.py` | Matching, paging, state, the run |
 | `tests/` | pytest suite, recorded fixtures in `tests/fixtures/`, no live network |
-| `workflow-example.yml` | Example GitHub Actions workflow (not under `.github/`) |
 | `SMOKE-RUN.md` | Result of one live run against the real feeds |
 
 ## Running it
@@ -47,12 +50,18 @@ python3.12 -m venv .venv
 Options: `--baseline`, `--baseline-if-missing`, `--sink TYPE` (repeatable,
 replaces the configured sinks), `--feed ID` (repeatable, also switches on a
 disabled feed), `--state-dir`, `--result-file`, `--summary-json`, `--config`,
-`--manifest`, `--rules`.
+`--manifest`, `--rules`, `--decisions` (`advisory-decisions.yml`: a decided
+match stops escalating), `--open-items` (where to write the open items for the
+notify step). The workflow (`.github/workflows/advisory-watch.yml`) always
+passes `--baseline-if-missing`, `--decisions` and `--open-items`.
 
-Exit codes follow the harness contract: `0` run completed (new matches are
-reported, but the watch never blocks anything), `2` ERROR (a feed failed, an
-alert could not be delivered, the state was reset, or a baseline ran: reasons
-`state_reset`, `baseline_run`, `baseline_absorbed`), `3` configuration error.
+Exit codes follow the harness contract: `0` run completed (status PASS, FAIL
+for new matches, which the watch reports but never blocks on, or BASELINE:
+reason `baseline_absorbed`, a new feed's first good run, quiet), `2` ERROR (a
+feed failed, an alert could not be delivered, the state was reset or a manual
+baseline ran: reasons `feed_error`, `delivery_failed`, `state_reset`,
+`baseline_run`), `3` configuration error. A new alert (FAIL) or an ERROR in the
+same run wins over BASELINE.
 Alerts held back by the Teams per-run cap (`max_posts_per_run`, default 20,
 pages first) are left unseen and sent on later runs; that is not ERROR.
 
@@ -133,10 +142,13 @@ code: a `page_when` rule without `kev: true` is a configuration error. A match *
 
 | Rule | Condition | Escalation |
 |---|---|---|
-| `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours |
+| `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours (with Azure) |
 
 "Open" means no decision yet in `<settings>/advisory-decisions.yml` (advisory id, component id,
-`affected` or `not_affected`, owner, date; template in `harness/templates/settings/`). From the run
+`affected` or `not_affected`, owner, date; template in `harness/templates/settings/`). A decision
+covers one advisory id on one component, as the feed names it: the same CVE seen through MSRC
+(`CVE-...`), GitHub advisories (`GHSA-...`) and dotnet announcements is three open items and needs
+three decisions. A decision for a KEV page changes nothing (pages are not tracked). From the run
 that first sees such a match, every run writes it to `advisory-open-items.json` in the run archive
 with a fixed `due` (first seen plus the hours above). The notify step sends it to
 `HarnessResults_CL` as an `advisory_item` row (state Open), so the Azure overdue rule escalates it
@@ -157,7 +169,9 @@ so.
 
 Routes: `page`, `teams` and `status`. Each sink lists the routes it takes in
 `config.yml`. `status` is one PASS, FAIL or ERROR record per feed per run; it
-goes to stdout and the file sink only, so Teams is not flooded hourly.
+goes to stdout and the file sink only, so Teams is not flooded on every run.
+A feed that is ERROR on two runs in a row gets one Teams alert (see State
+handling).
 
 ## Alert payload
 
@@ -178,17 +192,23 @@ ERROR records have `component_id` and `advisory_id` set to null.
 
 ## Adding a component
 
-1. Add an entry to `stack-manifest.yml` with `id`, `vendor`, `product`,
+1. Add an entry to the stack manifest (`.harness/stack-manifest.yml` in a
+   product repo) with `id`, `vendor`, `product`,
    `version` (or `unknown`), `internet_facing`, `owner` and a `match` block.
 2. Prefer exact identifiers: `packages` for anything on the GitHub Advisory
    Database, `products` and anchored `product_patterns` as MSRC, KEV or the
    Fortinet CSAF spell the product, `cpe` for NVD. Keep `keywords` few and
-   specific; they only ever give low confidence.
+   specific; they only ever give low confidence. For a component KEV lists,
+   copy `kev_product_patterns` and `kev_canary` from the template
+   (`harness/templates/settings/stack-manifest.yml`); an unknown key is a
+   configuration error.
 3. Run the tests. `tests/test_config.py` loads the shipped manifest.
-4. Decide about history. The next run alerts on every current advisory that
-   matches the new component. To hold back the non-KEV history, run once with
-   `--baseline` (in CI: run the workflow by hand with `baseline` ticked) straight
-   after merging. KEV and paging matches still alert (see Baseline procedure).
+4. Decide about history. The next run sees that the manifest changed, reads
+   each feed's long history once and alerts on every advisory that matches the
+   new component. To hold back the non-KEV history, run the workflow by hand
+   with the baseline box ticked straight after merging (`--baseline`): that run
+   is ERROR `baseline_run`, names what it absorbed in one Teams post, and still
+   alerts KEV and paging matches (see Baseline procedure).
 
 ## Adding a feed
 
@@ -201,8 +221,10 @@ ERROR records have `component_id` and `advisory_id` set to null.
    `ALLOWED_HOSTS` in `advisory_watch/http.py`.
 3. Add it to `config.yml`. With `--baseline-if-missing` (as in the workflow), a
    feed with no state yet is baselined on its first run, so switching it on
-   does not flood Teams: its non-KEV matches are absorbed and named in one post,
-   and that run is ERROR `baseline_absorbed`.
+   does not flood Teams: its non-KEV matches are absorbed and listed in the run
+   archive (`baseline_absorbed` in `advisory-watch-summary.json`) and the
+   dashboard, not in Teams. That run is BASELINE (exit 0, quiet) unless it also
+   found new alerts (FAIL) or an ERROR.
 4. Record a fixture response in `tests/fixtures/`, map its URL in
    `tests/conftest.py`, and add a parse test and a malformed-input test.
 5. If the source asks for a slower cadence, set `min_interval_minutes` on the
@@ -219,12 +241,20 @@ small adapter `cache` (the Fortinet CSAF product lists). The file has
 because its `seen` mixed alerted and absorbed matches.
 
 - The dedup key is `check_id:feed:advisory_id:component_id`. A match is marked
-  seen only after every sink on its route accepted it, so a Teams outage means
-  a retry next hour, not a lost alert. In CI the watch's own sink is the file
-  the notify step reads, so the workflow saves the watch state only when notify
-  delivered everything (Teams, and Azure Monitor when it is on). A failed Azure
-  login or Logs Ingestion call leaves the state unsaved and the run red; the
-  next run finds the same matches and sends them again (a KEV page included).
+  seen once every sink on its route accepted it. In CI the watch's own sink is
+  the file the notify step reads, so "accepted" is not yet "delivered": the
+  workflow saves the watch state only when notify delivered everything (notify
+  exit 0, and the Azure login worked when Azure is on). A Teams outage, a failed
+  Azure login or Logs Ingestion call, or a page that reached no channel (no
+  Teams webhook and no Azure) leaves the state unsaved and the run red; the
+  next run finds the same matches and sends them again (a KEV page included),
+  so a match is not lost.
+- Notify records an alert as open per channel (Teams, Azure). It folds a
+  repeat of an open alert to the `summary` route for a channel only after
+  that channel took the first send, so a channel that missed the first send
+  still gets it. A Teams post that keeps failing is a final failure from its
+  third attempt (`retry.max_attempts`), and every run until Teams takes it is
+  ERROR. A page row Azure refused is sent again as a page.
 - A match that was alerted is sent again when its level rises: low confidence
   to high, or not paging to paging (for example after a manifest fix).
 - A feed counts as unseeded until its first successful run, so a feed that was
@@ -232,20 +262,22 @@ because its `seen` mixed alerted and absorbed matches.
   when it recovers, instead of flooding.
 - **A baseline never absorbs a KEV or paging match.** On any baseline run
   (`--baseline`, a re-seeded state, a feed's first good run) such a match alerts
-  as usual. Every other new match goes to `seen_baseline`, is listed in the run
-  summary (`baseline_absorbed` in `advisory-watch-summary.json`) and named in one
-  Teams post, and the run is ERROR, never a pass. EST-01 (the nightly KEV sweep)
+  as usual. Every other new match goes to `seen_baseline` and is listed in the
+  run summary (`baseline_absorbed` in `advisory-watch-summary.json`). The run is
+  never a pass: a re-seeded state (`state_reset`) or a manual baseline
+  (`baseline_run`) is ERROR and names the absorbed matches in one Teams post; a
+  new feed's first good run is BASELINE, quiet (no Teams post). EST-01 (the nightly KEV sweep)
   counts only `seen` as recorded: a KEV match found only in `seen_baseline`
   fails it with `kev_match_absorbed_by_baseline`.
 - An ERROR feed leaves its `seen` set and cache untouched and increments
   `consecutive_errors`. When it reaches 2 (`advisory_watch.error.escalate_after_consecutive` in alert-routes.yml),
-  one ERROR alert goes to Teams. It is not repeated every hour after that. A
+  one ERROR alert goes to Teams. It is not repeated on every run after that. A
   good run resets the count.
 - A corrupt state file is moved aside as `state.json.corrupt-<time>`.
 
 **Why `actions/cache` and not a state branch.** A state branch needs the job to
 push, which means `permissions: contents: write` on a scheduled job, and a
-token that can write to the repo running every hour. The workflow is meant to
+token that can write to the repo running every few hours. The workflow is meant to
 run with `contents: read` only. `actions/cache` works under that, needs no extra
 secret, and its writes cannot touch code. The cost: cache entries are immutable
 (so every run saves under a new key, `advisory-watch-state-<run_id>-<attempt>`,
@@ -256,25 +288,33 @@ missing or unreadable state is re-seeded and raises one ERROR alert saying so,
 instead of flooding Teams with every historical advisory. KEV and paging
 matches still alert. The ERROR alert names every match it absorbed (up to 25,
 the rest in the run summary) and every feed it could not read, so the gap can
-be checked by hand. The save step runs with `if: always()`, so ERROR
-counts survive failed runs, and the concurrency group never cancels a run in
-progress, so two runs cannot race on the cache.
+be checked by hand. The save step runs only when notify delivered everything
+(see above), so a run that could not deliver is repeated rather than lost; the
+price is that such a run does not save its feed ERROR counts either. The
+concurrency group never cancels a run in progress, so two runs cannot race on
+the cache.
 
 ## Baseline procedure
 
 On day one every feed holds years of history. So:
 
-1. Fill in `stack-manifest.yml` with real versions and owners.
-2. Run the workflow by hand with `baseline` ticked. This reads every feed and
-   absorbs every current non-KEV match without an alert (named in one Teams
-   post and in the run summary). **KEV and paging matches are never absorbed:**
-   they alert, and page, on this run too (CISA KEV alone has 21 FortiOS entries
-   that would page). Expect those pages, and record each as affected or not
-   affected; EST-01 counts a KEV match as recorded only once it was alerted.
-   The run is ERROR (`baseline_run`), never a pass.
-3. Check the job summary: every feed should have been read. Anything ERROR must
-   be fixed and the baseline repeated for that feed (`--feed <id> --baseline`).
-4. From then on the schedule alerts only on new matches.
+1. Fill in `.harness/stack-manifest.yml` with real versions and owners.
+2. Connect Teams (or Azure) first: a page that reaches no channel keeps the run
+   red and the state unsaved (SETUP-GUIDE 1.7 and 1.10).
+3. Run the workflow by hand. With no saved state the run is a baseline anyway
+   (`--baseline-if-missing`, ERROR `state_reset`); ticking the baseline box
+   makes it a manual baseline (ERROR `baseline_run`). Either way it reads every
+   feed and absorbs every current non-KEV match without an alert (named in one
+   Teams post and in the run summary). **KEV and paging matches are never
+   absorbed:** they alert, and page, on this run too (CISA KEV alone has 21
+   FortiOS entries that page). Expect those pages and check each against the
+   KEV due date; EST-01 counts a KEV match as recorded only once it was
+   alerted. Fortinet advisories over the per-run CSAF budget are read on the
+   next run, not marked baselined unread, so a FortiOS item cannot slip past.
+4. Check the job summary: every feed should have been read. A feed that was
+   ERROR stays unseeded and is baselined on its first good run (BASELINE,
+   quiet), so nothing needs repeating by hand.
+5. From then on the schedule alerts only on new matches.
 
 Re-baseline after a large manifest change if historical matches for the change
 are not wanted. Locally, `--baseline` with a throwaway `--state-dir` shows what
@@ -290,12 +330,10 @@ the baseline would record.
   or a corrected version is checked against older advisories too. The summary
   says `full_history: true` for that run.
 
-- **Prototype language.** The original design assumed PowerShell 7 for harness glue and "no
-  Python toolchain". This was built in Python 3.12 on request; the team should
-  decide whether to keep it or port it.
 - **Versions are mostly unknown.** With `unknown` versions most matches are
-  "version not evaluated", which is noisy but safe. The nightly check (EST-02)
-  is meant to keep manifest versions current.
+  "version not evaluated", which is noisy but safe. Nothing checks the manifest
+  versions: EST-02 checks the repo's `global.json` and target frameworks, not
+  the manifest. Keep them current by hand.
 - **KEV has no version data**, so KEV matches never narrow by version.
 - **Platform services** (App Service, Functions, Key Vault, Entra ID, Azure SQL)
   are matched only on MSRC product names. Microsoft fixes most cloud CVEs
@@ -310,8 +348,10 @@ the baseline would record.
   GitHub Advisory Database query looks back 30 days by `updated`; the
   dotnet/announcements query reads the latest 50 issues; Fortinet's RSS holds
   about 50 items. A run gap longer than these windows can miss advisories.
-- **Fortinet CSAF** is fetched once per new item (up to 60 per run). Items seen
-  during `--baseline` are never enriched or reported.
+- **Fortinet CSAF** is fetched for a new item (up to 60 per run), again when
+  the RSS item changes (a revision) and every `refresh_hours` (24), and on a
+  baseline run like any run. Items over the per-run budget wait for the next
+  run.
 - **ASP.NET Zero** has no public advisory feed. Only ASP.NET Boilerplate is
   watched.
 - **NVD** matches on CPE without evaluating the configuration version ranges,
@@ -320,12 +360,18 @@ the baseline would record.
 - **Dependencies are pinned by version, not by hash.** `pip install
   --require-hashes` would need hashes for the transitive dependencies of
   `requests` as well.
-- **Sinks.** `azure_monitor` and `uptimerobot_heartbeat` are interface stubs;
-  enabling either is a configuration error. The Teams card has not been tested
-  against a real Workflows webhook.
+- **Sinks.** The watch's own `azure_monitor` and `uptimerobot_heartbeat` sinks
+  are interface stubs; enabling either is a configuration error. In the
+  workflow, Azure rows and the heartbeat come from the shared notify and
+  heartbeat steps instead. The heartbeat pings only when the watch and notify
+  both ran (exit 0 or 2); a configuration error or a crash does not ping. The
+  Teams card has not been tested against a real Workflows webhook.
 - **GitHub rate limit.** Unauthenticated, a run uses about 4 to 5 GitHub API
   calls (60 an hour allowed). The workflow passes the job's own read-only
   token.
+- **Escalation needs Azure.** A critical internet-facing match escalates after
+  24 hours through the Azure overdue rule; without Azure it is tracked in the
+  run archive only.
 
 ## VERIFY items
 
@@ -341,5 +387,6 @@ the watch:
   `virtualMatchString` with a wildcard part (`cpe:2.3:*:vendor:product`). Both
   worked in the smoke run, but neither is documented as stable.
 - `sinks/teams.py`: the card renders in the team's channel, and the Workflows
-  webhook host is on the allowlist.
+  webhook host is on the allowlist (`.logic.azure.com`, `.powerplatform.com`,
+  `.azure-api.net`).
 - `sinks/azure_monitor.py`: API version and stream name, when built.

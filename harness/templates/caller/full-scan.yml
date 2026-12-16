@@ -5,7 +5,7 @@
 # set the dates in .harness/rollout.yml, and whenever you want a whole-repo picture. It scans every
 # commit of every branch and tag for secrets and the whole current tree with the gate's checks.
 # Informational: it blocks nothing, is never a required check and never runs on a schedule.
-name: full-scan
+name: Full security scan (run by hand)
 
 on:
   workflow_dispatch:

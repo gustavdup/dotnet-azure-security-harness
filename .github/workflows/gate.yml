@@ -6,7 +6,7 @@
 # here because this checkout holds the harness (harness/config/checks.yml).
 # The `verdict` job ("Final verdict"; "Draft verdict" on a draft) is the only required status check (ruleset); the fix-it summary is on
 # "Security checks / Results and fix-it summary".
-name: Security gate (pull requests and main)
+name: "Security gate: harness repo (pull requests and main)"
 # The run title in the Actions list: pull request number and draft state only, never PR titles or branch names.
 run-name: "${{ github.event_name == 'pull_request' && format('Security gate: PR #{0} ({1})', github.event.pull_request.number, github.event.pull_request.draft && 'draft quick checks' || 'full checks') || format('Security gate: {0} ({1})', github.ref_name, github.event_name) }}"
 

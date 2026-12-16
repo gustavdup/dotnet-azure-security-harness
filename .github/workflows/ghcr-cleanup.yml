@@ -11,7 +11,7 @@
 # that role lets every workflow on every branch delete a release image. So the repo keeps the
 # Write role, and the package admin deletes from a laptop with their own token
 # (harness/README.md#ghcr-housekeeping).
-name: ghcr-cleanup
+name: Clean up test images (harness repo only)
 
 on:
   schedule:

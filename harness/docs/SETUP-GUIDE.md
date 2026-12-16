@@ -116,9 +116,9 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 
 ## 1. GitHub
 
-A product repo does not copy the harness code. It keeps five short caller workflows, a settings
+A product repo does not copy the harness code. It keeps six short caller workflows, a settings
 folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v3.1.3`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v3.3.0`, the harness repo
 `OWNER/dotnet-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
@@ -128,14 +128,14 @@ them with yours.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v3.1.3 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
-   git -c advice.detachedHead=false clone --branch v3.1.3 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.3.0 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v3.3.0 https://github.com/OWNER/dotnet-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
-   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.1.3 ... is
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.3.0 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
 2. Copy the caller workflows into `.github/workflows/` and pin them. Replace `OWNER` with the
@@ -146,11 +146,12 @@ them with yours.
    mkdir -p APP/.github/workflows
    for f in "$T"/caller/*.yml; do
      sed -e "s|OWNER/dotnet-security-harness|$HARNESS_OWNER/dotnet-security-harness|" \
-         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.1.3|" \
+         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.3.0|" \
          "$f" > "APP/.github/workflows/$(basename "$f")"
    done
    ```
-   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.1.3`.
+   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.3.0`.
+   Keep each caller's `packages: read` grant: the jobs pull the harness image with it.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
    requires exactly one such job, shaped like the template's.
@@ -174,14 +175,20 @@ them with yours.
    `solution`. The .NET SDK is the one your `global.json` pins.
    If the app has methods that are anonymous on purpose (health checks, a login page), set
    `anonymous_allowlist_file` to the allowlist file of your security tests (the one the login test, UnauthenticatedRejectionTests, reads;
-   format `Namespace.Class.Method # reason`, one per line). The ABP-04 guard (PR-05) then accepts
-   those methods. Leave it commented out when there are none.
-   `.harness/stack-manifest.yml` lists what the advisory watch follows (1.7): fill it in now or
-   before 1.7.
+   format `Namespace.Class.Method # reason`, one per line). Each line also needs an active PR-05
+   suppression for the same method in `.harness/suppressions.yml` (`check: PR-05`,
+   `finding: Namespace.Class.Method`, owner, a different approver, reason, expiry up to 365 days),
+   or HX-SUPPRESS blocks the first pull request. The ABP-04 guard (PR-05) then accepts those
+   methods. Leave it commented out when there are none.
+   `.harness/stack-manifest.yml` lists what the advisory watch and EST-01 follow (1.7). It is
+   required: without it HX-POLICY blocks every pull request. Fill it in now, keeping each
+   component's `kev_canary` and `match.kev_product_patterns` from the template (EST-01 is ERROR
+   `kev_canary_missing` when no component has a `kev_canary`; an unknown key is a configuration
+   error).
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
-`codeql.yml` and `dependabot-auto-merge.yml`, each with the 40-character SHA and `# v3.1.3`;
+`codeql.yml`, `dependabot-auto-merge.yml` and `full-scan.yml`, each with the 40-character SHA and `# v3.3.0`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -249,7 +256,7 @@ secret can be read by any workflow on any branch that names it.
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
 | `BASELINE_TOKEN` | Secret | same | Fine-grained token, read-only (below) | GH-BASELINE reads every setting; EST-07 reads the alerts |
 | `ESTATE_READER_TOKEN` | Secret | same | Optional: a separate token for the alerts | EST-07 uses it first when set |
-| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.10). If the repo already holds one of them with another value (for its own deploys), `setup.sh` stops and says so | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.10) | Azure Monitor sink |
 | `HARNESS_AZURE_SCHEMA` | Variable | Variables | Set by part 2 (2.10) after the 3.3.0 results template is deployed | Must be 3: below 3 nothing is sent to Azure and notify fails (the rules and dashboards of an older template read other words) |
 
@@ -258,8 +265,9 @@ One token serves every reader (optional but recommended; full table in
 tokens > Generate. Resource owner: the org. Repository access: only this repo. Expiry: 90 days.
 
 - `BASELINE_TOKEN` (GH-BASELINE, repo-baseline `verify`, EST-07 and GH-ACCESS): Repository permissions, all
-  **Read**: Administration, Metadata, Variables, Environments, Actions (OIDC subject template),
-  Issues (labels), Contents (CODEOWNERS, `codeowners.floor`), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
+  **Read**: Administration, Metadata (collaborators with write access, for the single-maintainer
+  check), Variables, Environments, Actions (OIDC subject template; GH-ACCESS reads the nightly's
+  run history), Issues (labels), Contents (CODEOWNERS and its errors, `codeowners.floor`), Webhooks (GH-ACCESS), Code scanning alerts, Secret scanning alerts, Dependabot alerts. This is the
   one list; Appendix B, `harness/README.md` "Reader tokens" and the repo-baseline README use it. A missing
   permission makes the rows that need it ERROR, and the row names the permission to add (for
   example `give it the fine-grained permission 'Code scanning alerts: read'`). It is never
@@ -452,7 +460,7 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
    - copy `harness/templates/caller/full-scan.yml` with the other callers (1.1 copies every file
      in `caller/`) and merge it to the default branch (a manual workflow can only be run from
      there; you can merge it in its own small pull request first);
-   - Actions > **full-scan** > **Run workflow** on the default branch (about 10 to 20 minutes);
+   - Actions > **Full security scan (run by hand)** > **Run workflow** on the default branch (about 10 to 20 minutes);
    - read the `Full security scan report` summary: rotate any secret marked "still in current
      code" now, then use the "By area" counts to pick each gate's mode and date. The
      `full-scan-report` artifact has `semgrep.baseline.json` for a dated baseline
@@ -464,20 +472,38 @@ and `verify` shows `ruleset.branch.code_scanning` as PASS.
 
 **Check:** the verdict summary shows "Gates in warn mode" with the dates and days left.
 
-### 1.7 Seed the advisory watch
+### 1.7 The advisory watch's first run (finish it after 1.10)
 
-**Where:** GitHub > Actions. **Who:** repo admin. **When:** right after the callers are on the
-default branch.
+**Where:** GitHub > Actions. **Who:** repo admin. **When:** after the callers are on the default
+branch (1.9) **and** Teams is connected (1.10), or Azure (part 2). Do the step at the end of 1.10.
 
-Without seeding, the first run sees every existing advisory as new. `--baseline-if-missing`
-protects you (it seeds and raises one ERROR alert instead of flooding), but a clean seed is
-quieter.
+There is nothing to seed by hand. The watch always runs with `--baseline-if-missing`: a run that
+finds no saved state (the first run ever, or a lost cache) records today's advisories as the
+baseline instead of sending each one. That run is ERROR (`state_reset`, red, once, by design): it
+sends one Teams post naming what it absorbed ("Advisory watch state was missing and has been
+re-seeded"), and it still alerts every KEV match and every paging match, because a baseline never
+absorbs those. With the template manifest that is about 21 FortiOS KEV entries, each a page
+(`[PAGE]` in Teams; SMS and voice once Azure is connected).
 
-1. Actions > advisory-watch > **Run workflow** > the default branch > tick "Seed the state" > Run.
-2. Wait for it to finish (about 2 minutes).
+Why after 1.10: a page that reaches no channel (no Teams webhook, no Azure) keeps notify at exit 2,
+so the watch does not save its state and the run stays red. Between merging the callers (1.9) and
+connecting Teams, the scheduled runs (every 4 hours) are therefore red: expected, nothing is lost.
 
-**Check:** the run summary says the state was seeded with no alerts sent. The next scheduled run
-(within 4 hours) shows "0 new" unless something new was published.
+1. After 1.10: Actions > advisory-watch > **Run workflow** > the default branch > Run. Leave the
+   "Baseline: ..." box unticked: with no state the run is a baseline anyway. (Ticked, it starts a
+   manual baseline: also ERROR, with the same post.)
+2. Wait for it to finish (a few minutes).
+3. Read the absorbed list in the Teams post, or in `advisory-watch-summary.json`
+   (`baseline_absorbed`) inside the run archive `harness-run-advisory-watch-<run id>-<attempt>`.
+4. For each KEV page, check whether you are affected and act by the KEV due date (W-6 in
+   `harness/README.md#alert-routes`). A critical advisory on an internet-facing component that is
+   not in KEV goes to Teams and escalates after 24 hours (with Azure) until it has a decision in
+   `.harness/advisory-decisions.yml`; a decision for a KEV page changes nothing (pages are not
+   tracked).
+
+**Check:** this run is red (ERROR `state_reset`) and Teams has the one post plus any `[PAGE]`
+posts. The next scheduled run (within 4 hours) is green: PASS, or FAIL listing only advisories
+published since.
 
 ### 1.8 Make "Final verdict" the required check
 
@@ -536,8 +562,11 @@ that push only).
 3. Copy the URL it shows. It ends in a long signature: treat it as a password.
 4. Put it in the `harness-main` environment secret `TEAMS_WEBHOOK_URL`.
 
-The harness only posts to Microsoft hosts (`*.logic.azure.com`, `*.webhook.office.com`,
-`*.powerplatform.com`, and similar). Any other URL is refused.
+The harness only posts to hosts ending in `.logic.azure.com`, `.powerplatform.com` or
+`.azure-api.net` (the Teams Workflows webhook hosts). Any other URL is refused, including an old
+Office 365 connector URL on `webhook.office.com`: every notify then ends with a final failure.
+
+5. Now run the advisory watch for the first time by hand (1.7).
 
 **Check:** see the fire drill, 5.5.
 
@@ -552,7 +581,10 @@ Heartbeats (a missed run alerts you):
 2. Same again: `harness nightly-estate`, interval **26 hours**, into `HEARTBEAT_URL`.
 3. Alert contacts: Teams or e-mail. Not SMS: a missed run is not a wake-up item.
 
-The harness pings only `https://heartbeat.uptimerobot.com/...`, and only when the run completed.
+The harness pings only `https://heartbeat.uptimerobot.com/...`, and only when the run did its work:
+the watch (or the nightly's checks) and notify both ran and neither ended in a configuration error
+or a crash. A run that is red because of findings or an ERROR still pings; a run that stopped on a
+configuration error (exit 3) does not, so the heartbeat goes down.
 
 Production down (W-5, wake-up):
 
@@ -596,7 +628,7 @@ the enforcement.
 is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.
 Unstage it afterwards.
 
-### 1.13 Work in drafts, mark ready to merge (3.2.1)
+### 1.13 Work in drafts, mark ready to merge
 
 **Where:** every pull request. **Who:** every developer and every coding agent.
 
@@ -614,7 +646,7 @@ its head commit, which reports "Final verdict"; every later push to it runs the 
 request comment is updated on drafts as well: the draft headline, the quick-check results with
 their fixes, and the checks not run, so a coding agent can read what to fix.
 
-1. Make sure the callers list `ready_for_review` (the 3.2.1 `pr-gate.yml` and `codeql.yml`
+1. Make sure the callers list `ready_for_review` (the `pr-gate.yml` and `codeql.yml`
    templates do) and pass `draft-quick-checks: true` in `pr-gate.yml`.
 2. Agents: paste `harness/templates/agents/draft-pull-requests.md` into `AGENTS.md`, `CLAUDE.md`
    or the Copilot instructions file (.github/copilot-instructions.md).
@@ -642,7 +674,7 @@ waiting for status. Mark it ready: a new run with every job, and "Final verdict"
 **Upgrading from 3.2.1:** copy the `verdict` job from the 3.3 caller template (its `name:` is now an
 expression that gives "Final verdict" or "Draft verdict"). WF-01 fails an older verdict job as
 "differs from the template job". The required check changes from `verdict` to "Final verdict", so
-the ruleset changes too. In one short window: (1) run `repo-baseline plan` then `apply` with the 3.3
+the ruleset changes too. In one short window: (1) run `repo-baseline plan`, then `plan --apply`, with the 3.3
 `baseline.toml` (`required_status_checks = ["Final verdict"]`); (2) merge the pull request that
 copies the 3.3 callers and bumps the pin, which reports "Final verdict". Pull requests opened
 before that still report `verdict` and stay blocked until they merge the default branch: that
@@ -674,7 +706,7 @@ two ways to do it, and both do the same stages in the same order:
 | E1 | Managed identity for GitHub Actions and its federated credential | 2.7 |
 | D | Table `HarnessResults_CL`, data collection rule, Grafana dashboard, harness alert rules, role on the DCR | 2.8 |
 | C2 | Escalation Logic App (optional) | 2.9 |
-| E2 | GitHub environment and the five variables | 2.10 |
+| E2 | GitHub environment and the six variables | 2.10 |
 
 ### 2.1 Before you start
 
@@ -699,17 +731,17 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | --- | --- |
 | Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
 | Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the three hourly missed-run rules at USD 0.50) |
-| Escalation rule (optional) | one more rule at the same frequency |
-| Source-silent rules (3.3.0, W-4b and W-4c) | 2 hourly rules, USD 0.50 each: no AuditLogs for a day, no Activity Log for two days |
+| Escalation rule (optional) | one more rule at the same frequency, plus a metric alert on the escalation Logic App's failed runs (`RunsFailed`, about USD 0.10 a month) |
+| Source-silent rules (3.3.0, W-4b and W-4c) | 2 hourly rules, USD 0.50 each: no AuditLogs, or no Activity Log, for 48 hours (parameters `auditLogsSilentHours`, `activityLogSilentHours`, 24 to 48) |
 | Without the Activity Log export | 5 rules fewer (W-3, W-4, W-4c, N-5, N-6 are not created) |
 | Without the Entra export | 5 rules fewer (W-1, W-2, W-4b, N-4, N-8 are not created) |
 | Missed-run rules off | 3 hourly rules fewer (created disabled; turn them on later, 2.2) |
-
-The script's plan prints the cost of exactly the rules it is about to create.
 | Security rules (3.2.0, `SECURITY_ALERT_RULES`) | 3 rules: critical or high finding opened (at the chosen frequency), item overdue and KEV item overdue (hourly, USD 0.50 each) |
 | Log Analytics retention | 31 days included in the ingestion price. Harness rows are kept 365 days by default (`HARNESS_TABLE_RETENTION_DAYS`): about USD 0.10 per GB a month beyond 31 days (VERIFY for your region), cents for the harness, which writes well under 1 GB a year per repo. The workspace default (`RETENTION_DAYS`, AzureActivity and AuditLogs) stays 30 unless you change it; `HARNESS_ACTIVITY_RETENTION_DAYS` sets AzureActivity on its own |
 | Log Analytics ingestion | small for the harness rows; AuditLogs and AzureActivity depend on the tenant |
 | SMS and voice | a few cents per message; Logic App runs a few cents a month |
+
+The script's plan prints the cost of exactly the rules it is about to create.
 
 The frequency is one setting, `evaluationFrequencyMinutes` (5, 10 or 15), in both templates. 15 is
 the cheaper choice; an alert can then arrive up to 15 minutes later.
@@ -721,7 +753,10 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   rules, metric alerts, web tests and table deletes), so a re-deploy after W-4 exists pages once, and
   so does `--add-repo` (its new federated credential). Tell the on-call person first.
 - W-4b and W-4c (notify) fire on a new install until the first AuditLogs and Activity Log rows
-  arrive (the exports can take a few hours), and resolve themselves.
+  arrive (the exports can take a few hours), and resolve themselves. They wait 48 hours by default
+  (3.3.0): a small tenant can go a day without a directory event and a quiet subscription a day or
+  two without an Activity Log entry. 48 hours is the most, not 7 days, because Azure limits a log
+  alert's window to 2 days.
 - The missed-run rules fire once on a new install, because no workflow has sent a row yet. They
   resolve themselves when the first nightly and watch rows arrive. To avoid that, set
   `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes,
@@ -731,9 +766,11 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   It writes alert rules, so W-4 pages once.
 - **A second install in the same subscription or tenant** (another workspace, for example a test
   install next to production):
-  - Each install has its own Activity Log and Entra export, named after its resource group and workspace
-    (`harness-activity-log-<resource group>-<workspace>`, `harness-entra-<resource group>-<workspace>`; setup.env keys
-    `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING`). Up to 3.1.2 the names were fixed, so a second install
+  - Each install has its own Activity Log and Entra export. The script derives their names from the
+    resource group (`diag-<stem>-activity-log`, `diag-<stem>-entra-audit-<4 characters of the
+    subscription id>`, 2.2; setup.env keys `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING`); Path 2 uses
+    `harness-activity-log-<resource group>-<workspace>` and `harness-entra-<resource group>-<workspace>`.
+    Up to 3.1.2 the names were fixed, so a second install
     redirected the first one's export to its own workspace. The script now refuses to change an
     export that sends to another workspace, and also refuses when it cannot read the existing
     settings (Reader on the subscription; Security Administrator for Entra). An install from before
@@ -846,10 +883,10 @@ Retention is never lowered: setup reads the workspace and `HarnessResults_CL` re
 the current value when `setup.env` asks for less (shrinking deletes older rows). Pass
 `--lower-retention` to shrink it on purpose. `--adopt` records the current retention in
 `setup.env`. Every name and id in `setup.env` is checked against a strict pattern when it is
-loaded; an invalid one stops the run with the key to fix. `--keep-github` leaves the five GitHub
+loaded; an invalid one stops the run with the key to fix. `--keep-github` leaves the six GitHub
 variables. `--only dashboard` deploys just the Grafana dashboard (3.1), for example after changing
-it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the two
-missed-run rules after 2.11 passes (2.1).
+it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the
+missed-run rules after 2.11 passes (2.1); it redeploys `harness/azure/results` only.
 
 **Add a second repo to an existing install.** Several product repos can send their rows to one
 workspace. For each extra repo, from a clone holding the first install's answers:
@@ -860,11 +897,23 @@ harness/azure/setup.sh --config harness/azure/setup.env --add-repo your-org/seco
 ```
 
 It adds a federated credential for that repo's `harness-main` environment on the existing identity
-(`github-<owner>-<repo>-<environment>`), creates the environment limited to the default branch if
-it is missing, and sets the five variables (2.10) to the same values as the first repo. Nothing in
-Azure is redeployed, so no rule pages and no action group sends its "you were added" message.
-`setup.env` is not changed. The missed-run rules watch the workspace, not each repo: while one repo
-still sends rows, another that stops is not reported by them. Run 2.11 for the new repo with
+(`github-<owner>-<repo>-<environment>-<8-character hash>`; a credential made before 3.3.0 keeps its
+name), creates the environment limited to the default branch if it is missing, and sets the six
+variables (2.10) to the same values as the first repo. Nothing in Azure is redeployed, so no rule
+pages and no action group sends its "you were added" message. `setup.env` is not changed. Like the
+first setup, it stops when the repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
+`AZURE_SUBSCRIPTION_ID` with another value (the repo's own deploys may use these names): the plan
+shows the values, and `--teardown` deletes only values this install wrote.
+
+The missed-run rules are per repo (3.3.0): each repo gets its own alert when its watch or nightly
+goes quiet. A repo that has never sent a row is reported only when it is on the rules' expected
+list, which setup fills from `GITHUB_REPO` and every repo with a credential on the identity. A repo
+added with `--add-repo` joins that list at the next full setup run (no Azure deploy happens now);
+until then it is reported only from its first row, and a repo silent for more than 2 days (the
+rules' window) drops out and its alert resolves by itself. Run the full setup again after adding
+repos. The harness repo itself, when connected,
+runs its watch once a day: list it in `DAILY_WATCH_REPOS` in `setup.env` (its watch-missed limit is
+then 30 hours, not 10), or its watch-missed alert fires every day. Run 2.11 for the new repo with
 `| where repo == "your-org/second-repo"`.
 
 **Check:** the script ends with "Done" and prints the dashboard link. Then do 2.11.
@@ -1059,8 +1108,8 @@ Contributor on the subscription; it is done once per subscription.
 This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
 dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and five alert rules on the harness rows: W-6 KEV page and verdict failed on
-main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours),
-nightly missed (no run in 26 hours) and, from 3.3.0, a push to main with no gate result (the
+main (every `evaluationFrequencyMinutes`), and, per repo (3.3.0), advisory watch missed (no run
+in 10 hours, 30 for a repo in `dailyWatchRepos`) and nightly missed (no run in 26 hours), and, from 3.3.0, a push to main with no gate result (the
 nightly collector saw a pr-gate push run that sent no check row: its verdict and notify jobs both
 died; notify), hourly. The first two missed-run rules resolve themselves when the next run
 arrives; the third alerts once per run. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
@@ -1105,7 +1154,9 @@ Subscription > Access control (IAM) > Role assignments shows it with **Monitorin
 **Who:** repo admin.
 
 The `harness-main` environment, limited to the default branch, is created in 1.2 (or by repo-baseline, 1.3).
-Then set the five variables (Settings > Secrets and variables > Actions > Variables, or):
+Then set the six variables (Settings > Secrets and variables > Actions > Variables, or). If the
+repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or `AZURE_SUBSCRIPTION_ID` for its own
+deploys, stop: these names would replace them (`setup.sh` refuses in that case):
 
 ```sh
 gh variable set AZURE_CLIENT_ID --repo $REPO --body "$CLIENT_ID"
@@ -1386,14 +1437,15 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.1.3` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.3.0` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is
 the rollout working. PR-04, PR-04-KEYS and HX-SUPPRESS always block.
 
 **Scanner-native suppressions must not work.** Only entries in `.harness/suppressions.yml` (for
-PR-01, PR-01-MED, PR-03, PR-07 and EST-07, with `severity` and `created`) can except a finding.
+PR-01, PR-01-MED, PR-01-CA, PR-02-HX, PR-03, PR-04-KEYS, PR-05, PR-07 and EST-07, with `severity`
+and `created`; `harness/README.md#suppressions`) can except a finding.
 Try each of these on top of the matching plant above; each must still block:
 
 | Try | Expected |
@@ -1450,7 +1502,9 @@ developer.
 
 **Expected:** `[STATUS] ERROR ... cisa_kev feed could not be read`, and the result file says
 `STATUS=ERROR REASON=feed_error`. It is never PASS. (Proven locally on 14 Dec 2026.) In Actions
-the same result goes through the aggregator, so the run turns red and Teams gets an ERROR post.
+the same result goes through the aggregator, so the run turns red. One feed ERROR goes to the
+`status` route only; Teams hears about the feed when it is ERROR on two runs in a row
+(`advisory_watch.error.escalate_after_consecutive` in `alert-routes.yml`, default 2).
 
 To see it end to end in Actions (VERIFY): in a test copy of the harness, merge the broken URL to
 its default branch, run the watch by hand, then revert.
@@ -1537,11 +1591,18 @@ extension per gate.
 
 ### 6.3 Add a component to the watch
 
-1. Edit `harness/github/advisory-watch/stack-manifest.yml`: add the component, its version, and
-   whether it is internet facing (internet-facing KEV matches page).
+1. Edit `.harness/stack-manifest.yml` in the app repo (the security owner reviews it, CODEOWNERS):
+   add the component, its version, whether it is internet facing, and its `match` patterns,
+   including `kev_product_patterns` and a `kev_canary` where the template has one (copy the
+   shape of a component in `harness/templates/settings/stack-manifest.yml` in the harness repo).
+   An unknown key is a configuration error, and HX-POLICY blocks the pull request with the line.
 2. Pull request and merge.
-3. Run advisory-watch by hand with "Seed the state" ticked, so existing advisories for the new
-   component do not all arrive at once.
+3. The next scheduled run sees that the manifest changed and reads each feed's long history once:
+   it alerts every advisory that matches the new component (KEV and paging matches page; with the
+   Teams cap of 20 posts a run, a long history arrives over several runs). To hold back the
+   non-KEV history instead, run advisory-watch by hand straight after merging with the
+   "Baseline: ..." box ticked: that run is ERROR `baseline_run`, names what it absorbed in one
+   Teams post, and still alerts KEV and paging matches.
 
 ### 6.4 Rotate the on-call person
 
@@ -1558,7 +1619,7 @@ Without Azure: change the UptimeRobot SMS contact.
 | What | Where | Kept |
 | --- | --- | --- |
 | PR verdict | The pull request's checks and the run summary | GitHub default (90 days) |
-| Run archive (results, verdict, report, payloads, deliveries, dashboard) | Run artefact `harness-run-<workflow>-<run id>-<attempt>` | 90 days (nightly, PR gate), 30 days (watch) |
+| Run archive (results, verdict, report, payloads, deliveries, dashboard) | Run artefact `harness-run-pr-gate-<run id>` (one per run), `harness-run-nightly-estate-<run id>-<attempt>`, `harness-run-advisory-watch-<run id>-<attempt>` | 90 days (nightly, PR gate), 30 days (watch) |
 | History for the dashboard | Actions cache `harness-history-<workflow>-*` (one entry per workflow; each dashboard reads all three) | 30 days of records; the cache itself is evicted after 7 days unused |
 | Alert state and pending retries | Actions cache `harness-notify-<workflow>-*` | Same |
 | Watch state | Actions cache `advisory-watch-state-*` | Same |
@@ -1583,7 +1644,7 @@ Pull request jobs are refused on purpose.
 - The notify delivery record for `azure_monitor` says `403`: the role from 2.8 step 3 is missing or not
   yet active (role assignments can take up to 10 minutes).
 - It says `404`: `AZURE_MONITOR_DCR_ID` must be the immutable id (`dcr-...`), not the resource id.
-- It says `not_configured`: one of the five variables in 2.10 is empty.
+- It says `not_configured`: one of the six variables in 2.10 is empty.
 - It says `400` with "invalid or reserved" columns: a custom table refuses the names `title` and
   `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/results/main.bicep`
   from this version so the table and the DCR use the same names.
@@ -1599,20 +1660,27 @@ nightly job needs `actions: read` (it has it; check nobody removed it).
 ### 7.4 The Actions cache state was lost
 
 Caches unused for 7 days are deleted, and the repo cache limit is 10 GB. The watch re-seeds
-itself (`--baseline-if-missing`) and sends one ERROR alert saying so. Open alerts are forgotten,
-so a still-failing check is announced again as new. The dashboard history restarts. Nothing is
-lost from Log Analytics.
+itself (`--baseline-if-missing`) and sends one ERROR alert saying so (KEV and paging matches still
+alert). Open alerts are forgotten, so a still-failing check is announced again as new. The
+dashboard history restarts. GH-ACCESS, with `baseline_recorded_at` committed, compares with
+`accepted-access.yml` only and reports unaccepted high entries as `state_lost`. Nothing is lost
+from Log Analytics.
 
 ### 7.5 Teams returns 429 (too many requests)
 
-The notify step records the failed post and retries it on the next run. After 3 failed attempts
-the run reports ERROR. If it repeats, the channel is overloaded: check that pull request
-failures are not being sent (they go to `summary` only) and that the watch was seeded (7.6).
+The notify step records the failed post and retries it on the next runs. From the third failed
+attempt (`retry.max_attempts`) every run that still cannot post it reports ERROR, until Teams takes
+it. If it repeats, the channel is overloaded: check that pull request failures are not being sent
+(they go to `summary` only) and see 7.6.
 
-### 7.6 First-run flood
+### 7.6 Many posts from the watch's first run
 
-You skipped 1.7. The first watch run saw every existing advisory as new. Run the watch once
-with "Seed the state" ticked; future runs only send new advisories.
+The first watch run (1.7) never floods: with no saved state it records the existing advisories as
+the baseline and names them in one post. What it does send one by one is every KEV match and every
+paging match (about 21 FortiOS KEV pages with the template manifest), because a baseline never
+absorbs those. That is by design: read each one (W-6 in `harness/README.md#alert-routes`). If a
+component in `.harness/stack-manifest.yml` is not something you run, remove it; the matches stop
+with it.
 
 ### 7.7 "Final verdict" fails with "missing result"
 
@@ -1668,7 +1736,8 @@ Part 1, GitHub
 - [ ] Rollout dates set from the real backlog counts
 - [ ] Harness pull request merged, "Final verdict" green on the default branch
 - [ ] "Final verdict" is the only required check
-- [ ] advisory-watch seeded by hand
+- [ ] advisory-watch first run done by hand after Teams is connected (1.7); its post read
+- [ ] After the first nightly: GH-ACCESS baseline reviewed and `baseline_recorded_at` committed to `.harness/accepted-access.yml` before the second night
 - [ ] Teams Workflows webhook created by the channel owner
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)
 
@@ -1680,7 +1749,7 @@ Part 2, Azure (script or by hand)
 - [ ] Identity `id-harness-github`, one federated credential with the subject read from GitHub (E1)
 - [ ] Table, DCR, Grafana dashboard, harness rules; Monitoring Metrics Publisher on the DCR only (D)
 - [ ] Escalation Logic App, its two roles, wait tested (C2, optional)
-- [ ] Five Azure variables set (E2)
+- [ ] Six Azure variables set (E2)
 - [ ] `HarnessResults_CL` rows seen with the KQL in 2.11
 - [ ] Teams Logic App green on a test
 - [ ] Basic-auth publishing off on every app and slot; PR-07-BASICAUTH green
@@ -1722,4 +1791,6 @@ Part 5, Fire drill
 Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`
 (from `setup.env.example`), or by hand copies of `harness/azure/alerts/main.parameters.example.json`
 and `harness/azure/results/main.parameters.example.json`. All three real files are gitignored. The Teams
-webhook URL for Azure is asked for hidden or passed on the command line (2.6), never stored in a file.
+webhook URL for Azure is asked for hidden (script) or read into a temporary parameters file that only
+you can read and that is deleted after the deploy (by hand, 2.6). It is never on the command line and
+never saved in `setup.env`.

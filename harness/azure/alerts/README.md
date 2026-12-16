@@ -63,8 +63,8 @@ Names: the table uses the names of installs from before 3.2.0, which are also th
 | `harness-w2-sp-credential-added` | W-2 | AuditLogs | 0 | ag-harness-page | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review that principal's sign-ins. |
 | `harness-w3-app-change-outside-pipeline` | W-3 | AzureActivity | 0 | ag-harness-page | [Dev lead] | Record the deployment details first, redeploy the approved package, rotate the app's credentials. |
 | `harness-w4-diagnostic-settings-changed` | W-4 | AzureActivity | 0 | ag-harness-page | [Security owner] | Restore from Bicep, find who changed it, incident until explained. Covers diagnostic settings, alert rules, action groups, alert processing rules, the DCR, workspace tables, Logic Apps, metric alerts, web tests and federated credentials. |
-| `harness-w4b-audit-logs-silent` (3.3.0, hourly, stateful) | W-4b | AuditLogs | 1 | ag-harness-notify | [Security owner] | No AuditLogs for 24 hours: check the Entra diagnostic setting (deleted, redirected, AuditLogs off), restore it, find who changed it. |
-| `harness-w4c-activity-log-silent` (3.3.0, hourly, stateful) | W-4c | AzureActivity | 1 | ag-harness-notify | [Security owner] | No Activity Log for 2 days: check the subscription diagnostic setting, restore it, find who changed it. |
+| `harness-w4b-audit-logs-silent` (3.3.0, hourly, stateful) | W-4b | AuditLogs | 1 | ag-harness-notify | [Security owner] | No AuditLogs for 48 hours (`auditLogsSilentHours`, 24 to 48): check the Entra diagnostic setting (deleted, redirected, AuditLogs off), restore it, find who changed it. |
+| `harness-w4c-activity-log-silent` (3.3.0, hourly, stateful) | W-4c | AzureActivity | 1 | ag-harness-notify | [Security owner] | No Activity Log for 48 hours (`activityLogSilentHours`, 24 to 48; Azure limits a log alert window to 2 days): check the subscription diagnostic setting, restore it, find who changed it. |
 | `harness-webtest-<prod name>` (optional) | W-5 | App Insights | 0 | ag-harness-page | [On call] | Check the last deployment; roll back if recent. |
 | `harness-w6-kev-page` (in `harness/azure`) | W-6 | HarnessResults_CL | 0 | ag-harness-page | [Network owner] / [Security owner] | Read the KEV entry, record affected or not, mitigate by the due date. |
 | `harness-n4-new-user-or-guest` | N-4 | AuditLogs | 2 | ag-harness-notify | [Entra admin] | Confirm with the inviter the same working day. |
@@ -88,10 +88,18 @@ the last 30 days, with its state, next to the GitHub results. `harness/docs/SETU
 ## How the rules avoid missing late rows
 
 Entra and Activity Log rows can arrive minutes after the event. Each rule looks back 2 hours by
-`TimeGenerated` but keeps only rows **ingested** since the previous run
-(`ingestion_time() > ago(<evaluationFrequencyMinutes>m)`, built from the one parameter). So a late
-row is caught once, on the run after it arrives. A
-row could be alerted twice only if the schedule slips by more than a minute (VERIFY in a test).
+`TimeGenerated` but keeps only rows **ingested** since the previous run plus 5 minutes
+(`ingestion_time() > ago(<evaluationFrequencyMinutes + 5>m)`, built from the one parameter). The
+5-minute overlap means a late row or a run that starts a little late is never missed. The rules
+are stateless, so a row ingested in the overlap of two runs alerts twice, by design: a second
+alert for the same event is cheaper than a missed one.
+
+**Missed-run rules** (in `harness/azure/results`, hourly, stateful) are per repo (3.3.0): one
+alert per repo whose advisory watch has sent no row for 10 hours (30 for a repo in
+`DAILY_WATCH_REPOS`, the harness repo itself) or whose nightly has sent none for 26 hours,
+resolved by itself when the next row arrives. A repo that never sent a row is reported only when
+setup listed it (`GITHUB_REPO` and every repo with a credential on the identity, at the last full
+setup run). SETUP-GUIDE 2.2.
 
 ## Action groups
 
@@ -109,7 +117,10 @@ Workflows webhook expects an Adaptive Card. With `useTeamsLogicApp=true` (defaul
 `la-harness-teams` converts the alert into a card with a "[RESOLVED]" prefix when it resolves and
 an "Open the alert" button. With `false`, the raw schema is posted to the webhook (VERIFY: the
 Workflows template may reject it, or a custom "raw JSON" workflow template may accept it). The
-webhook URL is a secure parameter: pass it on the command line, never in a file in git.
+webhook URL is a secret: never put it on the command line (process lists and shell traces show
+it) or in a file in git. Write it to a parameters file outside git that only you can read (mode
+600), pass that file with `-p @file`, and delete it after the deploy (SETUP-GUIDE 2.6 shows the
+commands; `setup.sh` does the same).
 
 **SMS and voice limits.** Azure limits SMS to about one per 5 minutes per number and voice to
 one per 5 minutes per number (VERIFY current limits), and SMS and voice are not available in
@@ -168,7 +179,11 @@ AzureActivity
 
 ## Build
 
+The Azure CLI image is pinned by digest in `harness/images/azure-cli/Dockerfile` (Dependabot
+updates it); build from that file rather than pulling an untagged image:
+
 ```sh
-docker run --rm -v "$PWD":/w -w /w mcr.microsoft.com/azure-cli sh -c \
+docker build -t harness-azure-cli harness/images/azure-cli
+docker run --rm -v "$PWD":/w -w /w harness-azure-cli sh -c \
   'az bicep install && for f in harness/azure/alerts/*.bicep harness/azure/alerts/modules/*.bicep harness/azure/results/main.bicep harness/azure/grafana/dashboard.bicep harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep; do az bicep build -f "$f" --stdout >/dev/null && az bicep lint -f "$f"; done'
 ```

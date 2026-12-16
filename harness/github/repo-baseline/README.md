@@ -20,9 +20,11 @@ Actions with OIDC.
 - **`--apply` refuses** while any `CHANGE-ME` placeholder is left in the config, when
   the token is not repo admin, and when the repo's visibility differs from
   `expected_visibility`.
-- **`verify` is read-only.** Its runner can only send `GET`: any other method raises
-  an error before `gh` is called (unit tested). It always passes `--method GET` and
-  never field flags, because `gh api` switches to POST when fields are given.
+- **`verify` is read-only.** Its runner sends REST `GET` requests and one read-only
+  GraphQL query (a repository flag): any other REST method, and any GraphQL
+  `mutation`, raises an error before `gh` is called (unit tested). REST calls always
+  pass `--method GET` and never field flags, because `gh api` switches to POST when
+  fields are given.
 - **No secrets in files.** The config holds logins, team slugs and action names only.
   The tool uses your existing `gh auth` session and never reads or prints a token.
 - **Nothing is deleted.** Extra deployment branch policies are reported, not removed.
@@ -30,7 +32,8 @@ Actions with OIDC.
   nor `--apply` runs, unless the default-branch ruleset requires "Final verdict" from GitHub Actions
   (`status_checks_integration_id = 15368`; 0 = "any source" is refused), at least one approval,
   code owner review and approval of the last push (3.3.0 fix A2), dismisses stale approvals, blocks force pushes and deletion, and the
-  release-tag ruleset blocks update and deletion. The ruleset is always active, applies to the
+  release-tag ruleset blocks update, deletion and force push of every `v*` tag with no bypass
+  actor (`ruleset.tag.floor`). The ruleset is always active, applies to the
   default branch with nothing excluded, and has no bypass actor. `verify` checks the live ruleset
   against the same floor without reading those config values (`ruleset.branch.floor`,
   `ruleset.branch.floor.approvals`), so a weakened config that matches a weakened ruleset still
@@ -52,7 +55,7 @@ Actions with OIDC.
   `verify` checks the live `harness-main` environment whatever the config lists
   (`env.harness-main.floor`), and fails when `AZURE_CLIENT_ID` is set but the environment does not
   exist (the first workflow that names it would create it with no branch limit). When the plan
-  cannot have rulesets (a private repo on the free plan), the ruleset rows are ERROR ("no required
+  cannot have rulesets (a private repo on the Free plan), the ruleset rows are ERROR ("no required
   check can exist"), or NOT_CONFIGURED with `branch_ruleset.rulesets_unavailable_reason` set.
 - **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
   approve their own pull request): `single_maintainer = true` with a non-empty
@@ -69,7 +72,8 @@ Actions with OIDC.
   Live parameters the tool does not manage inside a rule it does manage (for example
   `require_extra_approval_for_unattributed_changes`) are sent back unchanged. `plan --resolve`
   prints the same diff (`diff:`, `WEAKER:`, `UNKNOWN RULE:` lines).
-- Generated files go to `out/`. The tool never writes into a repo.
+- `generate` writes to `out/`. Only `init` writes into a repo checkout (the files in the table
+  under `init` below); `plan`, `verify` and `oidc` write no files there.
 
 ## Requirements
 
@@ -232,7 +236,7 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   `GITHUB_SHA` when set.
 - Exit codes: `0` pass, `1` any FAIL, `2` ERROR and no FAIL, `3` configuration error.
 
-The nightly estate check (EST-07) can call
+The nightly estate workflow runs it as the GH-BASELINE check:
 `./repo-baseline verify --repo <repo> --result-file <results dir>/GH-BASELINE.result`.
 
 ## Free vs GHAS tier
@@ -275,8 +279,9 @@ can be overridden or blocked at org level:
 private repo need Enterprise. On Team, prod is protected by its deployment branch
 policy (default branch and release tags only), the default-branch ruleset (one
 approval from someone other than the last pusher), and the deploy workflow's
-green-verdict rule (PLAN D-2). Decide whether that is enough before assuming a
-human approves every prod deploy.
+green-verdict rule (deploy only a commit whose "Final verdict" is green; the verify
+rows still name it "PLAN D-2", a planning note that is not shipped). Decide whether
+that is enough before assuming a human approves every prod deploy.
 
 ## The three-person trade-offs
 
@@ -295,12 +300,15 @@ These are explained next to each setting in `baseline.toml`. In short:
 - **No bypass list.** Admins follow the rules too. In an emergency an admin can set a
   ruleset to `evaluate`; verify reports that as FAIL the next night (the floor row too).
 - **Signed commits** are optional and off until all three have signing keys set up.
-- **Release-tag creation** is not restricted by default. With no bypass, restricting
-  it would stop everyone, release automation included. Tags cannot be moved or
-  deleted once made. `restrict_creation = true` with `admin_bypass = true` makes the
-  Repository admin role the tag ruleset's only bypass actor: only a repo admin can create,
-  move or delete a release tag, and no workflow can push one (the harness repo itself runs this
-  way). The default-branch ruleset never gets a bypass actor.
+- **Release tags are two rulesets** (3.3.0), because a bypass actor covers every rule of its
+  ruleset. `name` (`baseline-release-tags`) blocks update, deletion and force push of every `v*`
+  tag and never has a bypass actor: nobody, an admin included, can move or delete a release tag.
+  `creation_name` (`baseline-release-tag-creation`) holds only the creation rule. Creation is not
+  restricted by default: with no bypass, restricting it would stop everyone, release automation
+  included. `restrict_creation = true` with `admin_bypass = true` makes the Repository admin role
+  the creation ruleset's only bypass actor: only a repo admin can create a release tag, and no
+  workflow can push one (the harness repo itself runs this way). `--apply` creates the creation
+  ruleset first. The default-branch ruleset never gets a bypass actor.
 
 ## OIDC and Entra federated credentials
 
@@ -388,15 +396,15 @@ From `grep -rn "# VERIFY"` across the tool, plus the README:
    private repo.
 6. A `403` from code scanning default setup, as admin, means Code Security is off
    (`verify.py`).
-7. The `estate-reader` GitHub App token reports `permissions.admin`. If it does not,
-   disabled settings show ERROR instead of FAIL and drift goes amber, not red
-   (`verify.py` `classify()`). Test with the real App token before relying on the
-   nightly run.
+7. A GitHub App installation token (if the team moves `BASELINE_TOKEN` to an App, SETUP-GUIDE
+   1.2) reports `permissions.admin`. If it does
+   not, disabled settings show ERROR instead of FAIL and drift goes amber, not red
+   (`verify.py` `classify()`). Test with the real App token before relying on the nightly run.
 8. Org-level OIDC subject template handling; verify reads only the repo template
    (`planner.py`, README).
 9. The ASP.NET Zero solution folder for Dependabot (the nuget entry's `directory` in
    `.github/dependabot.yml` and `directories` in `.harness/updates.yml`, likely `aspnet-core/`).
-10. GitHub App permission names for `estate-reader` (`VERIFY-SAMPLE.md`).
+10. The GitHub App permission names that match the fine-grained token permissions below.
 11. Python 3.12 on the runner image used by `nightly-estate` (README).
 
 Confirmed during the build and no longer marked: `sha_pinning_required` is returned
@@ -421,10 +429,12 @@ these lines to its `.harness/baseline.toml` `[labels]` and runs `plan --apply` o
 ## Token permissions
 
 `verify` reads settings only. With a fine-grained token (the nightly's `BASELINE_TOKEN`) give it
-these repository permissions, all **Read**: Administration, Metadata, Variables, Environments,
-Actions, Issues, Contents (the CODEOWNERS file, `codeowners.floor`), Code scanning alerts, Secret
-scanning alerts, Dependabot alerts (and Webhooks for
-the nightly GH-ACCESS check, which uses the same token). On an organisation repo the
+these repository permissions, all **Read**: Administration, Metadata (the collaborators with write
+access, for the single-maintainer check), Variables, Environments, Actions, Issues, Contents (the
+CODEOWNERS file and `codeowners/errors`, `codeowners.floor`), Code scanning alerts, Secret
+scanning alerts, Dependabot alerts (and Webhooks for the nightly GH-ACCESS check, which uses the
+same token and also reads the nightly's own run history through Actions). This is the list in
+`harnesslib.tokens.READER_PERMISSIONS`. On an organisation repo the
 `access.two_factor_required` row also needs an organisation owner's token or the organisation
 permission Administration: read; without it the row is ERROR.
 

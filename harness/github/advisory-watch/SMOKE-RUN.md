@@ -1,6 +1,10 @@
 # Smoke run, 14 Dec 2026
 
-One live run against the real public feeds, on a developer Mac (Python 3.12.13).
+One live run against the real public feeds, on a developer Mac (Python 3.12.13). The run predates
+3.2.0: the "Would page" counts below follow the paging rules of that time. Under today's rules only
+KEV pages (`harness/github/advisory-watch/README.md#paging-rules`), so the same run would page 21
+times (the CISA KEV FortiOS entries); the other 9 are Teams alerts, and a critical internet-facing
+one escalates after 24 hours (with Azure) until it has a decision.
 
 - Command: `python -m advisory_watch --sink stdout --state-dir <temp dir> --summary-json ... --result-file ...`
 - `--baseline` off, empty temp state dir, so every current match was reported.
@@ -25,14 +29,14 @@ Exit code 0. Result file: `STATUS=FAIL REASON=ok PASSED=7 TOTAL=7 NEW_FINDINGS=1
 
 No feed was ERROR in the final run.
 
-### What would have paged (30)
+### What would have paged (30 under the rules of the time; 21 today)
 
 - 21 CISA KEV entries for FortiOS on `fortigate-vpn`, for example CVE-2024-21762, CVE-2023-27997, CVE-2022-42475, CVE-2018-13379. Six of these are KEV "Multiple Products" entries whose own text names FortiOS (for example CVE-2025-61624).
 - 3 Fortinet PSIRT critical FortiOS advisories: FG-IR-26-273, FG-IR-26-268, FG-IR-26-267.
 - 5 MSRC critical matches on internet-facing components: CVE-2026-135352 and CVE-2026-139922 (.NET QUIC, `dotnet-runtime`), CVE-2026-109484 (Azure App Service for Linux), CVE-2026-109490 and CVE-2026-120777 (`entra-id`).
 - 1 GitHub Advisory Database critical: GHSA-xgmw-vgg5-rr4v (the same .NET QUIC CVE, through the runtime pack packages).
 
-KEV gives no version ranges, so these historical FortiOS entries would page even with a real FortiOS version in the manifest. From 3.3.0 a `--baseline` run no longer absorbs them: KEV and paging matches alert on a baseline run too (the baseline holds back the non-KEV history only), so expect these pages once and record each as affected or not affected.
+KEV gives no version ranges, so these historical FortiOS entries would page even with a real FortiOS version in the manifest. From 3.3.0 a baseline run no longer absorbs them: KEV and paging matches alert on a baseline run too (the baseline holds back the non-KEV history only), so expect the 21 KEV pages once on the first run and check each against its KEV due date.
 
 ### Low-confidence matches (Teams only, 7)
 
