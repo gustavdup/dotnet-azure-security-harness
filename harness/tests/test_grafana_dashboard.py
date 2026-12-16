@@ -356,10 +356,10 @@ def test_setup_dry_run_plans_three_dashboards(tmp_path):
     p, calls, _ = _setup(tmp_path, "--dry-run")
     assert p.returncode == 0, p.stdout + p.stderr
     assert '"security-harness", "security-harness-health", "security-harness-activity"' in p.stdout
-    assert "deployment" not in calls
+    assert "az deployment" not in calls
     p, calls, _ = _setup(tmp_path, "--only", "dashboard", "--dry-run")
     assert p.returncode == 0 and "security-harness-health and security-harness-activity" in p.stdout
-    assert "deployment" not in calls
+    assert "az deployment" not in calls
 
 
 def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
@@ -375,7 +375,7 @@ def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
 def test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names(tmp_path):
     from test_layout import _setup
     p, calls, _ = _setup(tmp_path, "--dry-run", extra="DASHBOARD_NAME='a-dashboard-name-of-25-ch'\n")
-    assert p.returncode != 0 and "over 30 characters" in p.stderr and "deployment" not in calls
+    assert p.returncode != 0 and "over 30 characters" in p.stderr and "az deployment" not in calls
 
 
 def test_setup_teardown_selects_all_three_dashboards():

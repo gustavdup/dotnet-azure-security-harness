@@ -29,11 +29,24 @@ no alert rule reads pr_run or pr_check.
 
 Every row is a new RecordType (COLLECTOR_TYPES). The alert rules in
 harness/azure/results/main.bicep read RecordType check or alert, or need a due date, which no
-collector row carries (SEND_COLUMNS): none of them can fire on, or be kept quiet by, these rows.
+collector row carries (SEND_COLUMNS): none of them can be kept quiet by these rows, and only one
+can fire on them (main-verdict-missing, 3.3.0: a pr-gate push run's workflow_run row with no check
+row of that run; it notifies, never pages).
 The sender enforces both: a row of another type, or a column not listed for its type, is dropped.
 
 Every collector writes one inbox_snapshot marker row (outcome PASS or INFRA), so "no rows" on the
 dashboard is never the same as "did not run". A collector that could not read GitHub exits 2.
+
+API volume (the job token has about 1,000 calls an hour per repository, shared with the estate
+job's own checks): each collector has its own call budget (RUNS_MAX_CALLS, PRS_MAX_CALLS) and
+stops while the token still has RESERVE_CALLS left (X-RateLimit-Remaining). Archives are found
+with one listing of the repository's artifacts, bound to their run by the artifact's own
+workflow_run id. Runs of the last RECENT_HOURS are read first, gate runs (verdict job and
+archive) before the other runs' jobs (estimated minutes). Running out is never a silent gap: GitHub answering "rate limited"
+(429, or 403 with no calls left), or the budget ending before every open Dependabot pull request
+or every run of the last RECENT_HOURS was read, writes the marker as INFRA with reason
+"api_rate_limited: ..." or "api_budget: ..." and exits 2. Runs older than RECENT_HOURS that the
+budget leaves out were read the night before (the window overlaps); a note says how many.
 
 The same item is collected again on the next night (the window overlaps); the dashboard queries
 take the newest row per run (repo, run_id, attempt) or pull request (repo, pr_number).
@@ -89,6 +102,12 @@ MAX_VERDICT_BYTES = 2_000_000
 MAX_CHECKS_PER_RUN = 100
 MAX_HEAD_LOOKUPS = 100     # open Dependabot pull requests whose head verdict is looked up
 MAX_BATCH_BYTES = 900_000  # one Logs Ingestion call takes at most 1 MB
+RUNS_MAX_CALLS = 400       # API calls of the runs collector per night
+PRS_MAX_CALLS = 120        # API calls of the pull request collector per night
+RESERVE_CALLS = 300        # stop while the token still has this many calls left this hour
+RECENT_HOURS = 24          # runs newer than this were not read by the previous night
+MAX_ARTIFACT_PAGES = 20    # pages of 100 of the repository's artifacts (newest first)
+BUDGET_REASON, RATE_REASON = "api_budget", "api_rate_limited"
 PR_GATE = "pr-gate"
 ARCHIVE_MEMBER = "archive/verdict.json"
 
@@ -106,6 +125,15 @@ _PACKAGE = re.compile(r"(?:^|[\s:])(?:[Bb]ump|[Uu]pdate)\s+(\S{1,200})\s+from\s"
 
 class CollectError(Exception):
     """GitHub could not be read: the collector reports INFRA and exits 2."""
+
+
+class ApiBudget(Exception):
+    """The call budget or the token's hourly limit ran out. Not a CollectError, so no caller that
+    tolerates one failed read can swallow it: the collector stops and records what it left out."""
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(f"{reason}: {detail}")
+        self.reason = reason
 
 
 def _ts(s) -> datetime | None:
@@ -142,13 +170,43 @@ class Api:
     """The job token (GH_API_TOKEN) against api.github.com. Artifact downloads do not follow the
     redirect with the token: urllib would send the Authorization header on to the storage host."""
 
-    def __init__(self, token: str | None = None, opener=None, plain_opener=None):
+    def __init__(self, token: str | None = None, opener=None, plain_opener=None, max_calls: int | None = None,
+                 reserve: int = RESERVE_CALLS):
         self.token = tokens.clean(token if token is not None else os.environ.get("GH_API_TOKEN") or os.environ.get("GITHUB_TOKEN"))
         if self.token and not tokens.header_safe(self.token):
             raise CollectError("the job token cannot be sent as a header")
         self.opener = opener or urllib.request.build_opener(_NoRedirect)
         self.plain = plain_opener or urllib.request.build_opener(_NoRedirect)
         self.calls = 0
+        self.max_calls, self.reserve = max_calls, reserve
+        self.remaining: int | None = None     # X-RateLimit-Remaining of the last answer
+        self.stopped: ApiBudget | None = None  # latched: no call after the first stop
+
+    def _spend(self) -> None:
+        """Count one call, or raise ApiBudget (and keep raising) once the budget is spent."""
+        if self.stopped:
+            raise self.stopped
+        if self.max_calls is not None and self.calls >= self.max_calls:
+            self.stopped = ApiBudget(BUDGET_REASON, f"the collector's budget of {self.max_calls} calls is spent")
+        elif self.remaining is not None and self.remaining <= self.reserve:
+            self.stopped = ApiBudget(BUDGET_REASON, f"the job token has {self.remaining} calls left this hour "
+                                                    f"(kept for the other jobs: {self.reserve})")
+        if self.stopped:
+            raise self.stopped
+        self.calls += 1
+
+    def _seen(self, status: int, headers) -> None:
+        """Read the rate limit headers of an answer; a rate-limited answer stops the collector."""
+        try:
+            rem = headers.get("X-RateLimit-Remaining") if headers is not None else None
+            self.remaining = int(rem) if rem is not None else self.remaining
+        except (TypeError, ValueError):
+            pass
+        retry = headers.get("Retry-After") if headers is not None else None
+        if status == 429 or (status == 403 and (self.remaining == 0 or retry)):
+            self.stopped = ApiBudget(RATE_REASON, f"GitHub answered HTTP {status} (rate limit; "
+                                                  f"{self.calls} calls made by this collector)")
+            raise self.stopped
 
     def _req(self, url: str, data: bytes | None = None, extra: dict | None = None) -> urllib.request.Request:
         h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "harness-collect",
@@ -157,24 +215,28 @@ class Api:
 
     def get_page(self, path: str):
         """(status, JSON, next path or None)."""
-        self.calls += 1
+        self._spend()
         try:
             with self.opener.open(self._req("https://api.github.com" + path), timeout=30) as r:
+                self._seen(r.status, r.headers)
                 m = _NEXT.search(r.headers.get("Link") or "")
                 return r.status, json.loads(r.read().decode("utf-8")), (m.group(1) if m else None)
         except urllib.error.HTTPError as exc:
+            self._seen(exc.code, exc.headers)
             return exc.code, None, None
         except (urllib.error.URLError, TimeoutError, ValueError):
             return 0, None, None
 
     def graphql(self, query: str, variables: dict):
-        self.calls += 1
+        self._spend()
         body = json.dumps({"query": query, "variables": variables}).encode("utf-8")
         try:
             with self.opener.open(self._req("https://api.github.com/graphql", body, {"Content-Type": "application/json"}),
                                   timeout=30) as r:
+                self._seen(r.status, r.headers)
                 return r.status, json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            self._seen(exc.code, exc.headers)
             return exc.code, None
         except (urllib.error.URLError, TimeoutError, ValueError):
             return 0, None
@@ -182,12 +244,14 @@ class Api:
     def download(self, path: str, limit: int) -> bytes | None:
         """An artifact zip: the API answers 302 to a signed storage URL, fetched WITHOUT the token.
         None when it is missing, too big or not https."""
-        self.calls += 1
+        self._spend()
         location = None
         try:
             with self.opener.open(self._req("https://api.github.com" + path), timeout=60) as r:
+                self._seen(r.status, r.headers)
                 return _read_capped(r, limit)
         except urllib.error.HTTPError as exc:
+            self._seen(exc.code, exc.headers)
             if exc.code in (301, 302, 303, 307, 308):
                 location = exc.headers.get("Location")
             else:
@@ -302,7 +366,10 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
             break
         if is_bot(p):
             closed.append(p)
-    reviews = _review_decisions(api, repo) if open_prs else {}
+    try:
+        reviews = _review_decisions(api, repo) if open_prs else {}
+    except ApiBudget:
+        reviews = {}       # the stop is latched on the Api: the marker says INFRA (_collect)
     # The collector's own run: the dashboard shows the rows of the newest complete snapshot.
     run_id = os.environ.get("GITHUB_RUN_ID", "local")
     rows = []
@@ -318,7 +385,10 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
         if is_open:
             start = V.waiting_since(p, closed) or opened
             age = max(0, (now - start).days) if start else None
-            verdict = _verdict_on_head(api, repo, sha) if sha and i < MAX_HEAD_LOOKUPS else "UNKNOWN"
+            try:
+                verdict = _verdict_on_head(api, repo, sha) if sha and i < MAX_HEAD_LOOKUPS else "UNKNOWN"
+            except ApiBudget:
+                verdict = "UNKNOWN"   # latched on the Api: the marker says INFRA (_collect)
         else:
             end = merged or closed_at
             age = max(0, (end - opened).days) if (end and opened) else None
@@ -331,6 +401,15 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
                      "conclusion": verdict, "pr_state": reviews.get(num, "UNKNOWN") if is_open else None,
                      "url": p.get("html_url"), "commit": sha or None})
     return rows
+
+
+def prs_checked(api, repo: str, now: datetime) -> tuple[list[dict], list[str], str | None]:
+    """security_pr_rows plus the problem that makes the marker INFRA: every open Dependabot pull
+    request matters every night (no overlap to fall back on), so any stop is one."""
+    rows = security_pr_rows(api, repo, now)
+    stop = getattr(api, "stopped", None)
+    unknown = sum(1 for r in rows if r["pr_status"] == "open" and r["conclusion"] == "UNKNOWN")
+    return rows, [], (f"{stop}; {unknown} open pull requests without their head verdict" if stop else None)
 
 
 # ------------------------------------------------------------------------------ workflow runs
@@ -403,76 +482,150 @@ def parse_archive(data: bytes) -> dict | None:
             "harness_version": hv if isinstance(hv, str) and VERSION.match(hv) else None}
 
 
-def _archive(api, repo: str, run_id) -> dict | None:
-    name = f"harness-run-pr-gate-{run_id}"
-    try:
-        arts = [a for a in pages(api, f"/repos/{repo}/actions/runs/{run_id}/artifacts?name={name}&per_page=10",
-                                 "artifacts", max_pages=1) if a.get("name") == name and not a.get("expired")]
-    except CollectError:
-        return None
-    if not arts:
-        return None
-    art = max(arts, key=lambda a: int(a.get("id") or 0))
-    if int(art.get("size_in_bytes") or 0) > MAX_ARTIFACT_BYTES or not isinstance(art.get("id"), int):
+def archive_index(api, repo: str, since: datetime) -> tuple[dict[int, dict], bool]:
+    """{run id: newest unexpired artifact named harness-run-pr-gate-<run id> uploaded BY that run},
+    from one listing of the repository's artifacts (newest first) instead of one call per run; and
+    whether the listing reached artifacts older than since.
+
+    The name alone proves nothing: a pull request run can upload an artifact called
+    harness-run-pr-gate-<another run's id>. Only an artifact whose workflow_run.id (set by GitHub)
+    is that run counts."""
+    index: dict[int, dict] = {}
+    complete = False
+    path = f"/repos/{repo}/actions/artifacts?per_page=100"
+    for _ in range(MAX_ARTIFACT_PAGES):
+        status, body, nxt = api.get_page(path)
+        if status != 200 or not isinstance(body, dict) or not isinstance(body.get("artifacts"), list):
+            raise CollectError(f"GET /repos/{repo}/actions/artifacts: HTTP {status}")
+        arts = [a for a in body["artifacts"] if isinstance(a, dict)]
+        for a in arts:
+            run_id = (a.get("workflow_run") or {}).get("id") if isinstance(a.get("workflow_run"), dict) else None
+            if (not isinstance(run_id, int) or a.get("name") != f"harness-run-pr-gate-{run_id}" or a.get("expired")
+                    or not isinstance(a.get("id"), int)):
+                continue
+            if run_id not in index or a["id"] > index[run_id]["id"]:
+                index[run_id] = a
+        if not nxt or (arts and all((_ts(a.get("created_at")) or since) < since for a in arts)):
+            complete = True
+            break
+        path = nxt
+    return index, complete
+
+
+def _archive(api, repo: str, art: dict | None) -> dict | None:
+    if not art or int(art.get("size_in_bytes") or 0) > MAX_ARTIFACT_BYTES:
         return None
     data = api.download(f"/repos/{repo}/actions/artifacts/{art['id']}/zip", MAX_ARTIFACT_BYTES)
     return parse_archive(data) if data else None
 
 
+def _is_gate(run: dict) -> bool:
+    return _stem(run.get("path")) == PR_GATE and run.get("event") in ("pull_request", "push")
+
+
+def _gate_rows(repo: str, run: dict, w: dict, jobs, a: dict | None) -> list[dict]:
+    """pr_run and pr_check rows of one gate run."""
+    attempt = int(run.get("run_attempt") or 1)
+    base = {"repo": repo, "workflow": PR_GATE, "run_id": w["run_id"], "attempt": attempt, "pr_number": w["pr_number"],
+            "event": w["event"], "started_at": w["started_at"], "commit": w["commit"], "run_url": w["run_url"]}
+    # Mode and conclusion from the Actions API (the caller's outer job), never from the archive,
+    # which the pull request could have written. The dashboard shows PASS only for a "Final
+    # verdict" job that succeeded and an archive that says PASS in full mode.
+    api_mode, vjob = _gate_job(jobs)
+    overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
+    mode = api_mode if api_mode in ("full", "draft") else None
+    if api_mode == "old":
+        overall = "OLD_CALLER"
+    elif api_mode is None or (a and a["mode"] != api_mode):
+        overall = "MISSING"                            # no outer job we know, or the archive disagrees
+    conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
+    rows = [{"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
+             "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
+             "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None}]
+    if overall in ("MISSING", "OLD_CALLER"):
+        return rows                                    # check rows only from an archive the API agrees with
+    for c in (a or {}).get("checks", []):
+        rows.append({"RecordType": PR_CHECK, **base, "check_id": c["check_id"], "outcome": c["outcome"],
+                     "reason": c["reason"], "mode": mode})
+    return rows
+
+
+def _jobs(api, repo: str, run: dict):
+    try:
+        return list(pages(api, f"/repos/{repo}/actions/runs/{run['id']}/attempts/{int(run.get('run_attempt') or 1)}/jobs?per_page=100",
+                          "jobs", max_pages=2))
+    except CollectError:
+        return None
+
+
 def run_rows(api, repo: str, now: datetime) -> tuple[list[dict], list[str]]:
-    """workflow_run rows, and pr_run and pr_check rows for pr-gate runs; plus notes."""
-    since = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d")
+    """workflow_run rows, and pr_run and pr_check rows for pr-gate runs; plus notes. The last
+    RECENT_HOURS first, gate runs before the others (newest first). When the call budget ends (ApiBudget), the runs not
+    read yet get no row: their row from the previous night stands. Whether that is a gap (a problem
+    that makes the marker INFRA) is decided by run_rows_checked."""
+    rows, notes, _ = run_rows_checked(api, repo, now)
+    return rows, notes
+
+
+def run_rows_checked(api, repo: str, now: datetime) -> tuple[list[dict], list[str], str | None]:
+    """run_rows plus the problem that makes the marker INFRA (None: complete enough)."""
+    since_dt = now - timedelta(days=WINDOW_DAYS)
+    since = since_dt.strftime("%Y-%m-%d")
     runs = list(pages(api, f"/repos/{repo}/actions/runs?status=completed&created=%3E%3D{since}&per_page=100",
                       "workflow_runs", max_pages=MAX_RUNS // 100 + 1))
-    notes = []
+    notes: list[str] = []
     runs.sort(key=lambda r: int(r.get("id") or 0), reverse=True)
     if len(runs) > MAX_RUNS:
         notes.append(f"workflow_run rows: the newest {MAX_RUNS} of {len(runs)} runs")
         runs = runs[:MAX_RUNS]
     own = os.environ.get("GITHUB_RUN_ID")
-    rows, archives = [], 0
-    for run in runs:
-        if not isinstance(run.get("id"), int) or str(run["id"]) == own:
-            continue
-        attempt = int(run.get("run_attempt") or 1)
-        try:
-            jobs = list(pages(api, f"/repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100",
-                              "jobs", max_pages=2))
-        except CollectError:
-            jobs = None
-        w = workflow_run_row(repo, run, jobs)
-        rows.append(w)
-        if w["workflow"] != PR_GATE or run.get("event") not in ("pull_request", "push"):
-            continue
-        a = None
-        if archives < MAX_ARCHIVES:
-            archives += 1
-            a = _archive(api, repo, run["id"])
-        elif archives == MAX_ARCHIVES:
-            archives += 1
-            notes.append(f"pr_run rows: archives read for the newest {MAX_ARCHIVES} pr-gate runs only")
-        base = {"repo": repo, "workflow": PR_GATE, "run_id": w["run_id"], "attempt": attempt, "pr_number": w["pr_number"],
-                "event": w["event"], "started_at": w["started_at"], "commit": w["commit"], "run_url": w["run_url"]}
-        # Mode and conclusion from the Actions API (the caller's outer job), never from the archive,
-        # which the pull request could have written. The dashboard shows PASS only for a "Final
-        # verdict" job that succeeded and an archive that says PASS in full mode.
-        api_mode, vjob = _gate_job(jobs)
-        overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
-        mode = api_mode if api_mode in ("full", "draft") else None
-        if api_mode == "old":
-            overall = "OLD_CALLER"
-        elif api_mode is None or (a and a["mode"] != api_mode):
-            overall = "MISSING"                            # no outer job we know, or the archive disagrees
-        conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
-        rows.append({"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
-                     "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
-                     "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None})
-        if overall in ("MISSING", "OLD_CALLER"):
-            continue                                       # check rows only from an archive the API agrees with
-        for c in (a or {}).get("checks", []):
-            rows.append({"RecordType": PR_CHECK, **base, "check_id": c["check_id"], "outcome": c["outcome"],
-                         "reason": c["reason"], "mode": mode})
-    return rows, notes
+    runs = [r for r in runs if isinstance(r.get("id"), int) and str(r["id"]) != own]
+    gate = [r for r in runs if _is_gate(r)]
+    # The last RECENT_HOURS first (the previous night did not read them), gate runs before the
+    # others in each part; newest first throughout.
+    recent_cut = now - timedelta(hours=RECENT_HOURS)
+    is_recent = lambda r: (_ts(r.get("created_at") or r.get("run_started_at")) or now) >= recent_cut  # noqa: E731
+    order = sorted(runs, key=lambda r: (not is_recent(r), not _is_gate(r), -int(r["id"])))
+    rows, done, archives = [], set(), 0
+    index: dict[int, dict] = {}
+    stop: ApiBudget | None = None
+    listing_error = None
+    try:
+        if gate:
+            try:
+                index, complete = archive_index(api, repo, since_dt)
+                if not complete:
+                    notes.append(f"pr_run rows: only the newest {MAX_ARTIFACT_PAGES * 100} artifacts were listed")
+            except CollectError as exc:      # every gate run then shows MISSING (never a pass), and the marker says why
+                listing_error = f"gate run archives not read: {exc}"
+        for run in order:
+            jobs = _jobs(api, repo, run)
+            w = workflow_run_row(repo, run, jobs)
+            gate_rows: list[dict] = []
+            if _is_gate(run):
+                a = None
+                if archives < MAX_ARCHIVES:
+                    archives += 1
+                    a = _archive(api, repo, index.get(run["id"]))
+                elif archives == MAX_ARCHIVES:
+                    archives += 1
+                    notes.append(f"pr_run rows: archives read for the newest {MAX_ARCHIVES} pr-gate runs only")
+                gate_rows = _gate_rows(repo, run, w, jobs, a)
+            rows.append(w)
+            rows.extend(gate_rows)
+            done.add(run["id"])
+    except ApiBudget as exc:
+        stop = exc
+    if stop is None:
+        return rows, notes, listing_error
+    left = [r for r in order if r["id"] not in done]
+    recent = [r for r in left if is_recent(r)]
+    if stop.reason == RATE_REASON or recent:
+        return rows, notes, "; ".join(x for x in (
+            f"{stop}; {len(left)} runs not read, {len(recent)} of them from the last {RECENT_HOURS} hours (no row tonight)",
+            listing_error) if x)
+    notes.append(f"{stop}; {len(left)} runs older than {RECENT_HOURS} hours not read again (read the night before)")
+    return rows, notes, listing_error
 
 
 # ------------------------------------------------------------------------------ send
@@ -564,8 +717,16 @@ def _write(out: Path, rows: list[dict]) -> None:
 
 
 def _collect(name: str, fn, repo: str, out: Path) -> int:
+    """fn returns (rows, notes) or (rows, notes, problem). A problem (the call budget or the rate
+    limit ran out before the collection was complete) keeps the rows read so far and makes the
+    marker INFRA with that reason: never a quiet gap."""
     try:
-        rows, notes = fn()
+        got = fn()
+        rows, notes, problem = (got[0], got[1], got[2] if len(got) > 2 else None)
+    except ApiBudget as exc:
+        _write(out, [marker(name, repo, "INFRA", 0, str(exc))])
+        print(f"::error title=collector {name}::{exc}")
+        return 2
     except (CollectError, tokens.TokenRejected) as exc:
         _write(out, [marker(name, repo, "INFRA", 0, str(exc))])
         print(f"::error title=collector {name}::{exc}")
@@ -576,6 +737,10 @@ def _collect(name: str, fn, repo: str, out: Path) -> int:
         return 2
     for n in notes:
         print(f"::notice::{n}")
+    if problem:
+        _write(out, rows + [marker(name, repo, "INFRA", len(rows), "; ".join([problem] + notes))])
+        print(f"::error title=collector {name}::{problem}")
+        return 2
     _write(out, rows + [marker(name, repo, "PASS", len(rows), "; ".join(notes))])
     print(f"collector {name}: {len(rows)} rows")
     return 0
@@ -597,10 +762,11 @@ def main(argv=None) -> int:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
             print("::error::GITHUB_REPOSITORY is not set")
             return 2
-        api = Api()
         if a.cmd == "prs":
-            return _collect(SECURITY_PR, lambda: (security_pr_rows(api, repo, now), []), repo, Path(a.out))
-        return _collect(WORKFLOW_RUN, lambda: run_rows(api, repo, now), repo, Path(a.out))
+            api = Api(max_calls=PRS_MAX_CALLS)
+            return _collect(SECURITY_PR, lambda: prs_checked(api, repo, now), repo, Path(a.out))
+        api = Api(max_calls=RUNS_MAX_CALLS)
+        return _collect(WORKFLOW_RUN, lambda: run_rows_checked(api, repo, now), repo, Path(a.out))
     files = sorted(Path(a.rows).rglob("*.jsonl")) if Path(a.rows).is_dir() else []
     rows = read_rows(files)
     sources = {r.get("source") for r in rows if r["RecordType"] == SNAPSHOT}

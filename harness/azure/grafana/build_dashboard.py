@@ -263,12 +263,23 @@ def table(title: str, kql: str, grid: dict, description: str = "", dashboard_tim
             "fieldConfig": table_field_config(links), "options": opts, "links": panel_links(header_links)}
 
 
+# A state tile whose source check could not give current data shows this value instead of a count
+# (never a quiet 0), mapped to its error text in orange (ERROR's colour). See SOURCE_ERROR.
+ERROR_VALUE = -1
+
+
 def stat(title: str, kql: str, grid: dict, description: str, link_title: str, warn_at: int = 1, colour: str = "red",
-         unit: str = "none") -> dict:
-    """A tile. The query returns Value and link_value (where a click on the tile goes)."""
+         unit: str = "none", state: bool = False, error_text: str | None = None) -> dict:
+    """A tile. The query returns Value and link_value (where a click on the tile goes).
+
+    state: the tile shows a current state (what is open or blocked now), so it never depends on the
+    time picker: its query must use fixed lookbacks (STATE_TIME), and the dashboard time is off.
+    error_text: shown, in orange, when the query returns Value == ERROR_VALUE (its source in ERROR)."""
+    mappings = [{"type": "value", "options": {str(ERROR_VALUE): {"text": error_text, "color": "orange", "index": 0}}}] if error_text else []
     return {"id": next(_ids), "type": "stat", "title": title, "description": description, "datasource": DS,
-            "gridPos": grid, "targets": [la_target(kql)],
+            "gridPos": grid, "targets": [la_target(kql, dashboard_time=not state)],
             "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": "0", "color": {"mode": "thresholds"},
+                                         "mappings": mappings,
                                          "thresholds": {"mode": "absolute", "steps": [
                                              {"color": "green", "value": None}, {"color": colour, "value": warn_at}]}},
                             "overrides": [no_source_links(), data_link("Value", "link_value", link_title)]},
@@ -392,6 +403,42 @@ LAST_ROW = f"""let newest = {T}
 {F_REPO}
 | top 1 by TimeGenerated;"""
 
+# State tiles and tables (what is open or blocked now) never depend on the time picker: "latest"
+# means the latest row in a fixed lookback, not the latest inside a range that may start after it.
+STATE_DAYS = 90
+STATE_TIME = f"| where TimeGenerated > ago({STATE_DAYS}d)"
+LAST_ROW_STATE = LAST_ROW.replace(F_TIME, STATE_TIME)
+
+# Sources of the open-work tiles that a check fills (3.3.0 fix M13). A tile built on rows from the
+# newest good run would read 0 once that run is older than its window (3 days) while the source
+# check is in ERROR (an expired reader token, say), and show stale numbers before that. So each
+# such tile first asks whether a selected repo's newest source row (any outcome, last 30 days) is
+# not a good one, or its last good one is older than 3 days; if so it shows ERROR_VALUE (mapped to
+# its error text, orange) and links to that repo's nightly runs, instead of a count.
+def source_error(name: str, rows: str, good: str) -> str:
+    """let <name> = repos whose source is in ERROR or stale. rows: the source rows; good: the
+    condition for a good row."""
+    return f"""let {name} = {T}
+| where TimeGenerated > ago(30d)
+{rows}
+{F_REPO}
+| summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, {good}) by repo
+| where not({good}) or isnull(LastGood) or LastGood < ago(3d)
+| project repo, link_error = {GH}, "/actions/workflows/nightly-estate.yml");"""
+
+
+EST07_ERROR = source_error("est07Error", '| where RecordType == "check" and check_id == "EST-07"', 'outcome != "INFRA"')
+PRS_ERROR = source_error("prsError", '| where RecordType == "inbox_snapshot" and source == "security_pr"', 'outcome == "PASS"')
+
+
+def or_error(errors: list[str]) -> str:
+    """The tile's last lines: Value becomes ERROR_VALUE, and the link the failing source's runs,
+    when any of the named let tables has a row."""
+    union = " | union ".join(errors) if len(errors) == 1 else "union " + ", ".join(errors)
+    return f"""| extend link_error = toscalar({union} | project link_error | take 1)
+| extend Value = iff(isnotempty(link_error), {ERROR_VALUE}, Value), link_value = iff(isnotempty(link_error), link_error, link_value)
+| project Value, link_value"""
+
 # The latest status of each check (per repo and workflow), with its plain name.
 LATEST_CHECKS = f"""{T}
 {F_TIME}
@@ -489,51 +536,64 @@ ACCESS = f"""let accessRun = {T}
 
 ACTION_TILES = [
     stat("Open page alerts", f"""{T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "alert" and route == "page"
 {F_ALL}
 | summarize arg_max(TimeGenerated, state) by dedup_key
 | where state == "Open"
 | summarize Value = count()
-| extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open. "
-         "Click: Azure Monitor alerts.", "Azure Monitor alerts"),
-    stat("Main blocked", f"""{LAST_ROW}
+| extend link_value = "{ALERTS_URL}\"""", pos(0, 0, 4, 4), "Alerts that paged the on-duty person and are still open "
+         f"(last {STATE_DAYS} days, whatever the time range). Click: Azure Monitor alerts.", "Azure Monitor alerts", state=True),
+    stat("Main blocked", f"""{LAST_ROW_STATE}
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
 {F_REPO}
 | summarize arg_max(TimeGenerated, overall, run_id, run_url, workflow) by repo
 | where overall in ("FAIL", "INFRA", "CONFIG_ERROR")
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
-         pos(4, 0, 4, 4), "Repos whose latest gate run on the main branch did not pass: deploys are held. "
-         "Click: that run.", "GitHub Actions run"),
+         pos(4, 0, 4, 4), "Repos whose latest gate run on the main branch did not pass: deploys are held. The latest run "
+         f"in the last {STATE_DAYS} days, whatever the time range. Click: that run.", "GitHub Actions run", state=True),
     stat("Overdue Dependabot alerts", f"""{VULNS}
-{LAST_ROW}
+{EST07_ERROR}
+{LAST_ROW_STATE}
 vulns
 | where state == "Open" and Overdue
 | summarize Value = count()
-| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))""", pos(8, 0, 4, 4),
-         "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). "
-         "Click: Dependabot alerts.", "Dependabot alerts"),
+| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))
+{or_error(["est07Error"])}""", pos(8, 0, 4, 4),
+         "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). ERROR: the "
+         "Dependabot alerts check (EST-07) of a repo is in ERROR or has not run for 3 days, so the count is not known. "
+         "Click: Dependabot alerts (on ERROR: the nightly runs).", "Dependabot alerts", state=True,
+         error_text="ERROR: no current data"),
     stat("Critical and high alerts", f"""{VULNS}
-{LAST_ROW}
+{EST07_ERROR}
+{LAST_ROW_STATE}
 vulns
 | where state == "Open" and severity in ("critical", "high")
 | summarize Value = count()
-| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))""", pos(12, 0, 4, 4),
-         "Open critical and high Dependabot alerts. Click: Dependabot alerts.", "Dependabot alerts", colour="orange"),
+| extend link_value = toscalar(newest | project {GH}, "/security/dependabot"))
+{or_error(["est07Error"])}""", pos(12, 0, 4, 4),
+         "Open critical and high Dependabot alerts. ERROR: EST-07 of a repo is in ERROR or has not run for 3 days. "
+         "Click: Dependabot alerts (on ERROR: the nightly runs).", "Dependabot alerts", colour="orange", state=True,
+         error_text="ERROR: no current data"),
     stat("Security PRs waiting", f"""{PRS}
-{LAST_ROW}
+{EST07_ERROR}
+{PRS_ERROR}
+{LAST_ROW_STATE}
 prs
 | where pr_status == "open" and Security and pr_state != "APPROVED"
 | summarize Value = count()
-| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(16, 0, 4, 4),
-         "Dependabot security pull requests not approved yet. Click: open Dependabot pull requests.",
-         "Dependabot pull requests", colour="orange"),
-    stat("Suppressions expiring", f"""{LAST_ROW}
+| extend link_value = toscalar(newest | project {DEPENDABOT_PRS})
+{or_error(["prsError", "est07Error"])}""", pos(16, 0, 4, 4),
+         "Dependabot security pull requests not approved yet. ERROR: the pull request collector's latest run, or "
+         "EST-07 (which says which pull requests fix an alert), is in ERROR or 3 days old. Click: open Dependabot "
+         "pull requests (on ERROR: the nightly runs).", "Dependabot pull requests", colour="orange", state=True,
+         error_text="ERROR: no current data"),
+    stat("Suppressions expiring", f"""{LAST_ROW_STATE}
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "suppression_expiring"
 {F_REPO}
 | summarize arg_max(TimeGenerated, expires) by repo, suppression_id
@@ -541,7 +601,7 @@ prs
 | summarize Value = count()
 | extend link_value = toscalar(newest | project {SUPPRESSIONS_FILE})""", pos(20, 0, 4, 4),
          "Suppressions that expire within 14 days (an expired one fails its gate). Click: suppressions.yml.",
-         "suppressions.yml", colour="yellow"),
+         "suppressions.yml", colour="yellow", state=True),
 ]
 
 RUN_LINK = ("link_run", "GitHub Actions run")
@@ -578,24 +638,25 @@ ACTION = [
                  "health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for "
                  "the response card, When for the run."),
     table("Main branch: what blocks the latest gate run", f"""{CHECK_NAMES}
-let latest = {T}
-{F_TIME}
+let latestRun = {T}
+{STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate" and isnotempty(overall)
 {F_REPO}
 | summarize arg_max(TimeGenerated, run_id) by repo
 | project repo, run_id;
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "check" and workflow == "pr-gate"
-| join kind=inner (latest) on repo, run_id
+| join kind=inner (latestRun) on repo, run_id
 | where outcome in ("BLOCK", "FAIL", "INFRA")
 {NAMED}
 | project Check = CheckName, Id = check_id, Repository = repo, Status = outcome, Detail = reason, Owner = owner, Finished = TimeGenerated,
     Commit = substring(commit, 0, 7), link_doc = {CHECK_DOC}, link_run = {RUN_URL}, link_commit = {COMMIT_URL}
 | order by Repository asc, Check asc""", pos(0, 13, 24, 7),
           "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), "
-          "the harness's own checks included: a blocked main needs action whatever blocks it. "
-          "Click Check for its response card, Status or Finished for the run, Commit for the commit.",
+          f"the harness's own checks included: a blocked main needs action whatever blocks it. The latest run in the last "
+          f"{STATE_DAYS} days, whatever the time range. "
+          "Click Check for its response card, Status or Finished for the run, Commit for the commit.", dashboard_time=False,
           links={"Check": ("link_doc", "Response card"), "Status": RUN_LINK, "Finished": RUN_LINK,
                  "Commit": ("link_commit", "Commit")}),
     table("Open critical and high Dependabot alerts", f"""{VULNS}
@@ -641,7 +702,7 @@ prs
           links={"Entry": ("link_doc", "Response card"), "Last run": RUN_LINK}),
     table("Suppressions expiring in 14 days", f"""{CHECK_NAMES}
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "suppression_expiring"
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by repo, suppression_id
@@ -651,7 +712,8 @@ prs
     Days = datetime_diff('day', todatetime(expires), startofday(now())), Repository = repo,
     link_file = {SUPPRESSIONS_FILE}, link_doc = {CHECK_DOC}
 | order by Days asc""", pos(0, 44, 24, 6), "An expired suppression fails its gate. Click Id for suppressions.yml, Gate "
-          "for the response card.", links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
+          "for the response card.", dashboard_time=False,
+          links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- Harness health
@@ -660,14 +722,15 @@ prs
 SCHEMA_330 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
 
 HEALTH_TILES = [
-    stat("Checks in ERROR", f"""{LAST_ROW}
-{LATEST_CHECKS}
+    stat("Checks in ERROR", f"""{CHECK_NAMES}
+{LAST_ROW_STATE}
+{LATEST_CHECKS.replace(F_TIME, STATE_TIME)}
 | where outcome == "INFRA"
 | summarize Value = count(), link_value = take_any({RUN_URL})
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
          pos(0, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
          "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
-         "GitHub Actions run", colour="orange"),
+         "GitHub Actions run", colour="orange", state=True),
     stat("Late workflows", f"""{LAST_ROW}
 {T}
 {F_TIME}
@@ -697,9 +760,9 @@ HEALTH_TILES = [
 | summarize Value = count(), link_value = take_any({RUN_URL})""", pos(12, 0, 4, 4),
          "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). Click: a run.",
          "GitHub Actions run"),
-    stat("Tokens expiring", f"""{LAST_ROW}
+    stat("Tokens expiring", f"""{LAST_ROW_STATE}
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "token_expiry"
 {F_REPO}
 | summarize arg_max(TimeGenerated, days_left, status) by repo, alert_title
@@ -707,10 +770,10 @@ HEALTH_TILES = [
 | summarize Value = count()
 | extend link_value = toscalar(newest | project {GH}, "/settings/secrets/actions"))""", pos(16, 0, 4, 4),
          "Reader token secrets that expire within 14 days or are already refused (HX-VERSIONS). Click: the repo's "
-         "Actions secrets.", "Actions secrets", colour="yellow"),
-    stat("Components behind", f"""{LAST_ROW}
+         "Actions secrets.", "Actions secrets", colour="yellow", state=True),
+    stat("Components behind", f"""{LAST_ROW_STATE}
 {T}
-{F_TIME}
+{STATE_TIME}
 | where RecordType == "version_component"
 {F_REPO}
 | summarize arg_max(TimeGenerated, status, days_behind) by component_id
@@ -718,7 +781,7 @@ HEALTH_TILES = [
 | summarize Value = count()
 | extend link_value = toscalar(newest | project {DEPENDABOT_PRS})""", pos(20, 0, 4, 4),
          "Pinned components with a newer release (HX-VERSIONS). Click: open Dependabot pull requests.",
-         "Dependabot pull requests", colour="blue"),
+         "Dependabot pull requests", colour="blue", state=True),
 ]
 
 HEALTH = [

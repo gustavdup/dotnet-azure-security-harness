@@ -686,11 +686,11 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | Item | Cost |
 | --- | --- |
 | Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
-| Alert rules, every 5 minutes | about USD 16 a month (10 rules at USD 1.50, the two hourly missed-run rules at USD 0.50) |
+| Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the three hourly missed-run rules at USD 0.50) |
 | Escalation rule (optional) | one more rule at the same frequency |
 | Without the Activity Log export | 4 rules fewer (W-3, W-4, N-5, N-6 are not created) |
 | Without the Entra export | 4 rules fewer (W-1, W-2, N-4, N-8 are not created) |
-| Missed-run rules off | 2 hourly rules fewer (created disabled; turn them on later, 2.2) |
+| Missed-run rules off | 3 hourly rules fewer (created disabled; turn them on later, 2.2) |
 
 The script's plan prints the cost of exactly the rules it is about to create.
 | Security rules (3.2.0, `SECURITY_ALERT_RULES`) | 3 rules: critical or high finding opened (at the chosen frequency), item overdue and KEV item overdue (hourly, USD 0.50 each) |
@@ -940,11 +940,16 @@ never fire.
    - `evaluationFrequencyMinutes`: `15` (cheaper) or `5` (2.1).
    - `useTeamsLogicApp`: `true` only together with a webhook URL. **An empty Teams URL silently
      skips the Teams Logic App and the Teams receiver**: no error, no Teams posts.
-2. Deploy. The Teams URL is passed on the command line so it never lands in a file:
+2. Deploy. The Teams URL is a secret: it goes into a second parameters file that only you can read
+   and that is deleted after the deploy, never onto the command line (the process list and shell
+   traces show command lines):
    ```sh
-   read -rs TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
+   read -rs TEAMS_URL && export TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
+   TEAMS_PARAMS=$(umask 077; mktemp)
+   python3 -c 'import json, os, sys; json.dump({"contentVersion": "1.0.0.0", "parameters": {"teamsWebhookUrl": {"value": os.environ["TEAMS_URL"]}}}, open(sys.argv[1], "w"))' "$TEAMS_PARAMS"
    az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f harness/azure/alerts/main.bicep \
-     -p @$HOME/harness-monitoring.parameters.json -p teamsWebhookUrl="$TEAMS_URL"
+     -p @$HOME/harness-monitoring.parameters.json -p @"$TEAMS_PARAMS"
+   rm -f "$TEAMS_PARAMS"; unset TEAMS_URL
    PAGE_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)
    NOTIFY_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)
    ```
@@ -1036,10 +1041,12 @@ Contributor on the subscription; it is done once per subscription.
 
 This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
-dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and four alert rules on the harness rows: W-6 KEV page and verdict failed on
-main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours) and
-nightly missed (no run in 26 hours), hourly. The missed-run rules resolve themselves when the
-next run arrives. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
+dashboard `security-harness` (module `harness/azure/grafana/dashboard.bicep`, 3.1), and five alert rules on the harness rows: W-6 KEV page and verdict failed on
+main (every `evaluationFrequencyMinutes`), and advisory watch missed (no run in 10 hours),
+nightly missed (no run in 26 hours) and, from 3.3.0, a push to main with no gate result (the
+nightly collector saw a pr-gate push run that sent no check row: its verdict and notify jobs both
+died; notify), hourly. The first two missed-run rules resolve themselves when the next run
+arrives; the third alerts once per run. From 3.2.0 (`securityRulesEnabled`, default on) three more: a critical or high
 finding opened by the nightly or the watch (notify), an item past its due date (notify, hourly)
 and an actively exploited (KEV) item past its due date (page, hourly). The template's
 `schemaVersion` output is 2: set it as `HARNESS_AZURE_SCHEMA` in 2.10.

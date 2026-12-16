@@ -8,7 +8,7 @@
 #   harness/azure/setup.sh --only dashboard     deploy only the three Grafana dashboards (with --config F --yes:
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
-#                                               turn on the two missed-run rules (after SETUP-GUIDE 2.11 passes):
+#                                               turn on the three missed-run rules (after SETUP-GUIDE 2.11 passes):
 #                                               redeploys harness/azure/results only, saves MISSED_RUN_RULES=yes
 #   harness/azure/setup.sh --adopt              existing install (before 3.2.0): read the names in the resource
 #                                               group and write them to setup.env, deploy nothing; the next
@@ -207,16 +207,20 @@ collect() {
   # Only from setup.env (not asked): AzureActivity retention; empty leaves the workspace default.
   printf '%s\n' "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" | grep -Eq "^$|$days30_730" || die "HARNESS_ACTIVITY_RETENTION_DAYS must be empty or 30 to 730"
   [ -n "$(get ESCALATION_WAIT_MINUTES)" ] || put ESCALATION_WAIT_MINUTES 15
-  if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:-}" ]; then
+  # The webhook URL is a bearer secret: it is only ever tested with ${TEAMS_WEBHOOK_URL:+set} (a
+  # shell trace, bash -x, shows "set", never the URL), exported, and read by the Python that writes
+  # the mode-600 parameters file (monitoring_params). It is never an argument of any command.
+  if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
     # A dry run only shows the plan: it needs no webhook URL.
     [ "$NOASK" = 1 ] && [ "$DRY" = 1 ] && TEAMS_WEBHOOK_URL="(not needed for a dry run)"
-    [ "$NOASK" = 1 ] && [ -z "${TEAMS_WEBHOOK_URL:-}" ] && die "USE_TEAMS=yes needs TEAMS_WEBHOOK_URL in the environment when nothing is asked"
-    if [ -z "${TEAMS_WEBHOOK_URL:-}" ]; then
+    [ "$NOASK" = 1 ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ] && die "USE_TEAMS=yes needs TEAMS_WEBHOOK_URL in the environment when nothing is asked"
+    if [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
       printf 'Teams Workflows webhook URL (hidden, not saved): ' > "$TTY"; IFS= read -rs TEAMS_WEBHOOK_URL < "$TTY"; echo > "$TTY"
     fi
   fi
-  TEAMS_WEBHOOK_URL="${TEAMS_WEBHOOK_URL:-}"
-  [ "$(get USE_TEAMS)" = yes ] && [ -z "$TEAMS_WEBHOOK_URL" ] && die "USE_TEAMS=yes but no webhook URL: an empty URL would silently skip the Teams Logic App"
+  [ -n "${TEAMS_WEBHOOK_URL+set}" ] || TEAMS_WEBHOOK_URL=""
+  export TEAMS_WEBHOOK_URL
+  [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ] && die "USE_TEAMS=yes but no webhook URL: an empty URL would silently skip the Teams Logic App"
   [ "$DRY" = 1 ] || save_config
 }
 
@@ -281,7 +285,7 @@ PY
 LEGACY_RULES="harness-w1-priv-role-added harness-w2-sp-credential-added harness-w3-app-change-outside-pipeline
 harness-w4-diagnostic-settings-changed harness-n4-new-user-or-guest harness-n8-app-or-consent harness-n5-role-assignment
 harness-n6-key-vault-access harness-escalate-to-backup harness-w6-kev-page harness-watch-missed harness-nightly-missed
-harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev"
+harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing"
 T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/userAssignedIdentities
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
@@ -547,11 +551,12 @@ resolve_exports() {
   OTHER_W4="$(other_w4)"
   # Rules at the chosen frequency: W-6 and verdict failed on main (plus the open-finding rule); the 4 Entra rules (W-1, W-2, N-4,
   # N-8) with the Entra export; the 4 AzureActivity rules (W-3, W-4, N-5, N-6) when the workspace
-  # receives the Activity Log; the escalation rule. Plus the two hourly missed-run rules at USD 0.50
-  # when they are on (otherwise they are created disabled and not counted).
+  # receives the Activity Log; the escalation rule. Plus the three hourly missed-run rules at USD 0.50
+  # (advisory watch, nightly, a push to main with no gate result) when they are on (otherwise they
+  # are created disabled and not counted).
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
-  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 2 || echo 0 )
+  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
   nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
   TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
@@ -606,6 +611,7 @@ plan() {
     Teams Logic App: $(get USE_TEAMS)
       e-mail: $(mask "$(get EMAILS)")   page SMS: $(mask "$(get PAGE_SMS)")   page voice: $(mask "$(get PAGE_VOICE)")
       backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
+ E0 GitHub $(env_text) (before E1)
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
  D  harness/azure/results/main.bicep: table HarnessResults_CL (schema 2, kept $TABLE_DAYS days), DCR $DCR_NAME, Grafana dashboards
@@ -614,7 +620,7 @@ plan() {
     AzureActivity retention: $( [ -n "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" ] && echo "$(get HARNESS_ACTIVITY_RETENTION_DAYS) days" || echo 'not changed (workspace default)')
  C2 Escalation Logic App $LA_ESC (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the
     subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
- E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
+ E2 GitHub $REPO: variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
     HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
 Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
@@ -694,7 +700,8 @@ PY
   fi
 }
 
-monitoring_params() {  # $1 = escalation yes|no; writes a temporary parameters file, prints its path
+monitoring_params() {  # $1 = escalation yes|no; writes a temporary parameters file (mode 600), prints its path.
+  # The Teams webhook URL goes into this file from the exported TEAMS_WEBHOOK_URL, never onto a command line.
   local f; f="$(mktemp)"; chmod 600 "$f"
   P_EMAILS="$(get EMAILS)" P_PAGE_SMS="$(get PAGE_SMS)" P_PAGE_VOICE="$(get PAGE_VOICE)" P_BACKUP_SMS="$(get BACKUP_SMS)" \
   P_BACKUP_VOICE="$(get BACKUP_VOICE)" P_TEAMS="$(get USE_TEAMS)" P_WAIT="$(get ESCALATION_WAIT_MINUTES)" \
@@ -727,6 +734,8 @@ p = {
     "teamsLogicAppName": E["P_LA_TEAMS"], "escalationLogicAppName": E["P_LA_ESC"],
     "tags": {"workload": "security-harness", "harness-install": E["P_STEM"], "managed-by": "harness-setup"},
 }
+if E["P_TEAMS"] == "yes":
+    p["teamsWebhookUrl"] = E.get("TEAMS_WEBHOOK_URL", "")
 json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
            "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
 PY
@@ -736,10 +745,8 @@ PY
 stage_c() {  # $1 = escalation yes|no
   step "C  action groups and identity rules$( [ "$1" = yes ] && echo ', escalation Logic App')"
   local pf; pf="$(monitoring_params "$1")"; TMPFILES="$TMPFILES $pf"
-  local teams=()
-  [ "$(get USE_TEAMS)" = yes ] && teams=(-p "teamsWebhookUrl=$TEAMS_WEBHOOK_URL")
   az deployment group create $(S) -g "$RG" -n harness-monitoring -f "$ROOT/harness/azure/alerts/main.bicep" \
-    -p @"$pf" ${teams[@]+"${teams[@]}"} --query properties.provisioningState -o tsv
+    -p @"$pf" --query properties.provisioningState -o tsv
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)"
 }
@@ -837,22 +844,74 @@ PY
     --query properties.provisioningState -o tsv
 }
 
+# ------------------------------------------------------------------------------------- GitHub environment
+# The federated credential trusts every job that names environment $ENVN. Until that environment is
+# limited to the default branch, any branch (anyone with write access) can get the Azure token and
+# write rows: check rows that keep the missed-run rules quiet, or a page alert. So the limit is
+# checked BEFORE any identity or credential is created (env_guard): a new environment is created
+# limited to the default branch; an existing one with no limit, or one that allows more than the
+# default branch, stops setup and is never changed here (repo-baseline manages its settings).
+env_check() {  # read only: sets ENV_BRANCH and ENV_STATE (ok, new, empty, "refused: ..." or "unreadable: ...")
+  local mode pol
+  ENV_STATE=""
+  ENV_BRANCH="$(gh api "repos/$REPO" -q .default_branch 2>/dev/null || true)"
+  if [ -z "$ENV_BRANCH" ]; then ENV_STATE="unreadable: the default branch of $REPO could not be read (gh signed in as a repo admin?)"; return 0; fi
+  if ! mode="$(gh api "repos/$REPO/environments/$ENVN" \
+      -q '(.deployment_branch_policy // {}) | "\(.protected_branches // false) \(.custom_branch_policies // false)"' 2>&1)"; then
+    case "$mode" in *"HTTP 404"*) ENV_STATE=new ;; *) ENV_STATE="unreadable: the environment could not be read" ;; esac
+    return 0
+  fi
+  case "$mode" in
+    "false true") ;;
+    "true false") ENV_STATE="refused: it allows every protected branch, not only $ENV_BRANCH"; return 0 ;;
+    *) ENV_STATE="refused: it has no deployment branch limit, so any branch can use it"; return 0 ;;
+  esac
+  if ! pol="$(gh api "repos/$REPO/environments/$ENVN/deployment-branch-policies?per_page=100" \
+      -q '.branch_policies[] | "\(.type // "branch"):\(.name)"' 2>/dev/null)"; then
+    ENV_STATE="unreadable: its deployment branch policies could not be read"; return 0
+  fi
+  if [ -z "$pol" ]; then ENV_STATE=empty
+  elif [ "$pol" = "branch:$ENV_BRANCH" ]; then ENV_STATE=ok
+  else ENV_STATE="refused: it allows more than $ENV_BRANCH ($(printf '%s' "$pol" | tr '\n' ' ' | sed 's/ $//'))"; fi
+}
+
+env_text() {  # one line for the plan
+  env_check
+  case "$ENV_STATE" in
+    ok) printf 'environment %s exists, limited to %s' "$ENVN" "$ENV_BRANCH" ;;
+    new) printf 'environment %s is created first, limited to %s' "$ENVN" "$ENV_BRANCH" ;;
+    empty) printf 'environment %s exists with selected branches and none listed: %s is added first' "$ENVN" "$ENV_BRANCH" ;;
+    *) printf 'REFUSED: environment %s: %s (setup stops before creating any credential)' "$ENVN" "${ENV_STATE#*: }" ;;
+  esac
+}
+
+env_guard() {  # before any identity or federated credential: the environment is limited to the default branch, or setup stops
+  step "GitHub environment $ENVN on $REPO (checked before any credential is created)"
+  env_check
+  case "$ENV_STATE" in
+    new)
+      printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
+        | gh api --method PUT "repos/$REPO/environments/$ENVN" --input - >/dev/null || die "could not create environment $ENVN on $REPO"
+      gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$ENV_BRANCH" -f type=branch >/dev/null \
+        || die "could not limit environment $ENVN on $REPO to $ENV_BRANCH"
+      say "   environment created, limited to $ENV_BRANCH" ;;
+    empty)
+      gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$ENV_BRANCH" -f type=branch >/dev/null \
+        || die "could not limit environment $ENVN on $REPO to $ENV_BRANCH"
+      say "   deployment branch policy: $ENV_BRANCH" ;;
+    ok) say "   limited to $ENV_BRANCH" ;;
+  esac
+  [ "$ENV_STATE" = ok ] || env_check
+  if [ "$ENV_STATE" != ok ]; then
+    die "refused: GitHub environment $ENVN on $REPO: ${ENV_STATE#*: }. Nothing was created in Azure. The federated
+credential trusts every job that names $ENVN, so it must be limited to $ENV_BRANCH first. Fix: repo Settings >
+Environments > $ENVN > Deployment branches and tags: Selected branches and tags, with $ENV_BRANCH only (or run
+repo-baseline apply, harness/docs/SETUP-GUIDE.md 1.3), then run setup.sh again."
+  fi
+}
+
 stage_e2() {
-  step "E2 GitHub environment $ENVN and variables on $REPO"
-  if gh api "repos/$REPO/environments/$ENVN" >/dev/null 2>&1; then
-    say "   environment exists; not changed (repo-baseline manages its settings)"
-  else
-    printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
-      | gh api --method PUT "repos/$REPO/environments/$ENVN" --input - >/dev/null
-    say "   environment created"
-  fi
-  local branch; branch="$(gh api "repos/$REPO" -q .default_branch)"
-  if [ "$(gh api "repos/$REPO/environments/$ENVN" -q '.deployment_branch_policy.custom_branch_policies' 2>/dev/null)" != true ]; then
-    say "   WARNING: $ENVN does not use selected branches; limit it to $branch by hand (harness/docs/SETUP-GUIDE.md 1.2)"
-  elif ! gh api "repos/$REPO/environments/$ENVN/deployment-branch-policies" -q '.branch_policies[].name' 2>/dev/null | grep -qx "$branch"; then
-    gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$branch" -f type=branch >/dev/null
-    say "   deployment branch policy: $branch"
-  fi
+  step "E2 GitHub variables on $REPO (environment $ENVN was checked before E1)"
   gh variable set AZURE_CLIENT_ID --repo "$REPO" --body "$CLIENT_ID"
   gh variable set AZURE_TENANT_ID --repo "$REPO" --body "$(get TENANT_ID)"
   gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
@@ -915,9 +974,10 @@ add_repo() {
   { [ -n "$DCR_ENDPOINT" ] && [ -n "$DCR_IMMUTABLE_ID" ]; } || die "deployment harness-results not found in $RG: run setup.sh for the first repo first"
   SCHEMA_LEVEL="$(deployed_schema)"
   cat <<PLAN
+ E0 GitHub $(env_text) (before E1)
  E1 federated credential $(fic_name "$REPO" "$ENVN") on identity $ID_NAME (subject read from GitHub:
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
- E2 GitHub $REPO: environment $ENVN limited to the default branch, variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
+ E2 GitHub $REPO: variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge 2 ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
@@ -929,6 +989,7 @@ PLAN
     printf '\nApply this plan? (yes/no) [no]: ' > "$TTY"; IFS= read -r a < "$TTY" || a=""
     [ "$a" = yes ] || die "not applied"
   fi
+  env_guard
   step "E1 federated credential"
   add_fic
   stage_e2
@@ -939,7 +1000,7 @@ PLAN
 only_missed_run_rules() {
   # Redeploys harness/azure/results/main.bicep with the missed-run rules on. It writes alert rules,
   # so this install's W-4 pages once: tell the on-call person first.
-  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed)) in $RG"
+  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing)) in $RG"
   say "   redeploys harness/azure/results/main.bicep only (table, DCR and dashboard unchanged); W-4 pages once"
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv 2>/dev/null || true)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv 2>/dev/null || true)"
@@ -1111,6 +1172,7 @@ if [ "$YES" = 0 ]; then
   printf '\nApply this plan? (yes/no) [no]: ' > "$TTY"; IFS= read -r a < "$TTY" || a=""
   [ "$a" = yes ] || die "not applied"
 fi
+env_guard
 stage_a
 stage_b
 stage_c no
