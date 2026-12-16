@@ -675,7 +675,7 @@ def cmd_estate(a):
         def run():
             state = json.loads(Path(a.aw_state).read_text(encoding="utf-8")) if a.aw_state and Path(a.aw_state).exists() else None
             from advisory_watch.feeds.cisa_kev import URL
-            return estate.kev_sweep(http_json(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
+            return estate.kev_sweep(estate.fetch_kev(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
     elif a.check == "EST-07":
         def run():
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
@@ -683,14 +683,15 @@ def cmd_estate(a):
             print(f"EST-07 reads alerts with {reader[0]}", file=sys.stderr)
             from advisory_watch.feeds.cisa_kev import URL
             try:
-                kev = http_json(URL)
-            except Exception as exc:  # the KEV join is extra: without it alerts are classed by severity
-                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}); alerts classed by severity only", file=sys.stderr)
+                kev = estate.fetch_kev(URL)
+            except Exception as exc:  # EST-07 is INFRA kev_join_unavailable when alerts are open
+                print(f"EST-07: KEV catalogue not read ({type(exc).__name__}: {exc})"[:300], file=sys.stderr)
                 kev = None
             rep: dict = {}
             o = estate.github_alerts(lambda path: gh_get(path, reader), repo, tiers, now, cfg.get("github_alerts") or {},
                                      {s.finding for s in sup.active}, gh_graphql=lambda q, v: gh_graphql(q, v, reader),
-                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader))
+                                     kev_json=kev, report=rep, gh_pages=lambda path: gh_get_page(path, reader),
+                                     kev_min_entries=int((cfg.get("kev") or {}).get("min_entries", 1000)))
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")

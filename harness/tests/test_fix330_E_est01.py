@@ -76,3 +76,61 @@ def test_cve_join_counts_as_a_match():
     st["cve_index"] = {"dotnet-runtime": {"CVE-2026-777777": "github_advisories GHSA-x"}}
     o = E.kev_sweep(kev, MANIFEST, st, NOW, {})
     assert o.status == "FAIL" and "CVE-2026-777777 dotnet-runtime" in o.detail
+
+
+# --------------------------------------------------------------------------- M32: EST-07 and EST-05
+
+
+def _alerts_fixture():
+    import json as _j
+    from pathlib import Path as _P
+    return _j.loads((_P(__file__).parent / "fixtures" / "est07-dependabot-alerts.json").read_text())
+
+
+def test_est07_kev_unreadable_with_open_alerts_is_infra():
+    alerts = _alerts_fixture()
+    get = lambda p: (200, alerts) if "dependabot" in p else (200, [])  # noqa: E731
+    gql = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"pageInfo": {"hasNextPage": False}, "nodes": []}}}})  # noqa: E731
+    from datetime import timedelta
+    now = NOW + timedelta(days=1)
+    for kev in (None, {"vulnerabilities": []}, {"vulnerabilities": "x"}):
+        o = E.github_alerts(get, "o/r", {}, now, {}, set(), gh_graphql=gql, kev_json=kev)
+        assert o.status in ("INFRA", "FAIL") and o.status != "PASS", kev
+        if o.status == "INFRA":
+            assert o.reason == "kev_join_unavailable"
+
+
+def test_est07_kev_unreadable_without_open_alerts_still_passes():
+    o = E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, {}, set(), kev_json=None)
+    assert o.status == "PASS"
+
+
+def test_est05_missing_expected_runtime_is_infra():
+    cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg"}]}
+    o = E.deployed_runtime(cfg, lambda args: {}, lambda p: (200, []), "o/r", True)
+    assert (o.status, o.reason) == ("INFRA", "expected_runtime_missing") and "web" in o.detail
+
+
+def test_fetch_kev_refuses_an_off_list_redirect():
+    from advisory_watch.http import FeedRefused, Http
+
+    class Resp:
+        def __init__(self, url, status, headers=None):
+            self.url, self.status_code, self.headers, self.encoding = url, status, headers or {}, "utf-8"
+
+        def iter_content(self, chunk_size=1):
+            yield b"{}"
+
+        def close(self):
+            pass
+
+    class Sess:
+        headers = {}
+
+        def get(self, url, **kw):
+            return Resp(url, 302, {"Location": "https://kev.example.net/x.json"})
+
+    import pytest as _pt
+    with _pt.raises(FeedRefused):
+        E.fetch_kev("https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+                    http=Http(session=Sess(), retries=0))

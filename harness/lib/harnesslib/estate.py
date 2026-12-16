@@ -38,6 +38,17 @@ def _parse_ts(s: str) -> datetime:
 # --------------------------------------------------------------------------- EST-01
 
 
+def fetch_kev(url: str, http=None) -> dict:
+    """The KEV catalogue through the advisory watch's client: allowlisted hosts on every redirect
+    hop, a size cap and a deadline (3.3.0 review M6). Raises FeedError (a JSON error included)."""
+    from advisory_watch.http import Http
+    data = (http or Http(retries=1)).get(url).json()
+    if not isinstance(data, dict):
+        from advisory_watch.http import FeedError
+        raise FeedError(f"{url}: top level is not an object")
+    return data
+
+
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict) -> Outcome:
     """FAIL: a high-confidence manifest match in KEV that the advisory watch never alerted (not in
     its state's "seen"; a match a baseline run absorbed is kev_match_absorbed_by_baseline).
@@ -337,7 +348,8 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
 
 
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
-                  gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None) -> Outcome:
+                  gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None,
+                  kev_min_entries: int = 1000) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on.
 
@@ -346,7 +358,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     due"), so a person sees them the first night without the check blocking. A failed Dependabot
     security update (GraphQL dependabotUpdate.error with no pull request) FAILs too: nothing will
     fix that alert on its own. gh_graphql(query, variables) -> (status, JSON); kev_json: the CISA
-    catalogue, to class alerts whose CVE is in KEV. Either missing only adds a note.
+    catalogue, to class alerts whose CVE is in KEV. A missing GraphQL answer only adds a note. A KEV
+    catalogue that could not be read, or has fewer than kev_min_entries entries, is INFRA
+    kev_join_unavailable while any Dependabot alert is open (an alert in KEV would get a severity
+    deadline instead of 2 days; 3.3.0 review M32), never a quiet pass.
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
     try:
@@ -354,9 +369,11 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     except DeadlineError as exc:  # a bad deadline is a configuration error, never a pass
         return Outcome("INFRA", "configuration_error", detail=str(exc)[:300])
     notes += cfg_notes
-    kev_due = kev_due_dates(kev_json) if kev_json else None
+    vulns = (kev_json or {}).get("vulnerabilities") if isinstance(kev_json, dict) else None
+    kev_ok = isinstance(vulns, list) and len(vulns) >= int(kev_min_entries)
+    kev_due = kev_due_dates(kev_json) if kev_ok else None
     if kev_due is None:
-        notes.append("KEV join unavailable this run (alerts classed by severity only)")
+        notes.append("KEV join unavailable this run (catalogue unreadable or too small; alerts classed by severity only)")
     rows: list[dict] = []
     failed_rows: list[dict] = []
     summary: dict = {}
@@ -444,6 +461,10 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     if infra:
         reason = "no_codeql_analysis_on_default_branch" if no_analysis and len(infra) == 1 else "github_api_error"
         return Outcome("INFRA", reason, detail="; ".join(infra) + (f". {head}" if head else ""))
+    if kev_due is None and summary.get("open"):
+        return Outcome("INFRA", "kev_join_unavailable",
+                       detail=f"the CISA KEV catalogue could not be read (or was too small), so open alerts could not be "
+                              f"checked against KEV (2-day deadline). {head}".strip())
     return Outcome("PASS", "ok", checked, checked, detail=". ".join(x for x in (head, tail) if x))
 
 
@@ -490,6 +511,11 @@ def deployed_runtime(cfg: dict, az, gh_get, repo: str, creds_present: bool) -> O
         return Outcome("INFRA", "credentials_missing", detail="enabled, but no Azure login (AZURE_CLIENT_ID/TENANT/SUBSCRIPTION vars)")
     if not apps:
         return Outcome("INFRA", "no_apps_configured", detail="enabled with an empty apps list")
+    missing = [str(a.get("name") or "?") for a in apps if not str(a.get("expected_runtime") or "").strip()]
+    if missing:
+        # Without it the runtime half would count as passed unchecked (3.3.0 review M32).
+        return Outcome("INFRA", "expected_runtime_missing",
+                       detail=f"deployed_runtime.apps: no expected_runtime for {', '.join(missing)} in .harness/estate.yml")
     problems, total = [], 0
     for app in apps:
         name, rg = app.get("name"), app.get("resource_group")
