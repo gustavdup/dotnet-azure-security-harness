@@ -242,10 +242,12 @@ def main():
         # workflow env then job env
         for k, v in (wf.get("env") or {}).items():
             env[k] = interp(str(v), ctx)
-        if not env.get("HARNESS_IMAGE"):
-            env["HARNESS_IMAGE"] = FAKE_IMAGE      # as a release pins it (pin-image.sh)
         for k, v in (job.get("env") or {}).items():
             env[k] = interp(str(v), ctx)
+        # Always the fake image, built from the tree under test with SOURCE = --source. On a release
+        # commit pin-image.sh has pinned the real registry image; pulling it would need the network and
+        # would bring that image's own SOURCE, which the plants' caller templates do not name (item 24).
+        env["HARNESS_IMAGE"] = FAKE_IMAGE
         print(f"=== job {jname}", flush=True)
         failed = False
         for i, step in enumerate(job.get("steps") or []):
