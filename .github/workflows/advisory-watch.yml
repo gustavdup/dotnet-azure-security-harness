@@ -173,6 +173,9 @@ jobs:
           # The paging rules: the advisory_watch section of <settings>/alert-routes.yml, else the
           # harness's.
           args+=(--rules "$(python -m harnesslib path alert-routes.yml)")
+          # Decided advisories stop escalating; open ones go to the notify step with a due time.
+          args+=(--decisions "$(python -m harnesslib path advisory-decisions.yml)"
+                 --open-items "$GITHUB_WORKSPACE/harness-out/archive/advisory-open-items.json")
           cd "$HARNESS_HOME/github/advisory-watch"
           set +e
           # The package from the harness tree by path: Python ignores the working folder (PYTHONSAFEPATH).
@@ -186,8 +189,12 @@ jobs:
           python -m harnesslib aggregate --workflow advisory-watch --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
             --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
-      - name: Azure login (OIDC)
+      - # A failed login must not skip the Teams post or lose a match (3.3.0 review I9): it is
+        # recorded, notify still runs, the watch state is not saved and the run ends red.
+        name: Azure login (OIDC)
+        id: azlogin
         if: env.AZURE_ON == 'true'
+        continue-on-error: true
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -196,12 +203,15 @@ jobs:
           # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
           allow-no-subscriptions: true
       - name: Logs Ingestion token
-        if: env.AZURE_ON == 'true'
+        id: aztoken
+        if: always() && env.AZURE_ON == 'true' && steps.azlogin.outcome == 'success'
+        continue-on-error: true
         run: |
           t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
           echo "::add-mask::$t"
           echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
       - id: notify
+        if: always()
         env:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
@@ -210,8 +220,11 @@ jobs:
       - name: Heartbeat (only when the run completed)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive
-      - name: Save watch state
-        if: always()
+      - # "Seen" means delivered (3.3.0 review I9): the watch marks a match seen once the file sink
+        # has it, so its state is saved only when notify delivered everything (Teams, and Azure when
+        # it is on). Otherwise the next run finds the same matches and sends them again.
+        name: Save watch state
+        if: always() && steps.notify.outputs.code == '0' && (env.AZURE_ON != 'true' || steps.aztoken.outcome == 'success')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/advisory-watch
@@ -246,11 +259,15 @@ jobs:
         run: |
           echo "**Dashboard and run archive:** [harness-run-advisory-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
       - name: Result
+        if: always()
         env:
           NOTIFY: ${{ steps.notify.outputs.code }}
+          AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
         run: |
           # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
-          # stays green. It is red only on INFRA (feed down, delivery failed) or a configuration error.
-          if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ]; then
-            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"; exit 2
+          # stays green. It is red only on INFRA (feed down, delivery failed, Azure login failed: the
+          # watch state was then not saved) or a configuration error.
+          if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ] \
+             || { [ "$AZ_TOKEN" != "off" ] && [ "$AZ_TOKEN" != "success" ]; }; then
+            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN}"; exit 2
           fi

@@ -256,7 +256,8 @@ def _est07(fixtures, now, cfg=None, kev=None, gql=True, suppressed=frozenset(), 
     gq = _load(fixtures, "est07-graphql-alerts.json")
     graphql = (lambda q, v: (200, gq)) if gql is True else gql
     return E.github_alerts(lambda p: (200, alerts) if "dependabot" in p else (200, []), "o/r", {}, now, cfg or {},
-                           set(suppressed), gh_graphql=graphql, kev_json=kev, report=report)
+                           set(suppressed), gh_graphql=graphql, kev_json=kev, report=report,
+                           kev_min_entries=0)   # a small test catalogue counts as read (3.3.0 M32 tests apart)
 
 
 def test_est07_first_night_lists_not_yet_due_and_fails_on_failed_security_update(fixtures):
@@ -314,7 +315,7 @@ def test_est07_readers_missing_never_hide_overdue_alerts(fixtures):
 
 def test_est07_suppression_covers_overdue_and_failed_update(fixtures):
     sup = {"GHSA-7r86-cg39-jmmj", "GHSA-g3hv-75wg-m249", "GHSA-c859-jr93-m5j4"}
-    o = _est07(fixtures, DETECTED + timedelta(hours=15), suppressed=sup)
+    o = _est07(fixtures, DETECTED + timedelta(hours=15), suppressed=sup, kev={"vulnerabilities": []})
     assert o.status == "PASS" and "could not fix" not in o.detail
 
 
@@ -429,13 +430,13 @@ def test_est07_reads_every_page_oldest_first_and_says_when_truncated(fixtures):
         return get
     no_err = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"nodes": []}}}})  # noqa: E731
     rep = {}
-    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []},
+    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []}, kev_min_entries=0,
                         report=rep, gh_pages=pages(3))
     assert "sort=created&direction=asc" in seen[0] and len(seen) == 3
     assert rep["summary"]["open"] == 300 and o.status == "FAIL" and o.new_findings == 100   # page 3 is overdue
     seen.clear()
     rep = {}
-    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []},
+    o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []}, kev_min_entries=0,
                         report=rep, gh_pages=pages(25))
     assert len(seen) == 20 and rep["summary"]["open"] == E.MAX_ALERTS
     assert "truncated: only the oldest 2000 open Dependabot alerts were read" in o.detail

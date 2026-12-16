@@ -240,7 +240,7 @@ jobs:
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
-        run: python -m harnesslib estate EST-07 --alerts-out harness-out/archive/dependabot-alerts.json
+        run: python -m harnesslib estate EST-07 --alerts-out harness-out/archive/dependabot-alerts.json --pages-out harness-out/archive/est07-kev-pages.jsonl
       - name: GH-BASELINE repo-baseline verify
         if: always()
         env:
@@ -345,7 +345,8 @@ jobs:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
-        run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" ""
+        # EST-07's KEV pages (source dependabot-kev) go with the verdict payloads (3.3.0 review D5).
+        run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"
       - name: Heartbeat (only when the run completed, whatever the verdict)
         if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive

@@ -8,8 +8,12 @@ intervals intersect. This covers the formats seen in the feeds:
 - Fortinet CSAF:       ">=8.0.2|<=8.0.5", "7.2.12"
 - Manifest:            "10.5.2", ">=10.0.0, <11.0.0", "unknown"
 
-Pre-release and build suffixes are ignored (10.0.0-rc.1 compares as 10.0.0).
-That errs towards reporting a match, which is the safe direction here.
+Build suffixes (+abc) are ignored. A pre-release part (10.0.0-rc.1) is NOT
+compared: a version or range bound that carries one is "not evaluated"
+(VersionError), and callers then still report the match. Dropping it would read
+10.0.0-rc.1 as 10.0.0 and miss "< 10.0.0" (3.3.0 review M16). So is a range
+that reduces to nothing (an empty interval). A list of bare versions
+("7.2.4, 7.2.5") is a union of those points.
 """
 from __future__ import annotations
 
@@ -109,12 +113,23 @@ def parse_range(text: str | None) -> list[Interval]:
             # Unknown words ("all versions", "and later") are refused rather than
             # guessed; callers treat that as "version not evaluated".
             raise VersionError(f"cannot parse range: {text!r}")
-        iv = Interval()
+        parsed = []
         for tok in tokens:
             m = _OP.match(tok)
             if not m:
                 raise VersionError(f"cannot parse range part {tok!r} in {text!r}")
-            op, ver = m.group(1) or "=", parse_version(m.group(2))
+            if "-" in m.group(2).split("+", 1)[0]:
+                raise VersionError(f"pre-release or dashed version {m.group(2)!r} in {text!r} is not compared")
+            parsed.append((m.group(1), m.group(2)))
+        if len(parsed) > 1 and all(op is None for op, _ in parsed):
+            # "7.2.4, 7.2.5, 7.2.6": a list of affected versions, not an AND of points.
+            for _, v in parsed:
+                pv = parse_version(v)
+                result.append(Interval(pv, True, pv, True))
+            continue
+        iv = Interval()
+        for op, raw in parsed:
+            op, ver = op or "=", parse_version(raw)
             if op in ("=", "=="):
                 iv = iv.intersect(Interval(ver, True, ver, True))
             elif op == ">=":
@@ -128,6 +143,8 @@ def parse_range(text: str | None) -> list[Interval]:
             elif op == "!=":
                 # Not expressible as one interval; ignoring it widens the range (safe side).
                 continue
+        if iv.is_empty():
+            raise VersionError(f"range {alt.strip()!r} in {text!r} is empty as read; not compared")
         result.append(iv)
     return result
 

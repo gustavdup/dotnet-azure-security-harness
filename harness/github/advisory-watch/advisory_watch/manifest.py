@@ -64,6 +64,16 @@ def load_manifest(path: str | Path) -> list[Component]:
                 re.compile(p)
             except re.error as exc:
                 raise ConfigError(f"{where}.match.product_patterns: bad regex {p!r}: {exc}") from exc
+        kev_patterns = [str(p) for p in _list(ident.get("kev_product_patterns"), f"{where}.match.kev_product_patterns")]
+        for p in kev_patterns:
+            try:
+                re.compile(p)
+            except re.error as exc:
+                raise ConfigError(f"{where}.match.kev_product_patterns: bad regex {p!r}: {exc}") from exc
+        canary = [str(c).strip().upper() for c in _list(raw.get("kev_canary"), f"{where}.kev_canary")]
+        for c in canary:
+            if not re.fullmatch(r"CVE-\d{4}-\d{4,7}", c):
+                raise ConfigError(f"{where}.kev_canary: {c!r} is not a CVE id")
         packages = _list(ident.get("packages"), f"{where}.match.packages")
         for p in packages:
             if not isinstance(p, dict) or "ecosystem" not in p or "name" not in p:
@@ -87,6 +97,8 @@ def load_manifest(path: str | Path) -> list[Component]:
                 packages=packages,
                 github_repos=[str(r).lower() for r in _list(ident.get("github_repos"), f"{where}.match.github_repos")],
                 dotnet_channel=str(ident["dotnet_channel"]) if ident.get("dotnet_channel") else None,
+                kev_product_patterns=kev_patterns,
+                kev_canary=canary,
             )
         )
     if not out:

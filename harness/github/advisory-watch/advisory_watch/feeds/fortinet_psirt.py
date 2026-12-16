@@ -21,6 +21,9 @@ vulnerabilities[].scores[].cvss_v3.baseSeverity.
 """
 from __future__ import annotations
 
+import hashlib
+from datetime import datetime
+
 import re
 import xml.etree.ElementTree as ET
 
@@ -89,6 +92,17 @@ def parse_csaf(doc: dict) -> dict:
     return {"status": "enriched", "products": list(uniq.values()), "severity": sev, "cves": sorted(cves)}
 
 
+
+def _age_hours(stamp, now) -> float:
+    """Hours since stamp (ISO 8601); a missing or unreadable stamp is very old (refetch)."""
+    try:
+        t = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=now.tzinfo)
+        return (now - t).total_seconds() / 3600
+    except (TypeError, ValueError):
+        return float("inf")
+
 class FortinetPsirt(FeedAdapter):
     feed_id = "fortinet_psirt"
     description = "Fortinet PSIRT advisories (RSS plus CSAF)"
@@ -107,6 +121,8 @@ class FortinetPsirt(FeedAdapter):
         max_enrich = int(ctx.options.get("max_enrich_per_run", 60))
         enriched_now = 0
         deferred = 0
+        stale_kept = 0
+        refresh_hours = float(ctx.options.get("refresh_hours", 24))
         out = []
         current_ids = set()
         for it in items:
@@ -118,24 +134,36 @@ class FortinetPsirt(FeedAdapter):
             title = (it.findtext("title") or "").strip()
             desc_html = it.findtext("description") or ""
             desc = _strip_html(desc_html)
+            # The CSAF is read again when the RSS item changed (a revision) or the copy is older than
+            # refresh_hours: Fortinet revises advisories, and a revision can add FortiOS (3.3.0 I10).
+            sig = hashlib.sha256(f"{title}\n{it.findtext('pubDate') or ''}\n{desc_html}".encode("utf-8")).hexdigest()[:16]
             entry = cache.get(fgid)
-            if ctx.baseline and entry is None:
-                cache[fgid] = {"status": "baselined"}
-                continue
             if entry is not None and entry.get("status") == "baselined":
-                continue
-            if entry is None:
-                if enriched_now >= max_enrich:
-                    deferred += 1
+                if entry.get("sig") == sig:
                     continue
-                csaf_url = (it.findtext(NS_CSAF) or "").strip()
-                require(csaf_url != "", f"Fortinet RSS: {fgid} has no csaf:link")
-                try:
-                    entry = parse_csaf(ctx.http.get(csaf_url).json())
-                except FeedError as exc:
-                    raise FeedError(f"Fortinet CSAF for {fgid} failed: {exc}") from exc
-                cache[fgid] = entry
-                enriched_now += 1
+                entry = None   # revised since the baseline skipped it: read it now
+            stale = entry is not None and (entry.get("sig") != sig or _age_hours(entry.get("fetched_at"), ctx.now) >= refresh_hours)
+            if entry is None or stale:
+                if enriched_now >= max_enrich:
+                    if entry is None:
+                        if ctx.baseline:
+                            # Over the per-run budget on a baseline: skipped until the item changes.
+                            cache[fgid] = {"status": "baselined", "sig": sig}
+                        else:
+                            deferred += 1
+                        continue
+                    stale_kept += 1   # use the older copy this run; refreshed on a later run
+                else:
+                    csaf_url = (it.findtext(NS_CSAF) or "").strip()
+                    require(csaf_url != "", f"Fortinet RSS: {fgid} has no csaf:link")
+                    try:
+                        entry = parse_csaf(ctx.http.get(csaf_url).json())
+                    except FeedError as exc:
+                        raise FeedError(f"Fortinet CSAF for {fgid} failed: {exc}") from exc
+                    entry["sig"] = sig
+                    entry["fetched_at"] = ctx.now.replace(microsecond=0).isoformat()
+                    cache[fgid] = entry
+                    enriched_now += 1
             sev = entry.get("severity")
             if sev is None:
                 cm = CVSS_IN_DESC.search(desc_html)
@@ -162,4 +190,6 @@ class FortinetPsirt(FeedAdapter):
         notes = [f"{enriched_now} CSAF fetched"]
         if deferred:
             notes.append(f"{deferred} items deferred to the next run (max_enrich_per_run)")
+        if stale_kept:
+            notes.append(f"{stale_kept} CSAF refreshes deferred to the next run (max_enrich_per_run)")
         return FeedResult(out, len(items), notes)
