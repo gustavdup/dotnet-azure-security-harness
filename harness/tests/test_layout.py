@@ -146,6 +146,7 @@ esac
 _FAKE_GH = r'''#!/usr/bin/env bash
 echo "gh $*" >> "$SHIM_LOG"
 case "$*" in
+  *oidc/customization/sub*) printf 'HTTP/2.0 200 OK\n\n{"use_default": true}' ;;
   *custom_branch_policies*) echo true ;;
   *deployment-branch-policies*) echo main ;;
   *".default_branch") echo main ;;
