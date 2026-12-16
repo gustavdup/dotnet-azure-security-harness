@@ -1385,7 +1385,7 @@ CONTROL_FORMS = ("!", "~", "=", "FINDINGS:", "NO-HX-RESULTS", "CONTROL-FINDS:", 
 def exact(w: str, c) -> tuple[bool, str]:
     """The exact expectations (3.3.1 T1). An unknown form is an error in the scenario, never a match.
       BLOCK:CID:STATUS:REASON       the check's job-status row is BLOCK and its result is STATUS:REASON
-      CONTROL-FINDS:CID:REASON      a scanner control: row BLOCK, result FAIL:REASON with findings > 0
+      CONTROL-FINDS:CID:REASON      a scanner control: row BLOCK or WARN, result FAIL:REASON with findings > 0
       CTRL-RESULT:CID:STATUS:REASON a control: the result is exactly STATUS:REASON
       ANY:<w>|<w>                   one of two exact expectations (a fix with two allowed outcomes)
       JOB-FAILED-NO-RESULT:JOB:CID  the job failed before writing CID's result (nothing stale read as a pass)
@@ -1398,7 +1398,9 @@ def exact(w: str, c) -> tuple[bool, str]:
     if w.startswith("CONTROL-FINDS:"):
         _, cid, why = w.split(":", 2)
         st, rs, new, backlog = c.counts.get(cid, ("", "", 0, 0))
-        ok = rows.get(cid) == "BLOCK" and (st, rs) == ("FAIL", why) and new + backlog > 0
+        # BLOCK or WARN: the rollout mode decides which (N moved PR-01-CA to block-new); the control proves
+        # the scanner ran and found its plant, never an ERROR row or a FAIL without findings.
+        ok = rows.get(cid) in ("BLOCK", "WARN") and (st, rs) == ("FAIL", why) and new + backlog > 0
         return ok, f"{cid}={rows.get(cid)} {st or 'no result'}:{rs} findings={new + backlog}"
     if w.startswith("CTRL-RESULT:"):
         _, cid, want_res = w.split(":", 2)

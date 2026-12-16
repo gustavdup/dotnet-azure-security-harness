@@ -69,6 +69,13 @@ def test_the_real_stub_scanner_runs_make_the_controls_wrong(tmp_path, name, cid,
     assert G.judge(G.SCENARIOS[name][2], ctx)[0] == "WRONG"
 
 
+def test_a_control_found_under_a_warn_mode_is_ok(tmp_path):
+    """The row's BLOCK or WARN is the rollout's business (PR-01-CA is block-new since N): the finding counts."""
+    ctx = _ctx(tmp_path, {"PR-01-CA": "WARN"}, {"PR-01-CA": "FAIL:security_analyser_warnings"},
+               {"PR-01-CA": ("FAIL", "security_analyser_warnings", 0, 1)})
+    assert G.judge(G.SCENARIOS["ca-control-finding"][2], ctx)[0] == "OK"
+
+
 def test_a_control_that_fails_without_findings_is_wrong(tmp_path):
     want = G.SCENARIOS["semgrep-control"][2]
     status, _ = G.judge(want, _ctx(tmp_path, {"PR-02-HX": "BLOCK"}, {"PR-02-HX": "FAIL:new_findings"},
