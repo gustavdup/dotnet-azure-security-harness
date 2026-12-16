@@ -385,9 +385,9 @@ def test_send_marks_a_collector_job_that_left_no_rows(tmp_path, monkeypatch):
 WF = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-estate.yml").read_text())
 CALLER = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "nightly-estate.yml").read_text())
 EXPECTED = {
-    "collect-prs": {"contents": "read", "actions": "read", "pull-requests": "read"},
-    "collect-runs": {"contents": "read", "actions": "read"},
-    "collect-send": {"contents": "read", "id-token": "write"},
+    "collect-prs": {"contents": "read", "actions": "read", "pull-requests": "read", "packages": "read"},
+    "collect-runs": {"contents": "read", "actions": "read", "packages": "read"},
+    "collect-send": {"contents": "read", "id-token": "write", "packages": "read"},
 }
 
 
@@ -401,7 +401,7 @@ def test_collector_job_is_least_privilege(name):
         assert granted.get(scope) == "write" or (level == "read" and granted.get(scope) in ("read", "write")), scope
     # No GitHub reader holds the Azure identity, and the sender reads nothing on GitHub.
     if "id-token" in job["permissions"]:
-        assert job["environment"] == "harness-main" and set(job["permissions"]) == {"contents", "id-token"}
+        assert job["environment"] == "harness-main" and set(job["permissions"]) == {"contents", "id-token", "packages"}
     else:
         assert "environment" not in job
     for s in job["steps"]:

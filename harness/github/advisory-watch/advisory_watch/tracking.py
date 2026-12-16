@@ -26,7 +26,7 @@ decided".
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from .manifest import ConfigError, load_yaml
@@ -76,6 +76,8 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
         if not owner:
             raise ConfigError(f"{where}: owner is required (who decided)")
         d = e.get("date")
+        if isinstance(d, datetime):
+            d = d.date()   # a YAML timestamp (2026-12-01 10:00:00): its day (3.3.0 final review F4-9)
         if isinstance(d, str):
             try:
                 d = date.fromisoformat(d)
