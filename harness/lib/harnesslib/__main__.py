@@ -72,11 +72,54 @@ def _git_exists(ref: str, rel: str) -> bool:
 
 
 def _settings_rel() -> str | None:
-    """The settings folder, repo-relative, or None when it is not in the repo (the harness defaults)."""
-    try:
-        return SETTINGS.resolve().relative_to(REPO.resolve()).as_posix()
-    except ValueError:
-        return None
+    """The settings folder, repo-relative, or None when it is not in the repo (the harness defaults).
+
+    Taken from the path the caller passes (HARNESS_SETTINGS_DIR), never from where a symlink points
+    (3.3.1 F-01): a pull request that turns `.harness` into a symlink to a folder the base commit
+    does not have would otherwise read as a first install and judge itself by its own app.yml. A
+    settings folder that is a symlink, sits under one or holds one is a configuration error."""
+    raw = os.environ.get("HARNESS_SETTINGS_DIR", "").strip()
+    target = Path(raw) if raw else SETTINGS
+    if not target.is_absolute():
+        target = REPO / target
+    target = Path(os.path.normpath(target))
+    for root in dict.fromkeys((Path(os.path.normpath(REPO)), REPO.resolve())):
+        try:
+            rel = target.relative_to(root)
+        except ValueError:
+            continue
+        cur = root
+        for part in rel.parts:
+            cur = cur / part
+            if os.path.islink(cur):
+                raise policy.PolicyError(f"the settings folder {rel.as_posix()} is a symlink or sits under one "
+                                         f"({cur.relative_to(root).as_posix()}): the gate reads the settings from the "
+                                         "folder the caller names, never through a link. Make it a plain folder")
+        if target.is_dir():
+            for d, dirs, files in os.walk(target):
+                for n in dirs + files:
+                    if os.path.islink(os.path.join(d, n)):
+                        member = Path(d, n).relative_to(root).as_posix()
+                        raise policy.PolicyError(f"{member} in the settings folder is a symlink: the gate reads the "
+                                                 "settings from the folder itself, never through a link. Replace it with the file")
+        return rel.as_posix() if rel.parts else "."
+    return None
+
+
+def _base_tree_state(ref: str, rel: str) -> str:
+    """'tree' when the base commit has the settings folder at that path, 'absent' when it has nothing
+    there. A symlink on the path in the base commit is a configuration error (3.3.1 F-01)."""
+    parts = Path(rel).parts
+    for i in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:i])
+        out = _git("ls-tree", "-z", ref, "--", prefix).stdout.decode("utf-8", errors="replace")
+        entry = next((e for e in out.split("\0") if e and e.split("\t", 1)[-1] == prefix), None)
+        if entry is None:
+            return "absent"
+        if entry.split(" ", 1)[0] == "120000":
+            raise policy.PolicyError(f"{prefix} on the base commit is a symlink, so the gate cannot read its settings "
+                                     "from there: make the settings folder a plain folder")
+    return "tree"
 
 
 def _base_settings_raw(name: str, ref: str):
@@ -86,6 +129,8 @@ def _base_settings_raw(name: str, ref: str):
     rel = _settings_rel()
     if rel is None:
         return "outside", None
+    if rel != "." and _base_tree_state(ref, rel) == "absent":
+        return "absent", None
     text = _git_show(ref, f"{rel}/{name}")
     if text is not None:
         raw = yaml_text(text)
@@ -920,10 +965,9 @@ def _base_baseline_text(name: str, base_ref: str = "") -> str | None:
     which is the stricter reading."""
     rollout_path = S("rollout.yml")
     if base_ref:
-        try:
-            rel = rollout_path.resolve().relative_to(REPO.resolve()).as_posix()
-        except ValueError:
-            rel = ""   # the harness default (not in the repo): no product baseline
+        # The settings folder by the path the caller names, never through a symlink (3.3.1 F-01).
+        folder = _settings_rel()
+        rel = "" if folder is None else ("rollout.yml" if folder == "." else f"{folder}/rollout.yml")
         text = _git_show(base_ref, rel) if rel else None
         raw = (yaml_text(text) if text else None) or {}
     else:

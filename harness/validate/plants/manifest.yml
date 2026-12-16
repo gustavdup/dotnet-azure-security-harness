@@ -117,6 +117,7 @@ suites:
     - a2-unit-project-removed
     - a2-settings-dir-changed
     - a2-app-yml-narrowed
+    - y-settings-dir-symlink
     - a2-nuget-local-only
     - a2-understated-severity
     - a2-matching-severity-ok

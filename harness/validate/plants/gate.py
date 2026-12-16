@@ -1037,6 +1037,16 @@ def plant_settings_dir_changed(r):
     f.write_text(f.read_text().replace("settings-dir: .harness\n", "settings-dir: .harness-ci\n", 1))
 
 
+def plant_settings_dir_symlink(r):
+    """3.3.1 F-01: .harness becomes a symlink to hx/ (a folder the base commit does not have) and a
+    security test loses its [Fact]. Before the fix the base read found no settings folder (a first
+    install), so the pull request's own app.yml applied and the removed-test compare was skipped:
+    PR-06-SEC passed. Now the symlinked settings folder is a configuration error."""
+    shutil.move(str(r / ".harness"), str(r / "hx"))
+    (r / ".harness").symlink_to("hx")
+    plant_deleted_security_test(r)
+
+
 SMALL_SLN = """Microsoft Visual Studio Solution File, Format Version 12.00
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Fixture.Web", "..\\src\\Fixture.Web\\Fixture.Web.csproj", "{DB197638-10B3-4E2D-BC98-4D1F780471E5}"
 EndProject
@@ -1280,6 +1290,8 @@ SCENARIOS = {
     "a2-unit-project-removed": (plant_no_unit_tests, ["build-test"], ["BLOCK:PR-06:FAIL:unit_test_project_removed", "DETAIL:PR-06:test project Fixture.Tests is gone"], PR_BASE),
     "a2-settings-dir-changed": (plant_settings_dir_changed, ["policy"], ["BLOCK:WF-01:FAIL:workflow_integrity", "DETAIL:WF-01:passes settings-dir '.harness-ci'"],
                                 [*PR_BASE, "--input", "settings-dir=.harness-ci"]),
+    "y-settings-dir-symlink": (plant_settings_dir_symlink, ["security-tests"],
+                               ["RESULT:PR-06-SEC:ERROR:harness_error", "NOTPASS:PR-06-SEC"], PR_BASE),
     "a2-app-yml-narrowed": (plant_app_yml_narrowed, ["build-test"], ["BLOCK:PR-06:FAIL:tests_failed", "DETAIL:PR-06:Breaks_on_purpose"], PR_BASE),
     "a2-nuget-local-only": (plant_nuget_local_only, ["build-test", "policy"],
                             ["RESULT:PR-01:ERROR:nuget_audit_no_vulnerability_source", "BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml", "DETAIL:HX-SUPPRESS:no vulnerability data"], PR_BASE),
