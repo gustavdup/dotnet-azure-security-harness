@@ -70,9 +70,15 @@ def test_dedup_second_run_sends_nothing(tmp_path, components, rules):
 
 
 def test_baseline_seeds_without_alerting_then_only_new_items_alert(tmp_path, components, rules):
+    # 3.3.0 (review I5): a baseline absorbs non-KEV matches only; KEV and paging matches alert,
+    # and a manual baseline run is INFRA (never a pass).
     code, summary, sink = go(tmp_path, components, rules, baseline=True)
-    assert code == EXIT_OK and sink.alerts() == []
-    assert summary["feeds"]["cisa_kev"]["baseline_seeded"] > 0
+    assert code == EXIT_INFRA
+    match_alerts = [a for a in sink.alerts() if a["source"] != "state"]
+    assert match_alerts and all(a["status"] == "FAIL" for a in match_alerts)
+    assert any(a["advisory_id"] == "CVE-2025-68686" and a["page"] for a in match_alerts)
+    assert summary["feeds"]["cisa_kev"]["baseline_seeded"] == 0
+    assert sum(f.get("baseline_seeded", 0) for f in summary["feeds"].values()) > 0
     state = json.loads((tmp_path / "state.json").read_text())
     assert any(k.endswith(":CVE-2025-68686:fortigate-vpn") for k in state["feeds"]["cisa_kev"]["seen"])
     # A new KEV entry appears.
@@ -156,7 +162,12 @@ def test_missing_state_with_baseline_if_missing_seeds_and_raises_infra(tmp_path,
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
     assert code == EXIT_INFRA and summary["state_reset"]
     alerts = sink.alerts()
-    assert [a["source"] for a in alerts] == ["state"] and alerts[0]["status"] == "INFRA"
+    state_posts = [a for a in alerts if a["source"] == "state"]
+    assert len(state_posts) == 1 and state_posts[0]["status"] == "INFRA"
+    # Only KEV or paging matches alert on a re-seed; the rest are named in the state post.
+    assert all(a["status"] == "FAIL" for a in alerts if a["source"] != "state")
+    assert summary["baseline_absorbed"]
+    assert summary["baseline_absorbed"][0] in state_posts[0]["summary"]
     code2, _, sink2 = go(tmp_path, components, rules, baseline_if_missing=True)
     assert code2 == EXIT_OK and sink2.alerts() == []
 
@@ -205,9 +216,12 @@ def test_file_sink_output_validates(tmp_path, components, rules):
 def test_feed_infra_during_baseline_does_not_flood_later(tmp_path, components, rules):
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("timed out")}), baseline=True)
     _, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
-    assert summary["feeds"]["cisa_kev"]["baseline_seeded"] > 0
-    assert not [a for a in sink.alerts() if a["source"] == "cisa_kev"]
-    assert summary["pages"] == 0
+    # The KEV feed's first good run: every match is KEV, so none is absorbed (3.3.0 review I5).
+    assert summary["feeds"]["cisa_kev"]["baseline_seeded"] == 0
+    kev_alerts = [a for a in sink.alerts() if a["source"] == "cisa_kev"]
+    assert kev_alerts and summary["pages"] > 0
+    _, summary2, sink2 = go(tmp_path, components, rules, baseline_if_missing=True)
+    assert not [a for a in sink2.alerts() if a["source"] == "cisa_kev"], "alerted once, not again"
 
 
 def test_teams_cap_defers_without_infra(tmp_path, components, rules, monkeypatch):

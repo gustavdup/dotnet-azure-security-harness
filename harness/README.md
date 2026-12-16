@@ -650,8 +650,19 @@ key includes the permission, so a later change from read to admin is new again. 
 the token cannot read is INFRA and names the permission. Give BASELINE_TOKEN read-only Administration
 and Webhooks (SETUP-GUIDE 1.2). An organisation's apps need an owner's token or the organisation
 permission Administration: read. On a personal account, apps are NOT_CONFIGURED because GitHub has
-no API for them, so review Settings > Applications by hand. Losing the saved state (the actions cache)
-records a new baseline: read the high entries the detail lists as absorbed.
+no API for them, so review Settings > Applications by hand. After the first baseline, remove what is not
+expected, accept every expected high entry in `accepted-access.yml`, then commit
+`baseline_recorded_at: <date>` to `.harness/accepted-access.yml` (the first run's detail gives the line).
+Without that line, losing the saved state (the actions cache) records a new baseline and lists the high
+entries it absorbed. With it, a category with no saved state (a lost or malformed state, or a category
+that could not be read on the night the state was rebuilt) is never a new baseline: the run compares with
+`accepted-access.yml` only, and every high entry not accepted there is FAIL `state_lost` and stays a
+finding every night until it is accepted or removed (read and triage entries are taken into the new
+baseline and listed; with nothing unaccepted the run is still `state_lost`, shown as INFRA). The cache
+can be cleared by anyone with write access; `accepted-access.yml` changes only through a reviewed pull
+request, which is why the marker lives there and not in the cache or the run archive (both can be
+deleted by the same people). To re-baseline on purpose, remove the line in a reviewed pull request, let
+one nightly run, and commit it again.
 The saved state is an actions cache entry, `harness-access-nightly-estate-*`, under `harness-state/access`.
 It holds only hashes of the keys and first-seen dates, because pull request runs can read the default
 branch's caches. The nightly only runs from a schedule, a manual run or a caller workflow, and the
@@ -661,8 +672,8 @@ the nightly reads. GH-ACCESS treats the restored file as untrusted. If the file 
 expected shape, the check records a new baseline instead of passing. A planted file in the right shape
 could still make an entry look like baseline; shape checks cannot stop that. Two things protect against
 it: WF-01 blocks `pull_request_target` and secrets on pull request jobs, so only default-branch code
-can write that cache, and losing or replacing the state shows as `baseline_recorded` (INFRA) with the
-absorbed high entries listed. Two-factor
+can write that cache, and losing the state shows as `state_lost` (with the marker) or
+`baseline_recorded` (without it). Two-factor
 authentication is checked by GH-BASELINE (`access.two_factor_required`); on a personal account it is
 NOT_CONFIGURED.
 

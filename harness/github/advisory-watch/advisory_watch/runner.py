@@ -1,4 +1,13 @@
-"""One advisory-watch run: fetch every feed, match, dedup, route, persist state."""
+"""One advisory-watch run: fetch every feed, match, dedup, route, persist state.
+
+A baseline run (--baseline, a lost or unreadable state with --baseline-if-missing, or a feed's
+first good run) holds back the flood but never the knowledge (3.3.0 review I5):
+
+- a KEV match or a match that pages is never absorbed: it alerts as on any run;
+- every other new match is absorbed into the state's seen_baseline (never "seen", which holds
+  alerted matches only, so EST-01 does not count it as recorded) and named in one Teams post;
+- the run is never a pass: INFRA with reason state_reset, baseline_run or baseline_absorbed.
+"""
 from __future__ import annotations
 
 import copy
@@ -20,6 +29,7 @@ from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
 
 EXIT_OK, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; the summary JSON lists all
 
 
 @dataclass
@@ -149,20 +159,7 @@ def run(
     summary: dict = {"check_id": check, "baseline": opts.baseline or auto_baseline_all, "feeds": {}, "alerts": 0, "pages": 0}
     any_infra = False
 
-    if state_reset_reason:
-        alerts.append(
-            (
-                _status_payload(
-                    check, "state", "INFRA", rules.infra_escalation_severity,
-                    "Advisory watch state was missing and has been re-seeded",
-                    f"{state_reset_reason}. This run seeded the state without alerting, so advisories "
-                    "published since the state was lost were not alerted. Review the feeds by hand.",
-                    run_url, "state-reset",
-                ),
-                "teams",
-                "state",
-            )
-        )
+    absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
 
     for feed_id, cfg in opts.feeds.items():
         if opts.only_feeds and feed_id not in opts.only_feeds:
@@ -223,11 +220,17 @@ def run(
             key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
             if state.is_seen(feed_id, key):
                 continue
-            if feed_baseline:
-                state.mark_seen(feed_id, key)
+            page, rule = should_page(m, rules)
+            # KEV and paging matches are never absorbed, by any kind of baseline (and one absorbed
+            # earlier alerts once it becomes KEV).
+            must_alert = bool(m.advisory.kev) or page
+            if not must_alert and state.is_baseline_seen(feed_id, key):
+                continue
+            if feed_baseline and not must_alert:
+                state.mark_baseline(feed_id, key)
+                absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
                 seeded += 1
                 continue
-            page, rule = should_page(m, rules)
             alerts.append((_match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules)),
                            "page" if page else "teams", feed_id))
             new += 1
@@ -254,6 +257,47 @@ def run(
                 f"{feed_id}: {new} new match(es)" if new else f"{feed_id}: no new matches",
                 f"{result.items_fetched} items, {len(matches)} matches, {new} new, {seeded} seeded by baseline. {'; '.join(result.notes)}",
                 run_url,
+            )
+        )
+
+    # A baseline run names what it absorbed, and a lost state also says what it could not compare.
+    infra_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "INFRA")
+    summary["baseline_absorbed"] = list(absorbed)
+    if state_reset_reason or absorbed or opts.baseline:
+        shown: list[str] = []
+        for item in absorbed[:NAMED_MAX]:
+            if sum(len(x) + 2 for x in shown) + len(item) > NAMED_CHARS:
+                break
+            shown.append(item[:200])
+        named = "; ".join(shown) + (f" (+{len(absorbed) - len(shown)} more)" if len(absorbed) > len(shown) else "")
+        what = (f"{len(absorbed)} match(es) absorbed without an alert (not KEV, not paging): {named}." if absorbed
+                else "No match was absorbed.")
+        kev_note = " KEV and paging matches were alerted as usual."
+        if state_reset_reason:
+            title = "Advisory watch state was missing and has been re-seeded"
+            lead = (f"{state_reset_reason}. Nothing could be compared with earlier runs, so advisories published "
+                    "since the state was lost may already be in the list below.")
+            if infra_feeds:
+                lead += f" Not compared at all (feed could not be read): {', '.join(infra_feeds)}."
+        elif opts.baseline:
+            title = "Advisory watch baseline run (manual)"
+            lead = "A baseline run was started by hand."
+        else:
+            title = "Advisory watch baseline for a new feed"
+            lead = "A feed had its first good run."
+        # First in the list, so the stable sort below keeps it ahead of equal-severity alerts: a
+        # per-run post cap must never cut the one post that names what was absorbed.
+        alerts.insert(
+            0,
+            (
+                _status_payload(
+                    check, "state", "INFRA", rules.infra_escalation_severity, title,
+                    f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
+                    "baseline_absorbed).",
+                    run_url, "state-reset" if state_reset_reason else "baseline",
+                ),
+                "teams",
+                "state",
             )
         )
 
@@ -290,11 +334,15 @@ def run(
 
     total = len([f for f in summary["feeds"].values() if f["status"] not in ("SKIPPED_CADENCE", "NOT_CONFIGURED")])
     passed = len([f for f in summary["feeds"].values() if f["status"] in ("PASS", "FAIL")])
-    if any_infra or delivery_failed or state_reset_reason or total == 0:
+    # A baseline of any kind is never a pass (it absorbed, or was asked to absorb, without alerting).
+    baseline_reason = ("state_reset" if state_reset_reason else "baseline_run" if opts.baseline
+                       else "baseline_absorbed" if absorbed else None)
+    if any_infra or delivery_failed or baseline_reason or total == 0:
         code, overall = EXIT_INFRA, "INFRA"
     else:
         code, overall = EXIT_OK, ("FAIL" if summary["alerts"] else "PASS")
     summary["overall"] = overall
-    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_infra" if any_infra else "state_reset" if state_reset_reason else "no_feeds")
+    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_infra" if any_infra
+                                           else baseline_reason or "no_feeds")
     write_result_file(opts.result_file, check_id=check, status=overall, reason=reason, passed=passed, total=total, new_findings=summary["alerts"])
     return code, summary

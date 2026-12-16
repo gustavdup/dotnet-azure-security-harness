@@ -39,8 +39,10 @@ def _parse_ts(s: str) -> datetime:
 
 
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict) -> Outcome:
-    """FAIL: a high-confidence manifest match in KEV that the advisory watch never recorded.
-    INFRA: format changed, too few entries, catalogue too old, or no advisory-watch state."""
+    """FAIL: a high-confidence manifest match in KEV that the advisory watch never alerted (not in
+    its state's "seen"; a match a baseline run absorbed is kev_match_absorbed_by_baseline).
+    INFRA: format changed, too few entries, catalogue too old, or no (or an older schema of the)
+    advisory-watch state."""
     from advisory_watch.feeds.base import FeedError
     from advisory_watch.feeds.cisa_kev import CisaKev
     from advisory_watch.manifest import ConfigError, load_manifest
@@ -78,18 +80,36 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
         return Outcome("INFRA", "kev_date_unreadable", detail=released)
     if age > int(cfg.get("max_catalogue_age_days", 14)):
         return Outcome("INFRA", "kev_catalogue_stale", detail=f"dateReleased {released}, {age} days old")
-    if not aw_state or "feeds" not in aw_state:
+    from advisory_watch.state import STATE_SCHEMA_VERSION
+    if not aw_state or not isinstance(aw_state.get("feeds"), dict):
         return Outcome("INFRA", "advisory_watch_state_missing",
                        detail="the nightly compares with the advisory watch's state; restore it from the cache")
-    seen = set(((aw_state.get("feeds") or {}).get("cisa_kev") or {}).get("seen") or {})
+    if aw_state.get("schema_version") != STATE_SCHEMA_VERSION:
+        # Before schema 2 "seen" also held matches a baseline absorbed without an alert (3.3.0 review I5).
+        return Outcome("INFRA", "advisory_watch_state_missing",
+                       detail=f"the advisory watch's state has schema {aw_state.get('schema_version')!r}, not "
+                              f"{STATE_SCHEMA_VERSION}; the next advisory watch run re-seeds it")
+    feed = (aw_state["feeds"].get("cisa_kev") or {})
+    # Only alerted matches count as recorded; a match a baseline absorbed (seen_baseline) does not.
+    seen = set(feed.get("seen") or {})
+    absorbed = set(feed.get("seen_baseline") or {})
     matches = [m for m in match_all(res.advisories, comps, "high") if m.confidence == "high"]
-    missed = sorted({f"{m.advisory.advisory_id} {m.component.id}" for m in matches
-                     if f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}" not in seen})
+    missed, by_baseline = set(), set()
+    for m in matches:
+        key = f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}"
+        if key in seen:
+            continue
+        (by_baseline if key in absorbed else missed).add(f"{m.advisory.advisory_id} {m.component.id}")
     total = len(matches) or 1
-    if missed:
-        return Outcome("FAIL", "kev_match_not_recorded_by_watch", total - len(missed), total, new_findings=len(missed),
-                       detail="; ".join(missed[:10]))
-    return Outcome("PASS", "ok", total, total, detail=f"{len(matches)} KEV matches, all recorded by the watch")
+    if missed or by_baseline:
+        bad = sorted(by_baseline) + sorted(missed)
+        reason = "kev_match_absorbed_by_baseline" if by_baseline else "kev_match_not_recorded_by_watch"
+        detail = "; ".join(bad[:10]) + (f" (+{len(bad) - 10} more)" if len(bad) > 10 else "")
+        if by_baseline:
+            detail = (f"{len(by_baseline)} KEV match(es) absorbed by a baseline run without an alert"
+                      + (f", {len(missed)} never recorded" if missed else "") + f": {detail}")
+        return Outcome("FAIL", reason, total - len(bad), total, new_findings=len(bad), detail=detail)
+    return Outcome("PASS", "ok", total, total, detail=f"{len(matches)} KEV matches, all alerted by the watch")
 
 
 # --------------------------------------------------------------------------- EST-07
