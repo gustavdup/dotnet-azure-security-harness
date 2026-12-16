@@ -378,11 +378,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -450,7 +462,7 @@
    "id": 5,
    "type": "stat",
    "title": "Late workflows",
-   "description": "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, others 26). Click: its runs.",
+   "description": "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, nightly 26), for every repo that sent rows in 90 days: a workflow that never sent a row, or stopped before the time range, counts too. Click: its runs.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -470,12 +482,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let newest = HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by repo, workflow\n| extend ExpectedHours = iff(workflow == \"advisory-watch\", 10, 26)\n| where workflow != \"pr-gate\" and (isnull(LastCompleted) or now() - LastCompleted > ExpectedHours * 1h)\n| summarize Value = count(), link_value = take_any(iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"))",
+      "query": "let newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nlet expected = union (print workflow = \"advisory-watch\", ExpectedHours = 10), (print workflow = \"nightly-estate\", ExpectedHours = 26);\nlet repos = HarnessResults_CL | where TimeGenerated > ago(90d) | where isnotempty(repo) | where $__contains(repo, $repository) | distinct repo;\nlet completed = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| summarize LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by repo, workflow;\nlet expectedRuns = repos\n| extend k = 1\n| join kind=inner (expected | extend k = 1) on k\n| project repo, workflow, ExpectedHours\n| join kind=leftouter completed on repo, workflow\n| project repo, workflow, ExpectedHours, LastCompleted\n| where $__contains(workflow, $workflow);\nexpectedRuns\n| extend LastCompleted = coalesce(LastCompleted, datetime(2000-01-01))\n| where LastCompleted < now() - ExpectedHours * 1h\n| summarize Value = count(), link_value = take_any(iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"))",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -484,11 +496,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -802,11 +826,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -908,11 +944,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -1000,12 +1048,12 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id\n| summarize arg_max(TimeGenerated, run_id, Overall, run_url),\n    LastSuccess = maxif(TimeGenerated, Overall == \"PASS\"), LastCompleted = maxif(TimeGenerated, Overall in (\"PASS\", \"FAIL\")) by repo, workflow\n| extend ExpectedHours = case(workflow == \"advisory-watch\", 10, workflow == \"pr-gate\", int(null), 26)\n| extend HoursSince = round((now() - LastCompleted) / 1h, 1)\n| extend Freshness = case(isnull(ExpectedHours), \"\", isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by repo, workflow) on repo, workflow\n| project Repository = repo, Workflow = workflow, [\"Latest run\"] = TimeGenerated, [\"Latest result\"] = Overall, [\"Last success\"] = LastSuccess,\n    [\"Hours since last completed run\"] = HoursSince, [\"Expected every (h)\"] = ExpectedHours, Freshness,\n    [\"Heartbeat outcome\"] = outcome, link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"),\n    link_success = iff(isnotnull(LastSuccess), strcat(iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), \"?query=is%3Asuccess\"), \"\")\n| order by Freshness desc, Repository asc, Workflow asc",
+      "query": "let expected = union (print workflow = \"advisory-watch\", ExpectedHours = 10), (print workflow = \"nightly-estate\", ExpectedHours = 26);\nlet repos = HarnessResults_CL | where TimeGenerated > ago(90d) | where isnotempty(repo) | where $__contains(repo, $repository) | distinct repo;\nlet completed = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| summarize LastCompleted = maxif(TimeGenerated, overall in (\"PASS\", \"FAIL\")) by repo, workflow;\nlet expectedRuns = repos\n| extend k = 1\n| join kind=inner (expected | extend k = 1) on k\n| project repo, workflow, ExpectedHours\n| join kind=leftouter completed on repo, workflow\n| project repo, workflow, ExpectedHours, LastCompleted\n| where $__contains(workflow, $workflow);\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\" and isnotempty(run_id)\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id\n| summarize arg_max(TimeGenerated, run_id, Overall, run_url),\n    LastSuccess = maxif(TimeGenerated, Overall == \"PASS\"), LastCompleted = maxif(TimeGenerated, Overall in (\"PASS\", \"FAIL\")) by repo, workflow\n| extend ExpectedHours = case(workflow == \"advisory-watch\", 10, workflow == \"pr-gate\", int(null), 26)\n| extend HoursSince = round((now() - LastCompleted) / 1h, 1)\n| extend Freshness = case(isnull(ExpectedHours), \"\", isnull(LastCompleted) or HoursSince > ExpectedHours, \"LATE\", \"OK\")\n| union (expectedRuns | where isnull(LastCompleted) | extend Freshness = \"LATE\")\n| join kind=leftouter (HarnessResults_CL | where TimeGenerated > ago(90d) | where RecordType == \"delivery\" and channel == \"heartbeat\" | summarize arg_max(TimeGenerated, outcome) by repo, workflow) on repo, workflow\n| project Repository = repo, Workflow = workflow, [\"Latest run\"] = TimeGenerated, [\"Latest result\"] = Overall, [\"Last success\"] = LastSuccess,\n    [\"Hours since last completed run\"] = HoursSince, [\"Expected every (h)\"] = ExpectedHours, Freshness,\n    [\"Heartbeat outcome\"] = outcome, link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"),\n    link_success = iff(isnotnull(LastSuccess), strcat(iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\"), \"?query=is%3Asuccess\"), \"\")\n| order by Freshness desc, Repository asc, Workflow asc",
       "resources": [
        "$workspace"
       ],
       "resultFormat": "table",
-      "dashboardTime": true,
+      "dashboardTime": false,
       "timeColumn": "TimeGenerated"
      }
     }
@@ -1208,6 +1256,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -1614,6 +1674,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2090,6 +2162,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2460,6 +2544,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2866,6 +2962,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3218,6 +3326,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3588,6 +3708,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3976,6 +4108,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -4364,6 +4508,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -4710,6 +4866,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -5074,6 +5242,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -5526,6 +5706,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -5926,6 +6118,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -6314,6 +6518,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }

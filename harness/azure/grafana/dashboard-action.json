@@ -305,11 +305,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -411,11 +423,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -517,7 +541,7 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
@@ -529,6 +553,17 @@
          "text": "ERROR: no current data",
          "color": "orange",
          "index": 0
+        }
+       }
+      },
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
         }
        }
       }
@@ -634,7 +669,7 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
@@ -646,6 +681,17 @@
          "text": "ERROR: no current data",
          "color": "orange",
          "index": 0
+        }
+       }
+      },
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
         }
        }
       }
@@ -751,7 +797,7 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
@@ -763,6 +809,17 @@
          "text": "ERROR: no current data",
          "color": "orange",
          "index": 0
+        }
+       }
+      },
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
         }
        }
       }
@@ -868,11 +925,23 @@
     "defaults": {
      "unit": "none",
      "decimals": 0,
-     "noValue": "0",
+     "noValue": "no data",
      "color": {
       "mode": "thresholds"
      },
-     "mappings": [],
+     "mappings": [
+      {
+       "type": "special",
+       "options": {
+        "match": "null",
+        "result": {
+         "text": "no data",
+         "color": "text",
+         "index": 1
+        }
+       }
+      }
+     ],
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -1168,6 +1237,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -1592,6 +1673,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -1998,6 +2091,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2380,6 +2485,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2726,6 +2843,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3090,6 +3219,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3454,6 +3595,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3831,6 +3984,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -4159,6 +4324,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -4505,6 +4682,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -4937,6 +5126,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -5414,6 +5615,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -5772,6 +5985,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }

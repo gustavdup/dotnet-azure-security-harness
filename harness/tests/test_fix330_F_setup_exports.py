@@ -155,3 +155,28 @@ def test_teardown_removes_the_variables_on_every_connected_repo(tmp_path):
     deleted = {(c["argv"][2], c["argv"][4]) for c in calls if c["tool"] == "gh" and c["argv"][:2] == ["variable", "delete"]}
     for repo in ("o/app", "org2/svc"):
         assert ("AZURE_CLIENT_ID", repo) in deleted and ("HARNESS_AZURE_SCHEMA", repo) in deleted
+
+
+# --------------------------------------------------------------------------- M26: no silent subscription or group
+
+def _group_or_create(calls):
+    return [c for c in calls if c["tool"] == "az" and (c["argv"][:1] == ["group"] or "create" in c["argv"] or "delete" in c["argv"])]
+
+
+def test_unattended_run_without_a_subscription_stops_before_any_group_call(tmp_path):
+    for args in ([], ["--teardown", "--confirm-group", "rg-harness"], ["--adopt"]):
+        p, calls, _ = _run(tmp_path / ("x" + "-".join(args)), args, SELECTED, ("branch:main",), cfg_over={"SUBSCRIPTION_ID": None})
+        assert p.returncode != 0 and "SUBSCRIPTION_ID is missing" in p.stderr, (args, p.stderr[-500:])
+        assert _group_or_create(calls) == [], args
+
+
+def test_unattended_run_without_a_resource_group_stops(tmp_path):
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"RESOURCE_GROUP": None})
+    assert p.returncode != 0 and "RESOURCE_GROUP is missing" in p.stderr
+    assert _group_or_create(calls) == []
+
+
+def test_a_tenant_in_the_file_that_is_not_the_subscriptions_stops(tmp_path):
+    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"TENANT_ID": "99999999-0000-0000-0000-000000000000"})
+    assert p.returncode != 0 and "signed in to another tenant" in p.stderr
+    assert _group_or_create(calls) == []

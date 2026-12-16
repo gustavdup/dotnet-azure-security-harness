@@ -232,17 +232,26 @@ put_default() { [ -n "$(get "$1")" ] || put "$1" "$2"; }
 
 # Subscription, resource group and region. The subscription is the current az one unless setup.env
 # names one (always shown in the plan). The region is asked only for a new resource group.
-collect_place() {
+# 3.3.0 (M26): with nobody to ask (--yes, no terminal), the subscription and the resource group
+# come from setup.env only: never the az default subscription or "rg-harness" by default. A
+# tenant in setup.env that is not the subscription's tenant stops setup (another sign-in).
+place_subscription() {
   if [ -z "$(get SUBSCRIPTION_ID)" ]; then
+    [ "$NOASK" = 1 ] && die "SUBSCRIPTION_ID is missing in $CONFIG (no terminal to ask); setup never takes the current az subscription without asking. Set it in $CONFIG"
     local cur; cur="$(az account show --query id -o tsv 2>/dev/null || true)"
-    if [ -n "$cur" ]; then put SUBSCRIPTION_ID "$cur"
-    else
-      [ "$NOASK" = 0 ] && az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv | sed 's/^/   /' > "$TTY"
-      ask SUBSCRIPTION_ID "Subscription id" "" '^[0-9a-f-]{36}$'
-    fi
+    az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv 2>/dev/null | sed 's/^/   /' > "$TTY" || true
+    ask SUBSCRIPTION_ID "Subscription id" "$cur" '^[0-9a-f-]{36}$'
   fi
   printf '%s\n' "$(get SUBSCRIPTION_ID)" | grep -Eq '^[0-9a-f-]{36}$' || die "SUBSCRIPTION_ID is not a subscription id"
-  put TENANT_ID "$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv)"
+  local t; t="$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv 2>/dev/null || true)"
+  [ -n "$t" ] || die "subscription $(get SUBSCRIPTION_ID) is not visible to the signed-in account (az login to its tenant)"
+  if [ -n "$(get TENANT_ID)" ] && [ "$(lc "$(get TENANT_ID)")" != "$(lc "$t")" ]; then
+    die "TENANT_ID in $CONFIG is $(get TENANT_ID), but subscription $(get SUBSCRIPTION_ID) is in tenant $t: signed in to another tenant? Nothing changed"
+  fi
+  put TENANT_ID "$t"
+}
+collect_place() {
+  place_subscription
   put_default WORKSPACE_MODE new
   if [ "$(get WORKSPACE_MODE)" = existing ]; then
     # Only from setup.env: an existing workspace elsewhere (WORKSPACE_ID); its group holds the install.
@@ -253,6 +262,7 @@ collect_place() {
     put LOCATION "$(az monitor log-analytics workspace show $(S) --ids "$wid" --query location -o tsv)"
     return
   fi
+  [ -n "$(get RESOURCE_GROUP)" ] || [ "$NOASK" = 0 ] || die "RESOURCE_GROUP is missing in $CONFIG (no terminal to ask); setup never takes rg-harness by default. Set it in $CONFIG"
   ask RESOURCE_GROUP "Resource group (created if missing; every other name is derived from it)" "rg-harness" '^[-A-Za-z0-9_.()]{1,90}$'
   RG_LOCATION="$(az group show $(S) -n "$(get RESOURCE_GROUP)" --query location -o tsv 2>/dev/null || true)"
   if [ -n "$RG_LOCATION" ]; then put LOCATION "$RG_LOCATION"
@@ -1021,9 +1031,9 @@ add_repo() {
   # operations W-4 watches (3.3.0, I14): it pages once.
   [ -f "$CONFIG" ] || die "--add-repo needs the answers of the existing install: $CONFIG not found (use --config FILE)"
   load_config "$CONFIG"
+  place_subscription
   derive
   REPO="$ADD_REPO"
-  [ -n "$(get TENANT_ID)" ] || put TENANT_ID "$(az account show --subscription "$SUB" --query tenantId -o tsv)"
   step "Plan: add $REPO to the install in $RG (subscription $SUB)"
   CLIENT_ID="$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)"
   [ -n "$CLIENT_ID" ] || die "identity $ID_NAME not found in $RG: run setup.sh for the first repo first"
@@ -1101,9 +1111,7 @@ adopt() {
 }
 
 collect_adopt_place() {
-  if [ -z "$(get SUBSCRIPTION_ID)" ]; then put SUBSCRIPTION_ID "$(az account show --query id -o tsv 2>/dev/null || true)"; fi
-  [ -n "$(get SUBSCRIPTION_ID)" ] || die "no subscription: az login, or set SUBSCRIPTION_ID in $CONFIG"
-  [ -n "$(get TENANT_ID)" ] || put TENANT_ID "$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv)"
+  place_subscription
   put_default WORKSPACE_MODE new
   if [ -z "$(get RESOURCE_GROUP)" ]; then
     [ "$NOASK" = 1 ] && die "RESOURCE_GROUP is missing in $CONFIG (no terminal to ask)"

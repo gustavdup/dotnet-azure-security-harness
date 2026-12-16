@@ -227,9 +227,10 @@ def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     assert "(subscription diagnostic setting harness-activity-log): yes" in p.stdout
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"{_ACT_313}\\t{_WS}\\n"})
     assert f"(subscription diagnostic setting {_ACT_313}): yes" in p.stdout
-    # A setting someone else made that sends here is not taken over (it is only a source of rows).
+    # A setting someone else made that sends here is not taken over (it is only a source of rows),
+    # and 3.3.0 (I12) creates no second export beside it: every row would arrive twice.
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"theirs\\t{_WS}\\n"})
-    assert f"(subscription diagnostic setting {_ACT}): yes" in p.stdout
+    assert "not created: setting theirs (not this install's) already sends the Activity Log here" in p.stdout
 
 
 def test_setup_add_repo_touches_only_the_credential_and_github(tmp_path):
@@ -448,8 +449,12 @@ def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     for k, v in (("WORKSPACE_NAME", "law-harness"), ("IDENTITY_NAME", "id-harness-github"), ("DCR_NAME", "dcr-harness-results"),
                  ("AG_PAGE_NAME", "ag-harness-page"), ("AG_NOTIFY_NAME", "ag-harness-notify"), ("LOGIC_TEAMS_NAME", "la-harness-teams"),
-                 ("RULE_NAMES", "legacy"), ("ACTIVITY_LOG_SETTING", "my-own-export")):
+                 ("RULE_NAMES", "legacy")):
         assert f"{k}='{v}'" in cfg, k
+    # 3.3.0 (I12): --adopt takes an export only by this install's exact name; another one that
+    # sends here is shown as read only and never written to setup.env as this install's.
+    assert "ACTIVITY_LOG_SETTING='my-own-export'" not in cfg
+    assert "Not this install's, read only (never changed or deleted): Activity Log setting my-own-export" in p.stdout
     assert not [c for c in calls.splitlines() if " create" in c or " delete" in c or "variable set" in c]
 
 
@@ -481,7 +486,7 @@ def test_setup_removes_rules_that_can_never_fire(tmp_path):
     assert mon["enableActivityRules"] is False and mon["enableEntraRules"] is False
     # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
     p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
-    assert p.returncode == 0 and "W-1 W-2 N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
+    assert p.returncode == 0 and "W-1 W-2 W-4b N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
     line = _c3(p.stdout)
     assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
     # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
