@@ -568,7 +568,11 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // operation and is NOT written to the subscription Activity Log, so the AzureActivity part of
 // W-4 never sees it. W-4b covers it from AuditLogs instead (needs the Entra export, 2.3).
 
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes}m)'
+// 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one
+// period apart and a row is not always queryable the second it is ingested, so a window of exactly
+// one period can miss a row between two runs. The price is a rare second alert for the same row.
+var overlapMinutes = 5
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 var roleList = string(privilegedRoles)
