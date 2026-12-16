@@ -9,7 +9,7 @@
 #   harness/azure/setup.sh --only dashboard     deploy only the three Grafana dashboards (with --config F --yes:
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
-#                                               turn on the three missed-run rules (after SETUP-GUIDE 2.11 passes):
+#                                               turn on the four missed-run rules (after SETUP-GUIDE 2.11 passes):
 #                                               redeploys the whole harness/azure/results template (table, DCR,
 #                                               dashboards and every harness rule at this version), saves
 #                                               MISSED_RUN_RULES=yes
@@ -17,10 +17,18 @@
 #                                               group and write them to setup.env, deploy nothing; the next
 #                                               run keeps them and changes display names, titles and tags only
 #   harness/azure/setup.sh --lower-retention    allow a retention below the current one (deletes older rows)
+#   harness/azure/setup.sh --remove-stale-rules allow the deletion of alert rules whose source (the Activity Log or
+#                                               AuditLogs export) no longer reaches the workspace; without it such
+#                                               a run is refused (W-4c and W-4b report exactly that loss)
 #   harness/azure/setup.sh --add-repo OWNER/REPO
 #                                               connect one more repo to this install: a federated credential on
 #                                               the existing identity, the GitHub environment and the five
-#                                               variables. Nothing in Azure is redeployed (needs setup.env)
+#                                               variables, then harness/azure/results is redeployed so the
+#                                               missed-run rules list the new repo (needs setup.env)
+#
+# Alert receivers (3.3.1): the page group needs an SMS or voice number (PAGE_SMS, PAGE_VOICE) and the
+# notify group an e-mail address (EMAILS) or Teams (USE_TEAMS=yes); setup refuses an install that
+# would alert nobody, and placeholder addresses (example.com, *.invalid, *.test, ...).
 #
 # GitHub variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are the usual names for
 # azure/login, so a repo may already use them for its own deploys. Setup never overwrites one that
@@ -45,7 +53,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
@@ -56,6 +64,7 @@ while [ $# -gt 0 ]; do
     --teardown) TEARDOWN=1; shift ;;
     --adopt) ADOPT=1; shift ;;
     --lower-retention) LOWER_RETENTION=1; shift ;;
+    --remove-stale-rules) REMOVE_STALE=1; shift ;;
     --keep-github) KEEP_GITHUB=1; shift ;;
     --confirm-group) CONFIRM_GROUP="${2:-}"; shift 2 ;;
     --only) ONLY="${2:-}"; shift 2; case "$ONLY" in dashboard|missed-run-rules) ;; *) echo "--only takes: dashboard, missed-run-rules" >&2; exit 2 ;; esac ;;
@@ -290,6 +299,8 @@ collect_place() {
 # there (law-harness, dcr-harness-results, id-harness-github, ag-harness-*, la-harness-*,
 # harness-* rules). Those resources are updated in place (display names, short names, tags); none is
 # recreated. --adopt does the same and writes the names to setup.env without deploying.
+# 3.3.1 (AZ-5): only those exact names. A workspace or identity of another name is never taken
+# because it is the only one in the group: it may be the app's own (a deploy identity).
 install_stem() {  # install_stem SUBSCRIPTION RESOURCE_GROUP
   python3 -I - "$1" "$2" <<'PY'
 import hashlib, re, sys
@@ -309,7 +320,8 @@ LEGACY_RULES="harness-w1-priv-role-added harness-w2-sp-credential-added harness-
 harness-w4-diagnostic-settings-changed harness-n4-new-user-or-guest harness-n8-app-or-consent harness-n5-role-assignment
 harness-n6-key-vault-access harness-escalate-to-backup harness-w6-kev-page harness-watch-missed harness-nightly-missed
 harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing
-harness-w4b-audit-logs-silent harness-w4c-activity-log-silent harness-escalation-run-failed"
+harness-w4b-audit-logs-silent harness-w4c-activity-log-silent harness-escalation-run-failed
+harness-teams-run-failed harness-collector-missed"
 T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/userAssignedIdentities
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
@@ -320,10 +332,6 @@ rg_resources() {  # "name<TAB>type<TAB>id" per resource in $RG; fails when it ca
 rg_has() {  # rg_has NAME TYPE
   printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "$1")" -v t="$(lc "$2")" 'tolower($1) == n && tolower($2) == t {f = 1} END {exit !f}'
 }
-rg_only() {  # rg_only TYPE: the name when the group holds exactly one resource of that type
-  printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v t="$(lc "$1")" 'tolower($2) == t {n++; x = $1} END {if (n == 1) print x}'
-}
-rg_count() { printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v t="$(lc "$1")" 'tolower($2) == t {n++} END {print n + 0}'; }
 
 pick_name() {  # pick_name KEY TYPE DERIVED LEGACY: setup.env, else the old name when it exists, else derived
   local key="$1" type="$2" derived="$3" legacy="$4" cur
@@ -332,22 +340,12 @@ pick_name() {  # pick_name KEY TYPE DERIVED LEGACY: setup.env, else the old name
   if [ -n "$legacy" ] && rg_has "$legacy" "$type"; then
     put "$key" "$legacy"; NAME_SRC="$NAME_SRC $key=kept"; ADOPTED="$ADOPTED $legacy"; return
   fi
-  # An install from before 3.2.0 that chose its own workspace or identity name: the only one in the group.
-  if [ -n "$OLD_INSTALL" ] && [ "$(rg_count "$type")" -ge 1 ]; then
-    local one; one="$(rg_only "$type")"
-    if [ -z "$one" ]; then
-      # Leave the key empty: a derived name saved now would be taken as a choice on the next run.
-      NAME_PROBLEMS="$NAME_PROBLEMS
-   $RG holds an install from before 3.2.0 and more than one $type: set $key in $CONFIG to the one it uses."
-      return
-    else put "$key" "$one"; NAME_SRC="$NAME_SRC $key=kept"; ADOPTED="$ADOPTED $one"; return; fi
-  fi
   put "$key" "$derived"; NAME_SRC="$NAME_SRC $key=new"
 }
 
 resolve_names() {  # sets the name keys that setup.env does not have; never changes one it has
   STEM="$(install_stem "$SUB" "$RG")"
-  ADOPTED=""; NAME_SRC=""; NAME_PROBLEMS=""; OLD_INSTALL=""
+  ADOPTED=""; NAME_SRC=""; NAME_PROBLEMS=""
   RG_EXISTS="$(az group show $(S) -n "$RG" --query name -o tsv 2>/dev/null || true)"
   if ! RG_RESOURCES="$(rg_resources)"; then
     RG_RESOURCES=""
@@ -356,27 +354,22 @@ resolve_names() {  # sets the name keys that setup.env does not have; never chan
     if [ -n "$RG_EXISTS" ]; then
       NAME_PROBLEMS="$NAME_PROBLEMS
    Could not list the resources in $RG (az resource list failed), so it is unknown whether an install
-   from before 3.2.0 is there. Needs Reader on the group (Owner, which the deploy needs, includes it)."
-      WS="$(get WORKSPACE_NAME)"; ID_NAME="$(get IDENTITY_NAME)"; DCR_NAME="$(get DCR_NAME)"; DASHBOARD="$(get DASHBOARD_NAME)"; dashboard_names
+   from before 3.2.0 (or an earlier run's rules) is there. Needs Reader on the group (Owner, which the deploy needs, includes it)."
+      WS="$(get WORKSPACE_NAME)"; ID_NAME="$(get IDENTITY_NAME)"; DCR_NAME="$(get DCR_NAME)"; dashboard_names
       WS_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$WS"
       LA_ESC="$(get LOGIC_ESCALATION_NAME)"; TAGS_CLI="workload=security-harness harness-install=$STEM managed-by=harness-setup"
       return
     fi
   fi
   local r
-  for r in dcr-harness-results ag-harness-page ag-harness-notify $LEGACY_RULES; do
-    if rg_has "$r" "$T_DCR" || rg_has "$r" "$T_AG" || rg_has "$r" "$T_RULE"; then OLD_INSTALL=yes; break; fi
-  done
   if [ "$(get WORKSPACE_MODE)" != existing ]; then pick_name WORKSPACE_NAME "$T_WS" "log-$STEM" law-harness; fi
   pick_name IDENTITY_NAME "$T_ID" "id-$STEM-github" id-harness-github
   pick_name DCR_NAME "$T_DCR" "dcr-$STEM-results" dcr-harness-results
-  OLD_INSTALL_SAVE="$OLD_INSTALL"; OLD_INSTALL=""  # the single-resource fallback is for workspace, identity and DCR only
   pick_name AG_PAGE_NAME "$T_AG" "ag-$STEM-page" ag-harness-page
   pick_name AG_BACKUP_NAME "$T_AG" "ag-$STEM-page-backup" ag-harness-page-backup
   pick_name AG_NOTIFY_NAME "$T_AG" "ag-$STEM-notify" ag-harness-notify
   pick_name LOGIC_TEAMS_NAME "$T_LA" "logic-$STEM-teams" la-harness-teams
   pick_name LOGIC_ESCALATION_NAME "$T_LA" "logic-$STEM-escalation" la-harness-escalation
-  OLD_INSTALL="$OLD_INSTALL_SAVE"
   if [ -z "$(get RULE_NAMES)" ]; then
     local style=caf
     for r in $LEGACY_RULES; do rg_has "$r" "$T_RULE" && { style=legacy; break; }; done
@@ -387,7 +380,7 @@ resolve_names() {  # sets the name keys that setup.env does not have; never chan
   case "$(get RULE_NAMES)" in legacy|caf) ;; *) die "RULE_NAMES must be legacy or caf" ;; esac
   WS="$(get WORKSPACE_NAME)"; ID_NAME="$(get IDENTITY_NAME)"
   WS_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$WS"
-  DCR_NAME="$(get DCR_NAME)"; DASHBOARD="$(get DASHBOARD_NAME)"; dashboard_names
+  DCR_NAME="$(get DCR_NAME)"; dashboard_names
   LA_ESC="$(get LOGIC_ESCALATION_NAME)"
   TAGS_CLI="workload=security-harness harness-install=$STEM managed-by=harness-setup"
   validate_keys
@@ -436,8 +429,9 @@ print_names() {
   for k in WORKSPACE_NAME IDENTITY_NAME DCR_NAME AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME; do
     case "$k" in WORKSPACE_NAME) label=workspace ;; IDENTITY_NAME) label=identity ;; DCR_NAME) label="data collection rule" ;;
       AG_PAGE_NAME) label="action group, page" ;; AG_BACKUP_NAME) label="action group, backup" ;; AG_NOTIFY_NAME) label="action group, notify" ;;
-      LOGIC_TEAMS_NAME) label="Logic App, Teams" ;; LOGIC_ESCALATION_NAME) label="Logic App, escalation" ;; DASHBOARD_NAME) label=dashboard ;; esac
-    printf '    %-24s %-44s %s\n' "$label" "$(get "$k")" "$(src_of "$k")"
+      LOGIC_TEAMS_NAME) label="Logic App, Teams" ;; LOGIC_ESCALATION_NAME) label="Logic App, escalation" ;; DASHBOARD_NAME) label=dashboards ;; esac
+    if [ "$k" = DASHBOARD_NAME ]; then printf '    %-24s %-44s %s\n' "$label" "$DASHBOARD, -health, -activity" "$(src_of "$k")"
+    else printf '    %-24s %-44s %s\n' "$label" "$(get "$k")" "$(src_of "$k")"; fi
   done
   printf '    %-24s %-44s %s\n' "alert rules" "$( [ "$(get RULE_NAMES)" = legacy ] && echo 'harness-w1-priv-role-added, ...' || echo "alert-$STEM-w1-privileged-role-added, ...")" "$(src_of RULE_NAMES)"
   printf '    %-24s %s\n' "tags" "$TAGS_CLI"
@@ -606,12 +600,12 @@ resolve_exports() {
   OTHER_W4="$(other_w4)"
   # Rules at the chosen frequency: W-6 and verdict failed on main (plus the open-finding rule); the 4 Entra rules (W-1, W-2, N-4,
   # N-8) with the Entra export; the 4 AzureActivity rules (W-3, W-4, N-5, N-6) when the workspace
-  # receives the Activity Log; the escalation rule. Plus the three hourly missed-run rules at USD 0.50
-  # (advisory watch, nightly, a push to main with no gate result) when they are on (otherwise they
+  # receives the Activity Log; the escalation rule. Plus the four hourly missed-run rules at USD 0.50
+  # (advisory watch, nightly, a push to main with no gate result, a collector that sent no PASS marker) when they are on (otherwise they
   # are created disabled and not counted).
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
-  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
+  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 4 || echo 0 )
   # 3.3.0 (I14): W-4b (no AuditLogs) and W-4c (no Activity Log) for 48 hours by default, hourly, with
   # the Entra and the Activity Log rules.
   nsilent=$(( $( [ "$ENTRA_RULES" = yes ] && echo 1 || echo 0 ) + $( [ "$ACTIVITY_RULES" = yes ] && echo 1 || echo 0 ) ))
@@ -622,25 +616,33 @@ resolve_exports() {
   stale_rules
 }
 
-# Rules that can never fire are not deployed, and incremental deployments never delete, so a re-run
-# removes the ones an earlier run created: W-3, W-4, N-5, N-6 when no Activity Log reaches the
-# workspace, W-1, W-2, N-4, N-8 when no AuditLogs do. Only when the settings could be read: an
-# unreadable listing keeps them.
+# Rules that can never fire are not deployed, and incremental deployments never delete them. When
+# such rules exist, an earlier run had the source: W-3, W-4, W-4c, N-5, N-6 the Activity Log, W-1,
+# W-2, W-4b, N-4, N-8 AuditLogs. That the source no longer reaches the workspace is exactly what
+# W-4c and W-4b report, so a routine re-run must not delete the detector (3.3.1, AZ-4): the plan is
+# refused and names the fix (restore the export) or the override, --remove-stale-rules, which
+# deletes them. Only when the settings could be read: an unreadable listing keeps them.
 stale_rules() {
-  STALE_IDS=""; STALE_NAMES=""; STALE_KEPT=""
-  local spec legacy suffix n id
+  STALE_IDS=""; STALE_NAMES=""; STALE_KEPT=""; STALE_PROBLEMS=""
+  local spec
   if [ "$ACTIVITY_RULES" = no ]; then
     if [ "$SUB_READ" = yes ]; then
+      FOUND_IDS=""; FOUND_NAMES=""
       for spec in harness-w3-app-change-outside-pipeline:w3-app-changed-outside-pipeline harness-w4-diagnostic-settings-changed:w4-monitoring-changed \
                   harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed \
                   harness-w4c-activity-log-silent:w4c-activity-log-silent; do stale_one "$spec"; done
+      stale_family "the Activity Log no longer reaches $WS (no subscription diagnostic setting sends it there)" \
+        "ACTIVITY_LOG_EXPORT='yes', or restore the setting that sent it"
     else STALE_KEPT="$STALE_KEPT W-3 W-4 W-4c N-5 N-6"; fi
   fi
   if [ "$ENTRA_RULES" = no ]; then
     if [ "$ENTRA_READ" = yes ]; then
+      FOUND_IDS=""; FOUND_NAMES=""
       for spec in harness-w1-priv-role-added:w1-privileged-role-added harness-w2-sp-credential-added:w2-app-credential-added \
                   harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added \
                   harness-w4b-audit-logs-silent:w4b-entra-audit-log-silent; do stale_one "$spec"; done
+      stale_family "AuditLogs no longer reach $WS (no Entra diagnostic setting sends them there)" \
+        "ENTRA_EXPORT='yes', or restore the setting that sent them"
     else STALE_KEPT="$STALE_KEPT W-1 W-2 W-4b N-4 N-8"; fi
   fi
 }
@@ -648,15 +650,61 @@ stale_one() {  # stale_one LEGACY:SUFFIX: the rule under either name, if it exis
   local n id
   for n in "${1%%:*}" "alert-$STEM-${1#*:}"; do
     id="$(printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "$n")" -v t="$(lc "$T_RULE")" 'tolower($1) == n && tolower($2) == t {print $3; exit}')"
-    [ -n "$id" ] && { STALE_IDS="$STALE_IDS $id"; STALE_NAMES="$STALE_NAMES $n"; }
+    [ -n "$id" ] && { FOUND_IDS="$FOUND_IDS $id"; FOUND_NAMES="$FOUND_NAMES $n"; }
   done
   return 0
+}
+stale_family() {  # stale_family WHAT FIX: the rules found by stale_one are deleted (override) or refused
+  [ -n "${FOUND_IDS// /}" ] || return 0
+  if [ "$REMOVE_STALE" = 1 ]; then
+    STALE_IDS="$STALE_IDS$FOUND_IDS"; STALE_NAMES="$STALE_NAMES$FOUND_NAMES"
+  else
+    STALE_PROBLEMS="$STALE_PROBLEMS
+   Rules$FOUND_NAMES exist, but $1: the
+   condition W-4c / W-4b report. Setup does not delete them. Restore the source ($2), or run
+   again with --remove-stale-rules to delete them (they can never fire without it)."
+  fi
 }
 
 stage_remove_stale() {
   [ -n "${STALE_IDS// /}" ] || return 0
   step "C3 remove rules that can never fire:$STALE_NAMES"
   az resource delete $(S) --ids $STALE_IDS -o none
+}
+
+# 3.3.1 (AZ-3, decision 8): every rule fires into an action group, so a group with no receiver is a
+# silent install. The page group (W-1 to W-6, KEV) must have an SMS or voice number: e-mail alone
+# does not wake anyone. The notify group (missed-run, findings, W-4b/W-4c) must reach someone by
+# e-mail or Teams. A placeholder address (RFC 2606 and 6761 names: example.com/.net/.org, *.example,
+# *.invalid, *.test, *.localhost), as in setup.env.example, reaches nobody and is refused too.
+# Escalation with no backup number pages the same people again: a warning. Full run only.
+placeholder_domains() {  # placeholder_domains "a@b,c@d": the placeholder domains in the list, one per line
+  printf '%s\n' "$1" | tr ',' '\n' | awk -F@ 'NF > 1 { d = tolower($NF)
+    if (d ~ /(^|\.)(example|invalid|test|localhost)$/ || d ~ /(^|\.)example\.(com|net|org)$/) print d }' | sort -u
+}
+receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
+  RECEIVER_PROBLEMS=""; RECEIVER_WARNINGS=""
+  local bad
+  bad="$(placeholder_domains "$(get EMAILS)" | tr '\n' ' ' | sed 's/ $//')"
+  if [ -n "$bad" ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   EMAILS holds a placeholder address (at $bad), which nobody receives: set the real addresses in $CONFIG."
+  fi
+  if [ -z "$(get PAGE_SMS)$(get PAGE_VOICE)" ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   The page group $(get AG_PAGE_NAME) has no SMS or voice number (PAGE_SMS, PAGE_VOICE): its alerts (W-1 to W-6,
+   overdue KEV) would wake nobody. Set at least one on-call number in $CONFIG."
+  fi
+  if [ -z "$(get EMAILS)" ] && [ "$(get USE_TEAMS)" != yes ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   The notify group $(get AG_NOTIFY_NAME) has no e-mail address and no Teams (EMAILS, USE_TEAMS): missed-run,
+   open finding and source-silent alerts would reach nobody. Set EMAILS, or USE_TEAMS='yes'."
+  fi
+  if [ "$(get ESCALATION)" = yes ] && [ -z "$(get BACKUP_SMS)$(get BACKUP_VOICE)" ]; then
+    RECEIVER_WARNINGS="$RECEIVER_WARNINGS
+WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
+   backup group $(get AG_BACKUP_NAME), which then holds only the same e-mail addresses. Set a backup number."
+  fi
 }
 
 b_text() {  # b_text FOREIGN KEY WHAT SUFFIX: the plan's B1/B2 state
@@ -705,8 +753,15 @@ EOF
     say "   W-3, W-4, N-5 and N-6 are not created; they could never fire. Export later (ACTIVITY_LOG_EXPORT='yes') to add them."
   fi
   if [ -n "${STALE_NAMES// /}" ]; then
-    say " C3 DELETE existing alert rules that can never fire (no Activity Log or AuditLogs reaches $WS), also with --yes:"
+    say " C3 DELETE existing alert rules that can never fire (no Activity Log or AuditLogs reaches $WS; --remove-stale-rules):"
     say "   $STALE_NAMES"
+  fi
+  if [ -n "$STALE_PROBLEMS" ]; then
+    say "REFUSED: alert rules whose source has gone would be left unable to fire:$STALE_PROBLEMS"
+  fi
+  if [ -n "$(get DASHBOARD_NAME)" ] && rg_has "$(get DASHBOARD_NAME)" Microsoft.Dashboard/dashboards; then
+    say "NOTE: dashboard $(get DASHBOARD_NAME) (Action needed before 3.3.1) is replaced by $DASHBOARD and is not deleted:"
+    say "   delete it in the portal once $DASHBOARD works (teardown removes it too: it carries harness-install=$STEM)."
   fi
   if [ -n "${STALE_KEPT// /}" ]; then
     say "NOTE: rules$STALE_KEPT are not deployed, and existing ones are kept: the diagnostic settings could not be read."
@@ -716,6 +771,10 @@ EOF
     say "   subscription-wide AzureActivity rule (sev 0, pages). This deploy writes alert rules, action groups and"
     say "   diagnostic settings, so that install's on-call is paged. Tell them first, or have them disable its"
     say "   W-4 rule (monitoring or diagnostic settings changed) for the deploy and turn it back on after."
+  fi
+  [ -z "$RECEIVER_WARNINGS" ] || say "${RECEIVER_WARNINGS#?}"
+  if [ -n "$RECEIVER_PROBLEMS" ]; then
+    say "REFUSED: alerts would reach nobody:$RECEIVER_PROBLEMS"
   fi
   if [ -n "$NAME_PROBLEMS" ]; then
     say "REFUSED: names of the existing install are not clear:$NAME_PROBLEMS"
@@ -737,15 +796,24 @@ csv_json() {  # csv_json "a,b" -> ["a","b"]
 }
 
 # ------------------------------------------------------------------------------------- stages
+# 3.3.1 (item 18): a re-run's stage A sometimes fails once with "Operation returned an invalid status
+# 'Not Found'" and works when run again. Each of its calls is retried once, after 30 seconds. Per
+# command, not per stage: a function called in an || list runs without set -e.
+retry_once() {
+  "$@" && return 0
+  say "   failed; retrying once in 30 seconds"
+  sleep 30
+  "$@"
+}
 stage_a() {
   step "A  resource group and workspace"
   if [ "$(get WORKSPACE_MODE)" = existing ]; then
-    az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query provisioningState -o tsv
+    retry_once az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query provisioningState -o tsv
     return
   fi
   # An existing group is left as it is (its tags may be someone else's); a new one gets the tags.
-  [ -n "$RG_EXISTS" ] || az group create $(S) -n "$RG" -l "$LOC" --tags harness=setup $TAGS_CLI -o none
-  az monitor log-analytics workspace create $(S) -g "$RG" -n "$WS" -l "$LOC" --retention-time "$(get RETENTION_DAYS)" \
+  [ -n "$RG_EXISTS" ] || retry_once az group create $(S) -n "$RG" -l "$LOC" --tags harness=setup $TAGS_CLI -o none
+  retry_once az monitor log-analytics workspace create $(S) -g "$RG" -n "$WS" -l "$LOC" --retention-time "$(get RETENTION_DAYS)" \
     --tags $TAGS_CLI --query provisioningState -o tsv
 }
 
@@ -841,6 +909,23 @@ PY
   printf '%s' "$f"
 }
 
+# 3.3.1 (AZ-6): the page action group is a full PUT, so a deploy with escalation off removes the
+# escalation receiver from it. Only a brand-new install (no harness-results yet: the escalation's
+# role on the DCR needs the DCR) deploys it off first and on after stage D; a re-run reads the
+# existing DCR outputs and deploys it on from the start. While it is off, a stop says so.
+results_outputs() {  # DCR_ENDPOINT, DCR_IMMUTABLE_ID, DCR_RESOURCE_ID of an existing harness-results, or empty
+  DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)"
+  DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)"
+  DCR_RESOURCE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrResourceId.value -o tsv 2>/dev/null || true)"
+}
+ESC_OFF=no
+escalation_notice() {  # on exit: a run that stopped while the escalation receiver was detached says so
+  [ "$ESC_OFF" = yes ] || return 0
+  say ""
+  say "WARNING: escalation is OFF: setup stopped before its last stage C, so the page group $(get AG_PAGE_NAME) has no"
+  say "   escalation receiver and an unacknowledged page reaches no backup. Run setup.sh again to finish."
+}
+
 stage_c() {  # $1 = escalation yes|no
   step "C  action groups and identity rules$( [ "$1" = yes ] && echo ', escalation Logic App')"
   local pf; pf="$(monitoring_params "$1")"; TMPFILES="$TMPFILES $pf"
@@ -888,12 +973,15 @@ register_dashboard_provider() {  # Azure Monitor dashboards with Grafana are Mic
   az provider register $(S) --namespace Microsoft.Dashboard --wait -o none
 }
 
-# 3.3.0: three dashboards. DASHBOARD ("Action needed") keeps the name of the single dashboard
-# before 3.3.0; the other two are derived from it, as in dashboard.bicep.
+# Three dashboards, all named from DASHBOARD_NAME (3.3.1, item 4): <name>-action ("Action needed"),
+# <name>-health and <name>-activity; security-harness-action, -health and -activity by default. Before
+# 3.3.1 the Action needed dashboard was <name> itself: a re-run creates <name>-action next to it
+# (the plan names the old one; it is tagged with this install, so teardown removes it).
 dashboard_names() {
-  DASH_HEALTH="${DASHBOARD:+$DASHBOARD-health}"; DASH_ACTIVITY="${DASHBOARD:+$DASHBOARD-activity}"
+  local base; base="$(get DASHBOARD_NAME)"
+  DASHBOARD="${base:+$base-action}"; DASH_HEALTH="${base:+$base-health}"; DASH_ACTIVITY="${base:+$base-activity}"
   if [ "${#DASH_ACTIVITY}" -gt 30 ]; then
-    die "DASHBOARD_NAME '$DASHBOARD' is too long: the derived dashboard $DASH_ACTIVITY is over 30 characters (use 21 or fewer)"
+    die "DASHBOARD_NAME '$base' is too long: the derived dashboard $DASH_ACTIVITY is over 30 characters (use 21 or fewer)"
   fi
 }
 
@@ -1125,8 +1213,9 @@ set_schema_other_repos() {  # every other repo with a credential on the identity
 # ------------------------------------------------------------------------------------- more repos
 add_repo() {
   # One more product repo on an existing install: its own federated credential on the existing
-  # identity, its GitHub environment and the five variables. No Azure resource is (re)deployed and no
-  # action group re-sends its "you were added" message. The federated credential write is one of the
+  # identity, its GitHub environment and the five variables. Then (3.3.1, item 17) the results
+  # template is redeployed, so the missed-run rules list the new repo; the action groups are not
+  # (no "you were added" message is re-sent). The federated credential write and the rule writes are
   # operations W-4 watches (3.3.0, I14): it pages once.
   [ -f "$CONFIG" ] || die "--add-repo needs the answers of the existing install: $CONFIG not found (use --config FILE)"
   load_config "$CONFIG"
@@ -1139,6 +1228,10 @@ add_repo() {
   DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)"
   DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)"
   { [ -n "$DCR_ENDPOINT" ] && [ -n "$DCR_IMMUTABLE_ID" ]; } || die "deployment harness-results not found in $RG: run setup.sh for the first repo first"
+  PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv 2>/dev/null || true)"
+  NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv 2>/dev/null || true)"
+  { [ -n "$PAGE_AG" ] && [ -n "$NOTIFY_AG" ]; } || die "deployment harness-monitoring not found in $RG: run the full setup for the first repo first"
+  retention_guard
   SCHEMA_LEVEL="$(deployed_schema)"
   vars_check "$REPO"
   cat <<PLAN
@@ -1147,11 +1240,12 @@ add_repo() {
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
  E2 GitHub $REPO: variables $VAR_TEXT (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge "$SCHEMA_TARGET" ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
- Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
- Side effect: rule W-4 (page) reports the new federated credential once (a new credential on the
- GitHub identity is one way to write rows as the harness). Tell the on-call person first.
- The missed-run rules watch each repo from its first row. $REPO joins their expected-repo list at the
- next full setup run; until then a silence of more than 2 days resolves its alert.
+ D  harness/azure/results/main.bicep redeployed so the missed-run rules list $REPO (expected repos:
+    $( { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++' | tr '\n' ' ')). This also brings the table, DCR $DCR_NAME,
+    the dashboards and every harness rule to this version (the same deploy as --only missed-run-rules).
+ Not changed: the action groups, the identity rules (harness/azure/alerts), and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
+ Side effect: rule W-4 (page) reports the new federated credential and the rule writes once (a new
+ credential on the GitHub identity is one way to write rows as the harness). Tell the on-call person first.
 PLAN
   [ -z "$VAR_PROBLEMS" ] || say "REFUSED: GitHub variables that are not this install's:$VAR_PROBLEMS"
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing changed."; exit 0; }
@@ -1163,6 +1257,9 @@ PLAN
   env_guard
   step "E1 federated credential"
   add_fic
+  step "D  harness/azure/results (missed-run rules now list $REPO)"
+  deploy_results
+  SCHEMA_LEVEL="$(deployed_schema)"
   stage_e2
   step "Done"
   say "Run the nightly on $REPO, then check its rows (harness/docs/SETUP-GUIDE.md 2.11 with repo == \"$REPO\")."
@@ -1171,7 +1268,7 @@ PLAN
 only_missed_run_rules() {
   # Redeploys harness/azure/results/main.bicep with the missed-run rules on. It writes alert rules,
   # so this install's W-4 pages once: tell the on-call person first.
-  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing)) in $RG"
+  step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing), $(rule_name harness-collector-missed collector-missed)) in $RG"
   say "   redeploys the whole harness/azure/results/main.bicep: the table schema, the DCR, the three dashboards and"
   say "   every harness rule are brought to this version (on an older install that is the schema $SCHEMA_TARGET upgrade),"
   say "   then HARNESS_AZURE_SCHEMA is set on the connected repos. No action group or identity rule changes. W-4 pages once"
@@ -1281,15 +1378,37 @@ teardown_repos() {  # GITHUB_REPO and every repo with a federated credential on 
 created_export() {  # created_export activity|entra: setup created this export (3.3.0, I12)
   # Recorded at creation; an export with this install's own per-install name (diag-<stem>-...) is
   # also its own, from before the record existed.
-  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] || [ "$ACT_NAME" = "$(export_name activity)" ]
-  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] || [ "$ENTRA_NAME" = "$(export_name entra)" ]; fi
+  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] || [ "$ACT_NAME" = "$(export_name activity)" ] || rg_ws_export activity "$ACT_NAME"
+  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] || [ "$ENTRA_NAME" = "$(export_name entra)" ] || rg_ws_export entra "$ENTRA_NAME"; fi
+}
+# 3.3.1 (item 5): installs from 3.1.3 to 3.2.x named their exports harness-activity-log-<rg>-<ws> and
+# harness-entra-<rg>-<ws>, before *_SETTING_CREATED existed. Those names hold this install's own
+# group and workspace, so they are its own (the bare fixed names, shared before 3.1.3, are not).
+rg_ws_export() {  # rg_ws_export activity|entra NAME
+  local own; if [ "$1" = activity ]; then own="harness-activity-log-$RG-$WS"; else own="harness-entra-$RG-$WS"; fi
+  [ "$(lc "$2")" = "$(lc "$own")" ]
+}
+teardown_export() {  # teardown_export activity|entra NAME LISTING: delete NAME when it is this install's and sends to $WS
+  local t; t="$(export_target "$3" "$2")"
+  if [ -z "$t" ]; then say "$2: not found"; return 0; fi
+  if [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$2: kept, it sends to another workspace ($t)"; return 0; fi
+  if [ "$1" = activity ]; then
+    if [ "$2" = "$ACT_NAME" ] && ! created_export activity; then say "$2: kept, this install did not create it (ACTIVITY_LOG_SETTING_CREATED is not yes)"; return 0; fi
+    az monitor diagnostic-settings subscription delete $(S) -n "$2" --yes -o none && say "deleted $2" || say "$2: not deleted"
+  else
+    if [ "$2" = "$ENTRA_NAME" ] && ! created_export entra; then say "$2: kept, this install did not create it (ENTRA_SETTING_CREATED is not yes)"; return 0; fi
+    az rest --method delete --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/$2?api-version=2017-04-01" -o none \
+      && say "deleted $2" || say "$2: not deleted (no rights)"
+  fi
 }
 teardown() {
   teardown_mode
   step "Teardown plan$( [ "$DRY" = 1 ] && echo ' (dry run: nothing is deleted)')"
   cat <<EOF
- 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS and this install created it
- 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it
+ 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS and this install created it;
+   also harness-entra-$RG-$WS (this install's name before 3.3.0) when it sends to $WS
+ 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it;
+   also harness-activity-log-$RG-$WS (this install's name before 3.3.0) when it sends to $WS
  3 Subscription-scope role assignments of the escalation Logic App identity
  4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG; every resource in it carries harness-install=$STEM)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the exact names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ -n "$FOREIGN_RESOURCES" ] && echo " (it also holds resources that are not this install's: $FOREIGN_RESOURCES)" || { [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)'; })")
  5 GitHub variables AZURE_* on $(teardown_repos | tr '\n' ' '): $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo "each deleted only when it holds this install's value, and HARNESS_AZURE_SCHEMA only where AZURE_MONITOR_DCR_ID is this install's") (the environments are kept)
@@ -1311,25 +1430,27 @@ EOF
   if [ "$TEARDOWN_MODE" != group ]; then
     ids="$(teardown_ids)" || die "could not list the resources in $RG (az resource list failed; needs Reader): nothing deleted"
   fi
-  # Only a setting that sends to this install's workspace: never another install's export.
-  local t
-  if [ "$(get ENTRA_EXPORT)" = yes ]; then
-    if ! t="$(entra_exports)"; then say "$ENTRA_NAME: kept, the Entra settings could not be read (needs Security Administrator)"; t="-"
-    else t="$(export_target "$t" "$ENTRA_NAME")"; fi
-    if [ "$t" = "-" ]; then :
-    elif [ -z "$t" ]; then say "$ENTRA_NAME: not found (or no rights to read it)"
-    elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ENTRA_NAME: kept, it sends to another workspace ($t)"
-    elif ! created_export entra; then say "$ENTRA_NAME: kept, this install did not create it (ENTRA_SETTING_CREATED is not yes)"
-    else az rest --method delete --url "$ENTRA_URL" -o none && say "deleted $ENTRA_NAME" || say "$ENTRA_NAME: not deleted (no rights)"; fi
+  # Only a setting that sends to this install's workspace: never another install's export. Besides
+  # the export in setup.env, this install's older <name>-<rg>-<ws> export (item 5) is looked for
+  # whatever ENTRA_EXPORT / ACTIVITY_LOG_EXPORT say; it is deleted only when it sends to $WS.
+  local list old
+  if ! list="$(entra_exports)"; then
+    [ "$(get ENTRA_EXPORT)" = yes ] && say "$ENTRA_NAME: kept, the Entra settings could not be read (needs Security Administrator)"
+  else
+    [ "$(get ENTRA_EXPORT)" = yes ] && teardown_export entra "$ENTRA_NAME" "$list"
+    old="harness-entra-$RG-$WS"
+    if [ "$(lc "$old")" != "$(lc "$ENTRA_NAME")" ] || [ "$(get ENTRA_EXPORT)" != yes ]; then
+      [ -z "$(export_target "$list" "$old")" ] || teardown_export entra "$old" "$list"
+    fi
   fi
-  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
-    if ! t="$(sub_exports)"; then say "$ACT_NAME: kept, the subscription settings could not be read (needs Reader)"; t="-"
-    else t="$(export_target "$t" "$ACT_NAME")"; fi
-    if [ "$t" = "-" ]; then :
-    elif [ -z "$t" ]; then say "$ACT_NAME: not found"
-    elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ACT_NAME: kept, it sends to another workspace ($t)"
-    elif ! created_export activity; then say "$ACT_NAME: kept, this install did not create it (ACTIVITY_LOG_SETTING_CREATED is not yes)"
-    else az monitor diagnostic-settings subscription delete $(S) -n "$ACT_NAME" --yes -o none && say "deleted $ACT_NAME" || say "$ACT_NAME: not deleted"; fi
+  if ! list="$(sub_exports)"; then
+    [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] && say "$ACT_NAME: kept, the subscription settings could not be read (needs Reader)"
+  else
+    [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] && teardown_export activity "$ACT_NAME" "$list"
+    old="harness-activity-log-$RG-$WS"
+    if [ "$(lc "$old")" != "$(lc "$ACT_NAME")" ] || [ "$(get ACTIVITY_LOG_EXPORT)" != yes ]; then
+      [ -z "$(export_target "$list" "$old")" ] || teardown_export activity "$old" "$list"
+    fi
   fi
   local la_pid
   la_pid="$(az resource show $(S) -g "$RG" -n "$LA_ESC" --resource-type Microsoft.Logic/workflows --query identity.principalId -o tsv 2>/dev/null || true)"
@@ -1374,7 +1495,7 @@ confirm() {
 
 # ------------------------------------------------------------------------------------- main
 TMPFILES=""
-trap 'rm -f $TMPFILES' EXIT
+trap 'rc=$?; rm -f $TMPFILES; [ "$rc" = 0 ] || escalation_notice; exit $rc' EXIT
 az account show -o none 2>/dev/null || die "not signed in to Azure: az login"
 if [ -n "$ADD_REPO" ]; then add_repo; exit 0; fi
 if [ "$ADOPT" = 1 ]; then adopt; exit 0; fi
@@ -1396,6 +1517,7 @@ if [ "$ONLY" = dashboard ]; then
 fi
 resolve_exports
 vars_check "$REPO"
+receiver_check
 # Unclear names: nothing is saved, so the next run does not take a guess for a choice.
 [ "$DRY" = 1 ] || [ -n "$NAME_PROBLEMS" ] || save_config
 plan
@@ -1403,6 +1525,8 @@ if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing changed."; exit 0; fi
 [ -z "$EXPORT_PROBLEMS" ] || die "refused: an existing export would be redirected (see above); nothing changed"
 [ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO that are not this install's (see above); nothing changed"
 [ -z "$NAME_PROBLEMS" ] || die "refused: set the names in $CONFIG or run setup.sh --adopt (see above); nothing changed"
+[ -z "$RECEIVER_PROBLEMS" ] || die "refused: alerts would reach nobody (see above); nothing changed"
+[ -z "$STALE_PROBLEMS" ] || die "refused: the source of existing alert rules has gone (see above): restore it, or run with --remove-stale-rules; nothing changed"
 if [ "$YES" = 0 ]; then
   printf '\nApply this plan? (yes/no) [no]: ' > "$TTY"; IFS= read -r a < "$TTY" || a=""
   [ "$a" = yes ] || die "not applied"
@@ -1410,11 +1534,16 @@ fi
 env_guard
 stage_a
 stage_b
-stage_c no
+ESC_FIRST=no
+if [ "$(get ESCALATION)" = yes ]; then
+  results_outputs
+  if [ -n "$DCR_RESOURCE_ID" ]; then ESC_FIRST=yes; else ESC_OFF=yes; fi
+fi
+stage_c "$ESC_FIRST"
 stage_remove_stale
 stage_e1
 stage_d
-[ "$(get ESCALATION)" = yes ] && stage_c yes
+if [ "$ESC_OFF" = yes ]; then stage_c yes; ESC_OFF=no; fi
 stage_e2
 set_schema_other_repos
 step "Done"

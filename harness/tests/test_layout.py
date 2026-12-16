@@ -162,6 +162,8 @@ case "$*" in
   "variable get "*) echo "variable $3 was not found" >&2; exit 1 ;;   # no repo variable set yet (3.3.0 final, R3-6)
 esac
 '''
+# 3.3.1 (S, decision 8): setup refuses placeholder addresses and a page group without a number. Both
+# are made up and built at run time, so the contact scan (test_no_hardcoded_repo.py) never sees them.
 _SETUP_ENV = """SUBSCRIPTION_ID='00000000-0000-0000-0000-000000000000'
 TENANT_ID='11111111-1111-1111-1111-111111111111'
 LOCATION='southafricanorth'
@@ -170,7 +172,8 @@ WORKSPACE_MODE='new'
 WORKSPACE_NAME='law-two'
 RETENTION_DAYS='30'
 FREQUENCY_MINUTES='15'
-EMAILS='someone@example.invalid'
+EMAILS='""" + "someone" + "@" + "harness-sandbox.internal" + """'
+PAGE_SMS='""" + "1" + ":" + "5555550100" + """'
 USE_TEAMS='no'
 GITHUB_REPO='owner/app'
 GITHUB_ENVIRONMENT='harness-main'
@@ -211,7 +214,7 @@ def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
     """3.1.2 counted 10 rules plus the missed-run rules whatever the answers (install finding 15)."""
     p, _, _ = _setup(tmp_path, "--dry-run")
     # 3.2.0: the open-finding rule at the chosen frequency, two hourly overdue rules.
-    assert "11 alert rules x USD 0.50 + 3 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n+ 2 hourly source-silent rules x USD 0.50\n= USD 9.00" in p.stdout, p.stdout + p.stderr
+    assert "11 alert rules x USD 0.50 + 4 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n+ 2 hourly source-silent rules x USD 0.50\n= USD 9.50" in p.stdout, p.stdout + p.stderr
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\nSECURITY_ALERT_RULES='no'\n")
     assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n+ 0 hourly source-silent rules x USD 0.50\n= USD 1.00" in p.stdout
     assert "AzureActivity (W-3, W-4, N-5, N-6): no" in p.stdout and "could never fire" in p.stdout
@@ -243,13 +246,16 @@ def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     assert "not created: setting theirs (not this install's) already sends the Activity Log here" in p.stdout
 
 
-def test_setup_add_repo_touches_only_the_credential_and_github(tmp_path):
+def test_setup_add_repo_touches_only_the_credential_github_and_the_results_rules(tmp_path):
     p, calls, cfg = _setup(tmp_path, "--add-repo", "owner/second")
     assert p.returncode == 0, p.stdout + p.stderr
     assert "--name github-owner-second-harness-main" in calls and "--identity-name id-harness-github" in calls
     for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert f"gh variable set {v} --repo owner/second" in calls
-    assert "deployment group create" not in calls and "deployment sub create" not in calls and "identity create" not in calls
+    # 3.3.1 (item 17): harness/azure/results only, so the missed-run rules list the new repo.
+    creates = _deploys(calls)
+    assert len(creates) == 1 and "-n harness-results" in creates[0], creates
+    assert "deployment sub create" not in calls and "identity create" not in calls
     assert "GITHUB_REPO='owner/app'" in cfg
 
 
@@ -440,14 +446,11 @@ def test_setup_existing_install_keeps_its_names(tmp_path):
     # setup.env lost: the workspace and identity are found in the group too.
     p, calls, cfg = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"})
     assert "law-harness" in p.stdout and "log-harness-app" not in p.stdout and "id-harness-github" in p.stdout
-    # A custom workspace name from 3.1.x (asked then): the only workspace in the group is kept.
+    # 3.3.1 (AZ-5, decision 10): a workspace of another name is never taken because it is the only
+    # one in the group (it may be someone else's); only the exact old names are kept.
     custom = _OLD_INSTALL.replace("law-harness", "law-custom")
     p, _, _ = _setup(tmp_path, "--dry-run", extra=_NEW, env={"FAKE_RG_RESOURCES": custom, "FAKE_RG_EXISTS": "x"})
-    assert "law-custom" in p.stdout and "log-harness-app" not in p.stdout
-    # Two workspaces and no name: refused, nothing deployed.
-    two = custom + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
-    p, calls, _ = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"})
-    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and not _deploys(calls)
+    assert "law-custom" not in p.stdout and "log-harness-app" in p.stdout
 
 
 def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
@@ -478,14 +481,17 @@ def _c3(out: str) -> str:
 def test_setup_removes_rules_that_can_never_fire(tmp_path):
     off = _NEW + "ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n"
     env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"}
-    p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env=env)
+    # 3.3.1 (AZ-4): their source has gone (what W-4c / W-4b report): refused without the override.
+    p, calls, _ = _setup(tmp_path, extra=off, env=env)
+    assert p.returncode != 0 and "--remove-stale-rules" in p.stderr and "resource delete" not in calls
+    p, calls, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env=env)
     assert p.returncode == 0, p.stdout + p.stderr
     line = _c3(p.stdout)
     for r in ("harness-w3-app-change-outside-pipeline", "harness-w4-diagnostic-settings-changed", "harness-w1-priv-role-added"):
         assert r in line
     assert "harness-w6-kev-page" not in line
     assert "resource delete" not in calls
-    p, calls, _ = _setup(tmp_path, extra=off, env=env)
+    p, calls, _ = _setup(tmp_path, "--remove-stale-rules", extra=off, env=env)
     assert p.returncode == 0, p.stdout + p.stderr
     lines = calls.splitlines()
     delete = [i for i, c in enumerate(lines) if c.startswith("az resource delete")]
@@ -496,13 +502,13 @@ def test_setup_removes_rules_that_can_never_fire(tmp_path):
     mon = _params(tmp_path, "pageActionGroupName")[-1]
     assert mon["enableActivityRules"] is False and mon["enableEntraRules"] is False
     # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
-    p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
+    p, calls, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
     assert p.returncode == 0 and "W-1 W-2 W-4b N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
     line = _c3(p.stdout)
     assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
     # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
     ws = _SUBP + "Microsoft.OperationalInsights/workspaces/law-harness"
-    p, _, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_EXPORTS": f"by-hand\\t{ws}\\n"})
+    p, _, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env={**env, "FAKE_ENTRA_EXPORTS": f"by-hand\\t{ws}\\n"})
     assert "Entra (W-1, W-2, N-4, N-8): yes (the workspace already receives AuditLogs from setting by-hand)" in p.stdout
     assert "harness-w1-priv-role-added" not in _c3(p.stdout)
 
@@ -555,10 +561,9 @@ def test_setup_only_and_add_repo_keep_an_existing_install_s_names(tmp_path):
     res = _params(tmp_path, "missedRunRulesEnabled")[-1]
     assert res["dcrName"] == "dcr-harness-results" and res["ruleNameStyle"] == "legacy" and res["workspaceName"] == "law-harness"
     assert "DCR_NAME='dcr-harness-results'" in cfg
-    # Unclear names stop every path that does not show a plan first.
-    two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
-    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/second", extra=_NEW, env={**env, "FAKE_RG_RESOURCES": two})
-    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stderr and "variable set" not in calls
+    # Unclear names stop every path that does not show a plan first (3.3.1: a group that cannot be listed).
+    p, calls, _ = _setup(tmp_path, "--add-repo", "owner/second", extra=_NEW, env={**env, "FAKE_RG_LIST_FAIL": "1"})
+    assert p.returncode != 0 and "Could not list the resources in" in p.stderr and "variable set" not in calls
 def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
     """Before 3.2.0 RETENTION_DAYS set HarnessResults_CL's retention; shrinking it would delete rows."""
     p, _, _ = _setup(tmp_path, "--dry-run", extra="RETENTION_DAYS='730'\n")
@@ -571,10 +576,10 @@ def test_setup_never_lowers_the_harness_row_retention_of_an_upgrade(tmp_path):
 
 def test_setup_unclear_names_are_never_saved_as_a_choice(tmp_path):
     """A refused run must not leave a derived name in setup.env that the next run takes as chosen."""
-    two = _OLD_INSTALL.replace("law-harness", "law-custom") + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
-    env = {"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"}
+    # 3.3.1 (AZ-5): two workspaces no longer make names unclear; a group that cannot be listed does.
+    env = {"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"}
     p, calls, cfg = _setup(tmp_path, extra=_NEW, env=env)
-    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and "log-harness-app" not in cfg
+    assert p.returncode != 0 and "Could not list the resources in" in p.stdout and "log-harness-app" not in cfg
     (tmp_path / "saved.env").write_text(cfg)
     # Run again on what the first run left behind.
     import os

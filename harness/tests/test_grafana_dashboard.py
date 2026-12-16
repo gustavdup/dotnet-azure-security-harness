@@ -394,7 +394,7 @@ def test_setup_dry_run_plans_three_dashboards(tmp_path):
     from test_layout import _deploys, _setup
     p, calls, _ = _setup(tmp_path, "--dry-run")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert '"security-harness", "security-harness-health", "security-harness-activity"' in p.stdout
+    assert '"security-harness-action", "security-harness-health", "security-harness-activity"' in p.stdout  # 3.3.1, item 4
     assert not _deploys(calls)
     p, calls, _ = _setup(tmp_path, "--only", "dashboard", "--dry-run")
     assert p.returncode == 0 and "security-harness-health and security-harness-activity" in p.stdout
@@ -405,9 +405,9 @@ def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
     from test_layout import _deploys, _setup
     p, calls, _ = _setup(tmp_path, "--only", "dashboard")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert ("dashboardName=security-harness healthDashboardName=security-harness-health "
+    assert ("dashboardName=security-harness-action healthDashboardName=security-harness-health "
             "activityDashboardName=security-harness-activity") in calls
-    for name in ("security-harness", "security-harness-health", "security-harness-activity"):
+    for name in ("security-harness-action", "security-harness-health", "security-harness-activity"):
         assert f"/providers/Microsoft.Dashboard/dashboards/{name}\n" in p.stdout, name
 
 
