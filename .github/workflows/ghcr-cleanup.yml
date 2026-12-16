@@ -1,7 +1,8 @@
 # ghcr-cleanup: housekeeping for this repo's image package (harness repo only, 3.2.0).
 # gate.yml pushes ghcr.io/<owner>/<repo>:ci-<commit> for every pull request commit; they are only
-# needed while the pull request is open. This LISTS the package versions whose tags are ALL
-# ci-<commit>, older than 30 days: never a version that also carries a release tag, never an
+# needed while the pull request is open. The release build leaves rc-<commit> when it stops before
+# its last step. This LISTS the package versions whose tags are ALL ci-<commit> or rc-<commit>,
+# older than 30 days: never a version that also carries a release tag, never an
 # untagged version (it may belong to a multi-arch image) and never a digest that a v* release pins.
 # The run stops when the release digests are not complete (a v* tag missing from the checkout, a
 # tag that pins no digest, tags that cannot be listed): harnesslib.ghcr, fix-330 M19.
