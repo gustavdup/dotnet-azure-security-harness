@@ -68,6 +68,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import harness_version
+from . import paths
 from . import tokens
 from . import updates as U
 from . import versions as V
@@ -109,6 +110,10 @@ RECENT_HOURS = 24          # runs newer than this were not read by the previous 
 MAX_ARTIFACT_PAGES = 20    # pages of 100 of the repository's artifacts (newest first)
 BUDGET_REASON, RATE_REASON = "api_budget", "api_rate_limited"
 PR_GATE = "pr-gate"
+# The harness repo's own gate is .github/workflows/gate.yml, which calls pr-gate through
+# workflow_call (3.3.0 final, R3-8): its runs are gate runs there, and only there (a product repo's
+# own gate.yml is not the harness gate).
+CENTRAL_GATE = "gate"
 ARCHIVE_MEMBER = "archive/verdict.json"
 
 OVERALLS = frozenset({"PASS", "FAIL", "ERROR", "CONFIG_ERROR", "DRAFT"})
@@ -313,7 +318,7 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     status, body, _ = api.get_page(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=50")
     if status != 200 or not isinstance(body, dict):
         return "UNKNOWN"
-    gate = [r for r in body.get("workflow_runs") or [] if isinstance(r, dict) and _stem(r.get("path")) == PR_GATE]
+    gate = [r for r in body.get("workflow_runs") or [] if isinstance(r, dict) and _stem(r.get("path")) in _gate_stems()]
     if not gate:
         return "NONE"
     run = max(gate, key=lambda r: (int(r.get("id") or 0), int(r.get("run_attempt") or 1)))
@@ -417,6 +422,17 @@ def _stem(path) -> str:
     return re.sub(r"\.ya?ml$", "", name)
 
 
+def _gate_stems() -> tuple[str, ...]:
+    return (PR_GATE, CENTRAL_GATE) if paths.is_central() else (PR_GATE,)
+
+
+def _workflow_name(path) -> str:
+    """The workflow column: the file stem, with the harness repo's gate.yml written as pr-gate, so
+    rules and panels that read pr-gate (main-verdict-missing, Verdict on head) see its runs."""
+    stem = _stem(path)
+    return PR_GATE if stem in _gate_stems() else stem
+
+
 def billable_minutes(jobs: list[dict]) -> int:
     """GitHub rounds each job up to a whole minute; skipped jobs cost nothing."""
     total = 0
@@ -432,7 +448,7 @@ def workflow_run_row(repo: str, run: dict, jobs: list[dict] | None) -> dict:
     start, end = _ts(run.get("run_started_at") or run.get("created_at")), _ts(run.get("updated_at"))
     prs = [p for p in run.get("pull_requests") or [] if isinstance(p, dict) and isinstance(p.get("number"), int)]
     return {"RecordType": WORKFLOW_RUN, "repo": repo, "run_id": str(run.get("id")), "attempt": int(run.get("run_attempt") or 1),
-            "workflow": _stem(run.get("path")), "workflow_file": str(run.get("path") or "")[:200] or None,
+            "workflow": _workflow_name(run.get("path")), "workflow_file": str(run.get("path") or "")[:200] or None,
             "title": str(run.get("name") or "")[:200] or None, "event": run.get("event"),
             "conclusion": run.get("conclusion"), "started_at": _iso(start),
             "duration_s": max(0, int((end - start).total_seconds())) if (start and end) else None,
@@ -518,7 +534,7 @@ def _archive(api, repo: str, art: dict | None) -> dict | None:
 
 
 def _is_gate(run: dict) -> bool:
-    return _stem(run.get("path")) == PR_GATE and run.get("event") in ("pull_request", "push")
+    return _stem(run.get("path")) in _gate_stems() and run.get("event") in ("pull_request", "push")
 
 
 def _gate_rows(repo: str, run: dict, w: dict, jobs, a: dict | None) -> list[dict]:

@@ -263,10 +263,10 @@ class PayloadTests(unittest.TestCase):
             got = subprocess.run(["bash", "-c", fn + '\nfic_name "$1" "$2"', "x", f"{owner}/{repo}", env],
                                  capture_output=True, text=True, check=True).stdout
             self.assertEqual(P.fic_name(owner, repo, env), got)
-        self.assertEqual(P.fic_name("acme", "app", "harness-main"), "github-acme-app-harness-main")
+        self.assertEqual(P.fic_name("acme", "app", "harness-main"), "github-acme-app-harness-main-d526ad82")
         out = PL.render_oidc(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
         self.assertIn("az identity federated-credential create", out)
-        self.assertIn("--name github-acme-app-prod", out)
+        self.assertIn("--name github-acme-app-prod-fb3d8b9a", out)
 
     def test_oidc_subjects(self):
         subs = P.oidc_subjects(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
