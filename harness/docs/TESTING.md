@@ -15,21 +15,29 @@ throwaway secrets and keys, and the Azure drills create and delete resources.
 |---|---|---|---|---|---|---|
 | T1 unit suites | Every harness module, the workflows' wiring, the docs tables and the public-content rules behave as tested | `harness/validate/release-suite.sh --tier T1` (the three pytest suites HX-SELFTEST runs) | 0 failed in all three suites | about 7 min | none | every pull request (HX-SELFTEST), every release |
 | T2 planted scenarios | Each attack the harness was fixed for is still stopped, and each control still passes | `harness/validate/release-suite.sh --tier T2 --jobs 3`; quick form `--quick` | every scenario in `harness/validate/plants/manifest.yml` ran; plants BLOCKED, controls OK, 0 BYPASSED; only the listed known issues may differ; the tree is unchanged afterwards | quick: 1 min; full: about 1 hour with 3 workers | none (local Docker) | quick: every pull request that touches `harness/` or `.github/`; full: before every release and after a scanner image or workflow change |
-| T3 GitHub drills | The released gate on a real pull request: secrets, keys, injection, packages, NuGet Audit switched off, a missing authorization attribute, unsafe infra, a broken build, tampering, workflow changes, draft and ready, a fake "Final verdict", the code scanning rule, a public key control; the ruleset, Dependabot, the comment and GH-ACCESS | `harness/validate/live/drills.sh --repo OWNER/TEST-APP --execute` (`--preview` plants locally first) | every drill row PASS (a FAIL drill fails with the expected check named; a control passes) | about 1 hour (18 drills), mostly waiting | Actions minutes on the test repo (free on a public repo) | every release, after T5, on the test app moved to it |
+| T3 GitHub drills | The released gate on a real pull request: secrets, keys, injection, packages, NuGet Audit switched off, a missing authorization attribute, unsafe infra, a broken build, tampering, workflow changes, draft and ready, a fake "Final verdict" (D12 from a job with `checks: write`; D19 from a workflow on another branch), the code scanning rule, a public key control; the ruleset, Dependabot, the comment and GH-ACCESS | `harness/validate/live/drills.sh --repo OWNER/TEST-APP --execute --confirm-once` (`--preview` plants locally first) | every drill row PASS (the run's own `verdict.json` shows each expected check, matched by its whole id, with the expected outcome; a control passes); exit 0, never 4 | about 1 hour (19 drills), mostly waiting | Actions minutes on the test repo (free on a public repo) | every release, after T5, on the test app moved to it |
 | T4 Azure checks | Rows arrive, the dashboards run and show data, the alert rules are deployed and on, notify records each delivery; fire drills on a throwaway install | `harness/validate/live/azure.sh ... --read-only`; fire drills `--execute --drill-config FILE` | A1 to A5 and A7 PASS; each fire drill alert seen | read-only: 2 min; drills: 1 to 2 days of waiting | read-only: none; drills: about USD 0.25 a day while the throwaway group exists | read-only: every release and after an Azure change; drills: each release that changes alert rules or the results schema |
 | T5 release | The release is the reviewed main commit plus the image pins, built by the release workflow, attested, verifiable by anyone | `harness/validate/live/release.sh --repo OWNER/HARNESS --version X.Y.Z --execute` | R0 to R6 PASS (`releasecheck verify` exits 0, `gh attestation verify` passes) | about 30 min with the approvals | none | every release |
 | T6 upgrade and fresh install | A product repo moves from the last release by the CHANGELOG steps alone; a new install from SETUP-GUIDE alone works; both tear down cleanly | `harness/validate/live/upgrade.sh upgrade ...` and `... fresh ...` | U2 and U6 PASS, smoke checks green; fresh install: F1 PASS, smoke green, teardown done | upgrade: 1 hour; fresh: half a day | fresh: a throwaway resource group for a day | upgrade: every release; fresh: every minor release, and after a SETUP-GUIDE or `setup.sh` change |
-| T7 docs | Every relative link and anchor in every Markdown file opens; no em or en dash; no denied name in public text | `harness/validate/release-suite.sh --tier T7`; set `HARNESS_DOCS_DENYLIST` to a names file kept outside the repo | links, dashes and denylist PASS | seconds | none | every pull request with docs, every release |
+| T7 docs | Every relative link and anchor in every Markdown file opens; no em or en dash in any tracked file; no denied name in public text | `harness/validate/release-suite.sh --tier T7`; set `HARNESS_DOCS_DENYLIST` to a names file kept outside the repo. Without it T7 FAILS: the names were not checked. A `--quick` run skips only the names check and prints "names NOT checked" | links, dashes and denylist PASS | seconds | none | every pull request with docs, every release |
 
 `release-suite.sh` with no `--tier` runs T1, T2 (full) and T7 and prints one summary; it exits 0
 only when all three pass. A `--quick` run is never a release pass.
+
+**Exit codes of the live runners** (`drills.sh`, `azure.sh`, `release.sh`, `upgrade.sh`, 3.3.1):
+0 every step ran and passed, 1 a step failed, 4 INCOMPLETE: a step was held or skipped, or
+nothing passed at all (for example `--execute` with no terminal, or an owner who typed "skip"
+everywhere; a read-only run that records no PASS also ends 4). Never read 4 as a pass.
 
 ## Release checklist
 
 In this order. Record each result (the summaries and logs) in the release pull request.
 
-1. On the release commit on `main`: `harness/validate/release-suite.sh --jobs 3`. T1, T2 (full)
-   and T7 PASS. Keep `summary.txt`.
+1. On the release commit on `main` (the tagged commit itself: T2 takes the approved harness
+   source from the pinned image reference, or from `--source`, and always uses the local fake
+   image): `HARNESS_DOCS_DENYLIST=<names file> harness/validate/release-suite.sh --jobs 3`. T1,
+   T2 (full) and T7 PASS, with the names checked. "Suite PASS on the release commit" is a
+   release step: keep `summary.txt`.
 2. T5 steps R0 to R2 with `--read-only` (VERSION, CHANGELOG, preflight).
 3. T5 R3 to R6 with `--execute`: build, the owner's tag, publish, verify.
 4. T6 upgrade on the test app to the new release (U1 to U7), with Azure.
@@ -49,6 +57,31 @@ In this order. Record each result (the summaries and logs) in the release pull r
 | T5 | preflight, verify, attestation, starting the runs | approving each run in the `harness-release` environment; the tag (repo admin) |
 | T6 | ruleset plan, verify, the caller pins, the pull request | the code and settings changes the CHANGELOG lists; merging; a fresh install by the guide; deleting a throwaway repo |
 
+**T3 in detail (3.3.1).** The judge (`harness/validate/live/drill_judge.py`) reads each run's own
+`verdict.json` (the artifact `harness-run-pr-gate-<run id>`): every expected check id must be a row
+with exactly that id (PR-04 is not PR-04-KEYS) and the expected outcome, BLOCK for `FAIL` and
+`DRAFT-FAIL`, ERROR for `ERROR`. The pull request comment is a second check, read only above its
+"All checks" table. The verdict job's conclusion comes from the Actions jobs of the pr-gate run,
+not the check list, so a planted "Final verdict" check (D12) cannot be judged. `--confirm-once`
+prints the whole plan and asks once, on the terminal (`/dev/tty`); with no terminal, or any answer
+but `yes`, nothing runs and the exit is 4. A step the plan does not name still asks one by one, and
+a manual pass or fail step still asks. D19 posts a fake "Final verdict" from a workflow on another
+branch, (a) on a `[skip ci]` head with no gate run and (b) after the red gate run was deleted, and
+records whether GitHub lets the pull request merge. A FAIL "F-NEW-1 CONFIRMED" means GitHub
+accepted the fake: that is the finding, not a harness fault, and GH-GATEPROOF is the detection.
+Any other merge state is a manual step: read the merge box yourself ("Final verdict" still
+required is a pass; shown as passed with only other rules blocking is confirmed). Expect D17 to
+need ERROR for PR-01-CA and PR-06; watch D07, D10 and D14 in a first run: the stricter judge fails a
+drill whose expected id has a different outcome.
+
+**T4 in detail (3.3.1).** `azure.sh --workspace` takes the workspace name, not its id (a GUID or
+resource id is refused with that message). A1 checks every repo in the deployed missed-run rules'
+expected list (and every repo with rows) against its own limit: the nightly 26 hours, the advisory
+watch 10 hours, 30 hours for a daily-watch repo. A2 needs the newest collector marker per repo and
+source to be PASS. A3 checks every alert rule in both Bicep files, the escalation rule, its
+run-failed alert and its Logic App receiver when escalation is installed, and that every action
+group has a receiver.
+
 Each live runner has three modes: `--dry-run` (the default: prints every step), `--read-only`
 (runs only steps that change nothing) and `--execute` (asks the owner to type yes on the
 terminal before each step that changes GitHub or Azure or posts anything).
@@ -62,7 +95,7 @@ terminal before each step that changes GitHub or Azure or posts anything).
 | `gate.py` | gate | pull requests through the pr-gate jobs: scanner ignores and inline markers, forged results and seals, workflow changes, rollout values the lock table refuses, analyser silencing, Semgrep blind spots, draft mode, comment injection | Docker, the scanner images, `mcr.microsoft.com/dotnet/sdk:10.0` |
 | `wfrun.py`, `shims/`, `bashenv.sh` | gate | runs the tree's own `pr-gate.yml` steps locally with a fake harness image | as above |
 | `baseline.py`, `fakegh/`, `fixtures/baseline/` | baseline | repo-baseline verify and apply against a recorded repo: ruleset conditions, the floor, approvals, the status check source app, CODEOWNERS ownership | nothing |
-| `watch1.py`, `watch2.py` | watch | advisory watch and nightly: KEV on a baseline run, lost state, redirects, oversize feeds, revised advisories, KEV spelling, overdue and unreadable alerts | nothing |
+| `watch1.py`, `watch2.py`, `watch3.py` | watch | advisory watch and nightly: KEV on a baseline run, lost state, redirects, oversize feeds, revised advisories, KEV spelling, overdue and unreadable alerts; `watch3.py` (3.3.1): the nightly estate fixes (dismissed alerts, code scanning pages, heartbeat branch, TFM, EST-04 records) and the watch clock | nothing |
 | `states.py` | states | the BASELINE state: who may report it, that it never hides a FAIL, and the GH-ACCESS baseline marker | nothing |
 | `pipeline.py` | pipeline | result files and file names with line separators, `app.yml` values that reach the job environment, the archive digest, alert routes, the key allowlist, NuGet listing problems, a missing stack manifest, probe rows sent as PASS | nothing |
 | `guards.py` | guards | WF-01 top-level permissions, the harness pin of a caller, `run-local.sh` app values and stale reports, analyser silencing the audit cannot read, slot basic auth | nothing (command stubs) |
@@ -82,6 +115,20 @@ Only the product's own `.harness` dates move. Dates in the tree's own settings (
 switch date in `harness/config/locked-rules.yml` that the PR-02 scenarios depend on) do not: when
 such a date passes, a scenario can change outcome for that reason alone. Read a new WRONG or
 UNEXPECTED row with that in mind, and move the scenario with the setting.
+
+Each plant names the exact outcome and reason it tests (3.3.1): a plant stopped for another reason
+(a scanner that crashed, a different check, a configuration error) is not BLOCKED, and every listed
+expectation must hold, not one of them. `gate.py` expectations are `BLOCK:CID:STATUS:REASON`,
+`RESULT:CID:STATUS:REASON`, `CONTROL-FINDS:CID:REASON`, `CTRL-RESULT:CID:STATUS:REASON`,
+`ANY:a|b` and `TODAY:offset`, besides the whole-run forms; a bare check id is refused. The scanner
+controls (`semgrep-control`, `checkov-control`, `nuget-control`, `ca-control-finding`) need FAIL
+with at least one finding and report OK or WRONG. Check that a control cannot pass on a dead
+scanner: `gate.py --tree . --work DIR --stub-scanner semgrep --only semgrep-control` (likewise
+`checkov`, and `dotnet` for `nuget-control` and `ca-control-finding`) must print WRONG. Pull
+request scenarios run with their base commit (`wfrun.py --base-sha`, the commit before the
+plant), because the gate reads its scope from it. No plant counts an exception as BLOCKED, and a
+test scans every plant file for it. `run.py --source` names the approved harness source for the
+gate plants when the pinned image reference is not available.
 
 Add a scenario with every security fix: the plant in the right suite, its name in `manifest.yml`,
 and a run that shows it BYPASSED before the fix and BLOCKED after.

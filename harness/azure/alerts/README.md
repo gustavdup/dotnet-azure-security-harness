@@ -75,14 +75,15 @@ Names: the table uses the names of installs from before 3.2.0, which are also th
 | `harness-alert-open` (in `harness/azure`, 3.2.0) | N-2 | HarnessResults_CL | 1 | ag-harness-notify | Check owner | A critical or high finding from the nightly or the watch: open the run, follow the check's card. |
 | `harness-overdue` (in `harness/azure`, 3.2.0) | deadlines | HarnessResults_CL | 2 | ag-harness-notify | Item owner | A security item passed its due date (critical 7, high 30, medium 90 days): fix it or record a time-limited suppression. |
 | `harness-overdue-kev` (in `harness/azure`, 3.2.0) | W-6 | HarnessResults_CL | 0 | ag-harness-page | [Security owner] | An actively exploited vulnerability passed its due date (2 days or the KEV due date): mitigate now. |
+| `harness-teams-run-failed` (3.3.1, metric alert, only with the Teams Logic App) | Teams | Logic App `la-harness-teams` metric `RunsFailed` | 1 | ag-harness-page | [On call] | The Teams flow failed (turned off, webhook revoked): alerts are not reaching Teams. Fix the webhook (SETUP-GUIDE 1.10, 2.12). Stateful: one page while runs keep failing; acknowledge it to stop the backup page. |
 | `harness-escalate-to-backup` (optional) | W-* | HarnessResults_CL | 0 | ag-harness-page-backup | Backup on call | You are the backup: the primary did not acknowledge in 15 minutes. Take the W-item card. |
 
 Every wake-up response card starts with: **acknowledge within 15 minutes or it escalates to the
 backup.** Acknowledge in the Azure portal (Monitor > Alerts > select the alert > Change state >
 Acknowledged) or in the Azure mobile app (Alerts).
 
-Where to see them: the Grafana dashboard `security-harness` (portal > Monitor > Dashboards with
-Grafana; deployed from `harness/azure/`), row "Identity (Azure alerts)": every `harness-*` alert of
+Where to see them: the Grafana dashboard `security-harness-action` (named `security-harness` before
+3.3.1; delete the old resource by hand; portal > Monitor > Dashboards with Grafana; deployed from `harness/azure/`), row "Identity (Azure alerts)": every `harness-*` alert of
 the last 30 days, with its state, next to the GitHub results. `harness/docs/SETUP-GUIDE.md` 3.1.
 
 ## How the rules avoid missing late rows
@@ -95,9 +96,15 @@ are stateless, so a row ingested in the overlap of two runs alerts twice, by des
 alert for the same event is cheaper than a missed one.
 
 **Missed-run rules** (in `harness/azure/results`, hourly, stateful) are per repo (3.3.0): one
-alert per repo whose advisory watch has sent no row for 10 hours (30 for a repo in
-`DAILY_WATCH_REPOS`, the harness repo itself) or whose nightly has sent none for 26 hours,
-resolved by itself when the next row arrives. A repo that never sent a row is reported only when
+alert per repo whose advisory watch has not completed a run for 10 hours (30 for a repo in
+`DAILY_WATCH_REPOS`, the harness repo itself) or whose nightly has not completed one for 26 hours,
+resolved by itself when the next run completes. Since 3.3.1 a run counts only when it completed
+(PASS, FAIL or BASELINE), as on the dashboards: a nightly or watch that ends in ERROR every run is
+late and alerts. A fourth hourly rule, **collector-missed** (3.3.1, notify group, severity 2, per
+repo), fires when a nightly collector (Dependabot pull requests, Actions runs) has no PASS or WARN
+marker for 26 hours, or its newest marker is ERROR, for every repo that sent nightly rows in the
+last 2 days and every expected repo; it reads the marker rows only, so no collector row can keep
+another rule quiet. When the whole nightly stops, both rules fire for that repo. A repo that never sent a row is reported only when
 setup listed it (`GITHUB_REPO` and every repo with a credential on the identity, at the last full
 setup run). SETUP-GUIDE 2.2.
 
@@ -110,7 +117,7 @@ setup run). SETUP-GUIDE 2.2.
 | `ag-harness-notify` | E-mail, Teams | N-items |
 
 Receivers are parameter arrays of `{ name, countryCode, phoneNumber }` (country code without
-`+`, for example `27`) and `{ name, emailAddress }`.
+`+`, for example `1`) and `{ name, emailAddress }`.
 
 **Teams.** Azure Monitor sends the common alert schema, which is not an Adaptive Card. A Teams
 Workflows webhook expects an Adaptive Card. With `useTeamsLogicApp=true` (default) the Logic App
@@ -124,7 +131,7 @@ commands; `setup.sh` does the same).
 
 **SMS and voice limits.** Azure limits SMS to about one per 5 minutes per number and voice to
 one per 5 minutes per number (VERIFY current limits), and SMS and voice are not available in
-every country (VERIFY South Africa, +27).
+every country (VERIFY for your country code).
 
 **What Azure can and cannot prove.** Monitor > Alerts > Alert history shows that the action group
 fired and which receivers it tried. It does not confirm that an SMS reached the handset (VERIFY).
@@ -142,7 +149,10 @@ Set `enableEscalation=true` and pass the three `harnessDcr*` outputs from `harne
 5. If the state is still **New** (or cannot be read: fail safe), it records a `sent` row. The rule
    `harness-escalate-to-backup` sees that row at its next run (every `evaluationFrequencyMinutes`) and pages
    `ag-harness-page-backup`.
-6. If the state is **Acknowledged** or **Closed**, it records a `cancelled` row.
+6. If the state is **Acknowledged** or **Closed**, it records a `cancelled` row. Since 3.3.1 an
+   alert that **resolved by itself** (monitorCondition Resolved, state still New: the site came
+   back inside the wait) is cancelled too, and its cancelled row says Resolved, so the backup is not
+   woken for it. A missing monitorCondition still escalates (fail safe).
 
 Total time to the backup: the wait plus up to `evaluationFrequencyMinutes`, plus ingestion delay.
 

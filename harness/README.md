@@ -265,7 +265,7 @@ with its own PR-04-KEYS entry (table below).
 
    ```yaml
    - id: EX-2027-001              # next free number
-     check: PR-01                 # PR-01, PR-01-MED, PR-01-CA, PR-02-HX, PR-03, PR-04-KEYS, PR-05, PR-07 or EST-07 (see below)
+     check: PR-01                 # PR-01, PR-01-MED, PR-01-CA, PR-02-HX, PR-03, PR-04-KEYS, PR-05, PR-06, PR-06-SEC, PR-07 or EST-07 (see below)
      finding: GHSA-xxxx-xxxx-xxxx # the advisory (PR-01, PR-03, EST-07) or Checkov check (PR-07)
      nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx   # PR-01 and PR-01-MED: required
      severity: high                    # required: critical, high, medium or low
@@ -287,10 +287,12 @@ with its own PR-04-KEYS entry (table below).
 
    | check | finding | how it is applied |
    | --- | --- | --- |
-   | PR-01, PR-01-MED | GHSA id, with `nuget_advisory_url` | `NuGetAuditSuppress` items (harnesslib nuget-props) |
+   | PR-01, PR-01-MED | GHSA id, with `nuget_advisory_url` | `NuGetAuditSuppress` items (harnesslib nuget-props). An entry whose `severity` is lower than the advisory's own (`severity: low` on a Critical advisory) is not applied; the detail names it |
    | PR-03 | GHSA id | the dependency review action's `allow-ghsas` |
    | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
-   | EST-07 | GHSA id | the open Dependabot alert no longer counts |
+   | EST-07 | the GHSA id of a Dependabot alert (open or dismissed), `code-scanning:<alert number>` for a dismissed code scanning alert, or `secret-scanning:<alert number>` for a secret scanning alert resolved other than as revoked | the alert no longer counts. An entry whose severity is lower than the alert's own (a KEV alert counts as critical) is not applied, and the detail names it. Secret scanning alerts have no severity and are not compared |
+   | PR-06-SEC | `Class.Method` of a security test, or the name of a security test project, that the base commit has and the pull request does not | the removal is allowed (PR-06-SEC `security_test_removed`). Needs `approved_by`, someone other than the owner |
+   | PR-06 | the name of a unit test project that the base commit has and the pull request does not | the removal is allowed (PR-06 `unit_test_project_removed`). Needs `approved_by`, someone other than the owner |
    | PR-01-CA | an analyser rule (`CA3001`), or `CA3001:src/App/Orders.cs` for one file | the analyser warning no longer counts, and HX-SUPPRESS accepts a `#pragma warning disable`, `[SuppressMessage]`, `NoWarn` or config severity for that rule (in that file) |
    | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry. May last up to 365 days, whatever its severity |
    | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
@@ -378,19 +380,25 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 
 | Class | Checks | Allowed modes |
 | --- | --- | --- |
-| Always blocks | PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, AW-HEARTBEAT, GH-BASELINE | `block` only |
-| New findings always block | PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02 | `block` or `block-new`: existing findings wait in a dated baseline or a suppression |
+| Always blocks | PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY, HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF | `block` only |
+| New findings always block | PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02, GH-ACCESS | `block` or `block-new`: existing findings wait in a dated baseline or a suppression (GH-ACCESS: its existing entries are accepted in `accepted-access.yml`) |
 | Free | every other check | any mode, with two limits: a `warn-until` date at most 90 days ahead, and `warn` with no date only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05 |
 
-`default` must be `block`. EST-01, AW-HEARTBEAT and GH-BASELINE are locked because a warning is
-never sent: in warn mode the nightly's KEV page or a quiet advisory watch would go unnoticed.
+`default` must be `block`. EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE and GH-GATEPROOF are
+locked because a warning is never sent: in warn mode the nightly's KEV page, a dismissed alert, a
+quiet advisory watch or a merge past the gate would go unnoticed. GH-ACCESS is not locked to
+`block` (a read collaborator is backlog and may wait), but it can never warn: a new admin, write
+key, webhook, app or runner always blocks.
 
 A value the table does not allow is a **configuration error** (3.3.0): the verdict is
 CONFIG_ERROR and blocks, and the error names each refused value with the line to write instead.
 Refused: any mode other than `block` on an always-blocks check; `warn` or `warn-until` on a
-new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until` date more than 90
+new-findings check (write `block-new` with `backlog_blocks_from`); a `warn-until` date, a
+`backlog_blocks_from` date, or a baseline `expires` (checkov, semgrep and workflows) more than 90
 days ahead; `warn` on a check outside the short list; a `default` other than `block`. The 90 days
-are counted from the day of the run. 3.2.x ran these values as a "forced" mode with a note.
+are counted from the day of the run (3.3.1: 3.3.0 capped only the `warn-until` dates and the workflows
+baseline). A date in the past simply blocks, and `block-new` with no `backlog_blocks_from` stays
+allowed. 3.2.x ran these values as a "forced" mode with a note.
 
 Two 3.2.x transitions ended in 3.3.0. A warn mode on WF-01 no longer carries to WF-02: WF-01 is
 `block` only, and an unlisted WF-02 runs as `block-new` (existing hygiene findings go in its dated
@@ -419,14 +427,15 @@ read each warn gate's count in the run summary. Then, per gate:
 To move a date, open a pull request that changes `rollout.yml`. CODEOWNERS asks the dev lead and
 the security owner. Allow one extension per gate.
 
-Current dates (set 14 Dec 2026; suggestions until the backlog is sized on the real repo):
+Current dates (set 14 Dec 2026, moved on 17 Dec 2026; suggestions until the backlog is sized on the real repo):
 
 | Gate | Mode | Blocks from |
 | --- | --- | --- |
 | PR-07-BASICAUTH | warn | 28 Dec 2026 |
 | PR-05 backlog | block-new | 28 Dec 2026 |
 | PR-01-CA, PR-01-MED | warn | 11 Jan 2027 |
-| PR-02, PR-07 backlog | block-new | 11 Jan 2027 |
+| PR-02 backlog | block-new | 11 Jan 2027 |
+| PR-01 (projects outside the solution), PR-07 backlog (Bicep outside `infra_dir`; Checkov's baseline expires the same day) | block-new | 16 Jan 2027 |
 | PR-09, WF-02, HX-VERSIONS, GH-ACCESS (default when unlisted) | block-new | now, for new findings |
 | Everything else | block | now |
 
@@ -472,9 +481,44 @@ workflows lack timeouts or pins can record those findings once and fix them over
 `PYTHONPATH="$H/harness/lib" python3.12 -m harnesslib wf-baseline --out
 .harness/baselines/workflows.baseline.json` (run in the product repo's root, `$H` as below) writes today's WF-02 findings; add `workflows: { file: ..., expires: ...,
 owner: ... }` under `baselines:` in rollout.yml, `expires` at most 90 days ahead. A finding in the
-file warns; any other blocks. On a pull request the baseline is read from the base commit, so a
+file warns; any other blocks. On a pull request the baseline is read from the base commit (3.3.1: the Checkov baseline too), so a
 pull request cannot baseline its own new findings: the baseline lands in its own reviewed change first.
 WF-01 (gate integrity) has no baseline.
+
+**What the gate scans comes from the base commit (3.3.1).** On a pull request the harness reads the
+scan scope from the pull request's base commit, so a pull request cannot narrow the scan that
+judges it: `app.yml` `root`, `solution`, `infra_dir`, `test_globs`, `security_test_projects`,
+`require_unit_tests` and `projects_not_built`, the dated Checkov baseline and the `rollout.yml`
+time zone offset (and the workflows baseline, as before). A change to them applies from the next
+pull request after it merges, and the policy job shows a warning naming each changed key. Renaming
+or moving the solution, the infra folder or a test project therefore takes two pull requests:
+change `app.yml` first, then move the files. A first install (no settings folder on the base
+commit) reads the pull request's own `app.yml`. A base scope that no longer fits the pull request's
+files (the solution or root is gone) is a configuration error, never a fallback to the pull
+request's values. A gate caller that passes a `settings-dir` other than the base commit's callers is
+WF-01 `wf-settings-dir`. The shared `pr-gate.yml` checks out with full history (`fetch-depth: 0`)
+so the base commit is there; a missing one is a configuration error. Three findings come with
+this:
+
+- PR-07 `bicep_outside_infra_dir`: a `.bicep` file outside `infra_dir`. The basic-auth guard
+  (PR-07-BASICAUTH) reads those files too. It is a backlog finding (warns until PR-07's
+  `backlog_blocks_from`, then blocks).
+- PR-01 `project_outside_solution`: a project (`.csproj`, `.vbproj`, `.fsproj`) outside the
+  solution and its `ProjectReference` closure, which restore, NuGet Audit, the analysers and the
+  tests never see. Backlog in the same way; list deliberate ones under `projects_not_built` in
+  `app.yml` (read from the base commit, so the same pull request cannot list its own).
+- PR-06-SEC `security_test_removed` and PR-06 `unit_test_project_removed`: a security test
+  (`Class.Method` of a `[Fact]` or `[Theory]`) or a test project that the base commit has and the
+  pull request does not. It blocks unless a dated PR-06-SEC or PR-06 suppression with
+  `approved_by` allows it (section 3). A base security test still in the source must also run:
+  one made internal or put behind `#if` is reported as "in the source but did not run". A renamed
+  test is a removal.
+
+PR-01 is `block-new` with a backlog date in the shipped templates (a stray project warns until
+16 Jan 2027; a vulnerable package or a failed restore blocks at once). A NuGet.Config whose audit
+sources leave out nuget.org, or whose package sources are cleared to feeds without it, fails
+HX-SUPPRESS and makes PR-01 ERROR `nuget_audit_no_vulnerability_source`, never a pass. NuGet's
+behaviour with a local-folder-only source is checked statically; a live check is still owed.
 
 <a id="sizing-the-backlog"></a>
 
@@ -615,6 +659,11 @@ The notify step (`harnesslib notify`) sends each alert to one route:
 - `teams`: Teams post plus a `HarnessResults_CL` row.
 - `summary`: job summary, run archive and `HarnessResults_CL` only.
 
+`page` is refused (a configuration error) in `error_route`, `pass_route`, `severity_route` and
+`workflow_route` of `alert-routes.yml` (3.3.1): only `page_allowed_checks` and `page_allowed_sources`
+page, because no Azure alert rule pages a row that a setting routed `page`. Those four take
+`teams` or `summary`.
+
 Pull request failures go to `summary` only: the author sees the red check. A failure on `main`
 goes to Teams, because deploys are held.
 
@@ -632,7 +681,14 @@ took it. A failed Teams post stays pending and is retried on the next runs; from
 reports ERROR, until Teams takes it. A page whose Azure row was refused is sent with route `page`
 again by the next run that sees it. A page that reached no channel at all (no Teams webhook, no
 Azure) keeps notify at exit 2: the watch keeps the match unseen and its run red until a channel
-exists.
+exists. Since 3.3.1 the advisory watch does the same for any alert routed `teams` that reached no
+channel (no Teams webhook, no Azure row, no Teams retry waiting): notify exits 2 and the watch
+state is not saved. The nightly and the pr-gate keep exit 0 for it. Without Azure, `TEAMS_WEBHOOK_URL`
+is therefore required for the watch to stay green when it finds a match. The escalation due times of
+tracked advisory items live in their own file and cache entry (`advisory-watch-tracked-`, saved after
+every run), so a due never slides while delivery keeps failing. An advisory decision needs
+`approved_by` (not the owner) and `expires` (at most 365 days after `date`); an expired or removed
+decision opens the item again with a new due.
 
 ### Exposure monitoring (Swagger and Hangfire)
 
@@ -721,7 +777,14 @@ permission Administration: read. On a personal account, apps are NOT_CONFIGURED 
 no API for them, so review Settings > Applications by hand. After the first baseline, remove what is not
 expected, accept every expected high entry in `accepted-access.yml`, then commit
 `baseline_recorded_at: <date>` to `.harness/accepted-access.yml` (the first run's detail gives the line)
-before the next night. The marker is required from the second night: without it GH-ACCESS is FAIL
+before the next night. **On an upgrade from 3.2.x, do it in the upgrade pull request** (3.3.1): the
+repo already has nightly runs, so the first 3.3.0 or later nightly is not a quiet first night but
+FAIL `baseline_marker_missing` (or `access_drift`, naming the marker line). Review the repo's
+access by hand first (Settings: collaborators, teams, deploy keys, webhooks, apps, runners), list
+every expected admin, maintain or write entry in `accepted-access.yml`, and commit
+`baseline_recorded_at: <upgrade day>` with it. With the marker committed and no saved state, the
+first night compares with `accepted-access.yml` only: each high entry not listed is reported as
+`state_lost` until it is accepted or removed. The marker is required from the second night: without it GH-ACCESS is FAIL
 `baseline_marker_missing` every night (with the line to commit) until it is committed, and that FAIL
 outranks a token ERROR. "Not the first night" means a saved state exists or the nightly has an
 earlier completed run in the Actions run history (Actions: read), so deleting the cache before every
@@ -776,8 +839,9 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 
 - **With Azure:** three Grafana dashboards (Azure Monitor dashboards with Grafana, free in the portal;
   deployed by `harness/azure/results/main.bicep`) show `HarnessResults_CL` and the Azure alert tables
-  together: `security-harness` (Action needed), `security-harness-health` (Harness health) and
-  `security-harness-activity` (Pull requests and Actions). Three nightly collector jobs add the data
+  together: `security-harness-action` (Action needed), `security-harness-health` (Harness health) and
+  `security-harness-activity` (Pull requests and Actions). Before 3.3.1 the first was named
+  `security-harness`; an upgrade does not delete it, so delete the old resource by hand in the portal. Three nightly collector jobs add the data
   the checks do not produce: Dependabot pull requests, Actions runs and each pull request gate run's
   archive (`harness/lib/harnesslib/collect.py`). See `harness/docs/SETUP-GUIDE.md` parts 2 and 3.
 - **Without Azure:** each nightly and watch run uploads `dashboard/dashboard.html` inside its run
@@ -808,7 +872,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
 | `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `.harness/stack-manifest.yml` | What the team runs, for the advisory watch and EST-01 (products, versions, `kev_canary`, `match.kev_product_patterns`). Required in a product repo: without it HX-POLICY blocks every pull request |
-| `.harness/advisory-decisions.yml` | Affected or not affected, per advisory and component, for the escalating watch matches |
+| `.harness/advisory-decisions.yml` | Affected or not affected, per advisory and component, for the escalating watch matches. Each entry needs an owner, `approved_by` (not the owner) and `expires` (at most 365 days after `date`) |
 | `.harness/accepted-access.yml` | Expected access for GH-ACCESS, with owner, approver and expiry, and the `baseline_recorded_at` marker |
 | `.harness/baseline.toml`, `.harness/owners.yml` | Repo settings for repo-baseline (GH-BASELINE) and the named owners, written by `repo-baseline init` |
 | `harness/config/fix-hints.yml` | Fix text for the pull request comment, by rule id, test name, reason or check id (harness only) |
@@ -869,7 +933,8 @@ in the harness repo):
 - **Harness updates** keep the harness's own pins current. That is the harness's job, so they are
   always on.
 - **App updates** are the team's choice, per ecosystem, because a version update can break the
-  app. In `updates.yml`, set `app_version_updates: off | weekly | monthly` (default `off`) on the
+  app. In `updates.yml`, set `app_version_updates: off | weekly | monthly` (default `weekly`, up to 3
+  open version update pull requests per ecosystem; `off` before 3.3.1, and the harness repo keeps its own `off`) on the
   `nuget` or `npm` job, and set `open-pull-requests-limit` and the interval in that
   `dependabot.yml` entry to match (WF-02 says what to set). `off` is
   `open-pull-requests-limit: 0`, which GitHub documents as the way to prevent version updates for
@@ -883,8 +948,14 @@ in the harness repo):
     Critical vulnerability.
   - EST-07 reports open Dependabot alerts every night, each with a due date from first detection
     (KEV 2 days or the KEV due date, critical 7, high 30, medium 90; `estate.yml` `deadlines`). It
-    fails when an alert is overdue or when Dependabot could not make its security update; open
-    critical, high and KEV alerts not yet due are listed the first night without failing. The
+    fails when an alert is overdue or when Dependabot could not make its security update (the summary
+    names the parent package that holds it back, "upgrade first: <parent>"); open critical, high and
+    KEV alerts not yet due are listed the first night without failing. Since 3.3.1 it also fails
+    (`alert_dismissed_without_suppression`) for an alert dismissed in the last 30 days
+    (`estate.yml` `github_alerts.closed_lookback_days`; Dependabot by a person or an auto-triage
+    rule, code scanning) or a secret scanning alert resolved other than as revoked, unless a live
+    EST-07 suppression covers it. The detail names who closed it and the reason code, never the
+    comment. All pages of open code scanning alerts are read, oldest first. The
     per-alert list is in the run archive (`dependabot-alerts.json`).
   - Dependabot alerts are raised whether or not any update pull request is open.
 
@@ -1088,9 +1159,22 @@ check. What holds:
 - What WF-01 cannot cover: the real "Final verdict" exists only from the moment its job starts, after
   all the scan jobs. Until then a fake passing check is the only one, and the pull request reads as
   mergeable. A pull request can also switch the gate off (edit the caller's `on:`) and post its own
-  check, and then no real verdict ever comes. Both need a change under `/.github/`, so the control is
-  code owner review of `/.github/` with approval of the last push: the repo-baseline floor requires
-  both (`ruleset.branch.floor.approvals`, `codeowners.floor`). A repo with one maintainer cannot have
+  check, and then no real verdict ever comes. 3.3.0 said both need a change under `/.github/`; that was wrong (3.3.1): a workflow
+  on another branch of the repo can post the fake, so a pull request that changes nothing under
+  `/.github/` can still carry one. Prevention is the organisation required workflow below. Code
+  owner review of `/.github/` with approval of the last push (the repo-baseline floor:
+  `ruleset.branch.floor.approvals`, `codeowners.floor`) covers the changes that are under it.
+  Detection is **GH-GATEPROOF** (nightly, always blocks): every pull request merged to the default
+  branch in the last two days must have had a green "Final verdict" **job** in a real pr-gate run
+  on its head commit, and every update of the default branch (push, force push, merge) a pr-gate
+  push run. It reads the Actions jobs, never the check list, so a check posted by another workflow
+  proves nothing to it. FAIL `final_verdict_not_from_gate` (a fake check, a `[skip ci]` head, a
+  cancelled or deleted gate run, a draft run only, or a merge past a red verdict),
+  FAIL `main_commit_without_gate_run` (a `[skip ci]` merge message, a force push) or ERROR
+  `github_api_error`. Updates newer than 15 minutes wait for the next night; a pull request
+  merged by Dependabot auto-merge armed with the job token passes with a note when its head had a
+  real green verdict. A pull request merged with a caller from before 3.3.0 (outer job `verdict`,
+  not `Final verdict`) is reported for up to two nights after the upgrade. A repo with one maintainer cannot have
   that and verify reports it as NOT_CONFIGURED, never PASS. In an organisation, a ruleset that
   requires a workflow to pass from a central repo closes this fully (SETUP-GUIDE 1.8).
 
@@ -1137,6 +1221,11 @@ before it ran. The nightly's EST-06 restores the default branch (already reviewe
 own with a read-only token and no secret, cloud identity or environment (3.3.0); the estate job takes
 its one result file only when it matches that job's digest output, so the merged code's MSBuild
 targets never run beside the nightly's tokens and webhooks.
+
+The record steps that run after the app's own code (seal-restore, seal-build, seal-tests and the
+security tests) export `HARNESS_BASE_REF` from the event, not from `$GITHUB_ENV`, and recompute the
+base-commit reads with git. App code running as root on the runner could change `.git` before
+they run: that is the trust boundary above, documented and not closed.
 
 The harness writes its reports, results and state under `harness-out/` and `harness-state/`, and the
 scanner reports (Semgrep, Checkov, Gitleaks) go to `$RUNNER_TEMP`, outside the checkout. A checkout
@@ -1308,6 +1397,12 @@ Step 3 is done by hand, and only the repo admin can do it. Two tag rulesets cove
 lets only the Repository admin role create a `v*` tag (creation, with the admin bypass); the other
 stops everyone, the admin included, from moving or deleting one (update, deletion and force push,
 no bypass). A pushed `v*` tag is therefore permanent. The workflow never creates or pushes a tag.
+Since 3.3.1 the creation ruleset is the product-repo default too (`[tag_ruleset] restrict_creation =
+true`, with `admin_bypass` following it): only a repo admin creates a `v*` tag. A repo whose release
+automation pushes `v*` tags with a token sets `restrict_creation = false` in `.harness/baseline.toml`.
+An environment with required reviewers (`harness-release`, `prod`) is applied with
+`can_admins_bypass: false`, so a repo admin cannot deploy or release past the reviewers; `verify`
+FAILs `env.<name>.admin_bypass` while the live value is true (GitHub's default).
 The example releases 3.3.0.
 
 1. Merge the change through a pull request, with `harness/VERSION` (`3.3.0`) and a

@@ -387,3 +387,27 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Versions and updates (harness/versions.yml, Dependabot jobs)
 - **Owner:** [Dev lead]; response card `versions-behind`
 <!-- end generated:check-reference -->
+
+## Reasons added in 3.3.1
+
+The tables above are generated. These are the reasons (the `reason` of a result, shown in the
+detail and used in `fix-hints.yml`) that 3.3.1 added or changed. A fix hint for each is in
+`harness/config/fix-hints.yml`.
+
+| Check | Reason | Status | Meaning |
+| --- | --- | --- | --- |
+| PR-01 | `project_outside_solution` | backlog finding | A project (`.csproj`, `.vbproj`, `.fsproj`) outside the solution and its `ProjectReference` closure, so restore, NuGet Audit, the analysers and the tests never see it. Warns until PR-01's `backlog_blocks_from`, then blocks. List deliberate ones under `projects_not_built` in `app.yml` (read from the base commit) |
+| PR-01 | `nuget_audit_no_vulnerability_source` | ERROR | A NuGet.Config whose audit sources leave out nuget.org, or whose package sources are cleared to feeds without nuget.org and have no audit source. HX-SUPPRESS fails with it. Never a pass |
+| PR-07 | `bicep_outside_infra_dir` | backlog finding | A `.bicep` file outside `infra_dir`. PR-07-BASICAUTH reads those files too. Warns until PR-07's `backlog_blocks_from`, then blocks |
+| PR-06-SEC | `security_test_removed` | FAIL | A security test (`Class.Method`) or a security test project that the base commit has and the pull request does not, or one still in the source that did not run ("in the source but did not run"). Blocks unless an approved, dated PR-06-SEC suppression allows it |
+| PR-06 | `unit_test_project_removed` | FAIL | A unit test project that the base commit has and the pull request does not. It no longer switches PR-06 to not configured. With `require_unit_tests: true` the run can fail first as `no_unit_tests_found`; the finding is named `unit_test_project_removed` either way |
+| WF-01 | `wf-settings-dir` | FAIL | A gate caller passes a `settings-dir` other than the base commit's callers. Locked: it blocks |
+| EST-07 | `alert_dismissed_without_suppression` | FAIL | An alert dismissed (Dependabot, by a person or an auto-triage rule; code scanning) or a secret scanning alert resolved other than as revoked, in the last `closed_lookback_days` (default 30), with no live suppression. The detail names who closed it and the reason code |
+| EST-02, PR-09 | `tfm_unresolved` | ERROR | A project whose target framework cannot be read, also after reading `Directory.Build.props` and other `.props` files. Never a pass on the SDK pin alone |
+| EST-04 | `approved_change_invalid` | ERROR | No unapproved change, but an approved-change record breaks a rule (needs section, reason, owner, `approved_by` not the owner, `created`, and `expires` at most 365 days after `created`). A record that breaks a rule approves nothing |
+| GH-GATEPROOF | `final_verdict_not_from_gate` | FAIL | A pull request merged in the last two days without a green "Final verdict" job in a real pr-gate run on its head: a fake check, a `[skip ci]` head, a cancelled or deleted gate run, a draft run only, or a merge past a red verdict |
+| GH-GATEPROOF | `main_commit_without_gate_run` | FAIL | An update of the default branch (push, force push, merge) with no pr-gate push run: a `[skip ci]` merge message, or a force push |
+| GH-GATEPROOF | `github_api_error` | ERROR | GitHub could not be read. Never a pass; a night that errors counts as late |
+
+`kev_no_matches` (listed in 3.3.0) is gone: it could never be produced. "No KEV match at all" is
+`kev_canary_missing` or `kev_canary_not_matched`.
