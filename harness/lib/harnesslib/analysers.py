@@ -243,7 +243,12 @@ _RULESET_RULE2 = re.compile(r"<Rule\b[^>]*\bAction\s*=\s*\"(?P<act>\w+)\"[^>]*\b
 _RULESET_ALL = re.compile(r"<IncludeAll\b[^>]*\bAction\s*=\s*\"(?P<act>\w+)\"", re.I)
 _PRAGMA = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+warning[ \t]+disable\b(?P<rest>[^\r\n]*)", re.M | re.I)
 _VB_DISABLE = re.compile(r"^[ \t]*#[ \t]*Disable[ \t]+Warning\b(?P<rest>[^\r\n]*)", re.M | re.I)
-_SUPPRESS_ATTR = re.compile(r"\b(?:Unconditional)?SuppressMessage(?:Attribute)?\s*\((?P<args>[^)]{0,600})\)", re.S)
+_SUPPRESS_ATTR = re.compile(r"\b(?:Unconditional)?SuppressMessage(?:Attribute)?\s*\(", re.S)
+# One C# string literal and nothing else: "...", @"..." or a raw """...""" (no interpolation: $"..."
+# is not a literal the audit can read).
+_CS_LITERAL = re.compile(r'\s*(?:@"(?:[^"]|"")*"|"(?:[^"\\\r\n]|\\.)*"|"{3,}[\s\S]*?"{3,})\s*')
+# A property value the audit cannot read: a reference other than to the list's own previous value.
+_MSBUILD_REF = re.compile(r"[$@%]\(\s*(?P<name>[^)]*?)\s*\)")
 _CA_ID = re.compile(r"\bCA\d{4}\b", re.I)
 _RSP_ANALYSER = re.compile(r"(EnableNETAnalyzers|RunAnalyzers\w*|AnalysisMode\w*|AnalysisLevel\w*|CodeAnalysisRuleSet|"
                            r"WarningLevel|warnaserror|GlobalAnalyzerConfigFiles|EditorConfigFiles)", re.I)
@@ -283,6 +288,10 @@ class _Audit:
         if left:
             self.out.append(f"{path}:{line} {what} {', '.join(left)}; " + (how_to_fix or
                             "remove it, or add a PR-01-CA suppression (finding `CAxxxx:path`) to suppressions.yml"))
+
+    def unreadable(self, path: str, line: int, what: str, how_to_fix: str) -> None:
+        """A problem no suppression can cover: the audit cannot read which rules the setting silences."""
+        self.out.append(f"{path}:{line} {what}: the audit cannot read which analyser rules it silences; {how_to_fix}")
 
     def hard(self, path: str, line: int, what: str) -> None:
         """A problem no suppression can cover (the analysers or the security mode switched off)."""
@@ -334,8 +343,13 @@ def _msbuild(a: _Audit, path: str, raw: str) -> None:
             a.hard(path, ln, f"sets CodeAnalysisRuleSet ({val}); use suppressions.yml for a PR-01-CA exception")
     for rx in (_LIST_PROP, _LIST_ATTR):
         for m in rx.finditer(text):
-            ids = a.security(_CA_ID.findall(m.group("val")))
-            a.add(path, _line(text, m.start()), ids, f"puts security analyser rules in {m.group('name')}:")
+            name, val, ln = m.group("name"), m.group("val"), _line(text, m.start())
+            refs = [r.group(0) for r in _MSBUILD_REF.finditer(val) if r.group(0)[0] != "$" or r.group("name").lower() != name.lower()]
+            if refs:
+                a.unreadable(path, ln, f"{name} holds {', '.join(refs[:3])}",
+                             f"list the rule ids in {name} literally (only $({name}) itself may be referenced)")
+            ids = a.security(_CA_ID.findall(val))
+            a.add(path, ln, ids, f"puts security analyser rules in {name}:")
     for m in _LOCAL.finditer(text):
         names = [x.strip() for x in re.split(r"[;,]", m.group("val"))]
         hit = [x for x in names if x.lower() in {p.lower() for p in _ANALYSER_PROPS}]
@@ -371,8 +385,63 @@ def _source(a: _Audit, path: str, text: str) -> None:
                 continue
             a.add(path, ln, a.security(_CA_ID.findall(rest)), "disables")
     for m in _SUPPRESS_ATTR.finditer(text):
-        ids = a.security(_CA_ID.findall(m.group("args")))
-        a.add(path, _line(text, m.start()), ids, "suppresses (SuppressMessage)")
+        ln = _line(text, m.start())
+        args = _attribute_args(text, m.end())
+        check_id = _check_id_arg(args) if args is not None else None
+        if check_id is None or not _CS_LITERAL.fullmatch(check_id):
+            # nameof(...), a constant, a concatenation or an interpolated string: the audit cannot tell
+            # which rule it silences, so it fails closed (3.3.0 final fix B-04, R1-M1).
+            a.unreadable(path, ln, "a SuppressMessage whose rule id is not a string literal",
+                         'name the rule id as a literal (for example "CA2100:Review SQL queries")')
+            continue
+        ids = a.security(_CA_ID.findall(check_id))
+        a.add(path, ln, ids, "suppresses (SuppressMessage)")
+
+
+def _attribute_args(text: str, start: int, limit: int = 4000) -> list[str] | None:
+    """The top-level arguments of the call whose "(" ends just before start, split on commas outside
+    strings and brackets. None when the list does not close within limit characters."""
+    args, cur, depth, i, end = [], [], 0, start, min(len(text), start + limit)
+    while i < end:
+        lit = _CS_LITERAL.match(text, i) if text[i] in '@"' or text[i].isspace() else None
+        if lit and lit.end() > i and '"' in lit.group(0):
+            cur.append(lit.group(0))
+            i = lit.end()
+            continue
+        c = text[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                args.append("".join(cur))
+                return [x for x in args if x.strip()] if any(x.strip() for x in args) else []
+            depth -= 1
+        elif c == "," and depth == 0:
+            args.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    return None
+
+
+_NAMED_ARG = re.compile(r"^\s*(?P<name>[A-Za-z_]\w*)\s*(?P<op>:|=(?!=))")
+
+
+def _check_id_arg(args: list[str]) -> str | None:
+    """SuppressMessage(category, checkId, ...): the checkId argument, positional or `checkId:`."""
+    positional, named_category = [], False
+    for arg in args:
+        nm = _NAMED_ARG.match(arg)
+        if nm and nm.group("op") == ":" and nm.group("name") == "checkId":
+            return arg[nm.end():]
+        if nm:   # another named argument (category:) or a property (Justification = ...)
+            named_category = named_category or nm.group("name") == "category"
+            continue
+        positional.append(arg)
+    idx = 0 if named_category else 1
+    return positional[idx] if len(positional) > idx else None
 
 
 def _rsp(a: _Audit, path: str, text: str) -> None:
