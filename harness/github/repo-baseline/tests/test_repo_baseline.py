@@ -506,9 +506,11 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
         f"{b}/environments?per_page=100": Response(200, {"environments": [
             {"name": "dev", "deployment_branch_policy": {"protected_branches": False,
                                                          "custom_branch_policies": True},
+             "can_admins_bypass": True,   # GitHub's default; dev has no reviewers, so not checked
              "protection_rules": []},
             {"name": "prod", "deployment_branch_policy": {"protected_branches": False,
                                                           "custom_branch_policies": True},
+             "can_admins_bypass": False,
              "protection_rules": [
                  {"type": "required_reviewers", "prevent_self_review": True,
                   "reviewers": [{"type": "User", "reviewer": {"login": u}} for u in prod["required_reviewers"]]},

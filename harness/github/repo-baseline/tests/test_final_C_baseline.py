@@ -191,7 +191,7 @@ class SplitTagRulesetTests(unittest.TestCase):
 
     def test_admin_bypass_needs_restrict_creation(self):
         with self.assertRaises(C.ConfigError):
-            base_cfg(tag_ruleset={"admin_bypass": True})
+            base_cfg(tag_ruleset={"restrict_creation": False, "admin_bypass": True})
 
     def test_harness_repo_config_has_both_rulesets(self):
         cfg = C.load_config(ROOT / ".harness" / "baseline.toml")

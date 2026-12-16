@@ -34,7 +34,10 @@ Actions with OIDC.
   code owner review and approval of the last push (3.3.0 fix A2), dismisses stale approvals, blocks force pushes and deletion, and the
   release-tag ruleset blocks update, deletion and force push of every `v*` tag with no bypass
   actor (`ruleset.tag.floor`). The ruleset is always active, applies to the
-  default branch with nothing excluded, and has no bypass actor. `verify` checks the live ruleset
+  default branch with nothing excluded, and has no bypass actor. Rulesets are found by name, so
+  each one's `target` is checked too (`ruleset.<kind>.target`, and in both floor rows): a ruleset
+  re-created under the same name for other refs (a tag ruleset turned into a branch ruleset) FAILs,
+  and `plan` shows a target change as WEAKER (3.3.1). `verify` checks the live ruleset
   against the same floor without reading those config values (`ruleset.branch.floor`,
   `ruleset.branch.floor.approvals`), so a weakened config that matches a weakened ruleset still
   FAILs.
@@ -44,8 +47,10 @@ Actions with OIDC.
   CODEOWNERS, and `verify` reads the default branch's CODEOWNERS (`.github/`, root or `docs/`;
   the last matching line wins) and FAILs `codeowners.floor` unless `/.github/`, the baseline
   config and each settings file that grants an exception or routes alerts (`rollout.yml`,
-  `suppressions.yml`, `alert-routes.yml`, `accepted-access.yml`, `advisory-decisions.yml`, each
-  checked on its own) have an owner that is not a CHANGE-ME placeholder. The settings folder is
+  `suppressions.yml`, `alert-routes.yml`, `accepted-access.yml`, `advisory-decisions.yml`) or decides
+  what the gate scans and how (`app.yml`, `guard.yml`, `owners.yml`, `updates.yml`, `estate.yml`,
+  `stack-manifest.yml`, the Checkov and Semgrep baselines; 3.3.1), each checked on its own, have an
+  owner that is not a CHANGE-ME placeholder. The settings folder is
   `settings_path_in_repo` in baseline.toml (empty: the folder holding the baseline config, `.harness`
   in a product repo); `generate` lists it in CODEOWNERS. The token needs Contents: read.
 - **The floor also covers** the Actions settings (read-only default token that cannot approve pull
@@ -54,7 +59,10 @@ Actions with OIDC.
   tier or visibility makes them available), and `[environments.harness-main]` (default branch only).
   `verify` checks the live `harness-main` environment whatever the config lists
   (`env.harness-main.floor`), and fails when `AZURE_CLIENT_ID` is set but the environment does not
-  exist (the first workflow that names it would create it with no branch limit). When the plan
+  exist (the first workflow that names it would create it with no branch limit). An environment
+  with required reviewers is sent `can_admins_bypass: false`, so a repo admin cannot deploy past
+  the reviewers, and `verify` FAILs `env.<name>.admin_bypass` when the live value is true (3.3.1;
+  NOT_CONFIGURED where the plan has no environment reviewers). When the plan
   cannot have rulesets (a private repo on the Free plan), the ruleset rows are ERROR ("no required
   check can exist"), or NOT_CONFIGURED with `branch_ruleset.rulesets_unavailable_reason` set.
 - **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
@@ -127,7 +135,7 @@ default `.harness`):
 |---|---|
 | `.harness/baseline.toml` | the shipped baseline with these values (comments kept) |
 | `.harness/owners.yml` | role to owner: `[Dev lead]`, `[Security owner]`, `[Network owner]`; the harness shows these in the owner column of every check |
-| `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out) and `.harness/` (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
+| `.github/CODEOWNERS` | one marked block for `.github/`, the build files (`Directory.Build.*`, `Directory.Packages.props`, `global.json`, `NuGet.Config` in three casings, `**/*.props`, `**/*.targets`; `**/*.csproj` commented out), the solution (`*.sln`, `*.slnx`), the security test projects (folder and `.csproj` for each `security_test_projects` pattern in `.harness/app.yml`, default `*.SecurityTests` and `*.ProductionExposureTests`; the security owner alone) and `.harness/` (re-running replaces the block; other lines are kept). See `harness/README.md#trust-boundaries` |
 | `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
 
 In the block the security owner alone owns the files that decide what the gate accepts (`rollout.yml`,
@@ -280,7 +288,7 @@ private repo need Enterprise. On Team, prod is protected by its deployment branc
 policy (default branch and release tags only), the default-branch ruleset (one
 approval from someone other than the last pusher), and the deploy workflow's
 green-verdict rule (deploy only a commit whose "Final verdict" is green; the verify
-rows still name it "PLAN D-2", a planning note that is not shipped). Decide whether
+rows name this control in their reason). Decide whether
 that is enough before assuming a human approves every prod deploy.
 
 ## The three-person trade-offs
@@ -303,11 +311,12 @@ These are explained next to each setting in `baseline.toml`. In short:
 - **Release tags are two rulesets** (3.3.0), because a bypass actor covers every rule of its
   ruleset. `name` (`baseline-release-tags`) blocks update, deletion and force push of every `v*`
   tag and never has a bypass actor: nobody, an admin included, can move or delete a release tag.
-  `creation_name` (`baseline-release-tag-creation`) holds only the creation rule. Creation is not
-  restricted by default: with no bypass, restricting it would stop everyone, release automation
-  included. `restrict_creation = true` with `admin_bypass = true` makes the Repository admin role
-  the creation ruleset's only bypass actor: only a repo admin can create a release tag, and no
-  workflow can push one (the harness repo itself runs this way). `--apply` creates the creation
+  `creation_name` (`baseline-release-tag-creation`) holds only the creation rule. Creation is
+  restricted by default (3.3.1): `restrict_creation = true` with `admin_bypass = true` makes the
+  Repository admin role the creation ruleset's only bypass actor: only a repo admin can create a
+  release tag, and no workflow can push one (the harness repo itself runs this way). A repo whose
+  release automation pushes tags with a token sets both to false (`admin_bypass` follows
+  `restrict_creation` when it is not set). `--apply` creates the creation
   ruleset first. The default-branch ruleset never gets a bypass actor.
 
 ## OIDC and Entra federated credentials
