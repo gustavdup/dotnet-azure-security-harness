@@ -16,6 +16,7 @@ list=$(PYTHONPATH=harness/lib "$HARNESS_PY" -P -m harnesslib image-sources --all
 command -v skopeo >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q skopeo; }
 # A throwaway auth file, removed when the script ends: the job token is not left on disk.
 af=$(mktemp); raw=$(mktemp); trap 'rm -f "$af" "$raw"' EXIT
+printf '{}' > "$af"   # skopeo refuses an empty auth file ("unexpected end of JSON input")
 echo "$GH_TOKEN" | skopeo login ghcr.io --authfile "$af" -u "$GITHUB_ACTOR" --password-stdin >/dev/null
 tr="docker:/"   # skopeo's transport prefix, joined below as "$tr/<ref>"
 serves() {  # serves <tagged ref>: sha256 of the manifest bytes the tag returns, or ''

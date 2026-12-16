@@ -324,3 +324,13 @@ def test_release_build_checks_every_pin_is_mirrored_before_it_builds():
     mirror = next(i for i, n in enumerate(names) if n.startswith("Scanner mirror"))
     assert mirror < next(i for i, n in enumerate(names) if n.startswith("Build and push"))
     assert "mirror-images.sh check" in wf["jobs"]["build"]["steps"][mirror]["run"]
+
+
+def test_mirror_auth_file_starts_as_valid_json():
+    """skopeo login fails on an empty auth file; the first live mirror run did (3.3.1)."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / "bin" / "mirror-images.sh").read_text()
+    mk = text.index('af=$(mktemp)')
+    seed = text.index("printf '{}' > \"$af\"")
+    login = text.index('skopeo login')
+    assert mk < seed < login
