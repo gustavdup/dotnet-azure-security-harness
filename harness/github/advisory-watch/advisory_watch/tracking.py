@@ -33,6 +33,9 @@ from .manifest import ConfigError, load_yaml
 
 DECISIONS = ("affected", "not_affected")
 ITEMS_SCHEMA = 1
+ITEMS_MAX = 2000               # more open items than this is not a real backlog: refuse, never truncate
+ITEMS_FILE_MAX_BYTES = 4 * 1024 * 1024
+_DUE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$")
 
 
@@ -87,15 +90,35 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
     return out
 
 
+def read_open_items(path: Path) -> list[dict]:
+    """Rows from the open-items file the watch wrote to the run archive. Raises ValueError (the
+    caller makes it a named INFRA) on a file that is too large or not what the watch writes:
+    a bad file never yields a partial set of rows."""
+    import json
+    size = path.stat().st_size
+    if size > ITEMS_FILE_MAX_BYTES:
+        raise ValueError(f"{path.name}: {size} bytes, over the {ITEMS_FILE_MAX_BYTES}-byte limit")
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path.name}: not JSON ({exc})") from exc
+    return open_item_rows(doc)
+
+
 def open_item_rows(doc: dict) -> list[dict]:
     """HarnessResults_CL rows (RecordType advisory_item) from the watch's open-items file.
     Raises ValueError on a file this code did not write."""
     if not isinstance(doc, dict) or doc.get("schema") != ITEMS_SCHEMA or not isinstance(doc.get("items"), list):
         raise ValueError("advisory open-items file: unexpected shape")
+    if len(doc["items"]) > ITEMS_MAX:
+        raise ValueError(f"advisory open-items file: {len(doc['items'])} items, over the limit of {ITEMS_MAX}")
     rows = []
     for it in doc["items"]:
-        if not isinstance(it, dict) or it.get("state") not in ("Open", "Resolved") or not it.get("dedup_key") or not it.get("due"):
-            raise ValueError("advisory open-items file: item without dedup_key, due or state")
+        if not isinstance(it, dict) or it.get("state") not in ("Open", "Resolved") or not it.get("dedup_key") \
+                or not _DUE.match(str(it.get("due") or "")):
+            raise ValueError("advisory open-items file: item without dedup_key, a due time or a state")
+        if it.get("check_id") != "advisory-watch" or not str(it["dedup_key"]).startswith("advisory-watch:"):
+            raise ValueError(f"advisory open-items file: {str(it['dedup_key'])[:80]} is not an advisory-watch item")
         rows.append({"RecordType": "advisory_item", "check_id": it.get("check_id"), "dedup_key": it["dedup_key"],
                      "state": it["state"], "due": it["due"], "severity": it.get("severity"),
                      "advisory_id": it.get("advisory_id"), "component_id": it.get("component_id"),

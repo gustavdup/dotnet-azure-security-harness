@@ -1061,9 +1061,20 @@ def cmd_notify(a):
         rows += arows
         if note:
             print(f"::notice::{note}")
+    # I13: open advisory items (advisory_item rows with a due), so overdueBase escalates undecided N-9
+    # matches. Only the watch's own archive file; a bad file is a named INFRA, never a partial set.
+    items_bad = False
+    items = Path(a.archive) / "advisory-open-items.json"
+    if notify.schema_level() >= 2 and items.exists():
+        from advisory_watch.tracking import read_open_items
+        try:
+            rows += read_open_items(items)
+        except (OSError, ValueError) as exc:
+            print(f"::error::advisory_items_unreadable: {exc}"[:500])
+            items_bad = True
     run = notify.notify(payloads, routes, a.workflow, a.event, Path(a.archive), st, extra_rows=rows)
     print(run.summary(len(payloads)))
-    return run.exit_code
+    return 2 if items_bad else run.exit_code
 
 
 def cmd_heartbeat(a):
