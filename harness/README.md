@@ -631,7 +631,9 @@ blocks only when the pull request changes `global.json`; otherwise it warns.
 
 **gate-drift** (WF-01, WF-02, GH-BASELINE). Someone weakened a workflow or a repo setting. WF-01
 (gate integrity: the `verdict` job, the harness source and pin, `pull_request_target`, secrets or
-self-hosted runners on pull request jobs) always blocks: undo the change. WF-02 (hygiene:
+self-hosted runners on pull request jobs, and any job with `checks: write`, `statuses: write` or
+`write-all`, which could report a check named "Final verdict" through the API) always blocks: undo
+the change. WF-02 (hygiene:
 permissions, SHA pins, `persist-credentials: false`, timeouts, `dependabot.yml`): fix the
 workflow, or put existing findings in older workflows in the dated baseline (section 5). GH-BASELINE: from the product checkout, run
 `repo-baseline --config .harness/baseline.toml plan --repo OWNER/APP`, review, then add `--apply`.
@@ -1036,8 +1038,21 @@ Code from the pull request runs as the runner user, which on a GitHub-hosted run
 harness copy in `$RUNNER_TEMP`. That is inherent to running the app's code at all: those rows are
 only as trustworthy as the code that ran before them, and code review is the control. What the
 seals rule out is the common case: a unit test or a build target rewriting a result recorded
-before it ran. The nightly's EST-06 restores the default branch (already reviewed) in the same job
-as the other nightly checks, so those trust the merged code.
+before it ran. The nightly's EST-06 restores the default branch (already reviewed) in a job of its
+own with a read-only token and no secret, cloud identity or environment (3.3.0); the estate job takes
+its one result file only when it matches that job's digest output, so the merged code's MSBuild
+targets never run beside the nightly's tokens and webhooks.
+
+The harness writes its reports, results and state under `harness-out/` and `harness-state/`, and the
+scanner reports (Semgrep, Checkov, Gitleaks) go to `$RUNNER_TEMP`, outside the checkout. A checkout
+that already has `harness-out/` or `harness-state/` (committed to the repo) fails every job at the
+harness step, before any scanner runs; the folder is removed first, so no Record step can read a
+report this run did not write. The comment and notify jobs use the run archive only when it matches
+the digest the verdict job published, and the nightly takes EST-06 the same way. Semgrep runs with
+no size limit and lists the files it left out: a C# file it could not scan (timeout, out of memory,
+a parse failure) makes PR-02, PR-02-HX and PR-05 INFRA, never a pass. A file it parsed in part
+(`public partial class Program;` is a common case) is scanned except that span, and the result says
+so.
 
 What code owner review covers. The block `repo-baseline init` writes in `.github/CODEOWNERS` needs
 a review from the dev lead or the security owner for:

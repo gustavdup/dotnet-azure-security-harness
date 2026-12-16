@@ -569,7 +569,9 @@ def load_registry(path: Path) -> Registry:
 
 def tiers_from_env(env: dict) -> dict[str, bool]:
     def on(name: str) -> bool:
-        return str(env.get(name, "")).strip().lower() in ("true", "on", "1", "yes")
+        # Exactly what the workflows test (`vars.X == 'true'`, case-insensitive, nothing else): a
+        # value read two ways would expect checks whose jobs never ran (3.3.0 fix M1).
+        return str(env.get(name, "")).lower() == "true"
 
     from . import paths
     # central: this run is the harness repo itself (or embedded), so the harness's own checks

@@ -43,7 +43,8 @@ def _hostile(tmp_path, config_dir, advisory_id: bool = False) -> dict:
     R.finish(res, "PR-06-SEC", "FAIL", "tests_failed", 0, 2, new_findings=2)
     every = {f: _payload(f) for f in FIELDS}
     every["line"] = 7
-    adv = dict(every, advisory=_payload("advisory") + " https://x.example/GHSA-aaaa-bbbb-cccc) **text** <img src=y>")
+    # The id comes first: a finding field is cut to 300 characters when it is read back (result.clean_finding).
+    adv = dict(every, advisory="https://x.example/GHSA-aaaa-bbbb-cccc) **text** <img src=y> " + _payload("advisory"))
     pkg = {k: v for k, v in every.items() if k not in ("test", "rule")}
     sidecars = {"PR-01": [dict(pkg, advisory=adv["advisory"]), dict(pkg)], "PR-02": [dict(every), {"file": "a.cs", "message": _payload("message")}],
                 "PR-06-SEC": [dict(every), dict(every, rule="")], "PR-06": [dict(every), {"file": _payload("file"), "message": _payload("message")}]}

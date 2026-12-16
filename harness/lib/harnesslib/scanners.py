@@ -455,7 +455,11 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
     clean_modes = 0
     for mode, path in reports.items():
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8") or "[]")
+            text = Path(path).read_text(encoding="utf-8")
+            if not text.strip():
+                # Gitleaks writes [] when it finds nothing; an empty file means it did not finish (3.3.0 fix M32).
+                return Outcome("INFRA", f"gitleaks_report_unreadable_{mode}", detail="the report is empty")
+            data = json.loads(text)
         except (OSError, json.JSONDecodeError) as exc:
             return Outcome("INFRA", f"gitleaks_report_unreadable_{mode}", detail=str(exc)[:200])
         if not isinstance(data, list):
@@ -670,6 +674,46 @@ def semgrep_baseline(report: Path, note: str = "") -> dict:
             "fingerprints": fps}
 
 
+# Why Semgrep left a target out that means its rules never ran on it. The others (an ignore
+# pattern, an exclude, another language, a rule that does not apply) are a choice, not a failure.
+SEMGREP_NOT_SCANNED = frozenset({"exceeded_size_limit", "too_big", "too_many_matches", "minified", "binary",
+                                 "analysis_failed_parser_or_internal_error", "insufficient_permissions"})
+SEMGREP_CODE_EXTS = (".cs",)
+
+
+def _semgrep_error_type(e: dict) -> str:
+    t = e.get("type")
+    return str(t[0] if isinstance(t, list) and t else t or "error")
+
+
+def semgrep_not_scanned(data: dict) -> tuple[list[str], list[str]]:
+    """(not scanned, partly parsed) from a Semgrep JSON report (run with --verbose, so the skipped
+    list is in it). Not scanned: any level-error entry, any error on a C# file (a timeout, out of
+    memory, a parse failure), and any C# target skipped for a reason in SEMGREP_NOT_SCANNED. Partly
+    parsed: a C# file with a PartialParsing warning; Semgrep scanned it except the span it could not
+    parse (a common case: `public partial class Program;`), so it is a note, not a failure."""
+    hard, partial = [], []
+    for e in (data or {}).get("errors") or []:
+        if not isinstance(e, dict):
+            continue
+        kind, path, level = _semgrep_error_type(e), str(e.get("path") or ""), str(e.get("level", "")).lower()
+        if kind == "PartialParsing" and level != "error" and path.endswith(SEMGREP_CODE_EXTS):
+            partial.append(path)
+        elif level == "error":
+            hard.append(f"{kind} {path or str(e.get('message', ''))[:120]}".strip())
+        elif path.endswith(SEMGREP_CODE_EXTS):
+            hard.append(f"{kind} {path}")
+    for s in ((data or {}).get("paths") or {}).get("skipped") or []:
+        if not isinstance(s, dict):
+            continue
+        path, reason = str(s.get("path", "")), str(s.get("reason", ""))
+        if path.endswith(SEMGREP_CODE_EXTS) and reason in SEMGREP_NOT_SCANNED:
+            if reason == "analysis_failed_parser_or_internal_error" and path in partial:
+                continue
+            hard.append(f"{reason} {path}")
+    return hard, partial
+
+
 def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set[str],
                   locked: LockedRules | None = None, today: date | None = None,
                   suppressed: dict[str, str] | None = None, read_source=None) -> dict[str, Outcome]:
@@ -692,10 +736,16 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         o = Outcome("INFRA", "semgrep_report_unreadable", detail=str(exc)[:200])
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
-    fatal = [e for e in data.get("errors") or [] if str(e.get("level", "")).lower() == "error"
+    fatal = [e for e in data.get("errors") or [] if isinstance(e, dict) and str(e.get("level", "")).lower() == "error"
              and "rule" in str(e.get("type", "")).lower()]
     if fatal:
         o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
+        return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
+    not_scanned, partial = semgrep_not_scanned(data)
+    if not_scanned:
+        # A file Semgrep left out (too big, timed out, out of memory, could not parse) is not a
+        # clean file: the rules never saw it (3.3.0 fix I16).
+        o = Outcome("INFRA", "semgrep_file_not_scanned", detail="not scanned: " + _short(not_scanned))
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     scanned = (data.get("paths") or {}).get("scanned")
     if not diff_aware and isinstance(scanned, list) and not scanned:
@@ -752,7 +802,8 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
                                  new_findings=len(b["new"]), backlog_findings=len(b["backlog"]),
                                  detail=_short(b["new"] + [f"(backlog) {x}" for x in b["backlog"]]) + note, findings=found[check])
         else:
-            out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1, detail=note.lstrip("; "))
+            pnote = f"; partly parsed (the rest of the file was scanned): {_short(partial)}" if partial else ""
+            out[check] = Outcome("PASS", "ok" + ("_diff_aware" if diff_aware else ""), 1, 1, detail=(note + pnote).lstrip("; "))
     return out
 
 
