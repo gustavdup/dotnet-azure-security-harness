@@ -6,14 +6,16 @@
 #   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
 #                          until backlog_blocks_from, when they block too
 #   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST). At most 90
-#                          days ahead.
+#                          days ahead. backlog_blocks_from, and every baseline's expires below, at
+#                          most 90 days ahead too.
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
 #                          PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05.
 #
 # The lock table (harnesslib policy.py) decides what a gate may be set to:
 #   Always block (block only): PR-04, PR-04-KEYS, PR-02-HX, WF-01, HX-SUPPRESS, HX-POLICY,
-#     HX-RESULTS, EST-01, AW-HEARTBEAT, GH-BASELINE.
-#   New findings always block (block or block-new only): PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02.
+#     HX-RESULTS, EST-01, EST-06, EST-07, AW-HEARTBEAT, GH-BASELINE, GH-GATEPROOF.
+#   New findings always block (block or block-new only): PR-01, PR-03, PR-05, PR-06-SEC, PR-07, WF-02,
+#     GH-ACCESS.
 #   default must be block.
 # Any other value is a configuration error (3.3.0): the verdict blocks and says the line to write.
 #
@@ -31,7 +33,10 @@ default: block               # any gate not listed blocks
 gates:
   # pr-gate. CodeQL (the codeql.yml caller) reports to code scanning, not to this verdict, so it
   # has no gate here.
-  PR-01:     { mode: block, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
+  # PR-01 and PR-07 (3.3.1): a project outside the app.yml solution (project_outside_solution) and a
+  # .bicep file outside infra_dir (bicep_outside_infra_dir) are backlog: they warn until
+  # backlog_blocks_from, then block. Advisories, a failed restore and every new finding block at once.
+  PR-01:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Build, NuGet Audit High and Critical (NU1903, NU1904)" }
   PR-01-CA:  { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: ".NET security analysers (CA rules)" }
   PR-01-MED: { mode: "warn-until:2027-01-11", owner: "[Dev lead]", note: "Moderate package advisories (NU1902)" }
   PR-02:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Security owner]", note: "Semgrep CE" }
@@ -45,7 +50,7 @@ gates:
   PR-05:     { mode: block-new, backlog_blocks_from: 2026-12-28, owner: "[Security owner]", note: "ABP guard rules (Semgrep custom)" }
   PR-06:     { mode: block, owner: "[Dev lead]", note: "xUnit unit tests (every test project that is not a security test project)" }
   PR-06-SEC: { mode: block, owner: "[Security owner]", note: "Security tests, the examples and yours (app.yml security_test_projects)" }
-  PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-11, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
+  PR-07:     { mode: block-new, backlog_blocks_from: 2027-01-16, owner: "[Dev lead]", note: "Checkov on infra/ plus the harness Bicep checks" }
   PR-07-BASICAUTH: { mode: "warn-until:2026-12-28", owner: "[Dev lead]", note: "basicPublishingCredentialsPolicies scm and ftp allow: false (Azure alert W-3 prerequisite)" }
   PR-09:     { mode: block-new, owner: "[Dev lead]", note: ".NET SDK currency; blocks when the PR changes global.json, warns otherwise" }
   WF-01:     { mode: block, owner: "[Dev lead]", note: "Workflow gate integrity; always blocks" }
@@ -64,6 +69,7 @@ gates:
   EST-07: { mode: block }
   GH-BASELINE: { mode: block }
   AW-HEARTBEAT: { mode: block }
+  GH-GATEPROOF: { mode: block }   # every merge had a real gate run; always blocks
   # HX-VERSIONS: a missed Dependabot job, a waiting security fix, inventory drift or a rejected
   # reader token are NEW findings and turn the nightly red. A component more than 60 days behind,
   # an update pull request open more than 14 days and a token expiring within 14 days are
@@ -77,7 +83,7 @@ gates:
 baselines:
   checkov:
     file: .harness/baselines/checkov.baseline.json
-    expires: 2027-01-11
+    expires: 2027-01-16
     owner: "[Dev lead]"
   semgrep:
     file: .harness/baselines/semgrep.baseline.json

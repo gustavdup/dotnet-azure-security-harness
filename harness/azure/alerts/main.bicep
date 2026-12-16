@@ -417,6 +417,9 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
             Get_alert_state: [ 'Succeeded', 'Failed', 'TimedOut' ]
           }
           // Fail safe: if the state cannot be read, escalate.
+          // 3.3.1 (AZ-10): an alert nobody acknowledged that has already resolved (W-5: the site
+          // came back inside the wait; monitorCondition Resolved, alertState still New) does not
+          // wake the backup. Only Resolved cancels: a missing monitorCondition still escalates.
           expression: {
             or: [
               {
@@ -425,7 +428,16 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
                 }
               }
               {
-                equals: [ '@body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\']', 'New' ]
+                and: [
+                  {
+                    equals: [ '@body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\']', 'New' ]
+                  }
+                  {
+                    not: {
+                      equals: [ '@body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'monitorCondition\']', 'Resolved' ]
+                    }
+                  }
+                ]
               }
             ]
           }
@@ -478,7 +490,8 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
                       channel: 'escalation'
                       outcome: 'cancelled'
                       retry_count: 0
-                      state: '@{body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\']}'
+                      // Acknowledged or Closed, or Resolved when the alert resolved by itself unacknowledged.
+                      state: '@{if(equals(body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'monitorCondition\'], \'Resolved\'), \'Resolved\', body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\'])}'
                     }
                   ]
                 }
@@ -932,6 +945,49 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     actions: {
       actionGroups: [ agBackup.id ]
     }
+  }
+}
+
+// 3.3.1 (AZ-7): a failed run of the Teams Logic App (the Teams Workflows webhook deleted or turned
+// off, its flow owner gone, Teams refusing the card after the retries) means every alert that
+// reaches Teams through it is lost, and for the Azure-only alerts (missed-run, collector-missed,
+// W-4b and W-4c, N-4 to N-8) Teams may be the only channel. This metric alert goes to the page
+// group (SMS and voice, which setup.sh requires): the notify group may have no other receiver.
+// Severity 1, not 0: Teams down is not an incident in the estate. Stateful (autoMitigate): one
+// page while runs keep failing, resolved by the next good run. The page group also holds the Teams
+// Logic App (its post fails too, which keeps the alert fired, not a second page) and, when
+// escalation is on, the escalation Logic App: acknowledge the alert to stop the backup page.
+resource teamsFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(teamsWebhookUrl) && useTeamsLogicApp) {
+  name: legacyNames ? 'harness-teams-run-failed' : '${rulePrefix}-teams-run-failed'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'Security harness: the Teams Logic App run failed, so alerts are not reaching Teams (paging)'
+    severity: 1
+    enabled: true
+    scopes: [ teamsLogic.id ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'RunsFailed'
+          metricName: 'RunsFailed'
+          metricNamespace: 'Microsoft.Logic/workflows'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: [
+      {
+        actionGroupId: agPage.id
+      }
+    ]
   }
 }
 

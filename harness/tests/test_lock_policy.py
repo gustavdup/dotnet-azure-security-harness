@@ -44,7 +44,7 @@ def refused(tmp_path, gates: dict, default="block") -> str:
 
 def test_lock_table_is_one_table_with_the_agreed_members():
     assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07"}
+                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF"}
     assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS"}
     assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
     assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
@@ -493,7 +493,7 @@ def test_every_wf_rule_is_classified():
     assert {"wf-verdict-continue-on-error", "wf-verdict-template", "wf-verdict-if", "wf-verdict-needs", "wf-verdict-output",
             "wf-verdict-duplicate", "wf-verdict-placement", "wf-verdict-name-expression", "wf-pull-request-target",
             "wf-harness-ref", "wf-harness-source", "wf-harness-image", "wf-harness-missing", "wf-runner",
-            "wf-secrets-on-pr", "wf-yaml", "wf-check-write"} == G.WF_INTEGRITY_RULES
+            "wf-secrets-on-pr", "wf-yaml", "wf-check-write", "wf-settings-dir"} == G.WF_INTEGRITY_RULES
 
 
 DEPLOY = """name: deploy
