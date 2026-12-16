@@ -451,3 +451,10 @@ def test_build_forces_the_security_analysers_on(name):
                  "-p:AnalysisModeSecurity=All", "-p:AnalysisLevelSecurity=latest"):
         assert flag in cmd, (name, flag)
     assert "-p:NoWarn=" not in cmd
+
+
+def test_archive_digest_succeeds_when_a_folder_is_missing(tmp_path):
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "a.result").write_text("x")
+    r = subprocess.run(["bash", str(ROOT / "harness/bin/archive-digest.sh"), str(tmp_path)], capture_output=True, text=True)
+    assert r.returncode == 0 and re.fullmatch(r"[0-9a-f]{64}\n", r.stdout)

@@ -6,6 +6,6 @@
 #   archive-digest.sh <folder holding results/ findings/ archive/>
 set -euo pipefail
 cd "${1:?folder}"
-for d in results findings archive; do [ -d "$d" ] && find "$d" -type f; done | LC_ALL=C sort | while IFS= read -r f; do
+for d in results findings archive; do if [ -d "$d" ]; then find "$d" -type f; fi; done | LC_ALL=C sort | while IFS= read -r f; do
   printf '%s\0' "$f"; sha256sum < "$f" | cut -d' ' -f1
 done | sha256sum | cut -d' ' -f1
