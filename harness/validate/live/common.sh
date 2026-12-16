@@ -9,7 +9,14 @@
 # step with plan_step, then confirm_plan prints the whole plan and asks the owner once on the
 # terminal. After a yes, rw runs the steps the plan names without asking again; a step the plan
 # does not name still asks. The answer is read from /dev/tty only (a person at the keyboard, never
-# stdin or a variable). No terminal, or anything but yes: nothing is run and the tier is INCOMPLETE.
+# stdin or an environment variable). No terminal, or anything but yes: nothing is run and the tier
+# is INCOMPLETE.
+# One exception, for a disposable test repo only (drills.sh --approve-for OWNER/REPO, 3.3.1): after
+# drills.sh has checked the repo (execute mode, the flag equals --repo, the repo's marker file says
+# disposable_test_repo: true, not the harness repo), approve_noninteractive sets the approval for
+# that run, and owner_ok and confirm_plan say yes without a terminal and log it. manual steps are
+# never covered: they stay HELD. The state is reset here when sourced, so an exported variable
+# cannot approve anything; azure.sh, release.sh and upgrade.sh never call it.
 # Every step is logged with its mode to $LOG (default: a new file under $TMPDIR).
 # Exit code of finish: 0 all ran and passed; 1 a check failed; 4 INCOMPLETE (read-only or execute
 # mode with a step held or skipped, or nothing passed): never read that as a pass.
@@ -18,6 +25,7 @@ MODE=dry-run
 LOG=${LOG:-$(mktemp "${TMPDIR:-/tmp}/harness-live.XXXXXX")}
 PASSES=0; FAILS=0; HELD=0
 CONFIRMED_ONCE=0
+APPROVED_NONINTERACTIVE=0; APPROVAL_NOTE=""   # set only by approve_noninteractive, never from the environment
 declare -a RESULTS=() PLAN_PATTERNS=() PLAN_LINES=()
 
 parse_mode() {  # parse_mode "$@": sets MODE; leaves other arguments in ARGS
@@ -56,8 +64,18 @@ rw() {
 # has_tty: true only when a controlling terminal can be opened (a readable /dev/tty node is not enough)
 has_tty() { ( exec </dev/tty ) 2>/dev/null; }
 
-# owner_ok "question": true only when the owner types yes on the terminal
+# approve_noninteractive REPO: the runner has checked that REPO is a marked disposable test repo;
+# every owner question of this run (not the manual steps) is answered yes, and each is logged.
+approve_noninteractive() {
+  APPROVAL_NOTE="owner approval given by --approve-for for test repo $1 (non-interactive)"
+  APPROVED_NONINTERACTIVE=1
+  readonly APPROVED_NONINTERACTIVE APPROVAL_NOTE
+  log "$APPROVAL_NOTE"
+}
+
+# owner_ok "question": true only when the owner types yes on the terminal (or approve_noninteractive ran)
 owner_ok() {
+  if [ "$APPROVED_NONINTERACTIVE" = 1 ]; then log "$APPROVAL_NOTE: yes to ($1)"; return 0; fi
   if ! has_tty; then log "no terminal to ask the owner: holding ($1)"; return 1; fi
   printf '\nOWNER STEP: %s\nType yes to go ahead, anything else to hold: ' "$1" > /dev/tty
   local ans=""; read -r ans < /dev/tty || ans=""
@@ -85,6 +103,7 @@ confirm_plan() {
     [ ${#PLAN_LINES[@]} -gt 0 ] && printf '  - %s\n' "${PLAN_LINES[@]}"
   } | tee -a "$LOG" >&2
   if [ "$MODE" != execute ]; then log "plan printed only ($MODE mode): nothing asked, nothing changed"; return 0; fi
+  if [ "$APPROVED_NONINTERACTIVE" = 1 ]; then CONFIRMED_ONCE=1; log "$APPROVAL_NOTE: the whole plan above"; return 0; fi
   if ! has_tty; then
     log "no terminal to ask the owner: the whole plan is held, nothing was changed"
     RESULTS+=("HELD  confirm-once: no terminal to ask the owner"); HELD=$((HELD + 1)); return 1
@@ -126,6 +145,7 @@ finish() {  # finish TIER: the summary; returns 0 (all passed), 1 (FAIL) or 4 (I
     echo
     echo "$1 ($MODE) $(date -u +%Y-%m-%dT%H:%MZ)"
     [ ${#RESULTS[@]} -gt 0 ] && printf '  %s\n' "${RESULTS[@]}"
+    [ -n "$APPROVAL_NOTE" ] && echo "  $APPROVAL_NOTE; manual steps were not covered"
     echo "  $verdict: pass $PASSES, fail $FAILS, held or skipped $HELD. Log: $LOG"
     [ "$verdict" = INCOMPLETE ] && echo "  INCOMPLETE: $([ "$HELD" != 0 ] && echo "$HELD step(s) held or skipped" || echo "nothing passed"). This is not a pass (exit 4)."
     [ "$MODE" = dry-run ] && echo "  dry run: nothing was run. Read the WOULD RUN lines, then use --read-only or --execute."
