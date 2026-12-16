@@ -1,0 +1,14 @@
+# Advisory decisions (3.3.0 review I13). A critical advisory on an internet-facing component
+# (alert-routes.yml advisory_watch.notify_when with escalate_if_open_hours) stays open, and is
+# escalated by the Azure overdue rule once escalate_if_open_hours pass, until it has an entry here.
+# Owned by the security owners (CODEOWNERS). One entry per advisory and component:
+#
+#   - advisory_id: FG-IR-26-288      # as the alert names it
+#     component_id: fortigate-vpn    # a stack-manifest.yml component id
+#     decision: not_affected         # or affected (the fix is then tracked as a normal finding)
+#     owner: <who decided>
+#     date: 2026-12-14               # not in the future
+#     note: optional, why
+#
+# A malformed file stops the advisory watch with a configuration error (INFRA).
+decisions: []

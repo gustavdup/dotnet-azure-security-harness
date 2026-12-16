@@ -695,6 +695,11 @@ def cmd_estate(a):
             if a.alerts_out and rep:
                 Path(a.alerts_out).parent.mkdir(parents=True, exist_ok=True)
                 Path(a.alerts_out).write_text(json.dumps(rep, indent=1, sort_keys=True), encoding="utf-8")
+            if a.pages_out:   # D5: a KEV-listed Dependabot alert pages the first night, not when overdue
+                from advisory_watch.payload import run_url_from_env
+                pages = estate.kev_alert_pages(rep, run_url_from_env())
+                Path(a.pages_out).parent.mkdir(parents=True, exist_ok=True)
+                Path(a.pages_out).write_text("".join(json.dumps(p, sort_keys=True) + "\n" for p in pages), encoding="utf-8")
             n = (rep.get("summary") or {}).get("not_yet_due_critical_high")
             if n:
                 # Seen on the run page the first night; does not change the check's outcome.
@@ -1161,6 +1166,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
+    s.add_argument("--pages-out", help="EST-07: write a page payload per KEV-listed Dependabot alert here (JSONL, for notify)")
     s.set_defaults(fn=cmd_estate)
     s = sub.add_parser("parse-dependency-review", help="PR-03 from the dependency review step (outcome; JSON outputs in env)")
     s.add_argument("--outcome", required=True); s.set_defaults(fn=cmd_parse_dependency_review)

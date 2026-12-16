@@ -170,6 +170,9 @@ jobs:
           # The paging rules: the advisory_watch section of <settings>/alert-routes.yml, else the
           # harness's.
           args+=(--rules "$(python -m harnesslib path alert-routes.yml)")
+          # Decided advisories stop escalating; open ones go to the notify step with a due time.
+          args+=(--decisions "$(python -m harnesslib path advisory-decisions.yml)"
+                 --open-items "$GITHUB_WORKSPACE/harness-out/archive/advisory-open-items.json")
           cd "$HARNESS_HOME/github/advisory-watch"
           set +e
           # The package from the harness tree by path: Python ignores the working folder (PYTHONSAFEPATH).

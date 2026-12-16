@@ -148,6 +148,29 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
 # the KEV catalogue's due date when that is earlier. They match the suppression caps by severity
 # (policy.MAX_LIFE_DAYS), so "how long may it stay open" has one answer. Low has no deadline.
 DEADLINE_DAYS = {"kev": 2, "critical": 7, "high": 30, "medium": 90}
+
+
+def kev_alert_pages(rep: dict, run_url: str | None = None) -> list[dict]:
+    """One page payload (source dependabot-kev) per open, unsuppressed Dependabot alert whose CVE
+    is in KEV (3.3.0 review D5), from the EST-07 report. Sent every night; the notify step pages
+    the first time (stable dedup_key and summary: a repeat goes to the summary route only). When
+    the KEV catalogue cannot be read there are no KEV rows, so no page; EST-07 is then INFRA."""
+    from advisory_watch import payload as AWP
+    from advisory_watch.state import utcnow_iso
+    out = []
+    for r in rep.get("dependabot_alerts") or []:
+        if not r.get("kev") or r.get("suppressed") or not isinstance(r.get("number"), int):
+            continue
+        ids = ", ".join([x for x in [r.get("ghsa")] + list(r.get("cves") or []) if x])
+        out.append(AWP.make(
+            check_id="EST-07", source="dependabot-kev", severity="critical", status="FAIL", confidence="high",
+            title=f"Exploited vulnerability in {str(r.get('package') or '?')[:100]} (Dependabot alert #{r['number']})",
+            summary=(f"Dependabot alert #{r['number']}: {r.get('package')} ({r.get('ecosystem') or '?'}, {r.get('manifest') or '?'}), "
+                     f"{ids}. Listed in CISA KEV (exploited in the wild). Fix by {r.get('due') or 'now'}"
+                     + (f"; fixed in {r['fixed_version']}." if r.get("fixed_version") else "; no fixed version yet."))[:1500],
+            component_id=None, advisory_id=(r.get("cves") or [r.get("ghsa") or None])[0], url=r.get("url"), run_url=run_url,
+            dedup_key=f"EST-07:dependabot-kev:{r['number']}", page=True, timestamp=utcnow_iso()))
+    return out
 SEVERITY_ORDER = ("kev", "critical", "high", "medium", "low")
 # Dependabot names medium "medium" in REST and "MODERATE" in GraphQL; NuGet says "Moderate".
 _SEV_ALIASES = {"moderate": "medium"}

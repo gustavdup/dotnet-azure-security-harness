@@ -26,6 +26,7 @@ from .manifest import ConfigError
 from .matching import match_all
 from .models import Component, Match, severity_rank
 from .rules import Rules, notify_rule, should_page
+from .tracking import ITEMS_SCHEMA
 from .sinks import Sink, SinkError
 from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
@@ -44,6 +45,9 @@ class RunOptions:
     feeds: dict = field(default_factory=dict)  # feed_id -> {enabled, options...}
     only_feeds: list[str] | None = None
     result_file: Path | None = None
+    # I13: (advisory_id, component_id) -> decision, from advisory-decisions.yml (tracking.load_decisions)
+    decisions: dict = field(default_factory=dict)
+    open_items_file: Path | None = None   # where the tracked items go for the notify step
 
 
 def _log(msg: str) -> None:
@@ -71,7 +75,8 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
     if page:
         extra += f" Pages under rule '{rule}'."
     elif notify and notify.get("escalate_if_open_hours"):
-        extra += f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}')."
+        extra += (f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
+                  " record a decision (affected or not_affected) in advisory-decisions.yml to close it.")
     if adv.severity is None:
         extra += " The feed gives no severity; medium assumed."
     return P.make(
@@ -167,6 +172,7 @@ def run(
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
     cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
     kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
+    tracked = state.data.setdefault("tracked", {})   # I13: seen key -> open item that must escalate
     manifest_hash = hashlib.sha256(json.dumps(
         [{"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
           "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
@@ -182,12 +188,23 @@ def run(
         level = "page" if page else ("high" if m.confidence == "high" else "low")
         levels = state.feed(feed_id).setdefault("levels", {})
         prev = levels.get(key, "page")   # a key without a level is never re-sent
+        nrule = None if page else notify_rule(m, rules)
+        hours = int((nrule or {}).get("escalate_if_open_hours") or 0)
+        if hours and (m.advisory.advisory_id, m.component.id) not in opts.decisions and key not in tracked:
+            # Tracked from the first run that sees it, alerted before or not (I13). due is fixed here.
+            due = (now + timedelta(hours=hours)).replace(microsecond=0)
+            tracked[key] = {"check_id": check, "feed": feed_id, "advisory_id": m.advisory.advisory_id,
+                            "component_id": m.component.id, "severity": m.severity, "title": m.advisory.title[:200],
+                            "url": m.advisory.url or None, "rule": (nrule or {}).get("name", "unnamed rule"),
+                            "first_seen": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                            "due": due.isoformat().replace("+00:00", "Z")}
         upgrade = False
         if state.is_seen(feed_id, key):
             if LEVEL_RANK[level] <= LEVEL_RANK[prev]:
                 return None
             upgrade = True
-        must_alert = bool(m.advisory.kev) or page
+        undecided = bool(hours) and (m.advisory.advisory_id, m.component.id) not in opts.decisions
+        must_alert = bool(m.advisory.kev) or page or undecided   # an undecided escalating match is never absorbed
         if not upgrade and not must_alert and state.is_baseline_seen(feed_id, key):
             if feed_baseline or LEVEL_RANK[level] <= LEVEL_RANK[prev]:
                 return None
@@ -197,7 +214,7 @@ def run(
             levels[key] = level
             absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
             return "seeded"
-        p = _match_payload(m, check, page, rule, run_url, None if page else notify_rule(m, rules))
+        p = _match_payload(m, check, page, rule, run_url, nrule)
         if upgrade:
             p["dedup_key"] = f"{key}:{level}"   # a new key, so notify does not fold it into the open alert
             p["summary"] = (f"Now {level} (was {prev}). " + p["summary"])[:1500]
@@ -390,6 +407,24 @@ def run(
                 deferred += 1  # left unseen, sent on a later run; not INFRA
     for p in statuses:
         _deliver(sinks, p, "status")
+    # I13: every tracked item goes to the notify step each run, Open until a decision exists, then
+    # Resolved once (same dedup_key and due) and dropped from the state.
+    items = []
+    for key, t in sorted(tracked.items()):
+        dec = opts.decisions.get((t["advisory_id"], t["component_id"]))
+        item = {**t, "dedup_key": key, "state": "Resolved" if dec else "Open",
+                "summary": (f"Decided {dec['decision']} by {dec['owner']} on {dec['date']}." if dec
+                            else f"No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
+        items.append(item)
+    for item in items:
+        if item["state"] == "Resolved":
+            del tracked[item["dedup_key"]]
+    summary["open_items"] = sum(1 for i in items if i["state"] == "Open")
+    summary["resolved_items"] = sum(1 for i in items if i["state"] == "Resolved")
+    if opts.open_items_file is not None:
+        opts.open_items_file.parent.mkdir(parents=True, exist_ok=True)
+        opts.open_items_file.write_text(json.dumps({"schema": ITEMS_SCHEMA, "items": items}, indent=1, sort_keys=True) + "\n",
+                                        encoding="utf-8")
     summary["delivery_failed"] = delivery_failed
     summary["deferred"] = deferred
     summary["state_reset"] = bool(state_reset_reason)

@@ -135,6 +135,15 @@ code: a `page_when` rule without `kev: true` is a configuration error. A match *
 |---|---|---|
 | `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours |
 
+"Open" means no decision yet in `<settings>/advisory-decisions.yml` (advisory id, component id,
+`affected` or `not_affected`, owner, date; template in `harness/templates/settings/`). From the run
+that first sees such a match, every run writes it to `advisory-open-items.json` in the run archive
+with a fixed `due` (first seen plus the hours above). The notify step sends it to
+`HarnessResults_CL` as an `advisory_item` row (state Open), so the Azure overdue rule escalates it
+once `due` passes. A decision sends it once more as Resolved and ends the tracking. The item stays
+open after the advisory leaves the feed's window, and a baseline never absorbs it. A malformed
+decisions file is a configuration error (INFRA), never read as "no decisions".
+
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
 the rules file says; this is enforced in the code and in the payload schema

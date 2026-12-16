@@ -26,13 +26,13 @@ KEV_FEEDS = {"cisa_kev"}
 def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path):
     rules = load_rules(path)
     routes = N.load_routes(path)
-    assert "advisory-watch" in routes.page_allowed_checks
+    assert routes.page_allowed_checks == {"advisory-watch", "EST-01", "EST-07"}
     for r in rules.page_when:
         assert r.get("kev") is True, f"page_when {r.get('name')}: only KEV pages"
         feeds = set(r.get("feeds") or KEV_FEEDS)
         assert feeds <= routes.page_allowed_sources, f"page_when {r.get('name')}: feeds {feeds} never page in {path.name}"
     # Every allowed page source is a KEV source: the watch's KEV feed, the nightly sweep, and the
-    # Dependabot alerts joined with KEV (sent by the collector).
+    # Dependabot alerts joined with KEV (sent by EST-07, harnesslib/estate.py kev_alert_pages).
     assert routes.page_allowed_sources == KEV_FEEDS | {"EST-01", "dependabot-kev"}
     assert "page" not in routes.severity_route.values()
 
