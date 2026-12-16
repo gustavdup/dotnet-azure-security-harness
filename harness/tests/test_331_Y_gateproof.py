@@ -184,7 +184,7 @@ def test_every_d19c_change_step_is_in_the_confirm_once_plan():
         "open a drill pull request from drill/retarget-c-$STAMP into drill/base-c-$STAMP on $REPO",
         "retarget drill pull request #$pr to main"]
     # The fake base branch is cleaned up with the other drill branches, and its gate is a pr-gate.yml.
-    assert 'echo "$base" >> "$LOG.branches"' in d19c and '.github/workflows/pr-gate.yml' in d19c
+    assert 'echo "$base" >> "$RUN_BRANCHES"' in d19c and '.github/workflows/pr-gate.yml' in d19c
 
 
 def test_d19c_dry_run_describes_the_retarget():

@@ -46,6 +46,10 @@ Python 3.12. Once: `python3.12 -m venv .venv && . .venv/bin/activate && pip inst
   dev requirements) and `HARNESS_DOCS_DENYLIST` (names file kept outside the repo). A `--quick`
   run is never a release pass. T3 to T6 (`validate/live/*.sh`) change real GitHub or Azure test
   installs: test repos only, the owner confirms each step, exit 4 means incomplete, not pass.
+  The one exception: `drills.sh --execute --approve-for OWNER/REPO` approves the printed drill plan
+  without a terminal, only for a repo whose default branch has `.harness/drill-target.yml` naming it
+  (`disposable_test_repo: true`). Any step outside the plan is refused; manual steps are never
+  approved. Never add that marker file to a repo yourself; the owner does.
   How to run the drills: `harness/docs/TESTING.md`.
 - Generated files, never edit by hand: the check tables (`python -m harnesslib.checktable`, with
   `PYTHONPATH=harness/lib`), the dashboard JSON (`harness/azure/grafana/build_dashboard.py`), the
@@ -82,8 +86,11 @@ Details: `harness/README.md` "Releasing the harness".
   `docs/CHECKS.md`; the docs, README and rollout lock table must match the code in the same change.
 - A new job that runs `setup-job.sh` must be added to `versions.JOB_IMAGES`, or the scanner mirror
   test fails. A new scanner image gets its `harness/images/<tool>/Dockerfile` pin and a mirror copy.
-- Every change adds a CHANGELOG entry, newest first. Patch = no setting or result changes on a clean
-  repo, minor = new check or option, major = the team must change something to keep working.
+- Every change adds a CHANGELOG entry, newest first. The version rules are at the top of
+  `harness/CHANGELOG.md` (patch: a fix; minor: a new check, option or dashboard page; major: the team
+  must change a setting to keep working). Until the hand-over they are a guide, not a gate: 3.3.1 is
+  a patch with a new check and settings changes, so its entry says so at the top and lists every
+  change the team must make under "Breaking changes" and "Upgrading from".
 - Breaking changes are allowed until the harness is handed over: no compatibility shims. Refuse
   the old shape with a message that says what to write instead, and list it under "Breaking changes".
 - Changes reach `main` through a pull request that passes this repo's own gate and code owner review.

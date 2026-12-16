@@ -408,15 +408,26 @@ pull request), then these.
   read scope from an older main. GH-GATEPROOF reads the issue events of each merged pull request with
   the nightly's job token (`pull-requests: read`, which GitHub documents for that endpoint; the D19c
   sitting confirms it live). Two pull
-  requests on the same head commit, one into another branch (a fake run) and one into main (its
-  real run deleted), are not told apart once the first is closed. GH-GATEPROOF does not page: add it to `page_allowed_checks` in
+  requests on the same head commit, one into main (its real gate run red) and one into another
+  branch whose `pr-gate.yml` is a fake (a green run newer than the real one), are not told apart once
+  the second is closed before the nightly: the newer fake run decides and GH-GATEPROOF is PASS. The
+  real run does not have to be deleted; ordering the two pull requests is enough. While the second
+  pull request is still open, the result is FAIL. Planned for 3.3.2: count only runs whose head
+  branch is the merged pull request's own, and list the other pull requests from that head
+  (TODO.md row 41). GH-GATEPROOF does not page: add it to `page_allowed_checks` in
   `alert-routes.yml` and set `page_on_fail: true` in `checks.yml` if you want that.
 - **Unattended drills on a marked test repo.** `drills.sh --execute --approve-for OWNER/REPO` approves
-  the plan and each step without a terminal, only when the value equals `--repo`, the repo's default
-  branch has `.harness/drill-target.yml` with `disposable_test_repo: true` and `repo: OWNER/REPO`, and
-  it is not the harness repo or a copy of it; otherwise it refuses and runs nothing. The approval is
-  logged at the start and in the summary. Manual steps stay held; the terminal question is still the
-  default.
+  the printed confirm-once plan without a terminal (the flag implies `--confirm-once`), only when the
+  value equals `--repo`, the repo's default branch has `.harness/drill-target.yml` with
+  `disposable_test_repo: true` and `repo: OWNER/REPO`, and it is not the harness repo or a copy of
+  it; otherwise it refuses and runs nothing. Only the steps that plan names run: any other change
+  step is refused (held and logged), never answered yes. The approval is logged at the start and in
+  the summary. Manual steps are never approved: without a terminal they are held, with a terminal a
+  person is asked. The terminal question is still the default.
+- **Drill clean-up acts on this run only.** `drills.sh` keeps the branches and pull requests it made
+  in fresh per-run files (no longer `$LOG.branches` and `$LOG.prs`, which a reused `LOG` path could
+  fill with an earlier run's names), deletes only `drill/*-<stamp>` branches of this run, and refuses
+  to delete the repo's default branch.
 
 ## 3.3.0 (16 Dec 2026)
 

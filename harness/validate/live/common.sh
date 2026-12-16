@@ -14,9 +14,12 @@
 # One exception, for a disposable test repo only (drills.sh --approve-for OWNER/REPO, 3.3.1): after
 # drills.sh has checked the repo (execute mode, the flag equals --repo, the repo's marker file says
 # disposable_test_repo: true, not the harness repo), approve_noninteractive sets the approval for
-# that run, and owner_ok and confirm_plan say yes without a terminal and log it. manual steps are
-# never covered: they stay HELD. The state is reset here when sourced, so an exported variable
-# cannot approve anything; azure.sh, release.sh and upgrade.sh never call it.
+# that run: confirm_plan says yes to the printed plan without a terminal and logs it, and rw runs
+# only the steps that plan names. Any other change step is refused (HELD and logged), never asked
+# and never answered yes: owner_ok says no while the approval is set. manual steps are never
+# covered: without a terminal they are HELD; with a terminal a person is asked for pass, fail or
+# skip. The state is reset here when sourced, so an exported variable cannot approve anything;
+# azure.sh, release.sh and upgrade.sh never call it.
 # Every step is logged with its mode to $LOG (default: a new file under $TMPDIR).
 # Exit code of finish: 0 all ran and passed; 1 a check failed; 4 INCOMPLETE (read-only or execute
 # mode with a step held or skipped, or nothing passed): never read that as a pass.
@@ -57,6 +60,10 @@ rw() {
   if [ "$CONFIRMED_ONCE" = 1 ] && plan_covers "$why"; then
     log "RUN (changes: $why; in the plan the owner confirmed): $*"; "$@"; return
   fi
+  if [ "$APPROVED_NONINTERACTIVE" = 1 ]; then  # --approve-for covers the printed plan only
+    log "HELD: not in the confirmed plan, refused under --approve-for (no one was asked): $why: $*"
+    RESULTS+=("HELD  not in the plan (--approve-for): $why"); HELD=$((HELD + 1)); return 3
+  fi
   owner_ok "$why: $*" || { log "HELD by the owner: $*"; HELD=$((HELD + 1)); return 3; }
   log "RUN (changes: $why): $*"; "$@"
 }
@@ -65,7 +72,8 @@ rw() {
 has_tty() { ( exec </dev/tty ) 2>/dev/null; }
 
 # approve_noninteractive REPO: the runner has checked that REPO is a marked disposable test repo;
-# every owner question of this run (not the manual steps) is answered yes, and each is logged.
+# confirm_plan then says yes to the printed plan (logged), and only the steps it names run. The
+# runner must build a plan (drills.sh: --approve-for implies --confirm-once).
 approve_noninteractive() {
   APPROVAL_NOTE="owner approval given by --approve-for for test repo $1 (non-interactive)"
   APPROVED_NONINTERACTIVE=1
@@ -73,9 +81,10 @@ approve_noninteractive() {
   log "$APPROVAL_NOTE"
 }
 
-# owner_ok "question": true only when the owner types yes on the terminal (or approve_noninteractive ran)
+# owner_ok "question": true only when the owner types yes on the terminal. Under approve_noninteractive
+# it is always no: a question outside the confirmed plan is refused, never answered for the owner.
 owner_ok() {
-  if [ "$APPROVED_NONINTERACTIVE" = 1 ]; then log "$APPROVAL_NOTE: yes to ($1)"; return 0; fi
+  if [ "$APPROVED_NONINTERACTIVE" = 1 ]; then log "refused under --approve-for, not in the confirmed plan: ($1)"; return 1; fi
   if ! has_tty; then log "no terminal to ask the owner: holding ($1)"; return 1; fi
   printf '\nOWNER STEP: %s\nType yes to go ahead, anything else to hold: ' "$1" > /dev/tty
   local ans=""; read -r ans < /dev/tty || ans=""
@@ -126,6 +135,18 @@ manual() {
     fail) result FAIL "$1" ;;
     *) log "skipped: $1"; RESULTS+=("HELD  $1"); HELD=$((HELD + 1)) ;;
   esac
+}
+
+# cleanup_branch_ok BRANCH STAMP DEFAULT: true only for a drill branch this run made (drill/*-STAMP,
+# no "..", no space) that is not the repo's default branch. An unknown default branch refuses all.
+cleanup_branch_ok() {
+  local b=$1 stamp=$2 default=$3
+  if [ -z "$default" ]; then log "REFUSED clean-up of $b: the default branch of the repo is not known"; return 1; fi
+  if [ "$b" = "$default" ]; then log "REFUSED clean-up of $b: it is the default branch, never deleted"; return 1; fi
+  if [ -z "$stamp" ] || [[ "$b" != drill/*-"$stamp" ]] || [[ "$b" == *..* ]] || [[ "$b" == *[[:space:]]* ]]; then
+    log "REFUSED clean-up of $b: not a drill/*-$stamp branch of this run"; return 1
+  fi
+  return 0
 }
 
 result() {  # result PASS|FAIL|HELD "what"
