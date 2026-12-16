@@ -1597,9 +1597,12 @@ extension per gate.
    shape of a component in `harness/templates/settings/stack-manifest.yml` in the harness repo).
    An unknown key is a configuration error, and HX-POLICY blocks the pull request with the line.
 2. Pull request and merge.
-3. Nothing else. The next scheduled run sees that the manifest changed and reads each feed's long
-   history once: it alerts what matches the new component (KEV and paging matches page). There is
-   no seeding step; a manual baseline is not needed.
+3. The next scheduled run sees that the manifest changed and reads each feed's long history once:
+   it alerts every advisory that matches the new component (KEV and paging matches page; with the
+   Teams cap of 20 posts a run, a long history arrives over several runs). To hold back the
+   non-KEV history instead, run advisory-watch by hand straight after merging with the
+   "Baseline: ..." box ticked: that run is ERROR `baseline_run`, names what it absorbed in one
+   Teams post, and still alerts KEV and paging matches.
 
 ### 6.4 Rotate the on-call person
 
