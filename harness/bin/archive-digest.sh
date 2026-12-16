@@ -6,6 +6,11 @@
 #   archive-digest.sh <folder holding results/ findings/ archive/>
 set -euo pipefail
 cd "${1:?folder}"
-for d in results findings archive; do if [ -d "$d" ]; then find "$d" -type f; fi; done | LC_ALL=C sort | while IFS= read -r f; do
-  printf '%s\0' "$f"; sha256sum < "$f" | cut -d' ' -f1
-done | sha256sum | cut -d' ' -f1
+# Names are read NUL-separated, so a name with a line break is hashed as itself (3.3.0 final fix
+# R3-19). Every step's failure fails the script (pipefail, and the loop's own check below), and a
+# caller treats a failed run as a mismatch.
+for d in results findings archive; do if [ -d "$d" ]; then find "$d" -type f -print0; fi; done | LC_ALL=C sort -z | {
+  while IFS= read -r -d '' f; do
+    printf '%s\0' "$f"; h=$(sha256sum < "$f") || exit 1; printf '%s\n' "${h%% *}"
+  done
+} | sha256sum | cut -d' ' -f1
