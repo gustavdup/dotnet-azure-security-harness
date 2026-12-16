@@ -69,12 +69,25 @@ MARKED = {"accepted": [], "baseline_recorded_at": "2026-12-01"}
 NO_MARKER = object()
 
 
-def go(gh, prev=None, accepted=None, repo="acme/app", today=TODAY):
+WORKFLOW = "harness-nightly.yml"
+
+
+def runs_path(repo="acme/app"):
+    return f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?status=completed&per_page=20"
+
+
+def go(gh, prev=None, accepted=None, repo="acme/app", today=TODAY, history=None):
+    """history: the nightly's earlier completed runs (default: none when there is no state, one when
+    there is). A route the test set itself wins."""
     if accepted is NO_MARKER:
         accepted = None
     elif accepted is None and prev is not None:
         accepted = MARKED
-    return AC.run(gh, repo, prev, accepted, today, NOW)
+    if isinstance(gh, Gh) and runs_path(repo) not in gh.routes:
+        if history is None:
+            history = [] if prev is None else [{"id": 1, "conclusion": "success"}]
+        gh.routes[runs_path(repo)] = (200, {"total_count": len(history), "workflow_runs": history})
+    return AC.run(gh, repo, prev, accepted, today, NOW, workflow=WORKFLOW, run_id="999")
 
 
 def baseline(routes, repo="acme/app"):
@@ -247,7 +260,7 @@ def test_corrupt_or_foreign_state_records_baseline_never_pass():
         "[]",
     ]
     for bad in bad_states:
-        o, st, _ = go(Gh(org_routes()), prev=bad, accepted=NO_MARKER)
+        o, st, _ = go(Gh(org_routes()), prev=bad, accepted=NO_MARKER, history=[])
         assert (o.status, o.reason) == ("BASELINE", "baseline_recorded"), bad
         assert "not in the expected shape" in o.detail
         assert st["categories"].keys() == good["categories"].keys()
@@ -447,11 +460,12 @@ def test_cli_writes_result_state_and_archive(tmp_path, monkeypatch):
     from harnesslib import __main__ as M
     from harnesslib import result as RS
     monkeypatch.setenv("GITHUB_REPOSITORY", "acme/app")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"acme/app/.github/workflows/{WORKFLOW}@refs/heads/main")
     monkeypatch.setattr(M, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(M, "FINDINGS", tmp_path / "findings")
     real_s = M.S
     monkeypatch.setattr(M, "S", lambda name: tmp_path / name if name == "accepted-access.yml" else real_s(name))
-    gh = Gh(org_routes())
+    gh = Gh(org_routes(**{runs_path(): (200, {"workflow_runs": []})}))
     monkeypatch.setattr(M, "gh_get_page", lambda p, reader=None: gh(p))
     state, arch = tmp_path / "state" / "GH-ACCESS.json", tmp_path / "archive" / "access.json"
     assert AC.main(["--state", str(state), "--archive-out", str(arch)]) == 0

@@ -10,7 +10,7 @@ import yaml
 
 from harnesslib import access as AC
 from harnesslib import tokens
-from test_access import NO_MARKER, TODAY, Gh, go, org_routes
+from test_access import NO_MARKER, TODAY, WORKFLOW, Gh, go, org_routes, runs_path
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKED = {"version": 1, "baseline_recorded_at": "2026-12-01", "accepted": []}
@@ -41,17 +41,41 @@ def test_empty_accepted_file_without_marker_is_the_same():
     assert o.reason == "baseline_marker_missing"
 
 
-def test_cache_deleted_before_the_marker_is_red_the_next_night():
-    """The M2 attack on a repo that never committed the marker: delete the cache, add an admin. The
-    night after the quiet re-baseline is red, not PASS for ever."""
+EARLIER = [{"id": 1, "conclusion": "success"}]
+
+
+def test_cache_deleted_before_every_night_is_red_from_night_two():
+    """The M2 attack on a repo that never committed the marker: the cache is deleted before every
+    nightly and an admin is added. The run history says it is not the first night: FAIL, every night."""
     first_night()
     routes = org_routes()
     routes["/repos/acme/app/collaborators?affiliation=all&per_page=100"] = (
         200, routes["/repos/acme/app/collaborators?affiliation=all&per_page=100"][1] + [{"login": "mallory", "role_name": "admin"}])
-    o, st, _ = go(Gh(routes), prev=None, accepted=NO_MARKER)          # cache gone: a new baseline
-    assert o.status == "BASELINE" and "collaborator:mallory:admin" in o.detail
-    o2, _, _ = go(Gh(routes), prev=st, accepted=NO_MARKER)
-    assert o2.status == "FAIL" and o2.reason == "baseline_marker_missing"
+    for night in (16, 17, 18):
+        o, _, _ = go(Gh(routes), prev=None, accepted=NO_MARKER, history=EARLIER, today=date(2026, 12, night))
+        assert (o.status, o.reason) == ("FAIL", "baseline_marker_missing"), night
+        assert "collaborator:mallory:admin" in o.detail and "earlier completed run" in o.detail
+
+
+def test_history_cancelled_or_this_run_only_is_still_the_first_night():
+    o, _, _ = go(Gh(org_routes()), accepted=NO_MARKER, history=[{"id": 999, "conclusion": "success"},
+                                                               {"id": 5, "conclusion": "cancelled"}])
+    assert o.status == "BASELINE"
+
+
+def test_history_unreadable_without_state_or_marker_is_error():
+    gh = Gh(org_routes(**{runs_path(): (403, {"message": "Resource not accessible by personal access token"})}))
+    o, _, _ = go(gh, accepted=NO_MARKER)
+    assert (o.status, o.reason) == ("ERROR", "token_cannot_read") and "Actions: read" in o.detail
+    # With the marker the history is not needed: a lost state is compared with accepted-access.yml.
+    o2, _, _ = go(Gh(org_routes(**{runs_path(): (403, {})})), accepted=MARKED)
+    assert o2.reason == "state_lost"
+
+
+def test_workflow_file_from_the_workflow_ref():
+    assert AC.workflow_file(f"acme/app/.github/workflows/{WORKFLOW}@refs/heads/main") == WORKFLOW
+    assert AC.workflow_file("") == "" and AC.workflow_file("acme/app/x.yml@main") == ""
+    assert AC.earlier_runs(Gh({}), "acme/app", "")[0] is None
 
 
 def test_drift_without_marker_names_both():
