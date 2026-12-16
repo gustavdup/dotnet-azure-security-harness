@@ -41,7 +41,15 @@ KEY_ORDER = (
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",
 )
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_SAFE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")   # line breaks and every other control character
+# Line breaks and every other control character: C0, DEL, C1 (U+0085 NEXT LINE is one, and
+# str.splitlines() splits on it), U+2028, U+2029, and lone surrogates (a path git decoded with
+# surrogateescape). A value written to a result file is always one line (3.3.0 final fix R1-B1).
+_SAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+")
+
+
+def one_line(value) -> str:
+    """The value as it is written to a result file: every character in _SAFE becomes a space."""
+    return _SAFE.sub(" ", str(value))
 
 
 class ContractError(ValueError):
@@ -75,7 +83,7 @@ class Result:
             "LABEL": self.label, "DETAIL": self.detail,
         }
         kv.update(self.extra)
-        return "".join(f"{k}={_SAFE.sub(' ', str(v))}\n" for k, v in kv.items())
+        return "".join(f"{k}={one_line(v)}\n" for k, v in kv.items())
 
 
 def env_run_id() -> str:
@@ -101,11 +109,26 @@ def path_for(results_dir: Path, check_id: str) -> Path:
     return Path(results_dir) / f"{_check_id(check_id)}.result"
 
 
+def _read_back(r: Result) -> tuple[str, Result]:
+    """The text that would be written for r, and what the reader makes of it. The writer never
+    produces a file the reader sees differently (3.3.0 final fix R1-B1): if the check id, status,
+    reason or a count does not come back the same, nothing is written and ContractError is raised,
+    so the file keeps what was there before (start()'s ERROR check_started)."""
+    text = r.as_lines()
+    back = parse(text, f"{r.check_id} (as written)")
+    for name in ("check_id", "status", "reason", "passed", "total", "new_findings", "backlog_findings"):
+        if getattr(back, name) != (one_line(getattr(r, name)).strip() if isinstance(getattr(r, name), str)
+                                   else getattr(r, name)):
+            raise ContractError(f"{r.check_id}: {name} does not read back as written")
+    return text, back
+
+
 def write(path: Path, r: Result) -> Path:
+    text, _ = _read_back(r)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(r.as_lines(), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
     return path
 
@@ -146,7 +169,9 @@ def finish(
         commit=env_commit(), label=label, detail=detail, extra={k.upper(): v for k, v in extra.items()},
     )
     write(path_for(results_dir, check_id), r)
-    return r
+    # What the file says, not what was asked for: detail and extra values as written (one line each),
+    # so a caller that prints them prints the same text (3.3.0 final fix R1-M3, the Record step's log).
+    return _read_back(r)[1]
 
 
 def not_configured(results_dir: Path, check_id: str, detail: str = "", reason: str = NOT_CONFIGURED) -> Result:
@@ -156,15 +181,22 @@ def not_configured(results_dir: Path, check_id: str, detail: str = "", reason: s
 
 
 def parse(text: str, source: str = "<text>") -> Result:
+    """One result file. Lines end at "\n" only (a "\r" before it is dropped): never at the other
+    characters str.splitlines() treats as a line break (U+0085, U+2028, ...), which a value could
+    carry. A key given twice is refused: the harness writes each key once, so a second STATUS is
+    never legitimate (3.3.0 final fix R1-B1)."""
     kv: dict[str, str] = {}
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         if "=" not in line:
             raise ContractError(f"{source}:{n}: not KEY=VALUE")
         k, v = line.split("=", 1)
-        kv[k.strip().upper()] = v.split(" #", 1)[0].strip() if k.strip().upper() == "STATUS" else v.strip()
+        key = k.strip().upper()
+        if key in kv:
+            raise ContractError(f"{source}:{n}: {key} is given more than once")
+        kv[key] = v.split(" #", 1)[0].strip() if key == "STATUS" else v.strip()
     if "CHECK_ID" not in kv or "STATUS" not in kv:
         raise ContractError(f"{source}: CHECK_ID and STATUS are required")
     if kv["STATUS"] not in STATUSES:
@@ -424,11 +456,11 @@ def clean_finding(f: dict) -> dict:
         line = int(line) if line not in (None, "") and not isinstance(line, bool) else None
     except (TypeError, ValueError):
         line = None
-    item = {"file": _SAFE.sub(" ", str(f["file"]))[:300] if f.get("file") else None, "line": line,
-            "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]}
+    item = {"file": one_line(f["file"])[:300] if f.get("file") else None, "line": line,
+            "message": one_line(f.get("message") or "")[:300]}
     for k in EXTRA_KEYS:
         if f.get(k) not in (None, ""):
-            v = _SAFE.sub(" ", str(f[k]))[:300]
+            v = one_line(f[k])[:300]
             item[k] = redact(v) if k == "assertion" else v
     return item
 

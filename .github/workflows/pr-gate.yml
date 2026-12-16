@@ -922,6 +922,10 @@ jobs:
     permissions:
       contents: read
       actions: read                    # job log links in the fix-it summary (jobs API)
+    env:
+      # The verdict reads result files only, never the app: no app.yml values in this job's
+      # $GITHUB_ENV (3.3.0 final fix R1-B2).
+      HARNESS_NO_APP: "1"
     outputs:
       result: ${{ steps.final.outputs.result }}
       draft-message: ${{ steps.final.outputs.message }}
@@ -1104,7 +1108,11 @@ jobs:
       - name: Run archive digest (the comment and notify jobs check the archive against it)
         id: archive-digest
         if: always()
-        run: echo "sha=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")" >> "$GITHUB_OUTPUT"
+        # A failed digest publishes an empty value, which the comment and notify jobs refuse; never
+        # the digest of a partial stream (3.3.0 final fix R3-19).
+        run: |
+          sha=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out") || sha=""
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Run archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1183,8 +1191,9 @@ jobs:
         env:
           DIGEST: ${{ needs.verdict.outputs.archive-digest }}
         run: |
-          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
-          if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
+          # A digest script that fails gives an empty value: a mismatch, never a pass (3.3.0 final fix R3-19).
+          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out") || got=""
+          if [ -z "$DIGEST" ] || [ -z "$got" ] || [ "$got" != "$DIGEST" ]; then
             # Not the archive the verdict job wrote (3.3.0 fix M34): the comment says the verdict did not finish.
             rm -rf "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/findings"
             echo "::error title=harness::the run archive does not match the verdict job's digest; it is not used"
@@ -1239,14 +1248,18 @@ jobs:
         env:
           DIGEST: ${{ needs.verdict.outputs.archive-digest }}
         run: |
-          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
-          if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
+          # A digest script that fails gives an empty value: a mismatch, never a pass (3.3.0 final fix R3-19).
+          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out") || got=""
+          if [ -z "$DIGEST" ] || [ -z "$got" ] || [ "$got" != "$DIGEST" ]; then
             # Not the archive the verdict job wrote (3.3.0 fix M34): nothing is sent from it. Notify
             # still runs and sends HX-RESULTS ERROR: verdict_unreadable when something was downloaded
             # and refused, verdict_missing when there was nothing (3.3.0, M15).
-            for d in archive results findings; do
-              if [ -e "$GITHUB_WORKSPACE/harness-out/$d" ]; then echo "HARNESS_ARCHIVE_REFUSED=yes" >> "$GITHUB_ENV"; break; fi
-            done
+            # A file, not a folder: the harness step creates harness-out/results and archive/ empty
+            # in every job, so only a downloaded file means something was refused (3.3.0 final fix R3-4).
+            if [ -n "$(find "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" \
+                       "$GITHUB_WORKSPACE/harness-out/findings" -type f -print 2>/dev/null | head -n 1)" ]; then
+              echo "HARNESS_ARCHIVE_REFUSED=yes" >> "$GITHUB_ENV"
+            fi
             rm -rf "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/findings"
             echo "::error title=harness::the run archive does not match the verdict job's digest; it is not used"
             exit 3
