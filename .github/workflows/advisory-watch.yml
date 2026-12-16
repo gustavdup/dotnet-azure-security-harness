@@ -9,7 +9,8 @@
 # the example stack, it never pages (notify.route_for) and its own AW-HEARTBEAT allows 30 hours.
 #
 # State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
-# --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert.
+# --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert naming
+# what it absorbed; KEV and paging matches still alert (a baseline never absorbs them).
 name: New advisories watch (every 4 hours)
 # The run title in the Actions list: the event that started the run.
 run-name: "New advisories watch (${{ github.event_name }})"
@@ -20,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: "Seed the state from the current feeds without alerting (first run, or after a manifest change)"
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is INFRA"
         type: boolean
         default: false
   # A product repo calls this from its own .github/workflows/advisory-watch.yml (harness/templates/caller/).
@@ -35,7 +36,7 @@ on:
         type: string
         default: .harness
       baseline:
-        description: "Seed the state from the current feeds without alerting"
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is INFRA"
         type: boolean
         default: false
     secrets:

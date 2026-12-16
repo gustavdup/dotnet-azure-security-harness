@@ -35,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-from . import paths, result
+from . import mdsafe, paths, result
 
 SEVERITIES = ("critical", "high", "medium", "low")
 # The checks the scan jobs record, by area (the same checks as the pull request gate, whole tree).
@@ -459,12 +459,12 @@ def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints
 
 
 def _md(text, limit: int = 160) -> str:
-    t = re.sub(r"\s+", " ", str(text if text is not None else "")).replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
-    return t if len(t) <= limit else t[: limit - 3] + "..."
+    """Finding text for a table cell: escaped, one line (mdsafe.text; review I4)."""
+    return mdsafe.text(text, limit)
 
 
 def _loc(file, line) -> str:
-    return f"`{file}:{line}`" if file and line else f"`{file}`" if file else ""
+    return mdsafe.code(f"{file}:{line}") if file and line else mdsafe.code(file) if file else ""
 
 
 def headline(secrets: dict | None, rows: list[dict], failed: list[str]) -> str:
@@ -509,7 +509,7 @@ def do_first(secrets: dict | None, rows: list[dict], failed: list[str], limit: i
             continue
         seen.add(k)
         n = sum(1 for x in rows if (x["check"], x["rule"]) == k)
-        what = f"{_md(r['rule'], 60)} ({r['check']})" if r["rule"] else r["check_name"]
+        what = f"{_md(r['rule'], 60)} ({r['check']})" if r["rule"] else _md(r["check_name"], 80)
         where = f", first {_loc(r['file'], r['line'])}" if r["file"] else ""
         items.append(f"**{r['severity'].capitalize()}: {what}**, {n} place{'s' if n != 1 else ''}{where}. {_md(r['what_to_do'], 220)}")
     old = [g for g in (secrets or {}).get("groups") or [] if not g["in_head"]]
@@ -528,7 +528,7 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
     if secrets is not None and "error" in secrets:
         failed = ["secrets in history"] + failed
     head = []
-    head.append(f"## Full security scan: {meta.get('repo') or 'this repo'} at `{meta.get('ref') or 'HEAD'}` ({meta.get('sha', '')[:7]})")
+    head.append(f"## Full security scan: {_md(meta.get('repo') or 'this repo', 100)} at {mdsafe.code(meta.get('ref') or 'HEAD', 100)} ({_md(meta.get('sha', '')[:7], 7)})")
     head.append("")
     head.append(f"**{headline(secrets, rows, failed)}**")
     head.append("")
@@ -536,7 +536,7 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
     scope = (f"Scanned {sc.get('commits_scanned', 0)} commits on {sc.get('branches', 0)} branches and {sc.get('tags', 0)} tags "
              f"(pull request refs not included), and the whole current tree.") if secrets and "error" not in secrets else "Scanned the whole current tree."
     head.append(f"{scope} Informational: this run blocks nothing. Secret values are never shown. "
-                f"{meta.get('date', '')}")
+                f"{_md(meta.get('date', ''), 40)}")
     head.append("")
     head.append("### Do this first")
     head.append("")
@@ -557,16 +557,16 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
             refs = ", ".join(g["branches"][:5] + [f"tag {t}" for t in g["tags"][:5]])
             more = len(g["branches"]) + len(g["tags"]) - min(len(g["branches"]), 5) - min(len(g["tags"]), 5)
             refs = (refs + (f" and {more} more" if more > 0 else "")) or ("not looked up" if g["refs_not_looked_up"] else "no branch or tag")
-            when = f"{g['first_commit']} ({g['first_date']})" if g["first_commit"] else "not in a commit diff"
+            when = f"{_md(g['first_commit'], 40)} ({_md(g['first_date'], 40)})" if g["first_commit"] else "not in a commit diff"
             here = "**yes** " + ", ".join(_loc(*x.rsplit(":", 1)) for x in g["head_locations"][:3]) if g["in_head"] else "no"
-            body.append(f"| {_md(g['type'], 80)} (`{_md(', '.join(g['rules']), 60)}`) | {_loc(g['file'], g['line'])} | {when} | {_md(refs, 120)} "
+            body.append(f"| {_md(g['type'], 80)} ({mdsafe.code(', '.join(g['rules']), 60)}) | {_loc(g['file'], g['line'])} | {when} | {_md(refs, 120)} "
                         f"| {here}{' (in the baseline)' if g['baselined'] else ''} | {g['action']} |")
     else:
         body.append("None found.")
     if secrets and secrets.get("hidden_by_baseline"):
         body.append("")
         body.append(f"{secrets['hidden_by_baseline']} reviewed secret{'s' if secrets['hidden_by_baseline'] != 1 else ''} hidden by "
-                    f"`{secrets.get('baseline_file') or 'the history baseline'}`.")
+                    f"{mdsafe.code(secrets.get('baseline_file') or 'the history baseline', 100)}.")
     body.append("")
 
     body.append(f"### Code findings by severity ({len(rows)})")
@@ -613,10 +613,10 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
         body.append("")
         for c in failed:
             d = statuses.get(c, {}).get("detail") or (secrets or {}).get("error") or ""
-            body.append(f"- **{c}** could not run: {_md(statuses.get(c, {}).get('reason', ''), 60)} {_md(d, 200)}")
+            body.append(f"- **{_md(c, 40)}** could not run: {_md(statuses.get(c, {}).get('reason', ''), 60)} {_md(d, 200)}")
         for c, s in statuses.items():
             if s["status"] == "NOT_CONFIGURED":
-                body.append(f"- {c} is not configured in this repo: {_md(s.get('detail') or s.get('reason'), 200)}")
+                body.append(f"- {_md(c, 40)} is not configured in this repo: {_md(s.get('detail') or s.get('reason'), 200)}")
         body.append("")
 
     def details(limit: int | None) -> list[str]:
@@ -631,7 +631,7 @@ def render(secrets: dict | None, rows: list[dict], statuses: dict, meta: dict, n
             out.append("| --- | --- | --- | --- | --- |")
             for r in rs[:limit] if limit else rs:
                 pkg = f"{r['package']} {r['version']}".strip()
-                out.append(f"| {r['severity']} | {r['check']} | {_loc(r['file'], r['line'])} | {_md(pkg or r['rule'], 80)} | "
+                out.append(f"| {_md(r['severity'], 20)} | {_md(r['check'], 30)} | {_loc(r['file'], r['line'])} | {_md(pkg or r['rule'], 80)} | "
                            f"{'(in baseline) ' if r['in_baseline'] else ''}{_md(r['message'], 160)} |")
             if limit and len(rs) > limit:
                 out.append(f"| | | | | {len(rs) - limit} more in report.md and findings.csv (run artifact) |")

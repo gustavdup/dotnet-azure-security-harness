@@ -44,6 +44,8 @@ check_id = "GH-BASELINE"
 # update job; "Final verdict" must then be a required check (branch_ruleset below), or a Dependabot
 # pull request would merge without the gate. The auto-merge workflow refuses in that case.
 allow_auto_merge = false
+# Delete a pull request's head branch when it merges, so merged branches do not pile up.
+delete_branch_on_merge = true
 
 [harness_variables]
 # The repo variables the harness workflows read: HARNESS_SECRET_PROTECTION and
@@ -80,6 +82,11 @@ private_vulnerability_reporting = true
 
 [branch_ruleset]
 name = "baseline-default-branch"
+# The floor (3.3.0): plan, apply and verify refuse a ruleset without these, whatever this file
+# says: "Final verdict" required from GitHub Actions (15368), at least one approval, code owner
+# review, stale approvals dismissed, force pushes and deletion blocked, no bypass actor, and the
+# ruleset applies to the default branch with nothing excluded. verify checks the live ruleset
+# against the floor on its own (ruleset.branch.floor), so editing this file cannot hide a gap.
 # Three developers. One approval is the most a team of three can sustain:
 # with two, every pull request needs both other people, and one person on
 # leave blocks all merges.
@@ -105,7 +112,7 @@ require_conversation_resolution = true
 # (renamed job, skipped workflow) blocks every merge.
 required_status_checks = ["Final verdict"]
 # The app the required checks must come from: 15368 is GitHub Actions. Without it any app, or any
-# token that can post commit statuses, could report "Final verdict" (0 = any source; not recommended).
+# token that can post commit statuses, could report "Final verdict". The floor allows only 15368.
 status_checks_integration_id = 15368
 # Branch must be up to date with main before merging. Costs a rebase now and
 # then; with three people that is rare.
@@ -140,8 +147,11 @@ block_force_push = true
 # Restricting creation with no bypass list would stop everyone, release
 # automation included, from making release tags. Off by default: anyone with
 # write access can create a v* tag, but once made it cannot be moved or
-# deleted. Turn on only together with a bypass for the release identity.
+# deleted. Turn on together with admin_bypass.
 restrict_creation = false
+# true: the Repository admin role is the only bypass actor, so only a repo admin can create (with
+# restrict_creation), move or delete a release tag; Actions, deploy keys and write users cannot.
+admin_bypass = false
 
 [environments.dev]
 # Deploys to dev come from the default branch only. Setting "any" lets any

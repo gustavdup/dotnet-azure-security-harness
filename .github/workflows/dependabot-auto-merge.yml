@@ -7,7 +7,10 @@
 # the ruleset asks for. The 7-day cooldown in dependabot.yml means the release is a week old.
 # Never auto-merged, enforced in harnesslib/updates.py and tested: semver-major, an unknown update
 # type, the docker ecosystem (scanner images), a pull request not opened by Dependabot, and any
-# base branch where "Final verdict" is not a required status check. Dependabot pull requests are grouped
+# base branch where "Final verdict" is not a required status check, and any pull request with a commit
+# that is not Dependabot's own (fix-330 M5): the `disarm` job turns auto-merge off for every event a
+# person causes on a Dependabot pull request (a push, an "Update branch"), and `merge` refuses while
+# such a commit is on the branch and turns auto-merge off when it refuses. Dependabot pull requests are grouped
 # (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
 # a group keeps the whole pull request waiting, and a <job>-major group is never taken.
 #
@@ -192,12 +195,41 @@ jobs:
           GROUP: ${{ steps.meta.outputs.dependency-group }}
           UPDATED_DEPENDENCIES_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
           BASE: ${{ github.event.pull_request.base.ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: |
           python -m harnesslib automerge --author "$AUTHOR" --ecosystem "$ECOSYSTEM" --directory "$DIRECTORY" \
-            --update-type "$UPDATE_TYPE" --dependency-group "$GROUP" --base "$BASE" >> "$GITHUB_OUTPUT"
+            --update-type "$UPDATE_TYPE" --dependency-group "$GROUP" --base "$BASE" --pr "$NUMBER" >> "$GITHUB_OUTPUT"
       - name: gh pr merge --auto --squash
         if: steps.decide.outputs.allow == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --auto --squash "$PR_URL"
+      - name: Turn auto-merge off when not allowed
+        if: steps.decide.outputs.allow != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: &disarm |
+          on=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$on" = true ]; then
+            gh pr merge --disable-auto "$PR_URL"
+            echo "auto-merge turned off" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  disarm:
+    name: Turn auto-merge off after a person's push
+    # A Dependabot pull request, and this event was caused by someone else (a push, "Update branch",
+    # a reopen): auto-merge goes off. merge does not turn it on again while that commit is there.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write          # gh pr merge --disable-auto
+      pull-requests: write
+    steps:
+      - name: gh pr merge --disable-auto
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: *disarm

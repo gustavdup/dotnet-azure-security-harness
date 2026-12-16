@@ -34,7 +34,7 @@ API_PREFIXES = {"repos", "orgs", "users"}
 ALLOWED_GITHUB_OWNERS = {
     "advisories", "apps", "settings", "login", "marketplace",
     "actions", "github", "dependabot", "dotnet", "aspnetboilerplate", "gitleaks", "zricethezav",
-    "rhysd", "semgrep", "returntocorp", "bridgecrewio", "azure", "microsoft", "advisory-database",
+    "rhysd", "semgrep", "returntocorp", "bridgecrewio", "azure", "microsoft", "advisory-database", "anchore",
     "o", "org", "owner", "example-owner", "OWNER", "example",
 }
 # docs.github.com/<lang>/... is GitHub's documentation, not a repo.
