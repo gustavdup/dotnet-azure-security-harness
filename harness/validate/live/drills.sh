@@ -209,6 +209,7 @@ judge() {  # judge ID PR EXPECTED
     PASS|FAIL:*|DRAFT-FAIL:*|ERROR:*)
       name="Final verdict"; [ "${exp%%:*}" = DRAFT-FAIL ] && name="Draft verdict"
       sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+      [ -n "$sha" ] || { result FAIL "$id: head commit of pull request #$pr not readable"; return; }
       read -r run c <<<"$(gate_run "$sha" "$name")"
       dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-drill-$id.XXXXXX")
       if [ "$run" != - ]; then
@@ -228,6 +229,7 @@ judge() {  # judge ID PR EXPECTED
       fi ;;
     MERGE-BLOCKED)
       sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
+      [ -n "$sha" ] || { result FAIL "$id: head commit of pull request #$pr not readable"; return; }
       read -r run c <<<"$(gate_run "$sha" "Final verdict")"; sleep 60
       st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
       [ "$st" = BLOCKED ] && result PASS "$id: Final verdict $c, merge state $st (code scanning rule)" \
@@ -253,11 +255,12 @@ run_drill() {  # run_drill "row"
   git -C "$CLONE" add -A && git -C "$CLONE" commit -qm "Drill $id: $what" -m "Fire drill for the security harness. Do not merge." || { result FAIL "$id: nothing planted"; return; }
   rw "push $b to $REPO with throwaway values" git -C "$CLONE" push -q -u origin "$b"; rc=$?
   [ $rc = 0 ] || { stopped "$id" push $rc; return; }
+  echo "$b" >> "$LOG.branches"          # cleaned up even when the pull request is not opened
   rw "open a drill pull request from $b on $REPO" gh pr create -R "$REPO" --base main --head "$b" $([ "$draft" = yes ] && echo --draft) \
      --title "Drill $id: $br" --body "Fire drill for the security harness ($what). Expected: $exp. Do not merge; it is closed when recorded."; rc=$?
   [ $rc = 0 ] || { stopped "$id" "pull request" $rc; return; }
   pr=$(gh pr view "$b" -R "$REPO" --json number --jq .number)
-  echo "$pr $b" >> "$LOG.prs"
+  echo "$pr" >> "$LOG.prs"
   judge "$id" "$pr" "$exp"
   if [ "$id" = D11 ]; then
     rw "mark drill pull request #$pr ($b) ready for review" gh pr ready "$pr" -R "$REPO"; rc=$?
@@ -331,11 +334,13 @@ rw "dispatch the nightly on the test repo" gh workflow run nightly-estate.yml -R
 manual "R4: in the nightly run, GH-ACCESS is PASS (or BASELINE on its first night, no Teams post). To test a change: add a throwaway collaborator, run the nightly again, expect GH-ACCESS FAIL naming them, then remove them (TO-TEST 25)"
 
 section "Clean-up"
-if [ "$MODE" = execute ] && [ -s "$LOG.prs" ]; then
-  while read -r pr b; do
-    rw "close drill pull request #$pr without merging" gh pr close "$pr" -R "$REPO"
-    rw "delete drill branch $b" git -C "$CLONE" push -q origin --delete "$b"
-  done < "$LOG.prs"
+if [ "$MODE" = execute ] && { [ -s "$LOG.prs" ] || [ -s "$LOG.branches" ]; }; then
+  if [ -s "$LOG.prs" ]; then
+    for pr in $(cat "$LOG.prs"); do rw "close drill pull request #$pr without merging" gh pr close "$pr" -R "$REPO"; done
+  fi
+  if [ -s "$LOG.branches" ]; then
+    for b in $(cat "$LOG.branches"); do rw "delete drill branch $b" git -C "$CLONE" push -q origin --delete "$b"; done
+  fi
 else
   log "WOULD close every drill pull request without merging and delete its drill/* branch (owner confirms each)"
 fi
