@@ -163,7 +163,7 @@ jobs:
           if gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$label" >/dev/null; then
             echo "added label $label"
           else
-            echo "::warning title=labels::could not add the label $label to this pull request (run repo-baseline apply to create it)"
+            echo "::warning title=labels::could not add the label $label to this pull request (run repo-baseline plan --apply to create it)"
           fi
 
   merge:

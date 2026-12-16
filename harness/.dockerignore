@@ -4,4 +4,3 @@
 **/*.pyc
 azure/setup.env
 azure/**/*.parameters.json
-docs/dashboard-mockup.html
