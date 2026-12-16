@@ -411,6 +411,12 @@ pull request), then these.
   requests on the same head commit, one into another branch (a fake run) and one into main (its
   real run deleted), are not told apart once the first is closed. GH-GATEPROOF does not page: add it to `page_allowed_checks` in
   `alert-routes.yml` and set `page_on_fail: true` in `checks.yml` if you want that.
+- **Unattended drills on a marked test repo.** `drills.sh --execute --approve-for OWNER/REPO` approves
+  the plan and each step without a terminal, only when the value equals `--repo`, the repo's default
+  branch has `.harness/drill-target.yml` with `disposable_test_repo: true` and `repo: OWNER/REPO`, and
+  it is not the harness repo or a copy of it; otherwise it refuses and runs nothing. The approval is
+  logged at the start and in the summary. Manual steps stay held; the terminal question is still the
+  default.
 
 ## 3.3.0 (16 Dec 2026)
 

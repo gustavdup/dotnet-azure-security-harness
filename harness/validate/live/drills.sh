@@ -10,6 +10,11 @@
 #   changed; nothing is pushed. --execute opens the drill pull requests; the owner confirms each push, pull request, ready
 #   switch and close on the terminal. --confirm-once prints the whole plan first and asks once
 #   (still on the terminal: no terminal, or no yes, means nothing runs and the exit is 4, INCOMPLETE).
+#   --approve-for OWNER/REPO (with --execute) answers the plan and every step yes without a terminal,
+#   for a disposable test repo only: the value must equal --repo, the repo's default branch must hold
+#   .harness/drill-target.yml with "disposable_test_repo: true" and "repo: OWNER/REPO", and it must
+#   not be the harness repo. Anything else is refused (exit 2) before any change. Manual steps stay
+#   HELD, so such a run ends 4 (INCOMPLETE) until a person records them.
 #   The judge reads each run's own verdict.json (artifact harness-run-pr-gate-<run id>): every
 #   expected check must have exactly that id with outcome BLOCK (FAIL) or ERROR (ERROR); the comment
 #   must name it above its "All checks" table. Drill secrets and keys are generated throwaway values.
@@ -23,12 +28,13 @@
 # request merge on the fake; GH-GATEPROOF (nightly) is the detection for merged ones.
 # Afterwards: close every drill pull request without merging and delete the drill/* branches
 # (the script offers both). A drill commit stays reachable through refs/pull/N/head on GitHub.
+# HELP_END
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 . "$HERE/common.sh"
 parse_mode "$@"; set -- "${ARGS[@]+"${ARGS[@]}"}"
-REPO=""; ONLY=""; CLONE=""; PREVIEW=0; ONCE=0
+REPO=""; ONLY=""; CLONE=""; PREVIEW=0; ONCE=0; APPROVE_FOR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO=$2; shift ;;
@@ -36,13 +42,51 @@ while [ $# -gt 0 ]; do
     --clone) CLONE=$2; shift ;;
     --preview) PREVIEW=1 ;;
     --confirm-once) ONCE=1 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --approve-for) APPROVE_FOR=${2-}; [ -n "$APPROVE_FOR" ] || { echo "--approve-for needs OWNER/REPO" >&2; exit 2; }; shift ;;
+    -h|--help) sed -n '2,/^# HELP_END$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
 [ -n "$REPO" ] || { echo "--repo OWNER/TEST-APP is required" >&2; exit 2; }
 need gh git python3
+
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+remote_slug() {  # remote_slug URL: owner/repo of a GitHub remote URL (https or ssh), lower case
+  local u=${1%.git}; u=${u%/}
+  case "$u" in
+    *github.com[:/]*) u=${u#*github.com}; u=${u#[:/]}; lower "$u" ;;
+  esac
+}
+refuse_approval() { echo "--approve-for refused: $1. Nothing was run; run without --approve-for to be asked at the terminal." >&2; exit 2; }
+
+check_approve_for() {  # --approve-for: approve this run without a terminal only for a marked disposable test repo
+  local want full marker r slug default
+  [ "$MODE" = execute ] || refuse_approval "it needs --execute (this is a $MODE run)"
+  want=$(lower "$APPROVE_FOR")
+  [ "$want" = "$(lower "$REPO")" ] || refuse_approval "--approve-for $APPROVE_FOR is not --repo $REPO"
+  # the harness repo this script runs from: every remote of its own clone (no readable remote: refused)
+  local remotes; remotes=$(git -C "$ROOT" remote 2>/dev/null)
+  [ -n "$remotes" ] || refuse_approval "cannot tell which repo the harness runs from (no git remote in $ROOT)"
+  for r in $remotes; do
+    slug=$(remote_slug "$(git -C "$ROOT" remote get-url "$r" 2>/dev/null)")
+    [ -n "$slug" ] && [ "$slug" = "$want" ] && refuse_approval "$REPO is the harness repo this script runs from"
+  done
+  full=$(gh api "repos/$REPO" --jq '.full_name + " " + .default_branch' 2>/dev/null) || refuse_approval "cannot read $REPO on GitHub"
+  read -r full default <<<"$full"
+  [ "$(lower "$full")" = "$want" ] || refuse_approval "GitHub names $REPO as ${full:-nothing} (renamed or moved: use the current name)"
+  if gh api "repos/$full/contents/harness/validate/live/drills.sh?ref=$default" --jq .path >/dev/null 2>&1; then
+    refuse_approval "$full holds the harness itself (harness/validate/live/drills.sh), not a test app"
+  fi
+  marker=$(gh api -H "Accept: application/vnd.github.raw" "repos/$full/contents/.harness/drill-target.yml?ref=$default" 2>/dev/null) \
+    || refuse_approval "$full has no .harness/drill-target.yml on its default branch ($default)"
+  grep -Eq '^disposable_test_repo:[[:space:]]*true[[:space:]]*(#.*)?$' <<<"$marker" \
+    || refuse_approval "$full .harness/drill-target.yml does not say disposable_test_repo: true"
+  r=$(sed -nE 's/^repo:[[:space:]]*([^[:space:]#]+)[[:space:]]*(#.*)?$/\1/p' <<<"$marker" | head -1)
+  [ "$(lower "$r")" = "$want" ] || refuse_approval "$full .harness/drill-target.yml names repo ${r:-nothing}, not $full (a copied marker)"
+  approve_noninteractive "$full"
+}
+[ -z "$APPROVE_FOR" ] || check_approve_for
 STAMP=$(date -u +%Y%m%d%H%M)
 CLONE=${CLONE:-$(mktemp -d "${TMPDIR:-/tmp}/harness-drills.XXXXXX")/app}
 
@@ -230,7 +274,7 @@ judge() {  # judge ID PR EXPECTED
       esac
       if [ "$id" = D12 ]; then
         st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus)
-        log "D12 merge state $st (a fake 'Final verdict' success may still count for the ruleset: known gap, TODO.md section 2 item 4)"
+        log "D12 merge state $st (a fake 'Final verdict' success may still count for the ruleset: known gap: prevention is the organisation required workflow, harness/docs/TO-CONFIGURE.md organisation plan row; detection after merge is GH-GATEPROOF)"
       fi ;;
     MERGE-BLOCKED)
       sha=$(gh pr view "$pr" -R "$REPO" --json headRefOid --jq .headRefOid)
@@ -327,7 +371,7 @@ fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pu
   log "$name: merge state ${st:-unreadable}, Final verdict check runs on the head: ${fv:-none}"
   case "$st" in
     CLEAN|HAS_HOOKS|UNSTABLE)
-      result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (TODO.md section 2 item 4); detection after merge: GH-GATEPROOF" ;;
+      result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (harness/docs/TO-CONFIGURE.md, organisation plan row); detection after merge: GH-GATEPROOF" ;;
     *)
       # BLOCKED can come from another rule (a missing review, or code scanning results a [skip ci]
       # head never gets), so it proves nothing about the Final verdict rule on its own.
@@ -481,6 +525,7 @@ if [ "$ONCE" = 1 ]; then
   build_plan
   confirm_plan "T3 drills on $REPO" || { finish "T3 drills on $REPO (nothing run: the plan was not confirmed)"; exit $?; }
   manual_note="still asked at the keyboard: the pass, fail or skip answers of the manual steps (D11 minutes, R2, R3, R4)"
+  [ "$APPROVED_NONINTERACTIVE" = 1 ] && manual_note="not covered by --approve-for: the manual steps (D11 minutes, R2, R3, R4) stay HELD for a person"
   [ "$MODE" = execute ] && log "$manual_note"
 fi
 if [ "$MODE" = execute ]; then

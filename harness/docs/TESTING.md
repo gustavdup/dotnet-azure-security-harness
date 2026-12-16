@@ -65,7 +65,14 @@ with exactly that id (PR-04 is not PR-04-KEYS) and the expected outcome, BLOCK f
 not the check list, so a planted "Final verdict" check (D12) cannot be judged. `--confirm-once`
 prints the whole plan and asks once, on the terminal (`/dev/tty`); with no terminal, or any answer
 but `yes`, nothing runs and the exit is 4. A step the plan does not name still asks one by one, and
-a manual pass or fail step still asks. D19 posts a fake "Final verdict" from a workflow on another
+a manual pass or fail step still asks. `--approve-for OWNER/REPO` (with `--execute`) answers the plan
+and every step yes without a terminal, so an unattended agent can run the drills on the test app.
+It is refused (exit 2, nothing run) unless the value equals `--repo`, the repo's default branch has
+`.harness/drill-target.yml` with `disposable_test_repo: true` and `repo: OWNER/REPO` naming that
+repo, and the repo is neither the harness repo the script runs from nor a copy of the harness. The
+log and the summary say "owner approval given by --approve-for for test repo OWNER/REPO
+(non-interactive)". Manual steps stay HELD, so such a run ends 4 until a person records them;
+`azure.sh` and the other runners have no such option. D19 posts a fake "Final verdict" from a workflow on another
 branch, (a) on a `[skip ci]` head with no gate run and (b) after the red gate run was deleted, and
 records whether GitHub lets the pull request merge. A FAIL "F-NEW-1 CONFIRMED" means GitHub
 accepted the fake: that is the finding, not a harness fault, and GH-GATEPROOF is the detection.
