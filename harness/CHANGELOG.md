@@ -318,7 +318,8 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   Logic App's failed runs (about USD 0.10 a month). The 5-minute overlap can send a rare
   duplicate alert.
 - `finding-opened` fires on an open ERROR alert row too.
-- The runs collector exits 2 (ERROR, `api_budget`) on a very busy repo instead of a silent gap.
+- The runs collector's budget is 600 calls a night. On a very busy repo, running out before every run of the last 24 hours was read is partial, not a failure: the rows read are kept, the marker is WARN (`api_budget`, with how many runs were not read and how many are from the last 24 hours), a `::warning::` names them and the job exits 0. API errors and auth failures still exit 2.
+- The dashboards put the folded "What the words mean" row last, so the portal no longer folds the tiles and tables into it; panel heights and widths were fitted so tables do not page and titles and ids are not cut.
 
 **Advisory watch and nightly**
 - Watch state schema 2: the first run after the upgrade re-seeds the state (ERROR `state_reset`,

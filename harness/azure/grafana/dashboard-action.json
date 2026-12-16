@@ -224,40 +224,11 @@
  "panels": [
   {
    "id": 1,
-   "type": "row",
-   "title": "What the words mean",
-   "collapsed": true,
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 24,
-    "h": 1
-   },
-   "panels": [
-    {
-     "id": 2,
-     "type": "text",
-     "title": "Glossary",
-     "gridPos": {
-      "x": 0,
-      "y": 1,
-      "w": 24,
-      "h": 18
-     },
-     "options": {
-      "mode": "markdown",
-      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
-     }
-    }
-   ]
-  },
-  {
-   "id": 3,
    "type": "text",
    "title": "",
    "gridPos": {
     "x": 0,
-    "y": 1,
+    "y": 0,
     "w": 24,
     "h": 2
    },
@@ -268,7 +239,7 @@
    }
   },
   {
-   "id": 4,
+   "id": 2,
    "type": "stat",
    "title": "Open page alerts",
    "description": "Alerts that paged the on-duty person and are still open: the newest row of the alert, whatever its route (a Resolved row is sent with route teams), is Open (last 90 days, whatever the time range). Click: Azure Monitor alerts.",
@@ -278,7 +249,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -386,7 +357,7 @@
    }
   },
   {
-   "id": 5,
+   "id": 3,
    "type": "stat",
    "title": "Main blocked",
    "description": "Repos whose latest gate run on the main branch did not pass: deploys are held. The latest run in the last 90 days, whatever the time range. Click: that run.",
@@ -396,7 +367,7 @@
    },
    "gridPos": {
     "x": 4,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -504,9 +475,9 @@
    }
   },
   {
-   "id": 6,
+   "id": 4,
    "type": "stat",
-   "title": "Overdue Dependabot alerts",
+   "title": "Overdue alerts",
    "description": "Open Dependabot alerts past their due date (KEV 2 days, critical 7, high 30, medium 90). ERROR: the Dependabot alerts check (EST-07) of a repo is in ERROR or has not run for 3 days, so the count is not known. Click: Dependabot alerts (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -514,7 +485,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -632,9 +603,9 @@
    }
   },
   {
-   "id": 7,
+   "id": 5,
    "type": "stat",
-   "title": "Critical and high alerts",
+   "title": "Critical and high",
    "description": "Open critical and high Dependabot alerts. ERROR: EST-07 of a repo is in ERROR or has not run for 3 days. Click: Dependabot alerts (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -642,7 +613,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -760,9 +731,9 @@
    }
   },
   {
-   "id": 8,
+   "id": 6,
    "type": "stat",
-   "title": "Security PRs waiting",
+   "title": "PRs waiting",
    "description": "Dependabot security pull requests not approved yet. ERROR: the pull request collector's latest run, or EST-07 (which says which pull requests fix an alert), is in ERROR or 3 days old. Click: open Dependabot pull requests (on ERROR: the nightly runs).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -770,7 +741,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -888,9 +859,9 @@
    }
   },
   {
-   "id": 9,
+   "id": 7,
    "type": "stat",
-   "title": "Suppressions expiring",
+   "title": "Suppressions due",
    "description": "Suppressions that expire within 14 days (an expired one fails its gate). Click: suppressions.yml.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -898,7 +869,7 @@
    },
    "gridPos": {
     "x": 20,
-    "y": 3,
+    "y": 2,
     "w": 4,
     "h": 4
    },
@@ -1006,7 +977,7 @@
    }
   },
   {
-   "id": 10,
+   "id": 8,
    "type": "table",
    "title": "Open alerts (pages first)",
    "description": "Last 7 days, pages first, then most severe; an advisory the watch tracks stays until it is decided (advisory-decisions.yml). State: the State variable (default Open). Sent to: the latest delivery per channel; pages go through Azure Monitor (see Alert history). The harness's own health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for the response card, When for the run.",
@@ -1016,9 +987,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 7,
+    "y": 6,
     "w": 24,
-    "h": 9
+    "h": 12
    },
    "targets": [
     {
@@ -1297,7 +1268,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -1310,6 +1281,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -1438,7 +1421,7 @@
    ]
   },
   {
-   "id": 11,
+   "id": 9,
    "type": "table",
    "title": "Main branch: what blocks the latest gate run",
    "description": "The checks that failed in each repo's latest gate run on the main branch (deploys are held until it passes), the harness's own checks included: a blocked main needs action whatever blocks it. The latest run in the last 90 days, whatever the time range. Click Check for its response card, Status or Finished for the run, Commit for the commit.",
@@ -1448,9 +1431,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 16,
+    "y": 18,
     "w": 24,
-    "h": 7
+    "h": 8
    },
    "targets": [
     {
@@ -1729,7 +1712,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -1742,6 +1725,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -1852,7 +1847,7 @@
    "links": []
   },
   {
-   "id": 12,
+   "id": 10,
    "type": "table",
    "title": "Open critical and high Dependabot alerts",
    "description": "From EST-07 in the newest nightly. Due: KEV 2 days, critical 7, high 30 (from the day Dependabot found it). Click Package for the alert, Advisory for the advisory, Fix PR for its pull request.",
@@ -1862,9 +1857,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 23,
+    "y": 26,
     "w": 24,
-    "h": 9
+    "h": 14
    },
    "targets": [
     {
@@ -2143,7 +2138,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -2156,6 +2151,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -2242,9 +2249,9 @@
    "links": []
   },
   {
-   "id": 13,
+   "id": 11,
    "type": "table",
-   "title": "Failed security updates (Dependabot could not open a fix)",
+   "title": "Failed Dependabot security updates",
    "description": "Open alerts whose Dependabot security update failed: a person has to update the package. Click Package for the alert.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -2252,9 +2259,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 32,
+    "y": 40,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "targets": [
     {
@@ -2533,7 +2540,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -2546,6 +2553,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -2596,7 +2615,7 @@
    "links": []
   },
   {
-   "id": 14,
+   "id": 12,
    "type": "table",
    "title": "Dependabot security pull requests waiting for approval",
    "description": "From the nightly collector (security_pr rows). Verdict on head: the required \"Final verdict\" check on the pull request's newest commit (DRAFT for a draft run). Click PR or Title for the pull request.",
@@ -2606,9 +2625,9 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 32,
+    "y": 40,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "targets": [
     {
@@ -2887,7 +2906,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -2900,6 +2919,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -2968,7 +2999,7 @@
    "links": []
   },
   {
-   "id": 15,
+   "id": 13,
    "type": "table",
    "title": "Open access findings (GH-ACCESS)",
    "description": "Collaborators, deploy keys, webhooks, apps and runners that are new or still pending since the access baseline (nightly GH-ACCESS), most severe first. Accept an entry or remove the access. Click Entry for the response card, Last run for the run.",
@@ -2978,9 +3009,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 40,
+    "y": 49,
     "w": 24,
-    "h": 7
+    "h": 8
    },
    "targets": [
     {
@@ -3259,7 +3290,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -3272,6 +3303,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -3340,7 +3383,7 @@
    "links": []
   },
   {
-   "id": 16,
+   "id": 14,
    "type": "table",
    "title": "Suppressions expiring in 14 days",
    "description": "An expired suppression fails its gate. Click Id for suppressions.yml, Gate for the response card.",
@@ -3350,9 +3393,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 47,
+    "y": 57,
     "w": 24,
-    "h": 6
+    "h": 8
    },
    "targets": [
     {
@@ -3631,7 +3674,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -3644,6 +3687,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -3712,22 +3767,22 @@
    "links": []
   },
   {
-   "id": 17,
+   "id": 15,
    "type": "row",
    "title": "Advisories",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 53,
+    "y": 65,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 18,
+   "id": 16,
    "type": "table",
-   "title": "Matches by severity (new, high confidence)",
+   "title": "Matches by severity",
    "description": "",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -3735,9 +3790,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 54,
+    "y": 66,
     "w": 8,
-    "h": 8
+    "h": 13
    },
    "targets": [
     {
@@ -4016,7 +4071,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -4029,6 +4084,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -4061,7 +4128,7 @@
    "links": []
   },
   {
-   "id": 19,
+   "id": 17,
    "type": "table",
    "title": "Matches by component (all severities)",
    "description": "Click Advisories for the newest advisory (GitHub advisory, NVD or the feed's own page).",
@@ -4071,9 +4138,9 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 54,
+    "y": 66,
     "w": 16,
-    "h": 8
+    "h": 13
    },
    "targets": [
     {
@@ -4352,7 +4419,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -4365,6 +4432,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -4415,7 +4494,7 @@
    "links": []
   },
   {
-   "id": 20,
+   "id": 18,
    "type": "table",
    "title": "Pages sent (alerts that paged the on-duty person)",
    "description": "",
@@ -4425,9 +4504,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 62,
+    "y": 79,
     "w": 24,
-    "h": 8
+    "h": 10
    },
    "targets": [
     {
@@ -4706,7 +4785,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -4719,6 +4798,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -4829,25 +4920,25 @@
    "links": []
   },
   {
-   "id": 21,
+   "id": 19,
    "type": "row",
    "title": "Identity (Azure alerts)",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 70,
+    "y": 89,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 22,
+   "id": 20,
    "type": "text",
    "title": "About these alerts",
    "gridPos": {
     "x": 0,
-    "y": 71,
+    "y": 90,
     "w": 24,
     "h": 3
    },
@@ -4857,7 +4948,7 @@
    }
   },
   {
-   "id": 23,
+   "id": 21,
    "type": "table",
    "title": "Azure identity and control-plane alerts (30 days)",
    "description": "Azure Resource Graph, subscription from the Subscription variable. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert (acknowledge or close it there).",
@@ -4867,9 +4958,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 74,
+    "y": 93,
     "w": 24,
-    "h": 8
+    "h": 10
    },
    "targets": [
     {
@@ -5146,7 +5237,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -5159,6 +5250,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -5257,7 +5360,7 @@
    ]
   },
   {
-   "id": 24,
+   "id": 22,
    "type": "timeseries",
    "title": "Entra changes on the alert list (AuditLogs)",
    "description": "Needs the Entra export (setup stage B). The panel link opens the Entra audit log.",
@@ -5267,9 +5370,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 82,
+    "y": 103,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "targets": [
     {
@@ -5340,9 +5443,9 @@
    ]
   },
   {
-   "id": 25,
+   "id": 23,
    "type": "table",
-   "title": "Control-plane changes on the alert list (AzureActivity)",
+   "title": "Control-plane changes (AzureActivity)",
    "description": "Needs the Activity Log export (setup stage B). Click Operation for the Activity log of the newest resource it changed.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
@@ -5350,9 +5453,9 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 82,
+    "y": 103,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "targets": [
     {
@@ -5631,7 +5734,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -5644,6 +5747,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -5706,7 +5821,7 @@
    ]
   },
   {
-   "id": 26,
+   "id": 24,
    "type": "table",
    "title": "Escalation steps (escalation Logic App)",
    "description": "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert for the Azure alert.",
@@ -5716,9 +5831,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 90,
+    "y": 112,
     "w": 24,
-    "h": 6
+    "h": 8
    },
    "targets": [
     {
@@ -5997,7 +6112,7 @@
      {
       "matcher": {
        "id": "byRegexp",
-       "options": "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
       },
       "properties": [
        {
@@ -6010,6 +6125,18 @@
        {
         "id": "custom.minWidth",
         "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
        }
       ]
      },
@@ -6064,6 +6191,35 @@
     ]
    },
    "links": []
+  },
+  {
+   "id": 25,
+   "type": "row",
+   "title": "What the words mean",
+   "collapsed": true,
+   "gridPos": {
+    "x": 0,
+    "y": 120,
+    "w": 24,
+    "h": 1
+   },
+   "panels": [
+    {
+     "id": 26,
+     "type": "text",
+     "title": "Glossary",
+     "gridPos": {
+      "x": 0,
+      "y": 121,
+      "w": 24,
+      "h": 18
+     },
+     "options": {
+      "mode": "markdown",
+      "content": "| Word | Means |\n| --- | --- |\n| **PASS** | The check ran and found nothing that blocks. |\n| **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |\n| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |\n| **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |\n| **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date (\"Flips on\"). |\n| **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |\n| **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |\n| **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |\n| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |\n| **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |\n| **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |\n| **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |\n| **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |\n| **Verdict on head / Review** | A pull request's required \"Final verdict\" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |\n| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |\n| **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no \"Final verdict\" or \"Draft verdict\" job: shown as ERROR, never as a pass. |\n| **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |\n| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |\n\nClick a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.\n"
+     }
+    }
+   ]
   }
  ]
 }

@@ -183,7 +183,8 @@ STATUS_MAPPINGS = [{"type": "value", "options": {
     k: {"color": c, "index": i, **({"text": BASELINE_SHOWN} if k == "BASELINE" else {})}
     for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
-LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+LONG_TEXT = "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+ID_COLUMNS = "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"   # ids and names are never cut
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
 
 
@@ -207,6 +208,8 @@ def table_field_config(links: dict[str, tuple[str, str]] | None = None) -> dict:
         {"matcher": {"id": "byRegexp", "options": LONG_TEXT},
          "properties": [{"id": "custom.cellOptions", "value": {"type": "auto", "wrapText": True}},
                         {"id": "custom.minWidth", "value": 220}]},
+        {"matcher": {"id": "byRegexp", "options": ID_COLUMNS},
+         "properties": [{"id": "custom.minWidth", "value": 170}]},
         {"matcher": {"id": "byRegexp", "options": f"/^{LINK_PREFIX}/"},
          "properties": [{"id": "custom.hidden", "value": True}]},
     ]
@@ -598,7 +601,7 @@ ACTION_TILES = [
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""",
          pos(4, 0, 4, 4), "Repos whose latest gate run on the main branch did not pass: deploys are held. The latest run "
          f"in the last {STATE_DAYS} days, whatever the time range. Click: that run.", "GitHub Actions run", state=True),
-    stat("Overdue Dependabot alerts", f"""{VULNS}
+    stat("Overdue alerts", f"""{VULNS}
 {EST07_ERROR}
 {LAST_ROW_STATE}
 vulns
@@ -610,7 +613,7 @@ vulns
          "Dependabot alerts check (EST-07) of a repo is in ERROR or has not run for 3 days, so the count is not known. "
          "Click: Dependabot alerts (on ERROR: the nightly runs).", "Dependabot alerts", state=True,
          error_text="ERROR: no current data"),
-    stat("Critical and high alerts", f"""{VULNS}
+    stat("Critical and high", f"""{VULNS}
 {EST07_ERROR}
 {LAST_ROW_STATE}
 vulns
@@ -621,7 +624,7 @@ vulns
          "Open critical and high Dependabot alerts. ERROR: EST-07 of a repo is in ERROR or has not run for 3 days. "
          "Click: Dependabot alerts (on ERROR: the nightly runs).", "Dependabot alerts", colour="orange", state=True,
          error_text="ERROR: no current data"),
-    stat("Security PRs waiting", f"""{PRS}
+    stat("PRs waiting", f"""{PRS}
 {EST07_ERROR}
 {PRS_ERROR}
 {LAST_ROW_STATE}
@@ -634,7 +637,7 @@ prs
          "EST-07 (which says which pull requests fix an alert), is in ERROR or 3 days old. Click: open Dependabot "
          "pull requests (on ERROR: the nightly runs).", "Dependabot pull requests", colour="orange", state=True,
          error_text="ERROR: no current data"),
-    stat("Suppressions expiring", f"""{LAST_ROW_STATE}
+    stat("Suppressions due", f"""{LAST_ROW_STATE}
 {T}
 {STATE_TIME}
 | where RecordType == "suppression_expiring"
@@ -730,7 +733,7 @@ vulns
           "Click Package for the alert, Advisory for the advisory, Fix PR for its pull request.", dashboard_time=False,
           links={"Package": ("link_alert", "Dependabot alert"), "Advisory": ("link_advisory", "Advisory"),
                  "Fix PR": ("link_pr", "Pull request")}),
-    table("Failed security updates (Dependabot could not open a fix)", f"""{VULNS}
+    table("Failed Dependabot security updates", f"""{VULNS}
 vulns
 | where state == "Open" and isnotempty(update_error)
 | order by Rank asc, due asc
@@ -808,7 +811,7 @@ HEALTH_TILES = [
 | summarize Value = count(), link_value = take_any({GH}, "/actions/runs/", run_id))""", pos(8, 0, 4, 4),
          "Nightly collectors (Dependabot pull requests, Actions runs) whose latest run could not read GitHub. "
          "Click: that run.", "GitHub Actions run"),
-    stat("Delivery failures (7 days)", f"""{LAST_ROW}
+    stat("Failed deliveries", f"""{LAST_ROW}
 {T}
 | where TimeGenerated > ago(7d)
 | where RecordType == "delivery" and outcome == "failed"
@@ -878,7 +881,7 @@ HEALTH = [
           "not run. Click Last for the run.", dashboard_time=False, links={"Last": RUN_LINK, "Status": RUN_LINK}),
     # getschema reads the table definition, so this works on an install whose table predates 3.3.0
     # (a panel that names a missing column fails with "Failed to resolve" instead of showing why).
-    stat("Results schema: 3.3.0 columns missing", f"""{LAST_ROW}
+    stat("Missing columns", f"""{LAST_ROW}
 {T}
 | getschema
 | where ColumnName in ({", ".join(f'"{c}"' for c in SCHEMA_330)})
@@ -982,7 +985,7 @@ HEALTH = [
 GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue")]
 
 ACTIVITY_TILES = [
-    stat("Pull request gate runs", f"""{PR_RUNS}
+    stat("Gate runs", f"""{PR_RUNS}
 | where event == "pull_request"
 | summarize Value = count(), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=event%3Apull_request"))""",
          pos(0, 0, 4, 4), "pr-gate runs on pull requests in the time range. Click: those runs.", "Workflow runs",
@@ -992,7 +995,7 @@ ACTIVITY_TILES = [
 | summarize Value = round(100.0 * countif(Gate == "BLOCKED") / count(), 0), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=is%3Afailure"))""",
          pos(4, 0, 4, 4), "Share of full pull request gate runs that blocked. Click: failed runs.", "Failed runs",
          warn_at=30, colour="orange", unit="percent"),
-    stat("Gate minutes, last 30 days", f"""{T}
+    stat("Gate minutes (30d)", f"""{T}
 | where TimeGenerated > ago(32d)
 | where RecordType == "workflow_run" and workflow == "pr-gate"
 {F_REPO}
@@ -1001,17 +1004,17 @@ ACTIVITY_TILES = [
 | summarize Value = sum(billable_minutes), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""",
          pos(8, 0, 4, 4), "Estimated Actions minutes of the pr-gate workflow (each job rounded up to a whole minute). Above "
          "about 2,000 a month: see the gate restructure note in TODO.md.", "Workflow runs", warn_at=2000, colour="yellow"),
-    stat("Draft share of gate minutes %", f"""{PR_RUNS}
+    stat("Draft share %", f"""{PR_RUNS}
 | summarize Value = round(100.0 * sumif(billable_minutes, mode == "draft") / sum(billable_minutes), 0),
     link_value = take_any({GH}, "/actions/workflows/pr-gate.yml"))""", pos(12, 0, 4, 4),
          "Minutes of draft runs (quick checks only) out of all pull request gate minutes.", "Workflow runs",
          warn_at=1_000_000, colour="blue", unit="percent"),
-    stat("Runs without archive", f"""{PR_RUNS}
+    stat("Missing archives", f"""{PR_RUNS}
 | where overall in ("MISSING", "UNKNOWN")
 | summarize Value = count(), link_value = take_any(run_url)""", pos(16, 0, 4, 4),
          "pr-gate runs whose run archive could not be read (expired, missing or not valid): counted as ERROR, never as "
          "a pass. Click: such a run.", "GitHub Actions run", colour="orange"),
-    stat("Dependabot PRs merged", f"""{T}
+    stat("Dependabot merged", f"""{T}
 {F_TIME}
 | where RecordType == "security_pr" and isnotnull(merged_at)
 {F_REPO}
@@ -1113,7 +1116,7 @@ union (p | where $__timeFilter(opened_at) | summarize PRs = count() by TimeGener
 # ---------------------------------------------------------------------------------------------- Advisories
 
 ADVISORIES = [
-    table("Matches by severity (new, high confidence)", f"""{T}
+    table("Matches by severity", f"""{T}
 {F_TIME}
 | where RecordType == "alert" and isnotempty(advisory_id) and status == "FAIL" and confidence == "high"
 {F_REPO}
@@ -1179,7 +1182,7 @@ alertsmanagementresources
 | summarize Events = count() by bin(TimeGenerated, 1d), OperationName
 | order by TimeGenerated asc""", pos(0, 11, 12, 8), "Needs the Entra export (setup stage B). The panel link opens "
          "the Entra audit log.", header_links=[("Entra audit log", ENTRA_AUDIT_URL)]),
-    table("Control-plane changes on the alert list (AzureActivity)", f"""AzureActivity
+    table("Control-plane changes (AzureActivity)", f"""AzureActivity
 | where $__timeFilter(TimeGenerated)
 | where ActivityStatusValue in~ ("Success", "Succeeded")
 | where OperationNameValue in~ ("MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE", "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE",
@@ -1335,7 +1338,7 @@ LAYOUT = "rows"
 
 
 
-# Each dashboard: tiles, top panels, then one open row per section. A folded glossary row first.
+# Each dashboard: tiles, top panels, then one open row per section, then the folded glossary row last.
 SPECS = {
     "action": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Identity (Azure alerts)", IDENTITY)]),
     "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS)]),
@@ -1343,21 +1346,55 @@ SPECS = {
 }
 
 
+# Heights (grid units, 24 columns wide) by panel title: a table shows its usual rows without paging
+# (about 12 visible at most, then it pages), from expected maxima and not from today's counts. Panels
+# of one grid row share the tallest height, so a row has no gaps. A table the list does not name is
+# at least MIN_TABLE_H high.
+MIN_TABLE_H = 8
+HEIGHTS = {
+    "Open alerts (pages first)": 12, "Main branch: what blocks the latest gate run": 8,
+    "Open critical and high Dependabot alerts": 14, "Failed Dependabot security updates": 9,
+    "Dependabot security pull requests waiting for approval": 9, "Matches by severity": 13,
+    "Matches by component (all severities)": 13, "Pages sent (alerts that paged the on-duty person)": 10,
+    "Azure identity and control-plane alerts (30 days)": 10, "Entra changes on the alert list (AuditLogs)": 9,
+    "Control-plane changes (AzureActivity)": 9,
+    "Heartbeat: latest run and last success per workflow and repo": 12,
+    "Nightly collectors (rows for the dashboards)": 6, "Missing columns": 6, "Latest status per check": 14,
+    "Harness version and update health": 6, "Update jobs (Dependabot must run every week)": 9,
+    "Pinned components (everything the harness runs, from harness/versions.yml)": 14,
+    "Run durations and estimated minutes per workflow": 12, "Recent pull request gate runs": 12,
+}
+
+
+def fit(items: list[dict], y0: int) -> tuple[list[dict], int]:
+    """Place panels from y0: one grid row per original y, all of its panels as tall as the tallest."""
+    groups: dict[int, list[dict]] = {}
+    for p in items:
+        groups.setdefault(p["gridPos"]["y"], []).append(p)
+    out, y = [], y0
+    for _, g in sorted(groups.items()):
+        h = max(HEIGHTS.get(p["title"], max(p["gridPos"]["h"], MIN_TABLE_H) if p["type"] in ("table", "timeseries")
+                            else p["gridPos"]["h"]) for p in g)
+        for p in sorted(g, key=lambda p: p["gridPos"]["x"]):
+            out.append(dict(p, gridPos=dict(p["gridPos"], y=y, h=h)))
+        y += h
+    return out, y
+
+
 def layout(key: str) -> list[dict]:
     tiles, top, sections = SPECS[key]
-    glossary = row("What the words mean", 0, collapsed=True)
-    glossary["panels"] = [text("Glossary", GLOSSARY, pos(0, 1, 24, 18))]
     nav = nav_panel(key)
-    panels = [glossary, dict(nav, gridPos=dict(nav["gridPos"], y=1))]
-    for p in [*tiles, *top]:
-        panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + 3)))
-    y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
+    panels = [dict(nav, gridPos=dict(nav["gridPos"], y=0))]
+    placed, y = fit([*tiles, *top], 2)
+    panels += placed
     for title, items in sections:
         panels.append(row(title, y))
-        y += 1
-        for p in items:
-            panels.append(dict(p, gridPos=dict(p["gridPos"], y=p["gridPos"]["y"] + y)))
-        y = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in panels)
+        placed, y = fit(items, y + 1)
+        panels += placed
+    # Last: the portal gives every panel after a row to that row, so a folded row first would swallow the rest.
+    glossary = row("What the words mean", y, collapsed=True)
+    glossary["panels"] = [text("Glossary", GLOSSARY, pos(0, y + 1, 24, 18))]
+    panels.append(glossary)
     return panels
 
 

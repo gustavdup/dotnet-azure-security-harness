@@ -37,13 +37,13 @@ def query(p):
 
 
 STATE_PANELS = {
-    "action": ["Open page alerts", "Main blocked", "Overdue Dependabot alerts", "Critical and high alerts",
-               "Security PRs waiting", "Suppressions expiring", "Main branch: what blocks the latest gate run",
+    "action": ["Open page alerts", "Main blocked", "Overdue alerts", "Critical and high",
+               "PRs waiting", "Suppressions due", "Main branch: what blocks the latest gate run",
                "Suppressions expiring in 14 days"],
     "health": ["Checks in ERROR", "Tokens expiring", "Components behind"],
 }
-SOURCE_TILES = {"Overdue Dependabot alerts": ["est07Error"], "Critical and high alerts": ["est07Error"],
-                "Security PRs waiting": ["prsError", "est07Error"]}
+SOURCE_TILES = {"Overdue alerts": ["est07Error"], "Critical and high": ["est07Error"],
+                "PRs waiting": ["prsError", "est07Error"]}
 
 
 @pytest.mark.parametrize("key, title", [(k, t) for k, ts in STATE_PANELS.items() for t in ts])
