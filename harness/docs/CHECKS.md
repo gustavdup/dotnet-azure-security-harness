@@ -145,7 +145,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 - **When:** Nightly
 - **Detail:** GitHub security alerts summary
-- **Owner:** [Security owner]; response card `secret-found`
+- **Owner:** [Security owner]; response card `vulnerable-dependency`
 
 ### New advisories for our stack
 

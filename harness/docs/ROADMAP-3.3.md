@@ -4,11 +4,11 @@
 
 3.3 finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); open work and deferred ideas in [TODO.md](TODO.md).
 
-3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to rg-harness-app. rg-harness-app is upgraded once, after the 3.3.0 tag (see the last section); until then the 3.3 Azure checks run in the fresh-install resource group.
+3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to the test install's resource group. That install is upgraded once, at the release candidate commit before the 3.3.0 tag (owner decision of 16 December, replacing "after the tag"; see the last section); until then the 3.3 Azure checks run in the fresh-install resource group.
 
 The numbers in brackets are the 3.2.0 scope items (design review, December 2026).
 
-Every item is tested before release on real pull requests in the test app (harness pinned to the release candidate commit) and, where it sends or shows data, in Azure (resource group rg-harness-app). Azure changes deploy before the release that sends the rows.
+Every item is tested before release on real pull requests in the test app (harness pinned to the release candidate commit) and, where it sends or shows data, in Azure (the test install's resource group). Azure changes deploy before the release that sends the rows.
 
 ## A. Finish and remove leftovers
 
@@ -33,9 +33,9 @@ Every item is tested before release on real pull requests in the test app (harne
 - **Draft pull requests are not red.** On a draft, the caller's gate job reports under its own name, `Draft verdict` (green or red on the quick checks only), and the required check is not reported, so the merge box shows it as expected and waiting, never as passed. It is never made green, neutral or skipped on a draft, because GitHub counts all three as passing for a required check. The draft summary says in plain words that the full checks run when the pull request is marked ready for review and that merging needs them. WF-01 accepts only this exact name form in the caller template.
 - `checks.yml` gains `title`, `protects`, `tool`, `group` and `internal` per check. `protects` is the "which gap it closes" column the brief asked for. The verdict rows carry them; the comment, the job summary, notify (`alert_title`) and the dashboards show the title with the id in small text.
 - The check tables in `harness/README.md`, SETUP-GUIDE and the checks reference are rewritten from `checks.yml`: plain title and what it protects against first, the tool (NuGet Audit, Semgrep, Gitleaks, Checkov) and the id in a smaller column. A unit test keeps the README table in step with `checks.yml`.
-- The example security tests drop the T01 to T04 prefixes. The old fix-hint keys are removed (no installs used them).
+- The example security tests drop the T01 to T04 prefixes. The old fix-hint keys are removed (no installs used them; a test checks that none is left).
 
-**Test plan:** a draft pull request shows `Draft verdict` and the required `Final verdict` as expected (not failed, not passed), and ready for review always produces the required check from a full run (reproducers: a skipped, neutral or renamed job never passes the required check; the draft flag cannot be forged from pull request content). Every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; old fix-hint keys resolve. Test app: one clean pull request (one `Final verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
+**Test plan:** a draft pull request shows `Draft verdict` and the required `Final verdict` as expected (not failed, not passed), and ready for review always produces the required check from a full run (reproducers: a skipped, neutral or renamed job never passes the required check; the draft flag cannot be forged from pull request content). Every check has a title, protects line and group; the job-name map in `prcomment.py` matches the workflow job names; no old fix-hint key is left. Test app: one clean pull request (one `Final verdict`, plain job names) and one with a planted secret (the row reads "Secrets in code", PR-04 in small text). Azure (fresh-install resource group): a main-branch failure row carries the new `alert_title`; `harness-verdict-failed-main` still fires.
 
 ### Pull request comment (6, 8)
 
@@ -53,11 +53,13 @@ Check in a real alert e-mail and in the portal that each rule's display name and
 ## C. Prove it works
 
 - **Fresh install with Azure on.** After A and B: a clean agent installs the release candidate into a new, temporary product repo using only SETUP-GUIDE, runs `setup.sh` into a new resource group with exports on, and confirms rows, the existing dashboard and every alert rule. Doc findings are fixed before release.
-- **Upgrade test (GitHub side).** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the baseline apply on both repos. The Azure side of the upgrade is tested once, after the 3.3.0 tag.
+- **Upgrade test (GitHub side).** The test app and the harness repo itself go from 3.2.x to 3.3 using only the CHANGELOG, including the baseline apply on both repos. The Azure side of the upgrade is tested once, on the test install at the release candidate commit, before the tag.
 - **Teardown test.** The fresh-install resource group is removed by tag; nothing is left behind (rules, exports, federated credentials, role assignments).
 - **Open checks closed.** Activity Log rows arrive in the workspace (export created in 3.1.3, not yet seen); the "Verify while building" list below.
 
 ## D. Docs for the team
+
+Not shipped in 3.3.0 (moved to [TODO.md](TODO.md), section 2): the first two items below. The lists pass did ship.
 
 - **One-page quick start for developers:** what the gate does, drafts versus ready for review, what to do when blocked, who to ask.
 - **SETUP-GUIDE trimmed** (about 1,300 lines): install path first, reference material after; BUILD-NOTES pruned to what is still true.
@@ -91,10 +93,10 @@ The brief lists MFA on the Git platform as P0. Access drift is who or what can g
 - An endpoint the token cannot read reports ERROR or NOT_CONFIGURED with the permission it needs, never PASS.
 - Findings show in the nightly summary and Azure rows like the other estate checks, with fix hints and a `checks.yml` entry.
 
-**Test plan:** detection unit tests from recorded fixtures (read-only calls on the real repos; nothing is created); a reproducer that a token which cannot read never passes; on the test repos, the first nightly records the baseline and a later run with no change reports nothing new. Azure: the rows arrive after the rg-harness-app upgrade.
+**Test plan:** detection unit tests from recorded fixtures (read-only calls on the real repos; nothing is created); a reproducer that a token which cannot read never passes; on the test repos, the first nightly records the baseline and a later run with no change reports nothing new. Azure: the rows arrive after the test install's upgrade.
 
 - **Fresh install:** the 3.3 fresh-install steps cover the dashboards and the access drift check (setup.sh, three dashboards with data, header links, the access check's baseline run).
-- **Azure upgrade of rg-harness-app (after the 3.3.0 tag).** One upgrade from the 3.1.3 install straight to 3.3.0 using only the CHANGELOG: `setup.sh --adopt`, the full setup (results schema level 3, alert rules, three dashboards), `--add-repo` for each repo; setup sets `HARNESS_AZURE_SCHEMA` to 3 on every connected repo. Check: `vuln_alert`, collector and access drift rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
+- **Azure upgrade of the test install (before the 3.3.0 tag, at the release candidate commit).** One upgrade from the 3.1.3 install straight to 3.3.0 using only the CHANGELOG: `setup.sh --adopt`, the full setup (results schema level 3, alert rules, three dashboards), `--add-repo` for each repo; setup sets `HARNESS_AZURE_SCHEMA` to 3 on every connected repo. Check: `vuln_alert`, collector and access drift rows arrive, the overdue rules fire once for an overdue fixture, every dashboard panel shows data, Activity Log rows arrive.
 
 ## Verify while building
 

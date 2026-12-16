@@ -104,7 +104,7 @@ workflows:
       - { id: EST-06, name: "Default-branch dependency rescan",  owner: "[Dev lead]",       card: vulnerable-dependency,
           title: "Vulnerable packages on main", group: "Dependencies", tool: "NuGet Audit", internal: false,
           protects: "New advisories for packages already merged to main" }
-      - { id: EST-07, name: "GitHub security alerts summary",    owner: "[Security owner]", card: secret-found,
+      - { id: EST-07, name: "GitHub security alerts summary",    owner: "[Security owner]", card: vulnerable-dependency,
           title: "Open GitHub security alerts", group: "Dependencies", tool: "GitHub security alerts", internal: false,
           protects: "Dependabot, secret scanning and code scanning alerts left open past their due date" }
       - { id: GH-BASELINE, name: "Repo settings baseline (repo-baseline verify)", owner: "[Security owner]", card: gate-drift,

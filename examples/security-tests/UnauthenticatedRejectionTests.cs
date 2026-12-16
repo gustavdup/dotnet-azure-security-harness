@@ -63,7 +63,7 @@ public class UnauthenticatedRejectionTests
         var notAllowlisted = anonymous.Where(name => !allowlist.Contains(name)).OrderBy(n => n).ToList();
         notAllowlisted.ShouldBeEmpty(
             "these methods can be called without authentication. Add [AbpAuthorize] or, if anonymous access is intended, " +
-            "add them to Security/anonymous-allowlist.txt with a reason");
+            "add them to Security/anonymous-allowlist.txt with a reason and an active PR-05 entry in .harness/suppressions.yml");
     }
 
     [Fact]

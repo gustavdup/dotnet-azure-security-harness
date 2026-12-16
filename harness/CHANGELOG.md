@@ -30,6 +30,11 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   gate: PR #12 (full checks)". The check tables in the README, SETUP-GUIDE and the new
   [docs/CHECKS.md](docs/CHECKS.md) are generated from `checks.yml`
   (`python -m harnesslib.checktable`). The example security tests drop the T01 to T04 prefixes.
+  The harness repo's own workflows and the shared ones say so in their names (for example
+  "Security gate: harness repo (pull requests and main)" and "Security gate (shared, called by
+  product repos)"); the product caller templates keep their names, except the full scan caller,
+  now "Full security scan (run by hand)". Files, job ids and check names are unchanged. The
+  harness README has a Workflows table.
 - **Pull request comment.** "PASSED WITH n WARNINGS: nothing blocks yet" with the warnings table
   open, one annotation per warned check and the `harness: warnings` label. One grouped table
   (Check, Protects against, Mode, Result). Plain fix text. Run history inside the one comment:
@@ -45,8 +50,10 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   invitations, teams, deploy keys, webhooks (host only), organisation apps and self-hosted
   runners. Access added after the first run is a finding: high (admin, maintain, write, a write
   key, a webhook, an app, a runner) blocks, the rest warns, every night until removed or accepted
-  in `accepted-access.yml` (owner, approver, expiry). repo-baseline verify adds
-  `access.two_factor_required` (NOT_CONFIGURED on a personal account, never PASS).
+  in `accepted-access.yml` (owner, approver, expiry). The first night records a baseline; commit
+  the `baseline_recorded_at` line it gives before the second night, which is FAIL
+  `baseline_marker_missing` without it. repo-baseline verify adds `access.two_factor_required`
+  (NOT_CONFIGURED on a personal account, never PASS).
 - **BASELINE, a quiet first-run state.** GH-ACCESS's first run and a feed the advisory watch has
   never read record a baseline: status BASELINE, verdict exit code 5, no Teams post, no alert
   opened or resolved, shown in blue as "baseline recorded". It is never PASS and never hides a FAIL
@@ -57,16 +64,23 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
 - **Release flow with SBOM and attestation.** `release.yml` runs in two steps by hand on `main`,
   each approved in the `harness-release` environment. `build` checks that the main commit was
   merged through a pull request whose "Final verdict" passed, that VERSION and this file match,
-  and that neither the tag nor the image tag exists; it then builds, pushes, writes a CycloneDX
-  SBOM (Syft, pinned in `harness/images/syft/`) and attests the build provenance and the SBOM.
-  `publish` verifies the tag (one commit on that main commit, changing only the image pins to the
-  attested digest) and creates the GitHub release with the SBOM. The workflow never creates or
-  pushes a tag. A private repo without attestations sets `attestation: unavailable` with a reason
-  in `harness/config/release.yml` (NOT_CONFIGURED, never PASS). See harness README "Releasing the
-  harness" and "Verifying a harness release".
-- **Tag ruleset.** repo-baseline manages a `v*` tag ruleset: tags cannot be moved or deleted;
-  `restrict_creation` limits who can create one, and `tag_ruleset.admin_bypass` makes the
-  repository admin the only bypass actor (this repo sets both).
+  and that neither the tag nor the image tag exists (through the API; a private repo with
+  `attestation: required` stops here). It builds and pushes under a staging tag `rc-<commit>`,
+  writes a CycloneDX SBOM (Syft, pinned in `harness/images/syft/`), attests the build provenance
+  and the SBOM, checks them, and only then adds the version tag to the image. It prints the tag
+  commands as one chain that verifies before it pushes. `publish` verifies the tag (one commit on
+  that main commit, changing only the image pins to the attested digest) and creates the GitHub
+  release with two assets, `harness-X.Y.Z.ref.txt` (the pinned image reference) and the SBOM; the
+  `built` row reads the release asset once the build artifact has expired (90 days). The workflow
+  never creates or pushes a git tag. A private repo without attestations (they need GitHub
+  Enterprise there) sets `attestation: unavailable` with a reason in `harness/config/release.yml`
+  (NOT_CONFIGURED, never PASS; the release notes say "Not attested"). See harness README
+  "Releasing the harness" and "Verifying a harness release".
+- **Tag rulesets.** repo-baseline manages two `v*` tag rulesets: one blocks update, deletion and
+  force push with no bypass actor, so nobody, an admin included, can move or delete a release tag
+  (`ruleset.tag.floor`); the other (`creation_name`) holds only the creation rule, and with
+  `restrict_creation` and `admin_bypass` the repository admin is the only one who can create a
+  release tag (this repo sets both).
 - **repo-baseline floor.** A baseline below the floor is refused: "Final verdict" required from
   GitHub Actions (15368), at least one approval, code owner review, approval of the last push,
   stale approvals dismissed, force push and deletion blocked, tags protected, a read-only Actions
@@ -83,8 +97,9 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   `kev_canary`. A baseline run never absorbs a KEV or paging match. A high-confidence match under
   an escalating rule (N-9) is tracked as an `advisory_item` until a decision in
   `<settings>/advisory-decisions.yml` closes it, so the overdue rule escalates it. Each open,
-  unsuppressed KEV-listed Dependabot alert pages once (EST-07, source `dependabot-kev`). The watch
-  saves its state only after every channel delivered. Fortinet CSAF is re-read when the advisory
+  unsuppressed KEV-listed Dependabot alert pages once while it stays open (EST-07, source
+  `dependabot-kev`; once more after the notify state is lost). The watch saves its state only
+  after every channel delivered. Fortinet CSAF is re-read when the advisory
   changes. Every redirect hop is checked against the feed allowlist, with a size cap and deadline.
 - **Analyser canary and HX-SUPPRESS silencing routes.** The build compiles two canary files into
   every C# project; a project without both canary warnings makes PR-01-CA ERROR
@@ -98,7 +113,8 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   publishing and key operations, and more ways to blind the alerts; W-4b and W-4c fire when
   AuditLogs or AzureActivity go silent. A pr-gate push to main whose verdict died before its
   archive still reaches Teams and Azure (`verdict_missing`, rule `main-verdict-missing`). Every
-  scheduled rule overlaps its interval by 5 minutes.
+  scheduled rule overlaps its interval by 5 minutes. The missed-run rules alert per repo, so one
+  repo that still sends rows no longer hides another that stopped.
 - **Leftovers finished.** One alert routing file (`alert-routes.yml`, section `advisory_watch`;
   `paging-rules.yml` is gone). Rollout values outside the lock table, the 3.1.x dependabot group
   shape, `max_age_days_high` and the WF-01 mode carried to WF-02 are refused. PR-02-HX findings
@@ -121,8 +137,9 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
 - **I6** A release ties a reviewed main commit to the attested image it pins.
 - **I7** verify compares the whole ruleset `conditions` (an excluded default branch is FAIL).
 - **I8** The repo-baseline floor, with a plan diff against the live rulesets.
-- **I9** A new advisory match is marked seen only after delivery; a failed Azure login no longer
-  skips Teams.
+- **I9** The watch state is saved only after notify delivered every alert (Teams, and Azure when
+  it is on), and notify records "open" per channel, so a match that did not reach a channel is sent
+  again; a failed Azure login no longer skips Teams.
 - **I10** Fortinet CSAF is re-read when the advisory is revised.
 - **I11** KEV joins on CVE; the manifest spellings match real KEV entries; EST-01 has a canary.
 - **I12** `setup.sh` never adopts, changes or deletes a diagnostic setting it did not create.
@@ -169,35 +186,56 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
 - Copy every caller from `harness/templates/caller/` of 3.3.0. A pin-only bump (for example from
   Dependabot) fails WF-01, which always blocks: the `verdict` job's name expression, `name:
   Security checks` and the workflow `name:` / `run-name:` lines changed.
+- Callers must grant `packages: read` (the templates always did); a hand-written caller without it
+  fails to start.
+- A caller pinned to a harness commit that is not a release (a release candidate included) makes
+  HX-VERSIONS FAIL `harness_pin_not_release`: a red nightly.
 - The required check is "Final verdict". The ruleset and the callers change together; pull
   requests opened before the switch stay blocked until they merge the default branch. Dependabot
   auto-merge refuses until the ruleset requires "Final verdict".
-- WF-01 refuses `checks: write`, `statuses: write` and `write-all` on any job, and any job name
-  that could render as "Final verdict" or `verdict`.
+- WF-01 refuses `checks: write`, `statuses: write` and `write-all` on any job and at the workflow's
+  top level (no baseline accepts it), and any job name that could render as "Final verdict" or
+  `verdict`.
 - A committed `harness-out/` or `harness-state/` folder fails every harness job.
 - The comment job no longer checks out the repo when the harness image is pinned.
 
 **Settings files (`.harness/`)**
+- `stack-manifest.yml` is required in a product repo. Without it HX-POLICY blocks every pull
+  request, and `path stack-manifest.yml` and EST-01 report a configuration error; the example
+  manifest is used only in the harness repo. Unknown component or `match` keys are a configuration
+  error. A manifest with no `kev_canary` makes EST-01 ERROR `kev_canary_missing`.
+- `alert-routes.yml`, `advisory-decisions.yml` and `stack-manifest.yml` are checked on every pull
+  request (HX-POLICY): a 3.2.x `alert-routes.yml` blocks the upgrade pull request with the line to
+  change, where before it merged green and broke notify.
 - `rollout.yml`: values outside the lock table are a configuration error (CONFIG_ERROR, exit 3),
   no longer "Mode forced". WF-01 is `block` only and its mode no longer carries to WF-02.
 - `alert-routes.yml`: `github.infra_route` is `github.error_route`; paging rules move into a new
   `advisory_watch` section (with `error:`, was `infra:`); `github.notify_escalation` is gone; a
-  `page_when` rule without `kev: true` is refused. `paging-rules.yml` is refused.
+  `page_when` rule without `kev: true` is refused. `paging-rules.yml` is refused. An unknown route
+  word or a bad `retry.max_attempts` is a configuration error (exit 3).
 - `estate.yml`: `github_alerts.max_age_days_high` is refused (use `deadlines`). With EST-05 on,
-  every app needs `expected_runtime`.
+  every app needs `expected_runtime`. EST-04 (off by default) is ERROR `watched_section_missing`
+  when a watched section is missing, and multi-VDOM backups are ERROR until they are read.
 - `.github/dependabot.yml`: the 3.1.x three-group app shape is refused (WF-01); an app job with
   version updates uses `app_open_pull_requests_limit` (default 3), never the shared limit.
-- `suppressions.yml`: PR-01-CA and PR-05 entries are applied. PR-05 entries may last up to 365
-  days whatever their severity.
-- New files: `accepted-access.yml` (GH-ACCESS, with an optional `baseline_recorded_at`) and
-  `advisory-decisions.yml` (harness default `decisions: []`).
+- `suppressions.yml`: PR-01-CA, PR-05 and PR-04-KEYS entries are applied. PR-05 entries may last up
+  to 365 days whatever their severity. A suppression whose approver is its owner, or whose life is
+  over the cap, is applied nowhere (it was already an HX-POLICY error).
+- `guard.yml` `key_file_allowlist`: each line needs an active PR-04-KEYS suppression (`finding`:
+  the repo-relative path, `approved_by` required); a line without one fails HX-SUPPRESS, and the
+  key file fails PR-04-KEYS.
+- `app.yml`: a value with a line break or another control character is a configuration error.
+- New files: `accepted-access.yml` (GH-ACCESS; `baseline_recorded_at` required from the second
+  night) and `advisory-decisions.yml` (harness default `decisions: []`).
 - CODEOWNERS must give a real owner to `/.github/`, the baseline config and every settings file
   (`codeowners.floor`).
 
 **Stricter checks on the code**
 - Silencing a security analyser rule in code or config fails HX-SUPPRESS unless an active
   PR-01-CA suppression covers it. A bare `#pragma warning disable` always fails: name the ids.
-  `AnalysisLevel` must be `latest` or `preview` (optionally with a mode), never a version number.
+  A `SuppressMessage` whose rule id is not a literal, and a property or item reference (`$(...)`,
+  `@(...)`, `%(...)`) in `NoWarn` or `WarningsNotAsErrors`, fail too. `AnalysisLevel` must be
+  `latest` or `preview` (optionally with a mode), never a version number.
 - A solution project whose build does not run the security analysers is PR-01-CA ERROR. The build
   forces the analysers on.
 - Each login allowlist line (`anonymous_allowlist_file`, product `harness_anonymous_allowlist`)
@@ -206,23 +244,40 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   file it did not scan, or parsed only in part (beyond a short span with no string), makes PR-02
   ERROR.
 - PR-02-HX findings are never backlog: a `harness-*` finding in `semgrep.baseline.json` blocks.
-- PR-07-BASICAUTH: a site it cannot parse is ERROR.
+- A vulnerable package listing that reports `problems` makes PR-01 and PR-01-MED ERROR
+  `vulnerable_package_list_missing`.
+- PR-07-BASICAUTH: a site it cannot parse is ERROR, and deployment slots need both basic-auth
+  policies set to `allow: false`.
+- A result file with a key given twice is refused.
 - The example security tests and their fix-hint keys lost the T01 to T04 prefixes.
 
 **repo-baseline**
-- A `baseline.toml` below the floor is a configuration error for `plan`, `apply` and `verify`
-  (verify writes FAIL `config_below_floor`). A one-person repo needs `single_maintainer = true`
-  and `single_maintainer_reason`. A `[dependabot]` section is refused.
+- A `baseline.toml` below the floor is a configuration error for `plan` (with or without
+  `--apply`) and `verify` (verify writes FAIL `config_below_floor`). A one-person repo needs
+  `single_maintainer = true` and `single_maintainer_reason`. A `[dependabot]` section is refused.
+- Release tags are two rulesets: `[tag_ruleset]` gains `creation_name`; `block_update`,
+  `block_deletion` and `block_force_push` are part of the floor and their ruleset never has a
+  bypass actor; `admin_bypass` applies to the creation ruleset only and needs
+  `restrict_creation = true`. Tag patterns with `[...]` classes are refused. New verify rows
+  `ruleset.tag.floor` and `ruleset.tag_creation.*`.
+- A product `baseline.toml` sets `settings_path_in_repo = ""` (3.3.0 as first built wrote
+  `harness/config`).
 - `--apply` refuses weaker diffs and unknown live rules without `--allow-weaker` /
   `--drop-unknown-rules`.
 - New verify rows (see "What is new"); a repo that was green can FAIL on
-  `repo.delete_branch_on_merge` until `apply` runs. A private free-plan repo without rulesets is
-  ERROR, or NOT_CONFIGURED with `rulesets_unavailable_reason`; never PASS.
-- The verify token needs **Contents: read** (CODEOWNERS) and **Webhooks: read** (GH-ACCESS);
-  organisation repos also need **Administration: read** at organisation level, or
-  `[access] require_two_factor = false`.
+  `repo.delete_branch_on_merge` until `plan --apply` runs. `env.harness-main.floor` is checked
+  even when the config lists no environments. A private free-plan repo without rulesets is ERROR,
+  or NOT_CONFIGURED with `rulesets_unavailable_reason`; never PASS.
+- The verify token needs the full reader list (`harnesslib.tokens.READER_PERMISSIONS`), all
+  read: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks,
+  Code scanning alerts, Secret scanning alerts and Dependabot alerts. New in 3.3.0: Contents
+  (CODEOWNERS and `codeowners/errors`), Metadata (collaborators, for `single_maintainer`),
+  Webhooks and Actions (GH-ACCESS). Organisation repos also need **Administration: read** at
+  organisation level, or `[access] require_two_factor = false`.
+- `init` writes `prevent_self_review = false` when no prod reviewer is given.
 - `oidc --subject-only` exits 2 when it cannot read the subject from GitHub (`--allow-assumed`
-  prints the guess).
+  prints the guess). Federated credentials created from now on (by `oidc` and `setup.sh`) have an
+  8-character hash suffix; existing ones keep their names.
 
 **Status words, exit codes and Azure**
 - `INFRA` is `ERROR` in results, the verdict, reports, payloads, routes, Azure rows and
@@ -232,34 +287,64 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   your own that wraps a scheduled run must too. pr-gate passes only on 0.
 - Alert payload contract 2.0 (status PASS, FAIL, ERROR, BASELINE); a 1.0 payload is refused. A
   Teams retry left by 3.2.x is reported once as a final delivery failure.
+- The notify state has a new shape (`delivered` per channel, `last_seen`, pending `state` and
+  `route`) and no migration: an earlier entry counts as delivered nowhere. A page that reaches no
+  channel keeps notify at exit 2. A Teams post that keeps failing is a final failure on every run
+  from `retry.max_attempts` on, until Teams takes it.
+- The watch's per-feed status rows are `RecordType result`, not open alerts (the Grafana "Open
+  alerts" table and the HTML dashboard's alert list no longer show them); one-off notices are
+  alert rows with no state.
+- The heartbeat does not ping on a configuration error, a crash, or notify exit 3.
 - Azure results schema level 3. Below it, notify and the collectors send nothing to Azure and
   fail, naming `HARNESS_AZURE_SCHEMA`.
 - Dashboards read ERROR only (no display map); `rollout_notes` is gone from the verdict JSON; a
   gate run from a caller older than 3.3.0 is MISSING (ERROR) on the dashboards.
 - `setup.sh`: fails (was a warning) when `harness-main` is not limited to the default branch;
-  unattended runs need `SUBSCRIPTION_ID` and `RESOURCE_GROUP` in `setup.env`; a tenant mismatch
-  stops; never touches a diagnostic setting it did not create (`--adopt` no longer records one);
-  teardown with `--yes` needs `--confirm-group` and deletes by exact name or tag only. Inline
-  Python runs with `-I`.
+  stops when a repo already holds its own `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
+  `AZURE_SUBSCRIPTION_ID` (teardown deletes only values it wrote); unattended runs need
+  `SUBSCRIPTION_ID` and `RESOURCE_GROUP` in `setup.env`; a tenant mismatch stops; never touches a
+  diagnostic setting it did not create (`--adopt` no longer records one, and an export it does
+  not own is read-only); teardown with `--yes` needs `--confirm-group` and deletes by exact name
+  or tag only. Inline Python runs with `-I`.
+- The missed-run rules (`advisory-watch-missed`, `nightly-check-missed`) are per repo and need a
+  redeploy of `harness/azure/results`. A repo that went quiet while another kept sending rows,
+  masked until now, alerts once after the upgrade. A repo whose watch runs once a day (the harness
+  repo itself) must be in the new `setup.env` key `DAILY_WATCH_REPOS`, or its watch-missed alert
+  fires every day. A repo added with `--add-repo` joins the rules' expected list at the next full
+  setup run. The rules end with `| extend TimeGenerated = now()`.
 - Three more hourly alert rules, about USD 1.50 a month: `main-verdict-missing` (with the
-  missed-run rules on), and W-4b and W-4c (with the Entra and Activity Log rules on). The 5-minute overlap can send a rare duplicate alert.
+  missed-run rules on), and W-4b and W-4c (with the Entra and Activity Log rules on). W-4b and
+  W-4c wait 48 hours by default (24 to 48). The escalation install adds a metric alert on the
+  Logic App's failed runs (about USD 0.10 a month). The 5-minute overlap can send a rare
+  duplicate alert.
+- `finding-opened` fires on an open ERROR alert row too.
 - The runs collector exits 2 (ERROR, `api_budget`) on a very busy repo instead of a silent gap.
 
 **Advisory watch and nightly**
-- Watch state schema 2: the first run after the upgrade re-seeds the state (ERROR, one Teams post
-  naming what was taken in) and alerts, and pages, open KEV matches once.
-- A manual `--baseline` run pages on KEV matches and is ERROR, never PASS.
+- Watch state schema 2: the first run after the upgrade re-seeds the state (ERROR `state_reset`,
+  one Teams post naming what was taken in) and alerts, and pages, open KEV matches once.
+- A manual `--baseline` run pages on KEV matches and is ERROR, never PASS. A new feed's first good
+  run is BASELINE (quiet).
 - Watch state counters and keys: `consecutive_errors`, reason `feed_error`, escalation key
   `error-streak-*`. The KEV affected kind is `kev_product`.
-- New reasons: `kev_no_matches`, `kev_canary_not_matched`, `kev_join_unavailable`,
-  `expected_runtime_missing`, `advisory_items_unreadable`, `state_lost`, `rescan_result_missing`.
+- New reasons: `kev_no_matches`, `kev_canary_not_matched`, `kev_canary_missing`,
+  `kev_join_unavailable`, `expected_runtime_missing`, `advisory_items_unreadable`, `state_lost`,
+  `baseline_marker_missing`, `rescan_result_missing`, `watched_section_missing`,
+  `harness_pin_not_release`, `vulnerable_package_list_missing`.
+- GH-ACCESS: `baseline_recorded_at` is required from the second night (FAIL
+  `baseline_marker_missing`, which outranks a token ERROR). "Not the first night" is a saved state
+  or an earlier completed nightly in the run history (Actions: read); with neither and an
+  unreadable history the check is ERROR `token_cannot_read`.
 - The nightly has a new `rescan` job for EST-06; notify refuses (exit 3) an archive that does not
   match the verdict digest.
 
 **Harness repo and tools**
-- `release.yml` takes `step: build|publish` and needs the `harness-release` environment.
-  `harnesslib automerge` needs `--pr`. `pin-image.sh` refuses fewer than five marked workflows or
-  a drifted line.
+- `release.yml` takes `step: build|publish` and needs the `harness-release` environment. The
+  build pushes `:rc-<commit>` and adds the version tag last, so the package also holds `rc-<commit>`
+  tags; the release has a second asset, `harness-X.Y.Z.ref.txt`. A private repo with
+  `attestation: required` stops in preflight. `releasecheck.preflight` lost its `ls_remote`
+  argument and `tag_absent` takes `gh_get`. `harnesslib automerge` needs `--pr`. `pin-image.sh`
+  refuses fewer than five marked workflows or a drifted line.
 - `ghcr-cleanup` never deletes: `HARNESS_GHCR_CLEANUP` and the `apply` input are gone, and
   `harnesslib.ghcr` needs `--repo` and `--git`.
 - `run-local.sh` takes the harness from its own tree, not from the repo it scans.
@@ -267,61 +352,103 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
 
 ### Upgrading from 3.2.x
 
-Do steps 5 to 8 in one short window per repo, away from the nightly (00:23 UTC).
+Do the steps in this order. Steps 5 to 7 go in one short window per repo, away from the nightly
+(00:23 UTC). "OWNER/REPO" is the product repo.
 
-1. **Token.** Give `BASELINE_TOKEN` **Contents: read** and **Webhooks: read** on each repo (plus
-   the existing Administration: read). For organisation repos add organisation
-   **Administration: read**, or set `[access] require_two_factor = false`.
-2. **`.harness/baseline.toml`** (compare with `harness/github/repo-baseline/baseline.toml` of
+1. **Azure first (with Azure), before any caller changes.** Run the 3.3.0 setup in full:
+   `harness/azure/setup.sh --config harness/azure/setup.env`. It redeploys the results template
+   (schema 3, the per-repo missed-run rules), the alert rules and the three dashboards, and sets
+   `HARNESS_AZURE_SCHEMA=3` on every connected repo once the results deploy has succeeded; the
+   3.3.0 notify and collector steps send nothing to Azure, and fail, until it is set. Before you
+   run it:
+   - if the harness repo itself is connected to this install, add it to `DAILY_WATCH_REPOS` in
+     `setup.env` (its watch runs once a day);
+   - check that no connected repo holds its own `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
+     `AZURE_SUBSCRIPTION_ID` for another purpose: setup stops and shows the values;
+   - with several repos on one install: a repo added with `--add-repo` joins the missed-run rules'
+     expected list only at this full run, so run it after the last `--add-repo`;
+   - tell the on-call person: the redeploy writes alert rules, so W-4 pages once.
+   If you imported the Grafana dashboards by hand, re-import all three from
+   `harness/azure/grafana/`. Until the callers are bumped, the 3.2.x rows keep `INFRA` (shown raw,
+   not counted).
+2. **Token.** Give `BASELINE_TOKEN` the full reader list on each repo, all read: Administration,
+   Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts,
+   Secret scanning alerts, Dependabot alerts (`harnesslib.tokens.READER_PERMISSIONS`). For
+   organisation repos add organisation **Administration: read**, or set
+   `[access] require_two_factor = false`.
+3. **`.harness/baseline.toml`** (compare with `harness/github/repo-baseline/baseline.toml` of
    3.3.0): `required_status_checks = ["Final verdict"]` with
    `status_checks_integration_id = 15368`; approvals of at least 1 with code owner review and
    `require_last_push_approval = true`, or, for a one-person repo, `single_maintainer = true` and
-   a `single_maintainer_reason`; remove any `[dependabot]` section; optionally
-   `settings_path_in_repo`. Run `repo-baseline --config .harness/baseline.toml plan --repo
-   OWNER/REPO` with the 3.3.0 tool and fix every floor error it names.
-3. **CODEOWNERS.** It must own the settings folder (`/.harness/`) with a real owner, as well as
-   `/.github/` and the baseline: re-run `repo-baseline generate` (or `init`), or edit the block by
-   hand. Keep your own lines before the block (later lines win).
-4. **Code and settings that now block**, fixed on a branch before the upgrade pull request:
+   a `single_maintainer_reason`; remove any `[dependabot]` section; set
+   `settings_path_in_repo = ""`; in `[tag_ruleset]` add `creation_name =
+   "baseline-release-tag-creation"` and `block_force_push = true`, and keep `admin_bypass` only
+   together with `restrict_creation = true`. Run `repo-baseline --config .harness/baseline.toml
+   plan --repo OWNER/REPO` with the 3.3.0 tool and fix every floor error it names. **CODEOWNERS**
+   must own the settings folder (`/.harness/`) with a real owner, as well as `/.github/` and the
+   baseline: re-run `repo-baseline generate` (or `init`), or edit the block by hand. Keep your own
+   lines before the block (later lines win).
+4. **Settings and code, on the upgrade branch.** HX-POLICY checks the settings files in the
+   upgrade pull request itself, so make these changes in it or before it:
+   - `alert-routes.yml`: rename `infra_route` to `error_route`, copy the `advisory_watch:` section
+     from `harness/templates/settings/alert-routes.yml`, delete `github.notify_escalation`, and
+     delete any `paging-rules.yml`. The pull request names each line to change;
+   - `.harness/stack-manifest.yml` is required: copy `harness/templates/settings/stack-manifest.yml`
+     and fill it in, or, if you have one, copy each component's `kev_canary` and
+     `match.kev_product_patterns` from the template and remove keys the template does not have
+     (unknown keys are refused);
+   - every `key_file_allowlist` line in `.harness/guard.yml` needs a PR-04-KEYS entry in
+     `suppressions.yml` (`finding`: the same repo-relative path, owner, `approved_by`, reason,
+     expiry);
    - every line of the login allowlist file needs a PR-05 entry in `suppressions.yml`
      (`finding: Namespace.Class.Method`, owner, approver, reason, expiry at most 365 days);
    - a bare `#pragma warning disable` names its ids (for example the ABP template's
-     `DebugHelper.cs`: `#pragma warning disable CS0162`); any other security analyser silencing
-     gets a PR-01-CA suppression or goes;
+     `DebugHelper.cs`: `#pragma warning disable CS0162`); any other security analyser silencing,
+     including a non-literal `SuppressMessage` id or a `$(...)` in `NoWarn`, gets a PR-01-CA
+     suppression or goes;
    - `AnalysisLevel` set to a version number becomes `latest` (optionally `latest-<mode>`);
    - `rollout.yml`: fix every value the last 3.2.x run listed under "Rollout settings forced by the
      lock table"; if WF-01 was relaxed, set it to `block` and add `WF-02: { mode: block-new }`;
-   - `alert-routes.yml` (only if the repo has its own): rename `infra_route` to `error_route`, copy
-     the `advisory_watch:` section from `harness/templates/settings/alert-routes.yml`, delete
-     `github.notify_escalation`, and delete any `paging-rules.yml`;
    - `estate.yml`: replace `max_age_days_high` with `deadlines: { kev: 2, critical: 7, high: 30,
      medium: 90 }`; with EST-05 on, set `expected_runtime` on every app;
+   - `app.yml`: no value with a line break or control character;
    - `.github/dependabot.yml`: app entries use the groups in
      `harness/templates/dependabot/dependabot.yml`; set `open-pull-requests-limit: 3` (or
      `schedule.app_open_pull_requests_limit`) on an app job with version updates;
    - rename copied example security tests (drop `T0x_` from files, classes and methods);
    - new Semgrep findings in test projects and PR-02-HX findings that were in the Semgrep
      baseline: fix them or add suppressions (`python -m harnesslib locked-findings`).
-5. **Ruleset.** `repo-baseline ... verify`, then `plan`, review the diff (the expected change is
-   `required_status_checks ['verdict'] (want ['Final verdict'])` plus the floor), then `apply
-   --yes`. `verify` must show PASS (NOT_CONFIGURED rows are allowed under `single_maintainer`).
-6. **Upgrade pull request.** Copy `.github/workflows/*.yml` from `harness/templates/caller/` of
-   v3.3.0, pin the v3.3.0 commit SHA with `# v3.3.0`, and include the changes from steps 2 to 4.
-   It reports "Final verdict" and merges when that is green and reviewed. Pull requests opened
+5. **Bump the callers.** In the same pull request, copy `.github/workflows/*.yml` from
+   `harness/templates/caller/` of v3.3.0 (a hand-written caller must grant `packages: read`) and
+   pin the v3.3.0 release commit SHA with `# v3.3.0`. Pin only a release: any other commit makes
+   HX-VERSIONS FAIL. The pull request reports "Final verdict"; wait until it is green and reviewed.
+6. **Apply the ruleset, then merge.** `repo-baseline --config .harness/baseline.toml verify
+   --repo OWNER/REPO`, then `plan --repo OWNER/REPO`, review the diff (the expected change is
+   `required_status_checks ['verdict'] (want ['Final verdict'])`, the floor and the two tag
+   rulesets), then `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply
+   --yes`. It creates the tag creation ruleset first, then narrows the release-tag ruleset to
+   update, deletion and force push with no bypass. Merge the upgrade pull request. `verify` must
+   show PASS (NOT_CONFIGURED rows are allowed under `single_maintainer`). Pull requests opened
    earlier merge the default branch to report "Final verdict".
-7. **Azure (schema 3) with the gate.** Rerun `harness/azure/setup.sh` (results, alerts and the
-   three dashboards), then `--add-repo` for any repo it does not list. It sets
-   `HARNESS_AZURE_SCHEMA=3` on every connected repo only after the results template is deployed.
-   Until then the 3.3.0 notify and collector steps fail, by design. If you imported the Grafana
-   dashboards by hand, re-import all three from `harness/azure/grafana/`.
-8. **Scheduled runs.** The shipped nightly treats exit 5 (BASELINE) as green. If you wrap a
+7. **Scheduled runs.** The shipped nightly treats exit 5 (BASELINE) as green. If you wrap a
    scheduled run in your own script or caller step, accept exit 5 as well as 0.
+8. **After the first nightly, before the second.** The first nightly shows GH-ACCESS "baseline
+   recorded" (BASELINE, no Teams post). Review the inventory in the run summary and `access.json`,
+   remove what is not expected, accept every expected high entry in `accepted-access.yml`, and
+   commit the `baseline_recorded_at: YYYY-MM-DD` line it gives. Without it the second night is
+   FAIL `baseline_marker_missing`.
 9. **What to expect afterwards** (tell the owners first):
-   - the first advisory-watch run is red once per repo: the state is re-seeded (one Teams post
-     naming what was taken in) and open KEV matches alert, and page, once. The next run is green;
-   - the first nightly shows GH-ACCESS "baseline recorded" (BASELINE, no Teams post). Review the
-     inventory in the run summary, then commit the `baseline_recorded_at: YYYY-MM-DD` line it
-     gives into `accepted-access.yml`;
+   - the notify state starts over: the first run of each workflow after the upgrade sends every
+     still-open alert once more (a Teams card per open nightly FAIL or ERROR, an Azure row, which
+     can fire `finding-opened`, and an SMS for each open page);
+   - the first advisory-watch run is red once per repo: the state is re-seeded (ERROR
+     `state_reset`, one Teams post naming what was taken in) and open KEV matches alert, and page,
+     once. The next run is green;
+   - a page that reaches no channel keeps the watch red: on a GitHub-only install with no Teams
+     webhook and an open KEV match, every watch run is red until a channel exists;
+   - with Azure, a repo that had gone quiet behind another repo's rows raises its missed-run alert
+     once; the redeploy pages W-4 once;
+   - status rows no longer appear in the Grafana "Open alerts" table;
    - a draft pull request shows "Draft verdict" with "Final verdict" expected; `gh pr ready` runs
      the full gate;
    - Azure rows stored before the upgrade keep `INFRA` until they age out.
@@ -329,8 +456,12 @@ Do steps 5 to 8 in one short window per repo, away from the nightly (00:23 UTC).
     revert the upgrade pull request. There is no tested rollback of the Azure schema.
 
 For the harness repo itself also: create the `harness-release` environment (repo-baseline does,
-from `.harness/baseline.toml`), set this repo's role on the GHCR package back to **Write**, and
-release with the two-step procedure in harness README "Releasing the harness".
+from `.harness/baseline.toml`), set this repo's role on the GHCR package back to **Write**, list
+the harness repo in `DAILY_WATCH_REPOS` on any install it is connected to, and release with the
+two-step procedure in harness README "Releasing the harness". Release approval in a private repo,
+attestations in a private repo and immutable releases need GitHub Enterprise or are not switched
+on: they are listed in `harness/docs/TO-CONFIGURE.md`, and a private harness repo sets
+`attestation: unavailable` with a reason at hand-over.
 
 ## 3.2.1 (15 Dec 2026)
 
@@ -530,7 +661,8 @@ RB="$PWD/dotnet-security-harness/harness/github/repo-baseline/repo-baseline"   #
    Expect EST-07 to fail on the first night for medium alerts older than 90 days and for alerts
    whose security update failed: fix them or add dated suppressions by GHSA.
 3. `.harness/alert-routes.yml`: add `dependabot-kev` to `page_allowed_sources` and copy
-   `notify_escalation` from `harness/templates/settings/alert-routes.yml`.
+   `notify_escalation` from `harness/templates/settings/alert-routes.yml` of 3.2.0. (3.3.0 refuses
+   `notify_escalation`: when going straight to 3.3.0, follow its upgrade steps instead.)
 4. `.harness/rollout.yml`: set `default: block`. Before the upgrade merges, fix or suppress
    PR-01, PR-03 and PR-06-SEC findings if they were in a warn mode (they now block). If WF-01 was
    in a warn mode, record existing hygiene findings with `python -m harnesslib wf-baseline` in
@@ -844,7 +976,7 @@ source, for example `3.0.0 (OWNER/dotnet-security-harness)`.
 
 ### Changes since 2.6.0
 
-- Repo renamed from `harness-sample`; links, the setup guide and the Azure federated credential of
+- The harness repo was renamed; links, the setup guide and the Azure federated credential of
   this repo follow the new name.
 
 ## 2.6.0 (14 Dec 2026)

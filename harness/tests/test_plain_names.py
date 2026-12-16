@@ -14,12 +14,24 @@ SRC = "example-owner/dotnet-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 WORKFLOW_NAMES = {
-    "gate": "Security gate (pull requests and main)",
-    "pr-gate": "Security gate (pull requests and main)",
+    "gate": "Security gate: harness repo (pull requests and main)",
+    "pr-gate": "Security gate (shared, called by product repos)",
     "nightly-estate": "Nightly security check (main, settings, updates)",
     "advisory-watch": "New advisories watch (every 4 hours)",
     "codeql": "CodeQL code scan",
     "dependabot-auto-merge": "Dependabot auto-merge (optional)",
+}
+# Workflows that run by hand or only in the harness repo: a plain name, no run name of their own.
+MANUAL_WORKFLOW_NAMES = {
+    "full-scan": "Full security scan (shared, called by product repos)",
+    "full-scan-harness": "Full security scan: harness repo (run by hand)",
+    "release": "Release a harness version (harness repo only)",
+    "ghcr-cleanup": "Clean up test images (harness repo only)",
+}
+# A product repo sees its caller's name, so the caller templates keep a name without "shared".
+TEMPLATE_NAMES = {
+    "pr-gate": "Security gate (pull requests and main)",
+    "full-scan": "Full security scan (run by hand)",
 }
 PR_GATE_JOBS = {
     "secrets": "Secrets and private keys in code",
@@ -48,10 +60,10 @@ def _on(doc):
 
 
 def test_workflow_names_are_plain_in_the_harness_and_the_caller_templates():
-    for stem, name in WORKFLOW_NAMES.items():
+    for stem, name in {**WORKFLOW_NAMES, **MANUAL_WORKFLOW_NAMES}.items():
         assert _doc(WF / f"{stem}.yml")["name"] == name, stem
         if (TPL / f"{stem}.yml").exists():
-            assert _doc(TPL / f"{stem}.yml")["name"] == name, stem
+            assert _doc(TPL / f"{stem}.yml")["name"] == TEMPLATE_NAMES.get(stem, name), stem
 
 
 def test_job_ids_stay_and_display_names_are_plain():

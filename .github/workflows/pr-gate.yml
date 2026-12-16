@@ -10,7 +10,7 @@
 #
 # Pull request jobs get no secrets and no cloud identity. The `notify` job (Teams, Azure
 # Monitor) runs only on push to main.
-name: Security gate (pull requests and main)
+name: Security gate (shared, called by product repos)
 
 on:
   # Called, never run directly: a product repo calls it from its own .github/workflows/pr-gate.yml

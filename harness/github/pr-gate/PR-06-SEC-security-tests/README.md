@@ -30,7 +30,7 @@ The developer reads your assertion message in the pull request comment, so say w
 ```csharp
 notAuthorised.ShouldBeEmpty(
     "These methods can be called without logging in. Add [AbpAuthorize(...)] to the method or class, " +
-    "or add it to Security/anonymous-allowlist.txt with a reason.");
+    "or add it to Security/anonymous-allowlist.txt with a reason and an active PR-05 entry in .harness/suppressions.yml.");
 ```
 
 Never put a secret in the message, and do not compare against a secret value in a way that prints it (for example `passPhrase.ShouldNotBe("the-real-value")` prints the value). Compare a hash, or assert that the value is empty.
@@ -41,7 +41,7 @@ Your tests need no hint: the comment shows the test name and assertion message, 
 
 ```yaml
 tests:
-  T05_InvoicePermissionTests.: "Add [AbpAuthorize(PermissionNames.Pages_Invoices_Export)] to the export method."
+  InvoicePermissionTests.: "Add [AbpAuthorize(PermissionNames.Pages_Invoices_Export)] to the export method."
 ```
 
 Hints for scanner findings work the same way under `rules:` (Gitleaks, Semgrep and Checkov rule ids, analyser codes such as CA2100, NuGet codes such as NU1903). A key ending in `*` matches by prefix. The file is harness config, so a change is reviewed through CODEOWNERS.
@@ -53,7 +53,7 @@ So adding a check is the same as adding any unit or integration test. Keep secur
 ### Login required on every endpoint (`UnauthenticatedRejectionTests`)
 
 - **What it catches:** an app service or controller method that anyone can call without logging in.
-- **How it works:** reflection. It lists every public method that ABP exposes as an API (application services, controllers) and checks each has `[AbpAuthorize]` (on the method or class) or `[AbpAllowAnonymous]`. Methods that are meant to be public go on `Security/anonymous-allowlist.txt`, one per line, with a reason. A second test fails if the allowlist names a method that no longer exists.
+- **How it works:** reflection. It lists every public method that ABP exposes as an API (application services, controllers) and checks each has `[AbpAuthorize]` (on the method or class) or `[AbpAllowAnonymous]`. Methods that are meant to be public go on `Security/anonymous-allowlist.txt`, one per line, with a reason. A second test fails if the allowlist names a method that no longer exists. When `.harness/app.yml` names the file (`anonymous_allowlist_file`), PR-05 drops every method listed there, so each line also needs an active PR-05 entry in `.harness/suppressions.yml` (`finding: Namespace.Class.Method`, `approved_by`, up to 365 days); a line without one fails HX-SUPPRESS (`harness/README.md#suppressions`).
 - **Why it is cheap to keep:** new services are found automatically. No work per feature.
 - **To port:** change the list of assemblies it scans to your `*.Application`, `*.Web.Core`, `*.Web.Host` and `*.Web.Mvc` assemblies. Build your own allowlist (login, register, password reset and so on).
 - **Limit:** it checks that a permission attribute is there, not that it is the right permission.
@@ -96,10 +96,10 @@ A simple rule for the team: **any new endpoint that handles sensitive data gets 
 ## Template
 
 ```csharp
-public class T05_InvoicePermissionTests : YourAppTestBase
+public class InvoicePermissionTests : YourAppTestBase
 {
     [Fact]
-    public async Task T05_user_without_invoice_permission_cannot_export_invoices()
+    public async Task user_without_invoice_permission_cannot_export_invoices()
     {
         LoginAsTenantUserWithoutPermission("Pages.Invoices.Export");
         var service = Resolve<IInvoiceAppService>();

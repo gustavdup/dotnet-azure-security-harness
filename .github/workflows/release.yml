@@ -19,7 +19,7 @@
 # admin create a v* tag, and this workflow never creates or pushes one. A workflow's GITHUB_TOKEN
 # cannot change workflow files, so it could not make the pin commit anyway. The printed step 3
 # runs releasecheck verify on the local tag before the tag is pushed.
-name: release
+name: Release a harness version (harness repo only)
 run-name: "release ${{ inputs.version }} (${{ inputs.step }})"
 
 on:
