@@ -211,7 +211,13 @@ because its `seen` mixed alerted and absorbed matches.
 
 - The dedup key is `check_id:feed:advisory_id:component_id`. A match is marked
   seen only after every sink on its route accepted it, so a Teams outage means
-  a retry next hour, not a lost alert.
+  a retry next hour, not a lost alert. In CI the watch's own sink is the file
+  the notify step reads, so the workflow saves the watch state only when notify
+  delivered everything (Teams, and Azure Monitor when it is on). A failed Azure
+  login or Logs Ingestion call leaves the state unsaved and the run red; the
+  next run finds the same matches and sends them again (a KEV page included).
+- A match that was alerted is sent again when its level rises: low confidence
+  to high, or not paging to paging (for example after a manifest fix).
 - A feed counts as unseeded until its first successful run, so a feed that was
   INFRA during a baseline is still baselined (with `--baseline-if-missing`)
   when it recovers, instead of flooding.
