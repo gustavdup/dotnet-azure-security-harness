@@ -53,6 +53,8 @@ not_wake_up:
   - { id: N-9, name: "Critical advisory on an internet-facing component, not in KEV (alert-routes.yml advisory_watch.notify_when critical-internet-facing)", owner: "[Security owner], [Network owner] for Fortinet", first_step: "Read the advisory and record affected or not the same working day. Escalated if still open after 24 hours." }
   - { id: N-10, name: "Dependabot alert overdue (EST-07 deadline: KEV 2 days or the KEV due date, critical 7, high 30, medium 90), or a failed Dependabot security update", owner: "[Security owner]", first_step: "Open the alert, apply the fix or the suppression (suppressions.yml, capped by severity), or change the parent package Dependabot could not move." }
   - { id: N-8, name: "Role assignment at subscription scope, new app registration or consent grant", owner: "[Entra admin]", first_step: "Confirm with the actor the same working day." }
+  - { id: W-4b, name: "No Entra AuditLogs in the workspace for 24 hours: the Entra export deleted, redirected or narrowed (Azure alert rule audit-logs-silent, 3.3.0)", owner: "[Security owner]", first_step: "Check the Entra diagnostic setting, restore it, find who changed it. W-1 and W-2 cannot page until AuditLogs arrive again." }
+  - { id: W-4c, name: "No Activity Log in the workspace for 2 days: the subscription export deleted or redirected (Azure alert rule activity-log-silent, 3.3.0)", owner: "[Security owner]", first_step: "Check the subscription diagnostic setting, restore it, find who changed it. W-3 and W-4 cannot page until rows arrive again." }
 
 # GitHub side: how the notify step routes each payload.
 #   page     Teams (marked PAGE) plus a HarnessResults_CL row with page=true, which the Azure

@@ -201,9 +201,9 @@ def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
     """3.1.2 counted 10 rules plus the missed-run rules whatever the answers (install finding 15)."""
     p, _, _ = _setup(tmp_path, "--dry-run")
     # 3.2.0: the open-finding rule at the chosen frequency, two hourly overdue rules.
-    assert "11 alert rules x USD 0.50 + 3 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n= USD 8.00" in p.stdout, p.stdout + p.stderr
+    assert "11 alert rules x USD 0.50 + 3 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n+ 2 hourly source-silent rules x USD 0.50\n= USD 9.00" in p.stdout, p.stdout + p.stderr
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\nSECURITY_ALERT_RULES='no'\n")
-    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n= USD 1.00" in p.stdout
+    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n+ 0 hourly source-silent rules x USD 0.50\n= USD 1.00" in p.stdout
     assert "AzureActivity (W-3, W-4, N-5, N-6): no" in p.stdout and "could never fire" in p.stdout
     # The workspace already gets the Activity Log from another setting: the rules stay.
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\n", env={"FAKE_SUB_EXPORTS": f"other\\t{_WS}\\n"})

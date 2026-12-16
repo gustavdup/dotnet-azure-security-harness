@@ -688,8 +688,9 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 | Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
 | Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the three hourly missed-run rules at USD 0.50) |
 | Escalation rule (optional) | one more rule at the same frequency |
-| Without the Activity Log export | 4 rules fewer (W-3, W-4, N-5, N-6 are not created) |
-| Without the Entra export | 4 rules fewer (W-1, W-2, N-4, N-8 are not created) |
+| Source-silent rules (3.3.0, W-4b and W-4c) | 2 hourly rules, USD 0.50 each: no AuditLogs for a day, no Activity Log for two days |
+| Without the Activity Log export | 5 rules fewer (W-3, W-4, W-4c, N-5, N-6 are not created) |
+| Without the Entra export | 5 rules fewer (W-1, W-2, W-4b, N-4, N-8 are not created) |
 | Missed-run rules off | 3 hourly rules fewer (created disabled; turn them on later, 2.2) |
 
 The script's plan prints the cost of exactly the rules it is about to create.
@@ -703,8 +704,12 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
 
 **Side effects to expect:**
 - Each action group sends every receiver a "you were added to an action group" e-mail or SMS.
-- A deploy writes alert rules and action groups. Rule W-4 (sev 0, pages) watches exactly those
-  operations, so a re-deploy after W-4 exists pages once. Tell the on-call person first.
+- A deploy writes alert rules, action groups, the DCR, the table, the Logic Apps and the federated
+  credential. Rule W-4 (sev 0, pages) watches exactly those operations (3.3.0: also alert processing
+  rules, metric alerts, web tests and table deletes), so a re-deploy after W-4 exists pages once, and
+  so does `--add-repo` (its new federated credential). Tell the on-call person first.
+- W-4b and W-4c (notify) fire on a new install until the first AuditLogs and Activity Log rows
+  arrive (the exports can take a few hours), and resolve themselves.
 - The missed-run rules fire once on a new install, because no workflow has sent a row yet. They
   resolve themselves when the first nightly and watch rows arrive. To avoid that, set
   `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes,

@@ -84,7 +84,18 @@ param privilegedRoles array = [
   'Exchange Administrator'
   'SharePoint Administrator'
   'Intune Administrator'
+  // 3.3.0 (M30): roles Microsoft's permissions reference marks PRIVILEGED that lead to control of
+  // the tenant (custom domains and federation, external identity providers, password resets).
+  'Domain Name Administrator'
+  'External Identity Provider Administrator'
+  'Partner Tier2 Support'
+  'Helpdesk Administrator'
+  'Password Administrator'
+  'Directory Writers'
 ]
+
+@description('Groups that can hold Entra roles (role-assignable groups), by display name: adding a member is the same as assigning the role (W-1). Empty: membership of any group with a privileged role name in its name is not inferred; list them here.')
+param privilegedGroups array = []
 
 @description('Callers allowed to deploy or configure App Service and Functions (W-3): the pipeline identity as it appears in AzureActivity.Caller (object id or application id; VERIFY which one your tenant logs).')
 param pipelineCallerIds array = []
@@ -565,8 +576,10 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // or AzureActivity row (ingestion delay) is still caught once. Stateless: every new row alerts.
 //
 // W-4 and Entra: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
-// operation and is NOT written to the subscription Activity Log, so the AzureActivity part of
-// W-4 never sees it. W-4b covers it from AuditLogs instead (needs the Entra export, 2.3).
+// operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
+// activity reference lists no activity for it either. W-4b covers it by its effect: AuditLogs stop
+// arriving in this workspace (the export deleted, redirected or narrowed). W-4c does the same for
+// AzureActivity (the subscription export).
 
 // 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one
 // period apart and a row is not always queryable the second it is ingested, so a window of exactly
@@ -576,6 +589,7 @@ var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinute
 var frequency = 'PT${evaluationFrequencyMinutes}M'
 
 var roleList = string(privilegedRoles)
+var groupList = string(privilegedGroups)
 var pipelineList = string(pipelineCallerIds)
 
 var rules = [
@@ -587,7 +601,7 @@ var rules = [
     display: 'Security harness: privileged directory role added (W-1, page)'
     severity: 0
     page: true
-    query: replace(replace('''
+    query: replace(replace(replace('''
 AuditLogs
 | where __FRESH__
 | where Category == "RoleManagement" and Result == "success"
@@ -599,7 +613,19 @@ AuditLogs
 | where Role in (dynamic(__ROLES__))
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
 | project TimeGenerated, OperationName, Role, Actor, CorrelationId
-''', '__ROLES__', roleList), '__FRESH__', fresh)
+| union (
+    // 3.3.0 (M30): a member added to a role-assignable group gets the group's roles.
+    AuditLogs
+    | where __FRESH__
+    | where Category == "GroupManagement" and Result == "success" and OperationName == "Add member to group"
+    | mv-expand Target = TargetResources
+    | mv-expand Prop = Target.modifiedProperties
+    | where tostring(Prop.displayName) == "Group.DisplayName"
+    | extend Role = strcat("group: ", trim(@'"', tostring(Prop.newValue)))
+    | where substring(Role, 7) in (dynamic(__GROUPS__))
+    | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))
+    | project TimeGenerated, OperationName, Role, Actor, CorrelationId)
+''', '__ROLES__', roleList), '__GROUPS__', groupList), '__FRESH__', fresh)
   }
   {
     legacy: 'harness-w2-sp-credential-added'
@@ -615,6 +641,10 @@ AuditLogs
 | where Result == "success"
 | where OperationName in ("Add service principal credentials", "Update service principal credentials")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
+    // 3.3.0 (M30): a federated identity credential (tokens for the app with no secret) is logged as
+    // a plain "Update application" whose modified property is FederatedIdentityCredentials (VERIFY
+    // the property name in a test tenant).
+    or (OperationName startswith "Update application" and tostring(TargetResources) has "FederatedIdentityCredentials")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor, CorrelationId
 ''', '__FRESH__', fresh)
@@ -634,7 +664,16 @@ AzureActivity
 | where OperationNameValue in~ ("MICROSOFT.WEB/SITES/WRITE", "MICROSOFT.WEB/SITES/CONFIG/WRITE", "MICROSOFT.WEB/SITES/SLOTS/WRITE",
     "MICROSOFT.WEB/SITES/SLOTS/CONFIG/WRITE", "MICROSOFT.WEB/SITES/EXTENSIONS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/EXTENSIONS/WRITE",
     "MICROSOFT.WEB/SITES/SOURCECONTROLS/WRITE", "MICROSOFT.WEB/SITES/BASICPUBLISHINGCREDENTIALSPOLICIES/WRITE",
-    "MICROSOFT.WEB/SITES/SLOTS/SLOTSSWAP/ACTION", "MICROSOFT.WEB/SITES/SLOTSSWAP/ACTION")
+    "MICROSOFT.WEB/SITES/SLOTS/SLOTSSWAP/ACTION", "MICROSOFT.WEB/SITES/SLOTSSWAP/ACTION",
+    // 3.3.0 (M30): a deploy through the SCM endpoint with an Entra token, the publishing profile,
+    // the function keys and functions (names from the Azure RBAC operations reference).
+    "MICROSOFT.WEB/SITES/PUBLISH/ACTION", "MICROSOFT.WEB/SITES/SLOTS/PUBLISH/ACTION",
+    "MICROSOFT.WEB/SITES/PUBLISHXML/ACTION", "MICROSOFT.WEB/SITES/SLOTS/PUBLISHXML/ACTION",
+    "MICROSOFT.WEB/SITES/CONFIG/LIST/ACTION", "MICROSOFT.WEB/SITES/SLOTS/CONFIG/LIST/ACTION",
+    "MICROSOFT.WEB/SITES/HOST/LISTKEYS/ACTION", "MICROSOFT.WEB/SITES/SLOTS/HOST/LISTKEYS/ACTION",
+    "MICROSOFT.WEB/SITES/HOST/FUNCTIONKEYS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/HOST/FUNCTIONKEYS/WRITE",
+    "MICROSOFT.WEB/SITES/HOST/SYSTEMKEYS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/HOST/SYSTEMKEYS/WRITE",
+    "MICROSOFT.WEB/SITES/FUNCTIONS/WRITE", "MICROSOFT.WEB/SITES/FUNCTIONS/KEYS/WRITE", "MICROSOFT.WEB/SITES/SLOTS/FUNCTIONS/KEYS/WRITE")
 | where isempty(Caller) or Caller !in~ (dynamic(__PIPELINE__))
 | project TimeGenerated, OperationNameValue, ResourceGroup, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
 ''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
@@ -656,7 +695,18 @@ AzureActivity
     "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE", "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/DELETE",
     "MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE", "MICROSOFT.INSIGHTS/ACTIONGROUPS/DELETE",
     "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/DELETE", "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/PURGE/ACTION",
-    "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/DELETE")
+    "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/DELETE",
+    // 3.3.0 (I14): other ways to blind the alerts. Alert processing rules (one can strip the action
+    // groups from every alert), the harness DCR's stream, workspace tables, the Teams and
+    // escalation Logic Apps, metric alerts and web tests (W-5), and a federated credential on the
+    // GitHub identity (another repo could then write rows, page rows included).
+    "MICROSOFT.ALERTSMANAGEMENT/ACTIONRULES/WRITE", "MICROSOFT.ALERTSMANAGEMENT/ACTIONRULES/DELETE",
+    "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/WRITE",
+    "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/TABLES/WRITE", "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/TABLES/DELETE",
+    "MICROSOFT.LOGIC/WORKFLOWS/WRITE", "MICROSOFT.LOGIC/WORKFLOWS/DELETE", "MICROSOFT.LOGIC/WORKFLOWS/DISABLE/ACTION",
+    "MICROSOFT.INSIGHTS/METRICALERTS/WRITE", "MICROSOFT.INSIGHTS/METRICALERTS/DELETE",
+    "MICROSOFT.INSIGHTS/WEBTESTS/WRITE", "MICROSOFT.INSIGHTS/WEBTESTS/DELETE",
+    "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
 | project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
 ''', '__FRESH__', fresh)
   }
@@ -761,6 +811,65 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
     autoMitigate: false
     actions: {
       actionGroups: [ r.page ? agPage.id : agNotify.id ]
+    }
+  }
+}]
+
+// ============================================================================ W-4b and W-4c: a source went quiet
+// 3.3.0 (I14). Hourly and stateful, like the missed-run rules: one alert when the table has had no
+// row for the window, resolved by itself when rows arrive again. AuditLogs always has directory
+// housekeeping within a day; a quiet subscription can go a day without an Activity Log entry, so
+// AzureActivity gets two days. Notify, not page: a quiet table is not always an attack.
+var silentRules = [
+  {
+    legacy: 'harness-w4b-audit-logs-silent'
+    suffix: 'w4b-entra-audit-log-silent'
+    item: 'W-4b'
+    entra: true
+    display: 'Security harness: no Entra AuditLogs for 24 hours, the Entra export may be gone (W-4b)'
+    query: 'union isfuzzy=true (AuditLogs | where TimeGenerated > ago(24h) | count) | summarize rows = sum(Count) | where rows == 0'
+    window: 'P1D'
+  }
+  {
+    legacy: 'harness-w4c-activity-log-silent'
+    suffix: 'w4c-activity-log-silent'
+    item: 'W-4c'
+    entra: false
+    display: 'Security harness: no Activity Log for 2 days, the subscription export may be gone (W-4c)'
+    query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(2d) | count) | summarize rows = sum(Count) | where rows == 0'
+    window: 'P2D'
+  }
+]
+
+resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in silentRules: if (r.entra ? enableEntraRules : enableActivityRules) {
+  name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
+  location: location
+  tags: tags
+  properties: {
+    displayName: r.display
+    description: '${r.item}: see harness/azure/alerts/README.md for the owner and the response card.'
+    severity: 1
+    enabled: true
+    scopes: [ ws ]
+    evaluationFrequency: 'PT1H'
+    windowSize: r.window
+    criteria: {
+      allOf: [
+        {
+          query: r.query
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: {
+      actionGroups: [ agNotify.id ]
     }
   }
 }]

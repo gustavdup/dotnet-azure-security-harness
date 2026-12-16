@@ -285,7 +285,8 @@ PY
 LEGACY_RULES="harness-w1-priv-role-added harness-w2-sp-credential-added harness-w3-app-change-outside-pipeline
 harness-w4-diagnostic-settings-changed harness-n4-new-user-or-guest harness-n8-app-or-consent harness-n5-role-assignment
 harness-n6-key-vault-access harness-escalate-to-backup harness-w6-kev-page harness-watch-missed harness-nightly-missed
-harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing"
+harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing
+harness-w4b-audit-logs-silent harness-w4c-activity-log-silent"
 T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/userAssignedIdentities
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
@@ -557,6 +558,9 @@ resolve_exports() {
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
   nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
+  # 3.3.0 (I14): W-4b (no AuditLogs for a day) and W-4c (no Activity Log for two days), hourly, with
+  # the Entra and the Activity Log rules.
+  nsilent=$(( $( [ "$ENTRA_RULES" = yes ] && echo 1 || echo 0 ) + $( [ "$ACTIVITY_RULES" = yes ] && echo 1 || echo 0 ) ))
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
   nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
   TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
@@ -574,14 +578,16 @@ stale_rules() {
   if [ "$ACTIVITY_RULES" = no ]; then
     if [ "$SUB_READ" = yes ]; then
       for spec in harness-w3-app-change-outside-pipeline:w3-app-changed-outside-pipeline harness-w4-diagnostic-settings-changed:w4-monitoring-changed \
-                  harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed; do stale_one "$spec"; done
-    else STALE_KEPT="$STALE_KEPT W-3 W-4 N-5 N-6"; fi
+                  harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed \
+                  harness-w4c-activity-log-silent:w4c-activity-log-silent; do stale_one "$spec"; done
+    else STALE_KEPT="$STALE_KEPT W-3 W-4 W-4c N-5 N-6"; fi
   fi
   if [ "$ENTRA_RULES" = no ]; then
     if [ "$ENTRA_READ" = yes ]; then
       for spec in harness-w1-priv-role-added:w1-privileged-role-added harness-w2-sp-credential-added:w2-app-credential-added \
-                  harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added; do stale_one "$spec"; done
-    else STALE_KEPT="$STALE_KEPT W-1 W-2 N-4 N-8"; fi
+                  harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added \
+                  harness-w4b-audit-logs-silent:w4b-entra-audit-log-silent; do stale_one "$spec"; done
+    else STALE_KEPT="$STALE_KEPT W-1 W-2 W-4b N-4 N-8"; fi
   fi
 }
 stale_one() {  # stale_one LEGACY:SUFFIX: the rule under either name, if it exists in the group
@@ -624,11 +630,13 @@ plan() {
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
     HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
 Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
-= USD $(python3 -I -c "print(f'{$nrules*$per+($nmissed+$nsec)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
++ $nsilent hourly source-silent rules x USD 0.50
+= USD $(python3 -I -c "print(f'{$nrules*$per+($nmissed+$nsec+$nsilent)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
 depend on the tenant), harness rows kept $TABLE_DAYS days (beyond 31 days about USD 0.10 per GB a month, cents for the harness)
 and a few cents for Logic App runs.
-Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying the rules
-writes alert rules and action groups, which rule W-4 (sev 0, page) reports once its own rule exists.
+Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying
+writes alert rules, action groups, the DCR, the table, Logic Apps and the federated credential, which
+rule W-4 (sev 0, page) reports once its own rule exists.
 EOF
   if [ "$ACTIVITY_RULES" = no ]; then
     say "WARNING: no Activity Log reaches $WS (ACTIVITY_LOG_EXPORT=no and no subscription setting sends it there):"
@@ -959,8 +967,9 @@ set_schema_other_repos() {  # every other repo with a credential on the identity
 # ------------------------------------------------------------------------------------- more repos
 add_repo() {
   # One more product repo on an existing install: its own federated credential on the existing
-  # identity, its GitHub environment and the five variables. No Azure resource is (re)deployed, so
-  # nothing pages and no action group re-sends its "you were added" message.
+  # identity, its GitHub environment and the five variables. No Azure resource is (re)deployed and no
+  # action group re-sends its "you were added" message. The federated credential write is one of the
+  # operations W-4 watches (3.3.0, I14): it pages once.
   [ -f "$CONFIG" ] || die "--add-repo needs the answers of the existing install: $CONFIG not found (use --config FILE)"
   load_config "$CONFIG"
   derive
@@ -981,6 +990,8 @@ add_repo() {
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge 2 ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
+ Side effect: rule W-4 (page) reports the new federated credential once (a new credential on the
+ GitHub identity is one way to write rows as the harness). Tell the on-call person first.
  The missed-run rules watch the workspace, not each repo: while one repo still sends rows, another that
  stops is not reported by them.
 PLAN
