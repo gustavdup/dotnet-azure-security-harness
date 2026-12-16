@@ -80,6 +80,13 @@ env:
   # first Python call of every job; the harness scripts also pass -P.
   PYTHONSAFEPATH: "1"
   PYTHONNOUSERSITE: "1"
+  # The pull request's base commit (empty on a push), from the event (3.3.1, owner decision 2). The
+  # harness reads what the gate scans (app.yml root, solution, infra_dir, test patterns,
+  # projects_not_built), the dated baselines and the rollout.yml clock from it, so a pull request
+  # cannot narrow the scan that judges it. Every job whose harness step reads app.yml checks out
+  # with fetch-depth: 0 so the base commit is there; a missing one is a configuration error.
+  # The steps that run after the app's own code export it again from the event.
+  HARNESS_BASE_REF: ${{ github.event.pull_request.base.sha || '' }}
   HARNESS_SECRET_PROTECTION: ${{ vars.HARNESS_SECRET_PROTECTION }}
   HARNESS_CODE_SECURITY: ${{ vars.HARNESS_CODE_SECURITY }}
   # Scanner images: pinned by multi-arch index digest in harness/images/<tool>/Dockerfile (one
@@ -333,6 +340,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness
@@ -394,7 +402,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           code=1; [ "${{ steps.restore.outputs.exit == '0' && 'ok' || 'failed' }}" = ok ] && code=0
@@ -428,7 +437,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           code=1; [ "${{ steps.build.outputs.exit == '0' && 'ok' || 'failed' }}" = ok ] && code=0
@@ -461,7 +471,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib parse-trx --check PR-06 --glob 'harness-out/trx/**/*.trx' --projects unit
@@ -495,7 +506,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib job-status --job "PR-01, PR-01-CA, PR-01-MED, PR-06" --check PR-01 --check PR-01-CA --check PR-01-MED --check PR-06
@@ -523,6 +535,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness
@@ -558,7 +571,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib parse-trx --check PR-06-SEC --glob 'harness-out/trx-security/**/*.trx' --projects security
@@ -575,7 +589,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           echo "sha=$("$py" -m harnesslib results-digest harness-out/results)" >> "$GITHUB_OUTPUT"
@@ -608,7 +623,8 @@ jobs:
           export PYTHONPATH="${{ steps.harness.outputs.home }}/lib" HARNESS_HOME="${{ steps.harness.outputs.home }}" \
             HARNESS_SETTINGS_DIR="${{ steps.harness.outputs.settings }}" HARNESS_CENTRAL="${{ steps.harness.outputs.central }}" \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$GITHUB_WORKSPACE/harness-out/results" \
-            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+            HARNESS_FINDINGS_DIR="$GITHUB_WORKSPACE/harness-out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 \
+            HARNESS_BASE_REF="${{ github.event.pull_request.base.sha || '' }}"
           unset PYTHONSTARTUP PYTHONHOME PYTHONUSERBASE
           py="${{ steps.python.outputs.python-path }}"
           "$py" -m harnesslib job-status --job "PR-06-SEC" --check PR-06-SEC
@@ -629,6 +645,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness
@@ -727,6 +744,11 @@ jobs:
       - name: Suppression audit (HX-SUPPRESS)
         if: always()
         run: python -m harnesslib suppression-audit
+      - name: What this pull request changes in what the gate checks (display only)
+        # app.yml scope keys, the rollout.yml clock and the dated baselines are read from the base
+        # commit; a change to them shows here as a warning and applies from the next pull request.
+        if: always() && github.event_name == 'pull_request'
+        run: python -m harnesslib scope-changes
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()
@@ -773,6 +795,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness
@@ -794,7 +817,7 @@ jobs:
           # Run as a developer does locally: none of the harness job variables in the tests' env.
           clean=(env -u PYTHONPATH -u HARNESS_REPO_ROOT -u HARNESS_RESULTS_DIR -u HARNESS_FINDINGS_DIR
                  -u HARNESS_CODE_SECURITY -u HARNESS_SECRET_PROTECTION -u HARNESS_HOME -u HARNESS_SETTINGS_DIR
-                 -u HARNESS_CENTRAL)
+                 -u HARNESS_CENTRAL -u HARNESS_BASE_REF)
           # The checkout's harness/ (the tests read the repo around it), not the image copy.
           src="$GITHUB_WORKSPACE/harness"
           for v in $(compgen -e | grep '_IMAGE$'); do clean+=(-u "$v"); done
@@ -867,6 +890,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness
@@ -944,6 +968,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0                 # the pull request's base commit (HARNESS_BASE_REF)
           persist-credentials: false
       - *setup-python
       - *harness

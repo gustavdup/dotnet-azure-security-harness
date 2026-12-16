@@ -16,7 +16,9 @@ The security tests run in their own PR gate job, **"Security tests (access, tena
 - Every xUnit test in those projects counts. There is no list to register a test in.
 - All other test projects run in the build job as **PR-06** (unit tests).
 - Any failed test fails PR-06-SEC. The job turns red and PR-06-SEC fails the "Final verdict".
-- A skipped test is not a pass. Any skipped or not-run test fails PR-06-SEC, so delete or fix a test rather than skipping it.
+- A skipped test is not a pass. Any skipped or not-run test fails PR-06-SEC: fix the test (or the code) rather than skipping it.
+- A deleted security test is not a pass either. On a pull request the gate compares the security tests in the source (each `[Fact]` and `[Theory]` method, as `Class.Method`) and the security test projects with the base commit. One that is gone fails PR-06-SEC with `security_test_removed`, naming it. A removal that is wanted needs an approved, dated `PR-06-SEC` entry in `suppressions.yml` (finding: the `Class.Method` or the project name; `approved_by` someone other than the owner), so the security owner reviews it. A unit test project that disappears fails PR-06 the same way (`unit_test_project_removed`).
+- A project whose name matches the patterns is a security test project even when its Test SDK reference comes from a shared props file. If it produces no test results, PR-06-SEC fails.
 - If no project matches the patterns, PR-06-SEC fails with `no_security_tests_found`. It never passes with no security tests.
 - The job builds the security test projects itself, with NuGet Audit off. So a vulnerable package (PR-01) or a red build job never stops the security tests.
 - Each failed test shows as an annotation on the job, with the file and line from the stack trace. The verdict summary lists every failed test under PR-06-SEC. Annotations and the summary name the test only.
