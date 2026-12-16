@@ -1,6 +1,7 @@
 # advisory-watch: changes in the OUTSIDE WORLD (harness/README.md#what-runs-when). Every 4 hours it reads the
 # public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
-# Database) and matches them against harness/github/advisory-watch/stack-manifest.yml.
+# Database) and matches them against the product's .harness/stack-manifest.yml (the harness example
+# manifest, harness/github/advisory-watch/stack-manifest.yml, only in the harness repo itself).
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
 # Cadence. Product repos: their caller (harness/templates/caller/advisory-watch.yml) runs it every
@@ -10,7 +11,8 @@
 #
 # State (dedup, ERROR streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one ERROR alert naming
-# what it absorbed; KEV and paging matches still alert (a baseline never absorbs them).
+# what it absorbed; KEV and paging matches still alert (a baseline never absorbs them). A page that
+# reached no channel (no Teams, no Azure) keeps the run red and the match unseen until one exists.
 name: New advisories watch (every 4 hours)
 # The run title in the Actions list: the event that started the run.
 run-name: "New advisories watch (${{ github.event_name }})"
@@ -74,6 +76,7 @@ jobs:
     permissions:
       contents: read
       id-token: write          # azure/login with OIDC, only when the Azure variables are set
+      packages: read           # pull the harness image when its package is private
     env:
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
       HEARTBEAT_URL: ${{ secrets.ADVISORY_WATCH_HEARTBEAT_URL }}
@@ -217,14 +220,31 @@ jobs:
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         run: bash "$HARNESS_HOME/bin/notify.sh" advisory-watch "" "harness-out/archive/advisory-watch-alerts.jsonl"
-      - name: Heartbeat (only when the run completed)
-        if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
+      - # What the run may do next, decided in one script (the tests run it):
+        # save: "seen" means delivered (3.3.0 review I9). The watch marks a match seen once the file
+        #   sink has it, so its state is saved only when notify delivered everything (Teams, and Azure
+        #   when it is on). Otherwise the next run finds the same matches and sends them again; notify
+        #   also returns 2 for a page that reached no channel, so that match stays unseen too.
+        # alive: the heartbeat pings only when the watch ran (exit 0 or 2) and notify ran (0 or 2),
+        #   3.3.0 final review F4-7. A configuration error (3) or a crash (1) is not a living watch.
+        name: Delivered and alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+          AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
+        run: |
+          save=false
+          alive=false
+          if [ "${NOTIFY:-}" = "0" ] && { [ "${AZ_TOKEN:-}" = "off" ] || [ "${AZ_TOKEN:-}" = "success" ]; }; then save=true; fi
+          case "${WATCH_EXIT:-}:${NOTIFY:-}" in 0:0|0:2|2:0|2:2) alive=true ;; esac
+          { echo "save=$save"; echo "alive=$alive"; } >> "$GITHUB_OUTPUT"
+          echo "watch=${WATCH_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN:-unset}: save watch state $save, heartbeat $alive"
+      - name: Heartbeat (only when the watch and notify ran)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow advisory-watch
-      - # "Seen" means delivered (3.3.0 review I9): the watch marks a match seen once the file sink
-        # has it, so its state is saved only when notify delivered everything (Teams, and Azure when
-        # it is on). Otherwise the next run finds the same matches and sends them again.
-        name: Save watch state
-        if: always() && steps.notify.outputs.code == '0' && (env.AZURE_ON != 'true' || steps.aztoken.outcome == 'success')
+      - name: Save watch state
+        if: always() && steps.gate.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/advisory-watch
@@ -265,10 +285,20 @@ jobs:
           AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
         run: |
           # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
-          # stays green, and so does a new feed's first run (BASELINE, verdict 5). It is red only on
-          # ERROR (feed down, delivery failed, Azure login failed: the
-          # watch state was then not saved) or a configuration error.
-          if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ] \
-             || { [ "$AZ_TOKEN" != "off" ] && [ "$AZ_TOKEN" != "success" ]; }; then
-            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN}"; exit 2
+          # stays green, and so does a new feed's first run (BASELINE, verdict 5). It is red on ERROR
+          # (feed down, delivery failed, a page that reached no channel, Azure login failed: the watch
+          # state was then not saved), a configuration error, and any exit nobody expects: verdict 1
+          # counts as new matches only when the aggregator wrote verdict.json (a Python crash also
+          # exits 1), 3.3.0 final review F4-9.
+          red=0
+          [ "${WATCH_EXIT:-}" = "0" ] || red=1
+          case "${VERDICT_EXIT:-}" in
+            0|5) ;;
+            1) [ -f harness-out/archive/verdict.json ] || red=1 ;;
+            *) red=1 ;;
+          esac
+          [ "${NOTIFY:-}" = "0" ] || red=1
+          [ "${AZ_TOKEN:-}" = "off" ] || [ "${AZ_TOKEN:-}" = "success" ] || red=1
+          if [ "$red" = 1 ]; then
+            echo "watch=${WATCH_EXIT:-unset} verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN:-unset}"; exit 2
           fi

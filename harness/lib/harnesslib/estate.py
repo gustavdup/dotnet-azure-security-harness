@@ -114,6 +114,13 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
             if cid in by_id and isinstance(idx, dict) and any(str(c).upper() in idx for c in adv.cves):
                 pairs.add((adv.advisory_id, cid))
     # A mis-spelt manifest matches nothing and looks like "all recorded": never a pass (M32, I11).
+    # A manifest with no canary at all (one copied before 3.3.0, or the keys misspelt) proves
+    # nothing either (3.3.0 final review F4-2): named on the first nightly.
+    if not any(c.kev_canary for c in comps):
+        return Outcome("ERROR", "kev_canary_missing",
+                       detail="no component of the stack manifest has a kev_canary, so a manifest that matches nothing in KEV "
+                              "cannot be told apart from a clean one. Copy kev_canary and match.kev_product_patterns from "
+                              "harness/templates/settings/stack-manifest.yml for each component")
     matched_cves = {(a, c) for a, c in pairs}
     canary_missing = sorted(f"{cv} {c.id}" for c in comps for cv in c.kev_canary if (cv, c.id) not in matched_cves)
     if canary_missing:
@@ -633,6 +640,14 @@ def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_p
     a, b = fortios_sections(old), fortios_sections(new)
     watched = cfg.get("watched_sections") or []
     changes = []
+    # A watched section found in neither backup was compared with nothing (3.3.0 final review
+    # R2-I8): a typo, a section FortiOS renamed, or a multi-VDOM backup (config global / config
+    # vdom wrap every section). Never counted as unchanged.
+    missing = [sec for sec in watched if sec not in a and sec not in b]
+    if missing:
+        return Outcome("ERROR", "watched_section_missing", detail=f"watched section(s) in neither {n_old} nor {n_new}: "
+                       + ", ".join(str(m) for m in missing[:10]) + ". Check watched_sections in estate.yml (multi-VDOM "
+                       "backups are not read yet)")
     for sec in watched:
         if a.get(sec, []) != b.get(sec, []):
             added = sorted(_edit_names(b.get(sec, [])) - _edit_names(a.get(sec, [])))
