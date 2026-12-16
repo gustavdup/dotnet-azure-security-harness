@@ -91,6 +91,13 @@ def ruleset_diff(desired: dict, live: dict | None) -> tuple[list[str], list[str]
     lc, dc = _norm_conditions(live.get("conditions")), _norm_conditions(desired["conditions"])
     if lc != dc:
         diff.append(f"conditions {lc} -> {dc}")
+        # Narrower is weaker (R2-M1): an include dropped or an exclude added.
+        lost_inc = sorted(set(lc["ref_name"]["include"]) - set(dc["ref_name"]["include"]))
+        new_exc = sorted(set(dc["ref_name"]["exclude"]) - set(lc["ref_name"]["exclude"]))
+        if lost_inc:
+            weaker.append(f"conditions: no longer applies to {lost_inc}")
+        if new_exc:
+            weaker.append(f"conditions: adds exclude {new_exc}")
     have_b = {_actor(a) for a in live.get("bypass_actors") or []}
     want_b = {_actor(a) for a in desired["bypass_actors"]}
     for a in sorted(want_b - have_b, key=str):
@@ -258,7 +265,17 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     cap = caps["rulesets"]
     if cap.available:
         steps.append(_ruleset_step("Default-branch ruleset", P.branch_ruleset_payload(cfg, ctx), ctx, existing))
-        steps.append(_ruleset_step("Release-tag ruleset", P.tag_ruleset_payload(cfg), ctx, existing))
+        # Creation first: when the old single tag ruleset (creation and an admin bypass) is split, the
+        # creation ruleset exists before the protection ruleset loses its creation rule and bypass,
+        # so tag creation is never open in between.
+        creation = P.tag_creation_ruleset_payload(cfg)
+        if creation is not None:
+            steps.append(_ruleset_step("Release-tag creation ruleset", creation, ctx, existing))
+        tag_step = _ruleset_step("Release-tag ruleset (no bypass)", P.tag_ruleset_payload(cfg), ctx, existing)
+        if creation is not None:
+            # The creation rule moves to the creation ruleset (step above): not weaker.
+            tag_step.weaker = [w for w in tag_step.weaker if w != "removes rule creation"]
+        steps.append(tag_step)
     else:
         steps.append(Step("skip", "Branch and tag rulesets", note=cap.reason))
 

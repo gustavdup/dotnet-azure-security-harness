@@ -32,11 +32,12 @@ expected_visibility = "public"  # TEST REPO: public while testing; set back to "
 # Used only when the real default branch cannot be read (offline dry-run).
 default_branch_fallback = "main"
 
-# Path of this file inside the target repo, for CODEOWNERS.
-config_path_in_repo = "harness/github/repo-baseline/baseline.toml"
+# Path of this file inside this repo, for CODEOWNERS and codeowners.floor.
+config_path_in_repo = ".harness/baseline.toml"
 
 # The harness settings folder (rollout, suppressions, alert routes, accepted access, advisory
-# decisions), for codeowners.floor. Empty: the folder holding config_path_in_repo.
+# decisions), for codeowners.floor. The harness repo only: harness/config holds the defaults
+# every product repo falls back to. A product repo leaves this empty (.harness/).
 settings_path_in_repo = "harness/config"
 
 # CHECK_ID written to the harness result file by verify.
@@ -139,18 +140,18 @@ require_code_scanning = "auto"
 # an emergency, and verify reports that as drift the next night.
 
 [tag_ruleset]
+# Two rulesets (3.3.0): update, deletion and force push with no bypass actor (nobody, the owner
+# included, can move or delete a v* tag; a wrong tag stays and the next version is released), and
+# creation in its own ruleset with the admin bypass.
 name = "baseline-release-tags"
 # Release tags. Prod may deploy from these, so they must not move.
 patterns = ["v*"]
 block_update = true
 block_deletion = true
 block_force_push = true
-# Restricting creation with no bypass list would stop everyone, release
-# automation included, from making release tags. Off by default: anyone with
-# write access can create a v* tag, but once made it cannot be moved or
-# deleted. Turn on only together with a bypass for the release identity.
 restrict_creation = true  # only a repo admin creates v* tags (release.yml never pushes one)
-# The Repository admin role is the only bypass actor: only the owner can create, move or delete v*.
+creation_name = "baseline-release-tag-creation"
+# The Repository admin role is the only bypass actor of the creation ruleset: only the owner creates v*.
 admin_bypass = true
 
 [environments.dev]
@@ -240,11 +241,13 @@ expect_default_subject_template = true
 # Owners for the protected paths. Replace before use. A team must have write
 # access to the repo for its review to count.
 owners = ["@gustavdup"]  # TEST REPO
+# The paths .github/CODEOWNERS gives an owner in this repo (repo-baseline generate writes them).
 paths = [
   "/.github/",
-  "/infra/",
   "/harness/",
-  "/tools/repo-baseline/",
+  "/.harness/",
+  "/fixture-app/infra/",
+  "/examples/",
 ]
 
 [labels]
