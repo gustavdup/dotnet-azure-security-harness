@@ -498,8 +498,18 @@ judges it: `app.yml` `root`, `solution`, `infra_dir`, `test_globs`, `security_te
 `require_unit_tests` and `projects_not_built`, the dated Checkov baseline and the `rollout.yml`
 time zone offset (and the workflows baseline, as before). A change to them applies from the next
 pull request after it merges, and the policy job shows a warning naming each changed key. Renaming
-or moving the solution, the infra folder or a test project therefore takes two pull requests:
-change `app.yml` first, then move the files. A first install (no settings folder on the base
+or moving the solution, the infra folder or a test project therefore takes more than one pull
+request, in an order that keeps the default branch green between merges (3.3.1 F-09): (1) add the
+new location next to the old one (`New.sln` beside `Old.sln`, the moved test project beside the old
+one, or for list keys `test_globs`, `security_test_projects` and `projects_not_built` the new value
+next to the old one); (2) change `app.yml` to the new value; (3) remove the old files or value.
+For the infra folder, Bicep in the new folder before step 2 is a PR-07 `bicep_outside_infra_dir`
+finding (a warning until PR-07's `backlog_blocks_from`).
+Changing `app.yml` first and moving the files second leaves the default branch red between the two
+merges (its push run reads `app.yml` from the checkout and finds the new solution or root missing)
+and blocks every other open pull request until the second one merges. A repo that leaves
+`solution:` unset can rename its only `.sln` in one pull request: the lookup runs on the checkout.
+`projects_not_built` written in a pull request does not apply to that pull request either. A first install (no settings folder on the base
 commit) reads the pull request's own `app.yml`. A base scope that no longer fits the pull request's
 files (the solution or root is gone) is a configuration error, never a fallback to the pull
 request's values. A gate caller that passes a `settings-dir` other than the base commit's callers is

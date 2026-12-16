@@ -507,7 +507,8 @@ def _app() -> appcfg.App:
         if base_raw is None:
             raise
         raise policy.PolicyError(f"{exc}. On a pull request {', '.join(appcfg.SCOPE_KEYS)} are read from the base commit: "
-                                 "change them in a pull request of their own first, then move or rename the files") from None
+                                 "add the new files next to the old ones first, then change them in a pull request of their own, then "
+                                 "remove the old files (harness/README.md#rollout-dates)") from None
     return app
 
 

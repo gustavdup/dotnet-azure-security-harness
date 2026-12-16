@@ -138,7 +138,7 @@ def test_scope_keys_come_from_the_base_commit(repo):
 def test_a_base_scope_that_no_longer_fits_is_refused_with_the_two_step_fix(repo):
     repo.change({"App.sln": None, "New.sln": BASE_FILES["App.sln"],
                  ".harness/app.yml": yaml.safe_dump({"version": 1, "solution": "New.sln"})})
-    with pytest.raises(P.PolicyError, match="pull request of their own first"):
+    with pytest.raises(P.PolicyError, match="next to the old ones first, then change them in a pull request of their own"):
         M._app()
 
 

@@ -145,6 +145,25 @@ that says what to write instead.
   FAIL with at least one finding, no plant counts an exception as BLOCKED, and they run on a release
   commit (the approved harness source comes from the pinned image reference or `--source`). The
   docs check (T7) fails when no names file is given. See [docs/TESTING.md](docs/TESTING.md).
+- **Final review of the combined release.**
+  - GH-GATEPROOF passes a night with nothing merged or pushed (PASS 1 of 1, "nothing merged into or
+    pushed to main"). Before, it was FAIL `pass_refused_total_zero` on every quiet night.
+  - A settings folder that is a symlink, sits under one or holds one is a configuration error, on
+    the pull request and on the base commit. The folder is taken by the path the caller passes, never
+    through a link. Before, a pull request that turned `.harness` into a link to a new folder read as
+    a first install and was judged by its own `app.yml`, with the removed-test compare skipped.
+  - GH-GATEPROOF counts a gate run only when it was made for a pull request into the default branch:
+    a run whose `pull_requests` names another base, or one created before the pull request's last
+    base change (issue event `base_ref_changed`), is left out. Before, a "Final verdict" earned
+    against a base branch nobody protects, then retargeted to main, passed. Drill D19 has a third
+    variant (c) for this.
+  - GH-GATEPROOF is ERROR when a listing has more than 10 pages, naming the cap, instead of passing
+    on the pages it read.
+  - HX-SUPPRESS names a NuGet.Config that switches nuget.org off in `disabledPackageSources` without
+    `<clear />`, and `RestoreConfigFile` in an MSBuild or `.rsp` file.
+  - The removed-security-test compare counts tests under custom attributes whose name ends in Fact,
+    Theory, Test, TestCase or TestMethod (`[MultiTenantFact]`), and no longer counts a test kept only
+    as text in a string.
 
 ### Breaking changes
 
@@ -166,7 +185,9 @@ below cover them in order.
 5. **Without Azure, `TEAMS_WEBHOOK_URL` is required for a green watch.** Any new match that reached no
    channel makes the watch red and leaves its state unsaved.
 6. **Rollout.** `GH-ACCESS`, `EST-06` or `EST-07` set to `warn` or `warn-until` is a configuration
-   error, and so is a `backlog_blocks_from` date or a baseline `expires` more than 90 days ahead.
+   error, and so is a `backlog_blocks_from` date or a baseline `expires` more than 90 days ahead, and
+   `block-new` on PR-01 or PR-07 without `backlog_blocks_from` (the error gives the line to write).
+   A `rollout.yml` without `timezone_offset_hours` now runs on UTC (the default moved from 2 to 0).
 7. **Suppressions.** A PR-01, PR-01-MED or EST-07 entry whose `severity` is lower than the advisory's
    or alert's own stops applying. Entries for PR-06 and PR-06-SEC now load, and need `approved_by`.
 8. **EST-07 fails on a dismissed alert** with no matching live suppression (last 30 days). The first
@@ -175,8 +196,11 @@ below cover them in order.
    until 16 Jan 2027, then block. A repo that keeps `PR-01: { mode: block }` blocks at once.
 10. **A removed security test or test project blocks** until an approved PR-06-SEC or PR-06 entry
     allows it. A renamed test counts as a removal.
-11. **Scope changes apply one pull request later.** Renaming or moving the solution, the infra folder
-    or a test project takes two pull requests: change `app.yml` first, then move the files.
+11. **Scope changes apply one pull request later.** To rename or move the solution, the infra folder
+    or a test project and keep main green: add the new one next to the old one, then change
+    `app.yml`, then remove the old one (three pull requests; for list keys, the new value next to the
+    old one first). Changing `app.yml` first and the files second leaves main red between the two
+    merges and blocks other pull requests. With `solution:` unset, renaming the only `.sln` takes one.
 12. **EST-04 records** without `reason`, `owner`, `approved_by` (not the owner) and `created` stop
     counting.
 13. **`codeowners.floor` and `env.<name>.admin_bypass` FAIL until `repo-baseline plan --apply` and a
@@ -190,6 +214,7 @@ below cover them in order.
     `setup.env`** (`WORKSPACE_NAME`, `IDENTITY_NAME`).
 18. **GH-GATEPROOF FAILs for up to two nights after the upgrade** on merges made with the old caller
     (see step 9).
+19. **A settings folder that is a symlink** (or holds one) is a configuration error on a pull request.
 
 ### Upgrading from 3.3.0
 
@@ -223,19 +248,26 @@ pull request), then these.
    - `advisory-decisions.yml`: add `approved_by` (not the owner) and `expires` (at most 365 days
      after `date`) to every entry. The first watch run after the upgrade tracks open items again
      with a new due time;
-   - `rollout.yml`: remove `warn` modes on `GH-ACCESS`, `EST-06` and `EST-07`; give PR-01 the window
+   - `rollout.yml`: if the file has no `timezone_offset_hours` line, add `timezone_offset_hours: 2`
+     to keep every date where it was (the default is now 0, UTC; files from the 3.2 and 3.3.0
+     templates carry the line); remove `warn` modes on `GH-ACCESS`, `EST-06` and `EST-07`; give PR-01 the window
      (`PR-01: { mode: block-new, backlog_blocks_from: 2027-01-16, ... }`; with `block` a project
      outside the solution blocks at once); set PR-07's `backlog_blocks_from` and the Checkov
      baseline's `expires` to `2027-01-16` (HX-POLICY blocks every pull request from a baseline's
      expiry date, so the Checkov date must not be earlier than PR-07's); every `backlog_blocks_from`
-     and every baseline `expires` must be at most 90 days ahead;
+     and every baseline `expires` must be at most 90 days ahead; `block-new` on PR-01 and PR-07 needs
+     `backlog_blocks_from`;
    - `suppressions.yml`: raise the `severity` of any PR-01, PR-01-MED or EST-07 entry that is lower
      than its advisory's or alert's own (the lifetime cap of the higher severity then applies); add
      an EST-07 entry for each alert someone dismissed in the last 30 days that you accept
      (`finding`: the GHSA id, `code-scanning:<alert number>` or `secret-scanning:<alert number>`),
      or reopen it; add a PR-06-SEC or PR-06 entry with `approved_by` for any test removal you plan;
    - `app.yml`: list projects that are deliberately not in the solution under `projects_not_built`,
-     or add them to the solution; check that `infra_dir` holds every Bicep file you want scanned;
+     or add them to the solution; check that `infra_dir` holds every Bicep file you want scanned.
+     `projects_not_built` written here does not apply to the upgrade pull request itself (it is read
+     from the base commit): with PR-01 `block-new` and the date such a project only warns there; with
+     `PR-01: { mode: block }` it blocks the upgrade pull request whatever it lists, so list it in a
+     pull request before the upgrade or use the window;
    - `estate.yml`: with EST-04 on, give every approved-change record `reason`, `owner`,
      `approved_by`, `created` and `expires`;
    - `stack-manifest.yml`: remove the FortiGate component (the template has it commented out now) if
@@ -325,12 +357,21 @@ pull request), then these.
   [docs/CHECKS.md](docs/CHECKS.md).
 - **Live tests.** `drills.sh --confirm-once` (one yes for the whole plan); D19 posts a fake "Final
   verdict" from a workflow on another branch, on a `[skip ci]` head and after the red gate run was
-  deleted, and records whether GitHub lets the pull request merge. `azure.sh` A1 checks every repo in
+  deleted, and (c) earned against a drill base branch whose `pr-gate.yml` is a fake, then retargeted
+  to main; it records whether GitHub lets the pull request merge. `azure.sh` A1 checks every repo in
   the deployed missed-run rules' expected list against its own limit (nightly 26 hours, advisory
   watch 10 hours, 30 for a daily-watch repo); A2 needs the newest collector marker per repo and
   source to be PASS; A3 checks every alert rule in both Bicep files, the escalation rule and its
   Logic App receiver, and that every action group has a receiver. `--workspace` takes the workspace
   name, not its id.
+- **First Checkov or WF-02 baseline.** With no baseline (or an empty one) on the base commit, a pull
+  request that changes only the baseline files and the `baselines:` key of `rollout.yml` is judged
+  against its own baseline, so it is green with a warning; any other file in it keeps the base-commit
+  rule. The policy job notes which baseline the run used. Owner default; see README section 5.
+- **T2.** A plant that is found but warns inside a dated window (`ROW-WARN`) prints WARNED, counted
+  apart from BLOCKED; a twin scenario with PR-01's date in the past expects the block. New plants for
+  the final review fixes (`y-settings-dir-symlink`, `y-checkov-first-baseline-ok` and the group Y rows
+  of the states suite).
 - **Tests and docs.** A repo-wide test fails on any em or en dash in a tracked file. Alert rule list,
   setup, testing and trust-boundary text updated; location hints removed from the alert README and
   the build notes.
@@ -340,7 +381,14 @@ pull request), then these.
 - **Not changed, known.** G9 (NuGet with a local-folder-only source) is a static guard that fails
   closed; the PR-07-BASICAUTH finding on a stray Bicep file fails at once, outside the 30-day window.
   The record steps that run after the app's own code still trust that code (`HARNESS_BASE_REF` comes
-  from the event, not `$GITHUB_ENV`). GH-GATEPROOF does not page: add it to `page_allowed_checks` in
+  from the event, not `$GITHUB_ENV`). A PR-06-SEC or PR-06 removal entry is read from the same pull
+  request that removes the test, and `approved_by` is text: the code owner review of
+  `suppressions.yml` is the control. The base commit comes from the event payload (`base.sha`) and is
+  not checked against the merge commit's first parent, so a re-run or a `ready_for_review` run can
+  read scope from an older main. GH-GATEPROOF reads the issue events of each merged pull request with
+  the nightly's job token (`pull-requests: read`); the D19c sitting confirms that live. Two pull
+  requests on the same head commit, one into another branch (a fake run) and one into main (its
+  real run deleted), are not told apart once the first is closed. GH-GATEPROOF does not page: add it to `page_allowed_checks` in
   `alert-routes.yml` and set `page_on_fail: true` in `checks.yml` if you want that.
 
 ## 3.3.0 (16 Dec 2026)
