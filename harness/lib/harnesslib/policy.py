@@ -17,9 +17,12 @@ The lock table (harness/README.md#rollout-dates) limits what rollout.yml may ask
 
 - LOCKED checks always block: `block` only.
 - NEW_ALWAYS_BLOCKS checks (class b) take `block` or `block-new` only: new findings always block,
-  existing ones (a dated baseline, a suppression) may wait.
+  existing ones (a dated baseline, a suppression, an accepted access entry) may wait.
 - Every other check is free, within two limits: a `warn-until` date at most MAX_WARN_DAYS ahead,
   and permanent `warn` only for PERMANENT_WARN_OK.
+- A `backlog_blocks_from` date, and every dated baseline's `expires`, is at most MAX_WARN_DAYS
+  ahead too (3.3.1). block-new with no date stays allowed: PR-09, WF-02, GH-ACCESS and HX-VERSIONS
+  use it on purpose, and a dated baseline ends the backlog of PR-02, PR-07 and WF-02.
 - `default` must be `block`.
 
 From 3.3.0 a value the table does not allow is a configuration error (exit 3, the verdict is
@@ -54,19 +57,23 @@ SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppr
 NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration error for these (as in 3.1.x)
 # The lock table (harness/README.md#rollout-dates). One place; Rollout.validate() enforces it.
 # LOCKED: always block, whatever rollout.yml says. WF-01 is the gate-integrity part of the workflow
-# guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT and GH-BASELINE page or guard the gate:
-# a WARN outcome is never sent, so a warn mode there would silence them.
+# guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT, GH-BASELINE, EST-06 and EST-07 page or
+# guard the gate: a WARN outcome is never sent, so a warn mode there would silence them (EST-06 and
+# EST-07 locked in 3.3.1, R2-331-5).
 LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01"})
-# Class (b), new findings always block: modes block or block-new only.
-NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02"})
+                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07"})
+# Class (b), new findings always block: modes block or block-new only. GH-ACCESS (3.3.1, R2-331-5): a
+# new admin, write key, webhook, app or runner always blocks; only its warn-level entries (a read
+# collaborator, reported as backlog) may warn, so rollout.yml can never mute a new writer.
+NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS"})
 # The only checks that may warn for ever (mode `warn`, no date). Advisory-grade checks whose fix is
 # often outside the team's hands (an SDK band, a moderate advisory, analyser noise, the optional
 # estate modules) or that have no security meaning on their own (unit tests).
 PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"})
 MAX_WARN_DAYS = 90
-# Baselines new in 3.2.0 whose expiry may be at most MAX_WARN_DAYS ahead (older ones keep 3.1.x rules).
-CAPPED_BASELINES = frozenset({"workflows"})
+# Baselines whose expiry may be at most MAX_WARN_DAYS ahead: every baseline the harness reads (3.3.1, G7;
+# 3.2.0 capped only `workflows`).
+CAPPED_BASELINES = frozenset({"workflows", "checkov", "semgrep"})
 SEVERITIES = ("critical", "high", "medium", "low")
 # Checks whose suppressions the harness applies, and how. Any other check is refused: an entry
 # that is accepted but never applied would only look like an exception.
@@ -259,10 +266,18 @@ def gate_problem(g: Gate, today: date) -> str:
             fix += ("; a committed key is rotated and removed. A file that holds no secret is allowed by path: a "
                     "guard.yml key_file_allowlist line with a PR-04-KEYS suppression")
         return f"{cid}: asks {asked}; {fix}"
+    if g.backlog_blocks_from and g.backlog_blocks_from > cap:
+        # 3.3.1 (G7): a backlog date is a warn window too. A date in the past simply blocks.
+        return (f"{cid}: asks {asked}; backlog may warn at most {MAX_WARN_DAYS} days ahead. Write "
+                f"`{cid}: {{ mode: block-new, backlog_blocks_from: {cap.isoformat()} }}` or an earlier date "
+                "(renew it with a reviewed change)")
     if cid in NEW_ALWAYS_BLOCKS:
         if g.kind in ("block", "block-new"):
             return ""
         d = min(g.until, cap) if g.kind == "warn-until" else cap
+        if cid == "GH-ACCESS":
+            return (f"{cid}: asks {asked}; new findings always block for {cid}. Write `{cid}: {{ mode: block-new }}` "
+                    "and record an existing entry in accepted-access.yml (owner, approver, expiry)")
         return (f"{cid}: asks {asked}; new findings always block for {cid}. Write "
                 f"`{cid}: {{ mode: block-new, backlog_blocks_from: {d.isoformat()} }}` and record the existing findings "
                 "in a dated baseline or a suppression")
