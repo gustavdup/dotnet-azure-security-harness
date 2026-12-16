@@ -443,8 +443,8 @@ def test_gate_rollout_entry_still_applies_with_the_usual_limits(tmp_path):
     assert _rollout(tmp_path, {"GH-ACCESS": "block"}).gate("GH-ACCESS").decide("FAIL", 0, 1, TODAY) == "block"
     from datetime import timedelta
     soon = (date.today() + timedelta(days=30)).isoformat()
-    g = _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"}).gate("GH-ACCESS")
-    assert g.kind == "warn-until"
+    with pytest.raises(P.PolicyError, match="new findings always block for GH-ACCESS"):
+        _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"})              # decision 6: never warns
     with pytest.raises(P.PolicyError):
         _rollout(tmp_path, {"GH-ACCESS": "warn-until:2099-01-01"})           # beyond the warn cap
     with pytest.raises(P.PolicyError):

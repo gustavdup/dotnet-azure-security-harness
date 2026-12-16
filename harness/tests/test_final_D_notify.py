@@ -197,7 +197,8 @@ def test_teams_route_with_no_channel_stays_green(tmp_path, routes):
 def test_harness_repo_kev_is_not_a_page(tmp_path, config_dir, monkeypatch):
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
     routes = N.load_routes(config_dir / "alert-routes.yml")
-    assert go(tmp_path, routes, [kev()], 1, env={}).exit_code == 0
+    # Not a page. With no channel it is still red (3.3.1, W1): test_fix331_W_notify.py.
+    assert go(tmp_path, routes, [kev()], 1, env={}).unsent_pages == 0
 
 
 # --------------------------------------------------------------------------- R3-12

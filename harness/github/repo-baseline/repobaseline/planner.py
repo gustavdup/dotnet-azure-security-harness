@@ -86,6 +86,11 @@ def ruleset_diff(desired: dict, live: dict | None) -> tuple[list[str], list[str]
     diff: list[str] = []
     weaker: list[str] = []
     body = {**desired, "rules": []}
+    if "target" in live and live.get("target") != desired["target"]:
+        # 3.3.1 (R2-331-1): a target change moves the ruleset off the refs it protected.
+        diff.append(f"target {live.get('target')} -> {desired['target']}")
+        weaker.append(f"target {live.get('target')} -> {desired['target']}: no longer applies to "
+                      f"{live.get('target') or 'its current'} refs")
     if live.get("enforcement") != desired["enforcement"]:
         diff.append(f"enforcement {live.get('enforcement')} -> {desired['enforcement']}")
     lc, dc = _norm_conditions(live.get("conditions")), _norm_conditions(desired["conditions"])

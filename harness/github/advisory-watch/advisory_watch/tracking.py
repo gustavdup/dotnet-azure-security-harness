@@ -7,7 +7,8 @@ to the run archive; the notify step sends them to HarnessResults_CL as `advisory
 fixed `due` (first seen + escalate_if_open_hours) and state Open, so the overdue rule in
 harness/azure/results/main.bicep (overdueBase) escalates an item nobody decided in time. Once a
 decision exists the item is sent once more as Resolved (with the same due, which overdueBase needs
-to see the newer row) and dropped from the watch state.
+to see the newer row) and then kept quiet while the decision holds. The tracked items live in their
+own file (load_tracked / save_tracked), saved after every run (3.3.1, W2).
 
 advisory-decisions.yml:
 
@@ -16,8 +17,15 @@ advisory-decisions.yml:
         component_id: fortigate-vpn
         decision: not_affected        # or affected (the fix is tracked elsewhere)
         owner: <who decided>
+        approved_by: <a second person, not the owner>
         date: 2026-12-14
+        expires: 2027-06-14             # at most 365 days after date
         note: optional free text
+
+A decision needs an approver who is not the owner and an expiry at most MAX_DECISION_DAYS after
+its date, like a suppression or an accepted-access entry (3.3.1, W3). An expired decision is left
+out, so the item is open again (with a new due) until someone decides it again: a decision made
+against one version never stays for good.
 
 A file that cannot be read or has a malformed entry is a configuration error: it never reads as
 "no decisions" (everything would stay open, which is safe but hides the mistake) nor as "all
@@ -25,13 +33,17 @@ decided".
 """
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 
 from .manifest import ConfigError, load_yaml
 
 DECISIONS = ("affected", "not_affected")
+MAX_DECISION_DAYS = 365
 ITEMS_SCHEMA = 1
 ITEMS_MAX = 2000               # more open items than this is not a real backlog: refuse, never truncate
 ITEMS_FILE_MAX_BYTES = 4 * 1024 * 1024
@@ -39,8 +51,20 @@ _DUE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$")
 
 
+def _day(value) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()   # a YAML timestamp (2026-12-01 10:00:00): its day (3.3.0 final review F4-9)
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, date) else None
+
+
 def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict]:
-    """(advisory_id, component_id) -> {decision, owner, date, note}. None: no decisions file used."""
+    """(advisory_id, component_id) -> {decision, owner, approved_by, date, expires, note}, for the
+    decisions that have not expired. None: no decisions file used."""
     if path is None:
         return {}
     path = Path(path)
@@ -60,11 +84,12 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
     if not isinstance(entries, list):
         raise ConfigError(f"{path.name}: `decisions` must be a list")
     out: dict[tuple[str, str], dict] = {}
+    seen: set[tuple[str, str]] = set()
     for i, e in enumerate(entries):
         where = f"{path.name} decisions[{i}]"
         if not isinstance(e, dict):
             raise ConfigError(f"{where}: expected a mapping")
-        extra = set(e) - {"advisory_id", "component_id", "decision", "owner", "date", "note"}
+        extra = set(e) - {"advisory_id", "component_id", "decision", "owner", "approved_by", "date", "expires", "note"}
         if extra:
             raise ConfigError(f"{where}: unknown keys {sorted(extra)}")
         adv, comp = str(e.get("advisory_id") or ""), str(e.get("component_id") or "")
@@ -75,28 +100,74 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
         owner = str(e.get("owner") or "").strip()
         if not owner:
             raise ConfigError(f"{where}: owner is required (who decided)")
-        d = e.get("date")
-        if isinstance(d, datetime):
-            d = d.date()   # a YAML timestamp (2026-12-01 10:00:00): its day (3.3.0 final review F4-9)
-        if isinstance(d, str):
-            try:
-                d = date.fromisoformat(d)
-            except ValueError:
-                d = None
-        if not isinstance(d, date) or d > today:
+        approver = str(e.get("approved_by") or "").strip()
+        if not approver:
+            raise ConfigError(f"{where}: approved_by is required (a second person, not the owner)")
+        if approver.casefold() == owner.casefold():
+            raise ConfigError(f"{where}: approved_by must not be the owner")
+        d = _day(e.get("date"))
+        if d is None or d > today:
             raise ConfigError(f"{where}: date must be a real date (YYYY-MM-DD), not in the future")
-        if (adv, comp) in out:
+        exp = _day(e.get("expires"))
+        if exp is None:
+            raise ConfigError(f"{where}: expires is required (a real date, at most {MAX_DECISION_DAYS} days after date)")
+        if exp < d or (exp - d).days > MAX_DECISION_DAYS:
+            raise ConfigError(f"{where}: expires {exp} must be on or after date {d} and at most {MAX_DECISION_DAYS} days after it")
+        if (adv, comp) in seen:
             raise ConfigError(f"{where}: a second decision for {adv} / {comp}")
-        out[(adv, comp)] = {"decision": e["decision"], "owner": owner[:100], "date": d.isoformat(),
-                            "note": str(e.get("note") or "")[:300]}
+        seen.add((adv, comp))
+        if exp < today:
+            continue   # expired: the item is open again until someone decides it again
+        out[(adv, comp)] = {"decision": e["decision"], "owner": owner[:100], "approved_by": approver[:100],
+                            "date": d.isoformat(), "expires": exp.isoformat(), "note": str(e.get("note") or "")[:300]}
     return out
+
+
+TRACKED_SCHEMA = 1
+
+
+def load_tracked(path: Path) -> tuple[dict, str]:
+    """The tracked items (seen key -> item with first_seen and due) and a note when the file was
+    not usable. A missing file is an empty set (a first run). An unreadable one is moved aside and
+    read as empty: the items are tracked again from this run, with a new due (named in the log)."""
+    path = Path(path)
+    if not path.exists():
+        return {}, ""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("schema") == TRACKED_SCHEMA and isinstance(doc.get("items"), dict) \
+                and all(isinstance(v, dict) and _DUE.match(str(v.get("due") or "")) for v in doc["items"].values()):
+            return dict(doc["items"]), ""
+        why = "unexpected shape"
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        why = str(exc)
+    aside = path.with_name(path.name + ".corrupt")
+    try:
+        path.replace(aside)
+    except OSError:
+        pass
+    return {}, f"tracked items file {path.name} is unusable ({why}); moved aside, open items are tracked again from this run"
+
+
+def save_tracked(path: Path, items: dict) -> None:
+    """Written atomically after every run, whether or not the dedup state is saved (3.3.1, W2)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tracked-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"schema": TRACKED_SCHEMA, "items": items}, fh, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def read_open_items(path: Path) -> list[dict]:
     """Rows from the open-items file the watch wrote to the run archive. Raises ValueError (the
     caller makes it a named ERROR) on a file that is too large or not what the watch writes:
     a bad file never yields a partial set of rows."""
-    import json
     size = path.stat().st_size
     if size > ITEMS_FILE_MAX_BYTES:
         raise ValueError(f"{path.name}: {size} bytes, over the {ITEMS_FILE_MAX_BYTES}-byte limit")

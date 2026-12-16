@@ -211,7 +211,16 @@ def aggregate(
         return v
 
     stale_skips = [f"skip allowlist entry for {cid} expired on {d}" for cid, d in registry.skip_allowlist.items() if d < today]
-    v.policy_errors = sup.errors + baseline_errors + stale_skips + settings_problems(config_dir, f, today)
+    # owners.yml (role name -> owner) is display only, but a file that cannot be read is a settings
+    # error like the others: HX-POLICY blocks, decided with the verdict (3.3.1, G10), never an error
+    # added after a PASS.
+    try:
+        role_owners = P.load_owners(config_dir / "owners.yml")
+        owner_errors = []
+    except P.PolicyError as exc:
+        role_owners, owner_errors = {}, [str(exc)]
+    v.policy_errors = (sup.errors + baseline_errors + stale_skips + settings_problems(config_dir, f, today)
+                       + owner_errors)
     v.expiring_soon = sup.expiring_soon
 
     owners = registry.owners(workflow)
@@ -321,16 +330,11 @@ def aggregate(
         v.exit_code, v.overall = EXIT_ERROR, "ERROR"  # nothing enabled actually ran
     else:
         v.exit_code, v.overall = EXIT_PASS, "PASS"
-    try:
-        owners = P.load_owners(config_dir / "owners.yml")
-    except P.PolicyError as exc:
-        owners = {}
-        v.errors.append(str(exc))
-    if owners:
+    if role_owners:
         for r in v.rows:
-            r.owner = P.apply_owners(r.owner, owners)
+            r.owner = P.apply_owners(r.owner, role_owners)
         for g in v.warn_gates:
-            g["owner"] = P.apply_owners(str(g.get("owner", "")), owners)
+            g["owner"] = P.apply_owners(str(g.get("owner", "")), role_owners)
     return v
 
 

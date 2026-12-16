@@ -91,7 +91,8 @@ def capabilities(ctx: Context) -> dict[str, Capability]:
         "" if (public or enterprise) else
         f"plan={ctx.plan}: required reviewers, prevent self-review and wait timers on "
         "private repos need GitHub Enterprise. Deployment branch limits still apply. "
-        "Compensating control: the deploy workflow's green-verdict rule (PLAN D-2).",
+        "Compensating control: the deploy workflow deploys only a commit whose \"Final verdict\" "
+        "passed on the default branch.",
     )
     # VERIFY: docs say patterns_allowed only applies to public repos unless the
     # private repo belongs to an enterprise.
@@ -311,6 +312,10 @@ def environment_payload(env_cfg: dict, ctx: Context,
         body["wait_timer"] = env_cfg["wait_timer"]
         body["prevent_self_review"] = env_cfg["prevent_self_review"]
         body["reviewers"] = reviewers
+        if reviewers:
+            # 3.3.1 (R2-331-4): GitHub's default lets a repo admin deploy past the reviewers and the
+            # wait timer. With reviewers configured, nobody skips them, an admin included.
+            body["can_admins_bypass"] = False
     if env_cfg["deploy_from"] == "any":
         body["deployment_branch_policy"] = None
     else:
