@@ -77,7 +77,7 @@ def test_card_says_how_to_close(tmp_path, components, rules):
 
 
 def test_rows_carry_due_and_state():
-    rows = open_item_rows({"schema": 1, "items": [{"dedup_key": "k", "state": "Open", "due": "2026-12-15T12:00:00Z",
+    rows = open_item_rows({"schema": 1, "items": [{"dedup_key": "advisory-watch:msrc:A:c", "check_id": "advisory-watch", "state": "Open", "due": "2026-12-15T12:00:00Z",
                                                    "severity": "critical", "advisory_id": "A", "component_id": "c"}]})
     assert rows[0]["RecordType"] == "advisory_item" and rows[0]["due"] and rows[0]["state"] == "Open"
     with pytest.raises(ValueError):
