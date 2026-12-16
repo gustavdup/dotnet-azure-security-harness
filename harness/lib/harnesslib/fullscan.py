@@ -79,7 +79,10 @@ def _load_gitleaks(path: Path | None) -> list[dict]:
     if not path:
         return []
     text = Path(path).read_text(encoding="utf-8")
-    data = json.loads(text or "[]")
+    if not text.strip():
+        # Gitleaks writes [] when it finds nothing; an empty file means it did not finish (3.3.0 fix M32).
+        raise ValueError(f"{path}: the report is empty")
+    data = json.loads(text)
     if not isinstance(data, list):
         raise ValueError(f"{path}: not a Gitleaks JSON report")
     return [f for f in data if isinstance(f, dict)]
@@ -140,6 +143,10 @@ def group_secrets(history: list[dict], head: list[dict], repo: Path | None = Non
 
     def key(f: dict) -> str:
         secret = str(f.get("Secret") or f.get("Match") or "")
+        if not secret:
+            # No value to group by (a Gitleaks version without the field): each finding is its own
+            # group, so one baselined finding can never hide the others (3.3.0 fix M21).
+            secret = "\0no-value\0" + "|".join(str(f.get(k) or "") for k in ("Fingerprint", "File", "RuleID", "StartLine", "Commit"))
         return hashlib.sha256(secret.encode("utf-8", "replace")).hexdigest()
 
     for f in history:
@@ -349,6 +356,50 @@ def _raw_severities(raw_dir: Path) -> dict[str, str]:
     return sev
 
 
+def _loc_only(pos) -> dict:
+    return {k: pos[k] for k in ("line", "col") if isinstance(pos, dict) and isinstance(pos.get(k), int)}
+
+
+def raw_semgrep(data: dict) -> dict:
+    """The Semgrep report as the run artefact keeps it (3.3.0 fix M7): rule, file, place and severity.
+    The matched text (extra.lines, extra.metavars, a message that interpolates them, extra.fix) is
+    dropped: a p/secrets match would otherwise put the secret in a download every reader can get."""
+    out = []
+    for r in (data or {}).get("results") or []:
+        if not isinstance(r, dict):
+            continue
+        ex = r.get("extra") if isinstance(r.get("extra"), dict) else {}
+        out.append({"check_id": str(r.get("check_id", "")), "path": str(r.get("path", "")),
+                    "start": _loc_only(r.get("start")), "end": _loc_only(r.get("end")),
+                    "extra": {"severity": str(ex.get("severity", ""))}})
+    errors = [{"type": str(e.get("type", "")) if isinstance(e.get("type"), str) else "error", "level": str(e.get("level", ""))}
+              for e in (data or {}).get("errors") or [] if isinstance(e, dict)]
+    return {"results": out, "errors": errors, "version": str((data or {}).get("version", ""))}
+
+
+def raw_checkov(data):
+    """The Checkov report without the scanned source (code_block), for the same reason."""
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in ("code_block", "evaluations")}
+        if isinstance(x, list):
+            return [strip(v) for v in x]
+        return x
+    return strip(data)
+
+
+def cmd_raw(a) -> int:
+    src = Path(a.report)
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0      # no report: nothing to keep (the Record step already says why)
+    keep = raw_semgrep(data) if a.kind == "semgrep" else raw_checkov(data)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(keep, indent=1), encoding="utf-8")
+    return 0
+
+
 def _severity(check: str, f: dict, raw: dict[str, str]) -> str:
     s = str(f.get("severity") or "").lower()
     s = {"moderate": "medium", "informational": "low", "info": "low"}.get(s, s)
@@ -363,15 +414,27 @@ def _severity(check: str, f: dict, raw: dict[str, str]) -> str:
 
 def collect_findings(results_dir: Path, findings_dir: Path, raw_dir: Path, hints: Hints, names: dict, modes: dict):
     """(rows, statuses): one row per finding of the code checks, and each check's result."""
-    found, _problems = result.read_dir(results_dir) if results_dir.is_dir() else ({}, [])
+    found, problems = result.read_dir(results_dir) if results_dir.is_dir() else ({}, [])
     raw = _raw_severities(raw_dir)
     rows, statuses = [], {}
+    if problems:
+        # A result file the scan could not read is a scan that could not run, not a silent gap (3.3.0 fix M20).
+        statuses["result files"] = {"status": "INFRA", "reason": "result_files_unreadable", "detail": "; ".join(map(str, problems))[:400]}
     for cid in EXPECTED:
         r = found.get(cid)
         if r is None:
             statuses[cid] = {"status": "INFRA", "reason": "no_result", "detail": "the scan job did not record this check"}
             continue
-        statuses[cid] = {"status": r.status, "reason": r.reason, "detail": r.detail, "new": r.new_findings, "backlog": r.backlog_findings}
+        # The report knows three states besides a result: not configured (NOT_RUN not_configured),
+        # and could not run (any other status that is not PASS, FAIL or WARN: INFRA, NOT_RUN, SKIPPED).
+        # Neither may read as zero findings (3.3.0 fix M20).
+        status = r.status
+        if r.not_configured:
+            status = "NOT_CONFIGURED"
+        elif status not in ("PASS", "FAIL", "WARN"):
+            status = "INFRA"
+        statuses[cid] = {"status": status, "reason": r.reason if status == r.status or status == "NOT_CONFIGURED" else f"{r.status.lower()}: {r.reason}",
+                         "detail": r.detail, "new": r.new_findings, "backlog": r.backlog_findings}
         if r.status not in ("FAIL", "WARN"):
             continue
         items = result.read_findings(findings_dir, cid)
@@ -669,6 +732,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", required=True)
     s.add_argument("--merge", action="store_true", help="keep the fingerprints already in --out")
     s.set_defaults(fn=cmd_history_baseline)
+    s = sub.add_parser("raw", help="keep a scanner report for the artefact without the matched text")
+    s.add_argument("--kind", required=True, choices=["semgrep", "checkov"])
+    s.add_argument("--report", required=True)
+    s.add_argument("--out", required=True)
+    s.set_defaults(fn=cmd_raw)
     s = sub.add_parser("report", help="job summary, report.md and findings.csv")
     s.add_argument("--results", required=True)
     s.add_argument("--findings", required=True)
