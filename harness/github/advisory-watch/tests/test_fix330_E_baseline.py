@@ -115,8 +115,8 @@ def test_named_list_is_bounded(tmp_path, components, rules):
         R.NAMED_MAX = old
     n = len(summary["baseline_absorbed"])
     post = [a for a in sink.alerts() if a["source"] == "state"][0]
-    if n > 1:
-        assert f"(+{n - 1} more)" in post["summary"]
+    assert n > 1, "the fixture must absorb more than one match, or this test checks nothing (3.3.0 final review T3)"
+    assert f"(+{n - 1} more)" in post["summary"]
 
 
 def test_run_without_baseline_is_unchanged(tmp_path, components, rules):

@@ -148,9 +148,20 @@ def test_unattended_teardown_needs_the_group_name(tmp_path):
     assert p.returncode != 0 and _any_delete(calls) == []
 
 
+def install_vars(repo):
+    """The five variables as this install wrote them (the stub's identity, tenant, subscription, DCR)."""
+    from test_fix330_F_setup import TENANT
+    v = {"AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001", "AZURE_TENANT_ID": TENANT, "AZURE_SUBSCRIPTION_ID": SUB,
+         "AZURE_MONITOR_DCR_ENDPOINT": "value-dcrEndpoint",
+         "AZURE_MONITOR_DCR_ID": "/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x", "HARNESS_AZURE_SCHEMA": "3"}
+    return {f"{repo} {k}": x for k, x in v.items()}
+
+
 def test_teardown_removes_the_variables_on_every_connected_repo(tmp_path):
+    # 3.3.0 final (R3-6): only variables that hold this install's values, as setup wrote them.
     fics = "repo:o/app:environment:harness-main,repo:org2@123/svc@456:environment:harness-main"
-    p, calls, _ = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED, stub_env={"STUB_FICS": fics})
+    p, calls, _ = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED, stub_env={"STUB_FICS": fics},
+                       repo_vars={**install_vars("o/app"), **install_vars("org2/svc")})
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
     deleted = {(c["argv"][2], c["argv"][4]) for c in calls if c["tool"] == "gh" and c["argv"][:2] == ["variable", "delete"]}
     for repo in ("o/app", "org2/svc"):

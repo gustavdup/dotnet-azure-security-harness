@@ -10,7 +10,7 @@ from pathlib import Path
 from .http import Http
 from .manifest import ConfigError, load_manifest, load_yaml
 from .rules import load_rules
-from .runner import EXIT_CONFIG, RunOptions, run
+from .runner import EXIT_CONFIG, RunOptions, run, write_result_file
 from .sinks import build_sinks
 from .tracking import load_decisions
 
@@ -79,6 +79,11 @@ def main(argv=None) -> int:
         code, summary = run(manifest, rules, state_dir / "state.json", sinks, http, opts)
     except ConfigError as exc:
         print(f"advisory-watch: configuration error: {exc}", file=sys.stderr)
+        # The watch's own result names the reason (3.3.0 final review F4-9), not only the
+        # aggregator's "no result" row. The check id may be what failed to load: default it.
+        if args.result_file:
+            write_result_file(Path(args.result_file), check_id="advisory-watch", status="ERROR", reason="configuration_error",
+                              passed=0, total=0, new_findings=0, detail="".join(c if c.isprintable() else " " for c in str(exc))[:300])
         return EXIT_CONFIG
     if args.summary_json:
         Path(args.summary_json).write_text(json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8")

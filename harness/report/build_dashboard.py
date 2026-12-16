@@ -9,7 +9,12 @@ on the Team plan, Pages from a private repo is public, which would expose securi
 Data contract: reads only
   --results DIR    *.result files of the current run (harness result-file contract), and
   --history FILE   one or more history JSON files (lists of run records written by
-                   `python -m harnesslib aggregate --history ...`; 30 days are kept).
+                   `python -m harnesslib history ...`; 30 days are kept).
+
+In a workflow run (GITHUB_RUN_ID set) the status of each check comes from the run records only:
+those are the verdict's outcomes. The raw result files of the run are shown only for a local run
+with no record of it (3.3.0 final, R3-10): a result file says PASS where the verdict said BLOCK
+(result_tampered), WARN (warn mode) or refused a BASELINE.
 
 usage: build_dashboard.py --results out/results --history hist/*.json --out out/dashboard.html
 """
@@ -19,6 +24,7 @@ import argparse
 import glob
 import html
 import json
+import os
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -26,11 +32,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
-from harnesslib import harness_version  # noqa: E402
+from harnesslib import harness_version, paths  # noqa: E402
 from harnesslib.result import read_dir  # noqa: E402
 
 E = html.escape
 WATCH_LIMIT_HOURS = 10  # the advisory watch runs every 4 hours (cron 17 */4 * * *)
+CENTRAL_WATCH_LIMIT_HOURS = 30  # the harness repo runs its own watch once a day (estate.CENTRAL_WATCH_MAX_HOURS)
+COMPLETED = ("PASS", "FAIL", "BASELINE")  # a run that completed (FAIL is findings; BASELINE a first run, R3-14)
 COLOUR = {"PASS": "ok", "WARN": "warn", "BLOCK": "err", "FAIL": "err", "ERROR": "err", "NOT_CONFIGURED": "unknown",
           "NOT_RUN": "unknown", "SKIPPED": "err", "MISSING": "err", "CONFIG_ERROR": "err", "BEHIND": "info",
           "NOT_TRACKED": "unknown", "BASELINE": "info"}
@@ -67,12 +75,15 @@ def pill(status: str) -> str:
     return f'<span class="pill {COLOUR.get(s, "unknown")}">{E(s)}</span>'
 
 
-def tile_latest(history: list[dict], results: dict) -> str:
+def tile_latest(history: list[dict], results: dict, run_id: str | None = None) -> str:
+    """run_id: this workflow run (GITHUB_RUN_ID). Set, the run records are the only source: the
+    verdict's outcome, never the raw result file. Not set (a local run), the result files of this
+    run are shown over the history."""
     latest: dict[str, dict] = {}
     for rec in history:
         for c in rec.get("checks") or []:
             latest[c["check_id"]] = {**c, "workflow": rec.get("workflow"), "timestamp": rec.get("timestamp")}
-    for cid, r in results.items():  # the current run wins
+    for cid, r in ({} if run_id else results).items():  # a local run: its result files win
         shown = "NOT_CONFIGURED" if r.not_configured else r.status
         latest[cid] = {"check_id": cid, "outcome": shown, "reason": r.reason, "workflow": "this run",
                        "timestamp": "now", "new": r.new_findings, "backlog": r.backlog_findings, "owner": ""}
@@ -159,7 +170,7 @@ def tile_heartbeat(history: list[dict], now: datetime) -> str:
     for rec in history:
         wf = rec.get("workflow", "?")
         last_any[wf] = rec["timestamp"]
-        if rec.get("overall") in ("PASS", "FAIL"):  # the run completed (FAIL is findings, not a broken run)
+        if rec.get("overall") in COMPLETED:  # the run completed (FAIL is findings, not a broken run)
             last_ok[wf] = rec["timestamp"]
         for d in rec.get("deliveries") or []:
             if d.get("channel") == "heartbeat":
@@ -168,11 +179,12 @@ def tile_heartbeat(history: list[dict], now: datetime) -> str:
     for wf in sorted(last_any):
         ok = _ts(last_ok.get(wf, ""))
         hours = (now - ok).total_seconds() / 3600 if ok else None
-        limit = WATCH_LIMIT_HOURS if wf == "advisory-watch" else 26
+        watch = CENTRAL_WATCH_LIMIT_HOURS if paths.is_central() else WATCH_LIMIT_HOURS
+        limit = watch if wf == "advisory-watch" else 26
         late = hours is None or hours > limit
         rows += (f"<tr><td>{E(wf)}</td><td>{E(last_any[wf][:16])}</td><td>{E(last_ok.get(wf, 'never')[:16])}</td>"
                  f"<td>{pill('FAIL' if late else 'PASS')} {'' if hours is None else f'{hours:.1f} h ago'} (limit {limit} h)</td>"
-                 f"<td>{E(beats.get(wf, 'not sent (no HEARTBEAT_URL)'))}</td></tr>")
+                 f"<td>{E(beats.get(wf, 'not recorded here (sent after this page is built; see UptimeRobot)'))}</td></tr>")
     return ("<table><thead><tr><th>Workflow</th><th>Last run</th><th>Last completed run</th><th>Freshness</th>"
             f"<th>Heartbeat ping</th></tr></thead><tbody>{rows or '<tr><td colspan=5>No data yet</td></tr>'}</tbody></table>")
 
@@ -188,7 +200,7 @@ def _latest_with(history: list[dict], key: str) -> list[dict]:
 def tile_expiring(history: list[dict]) -> str:
     items = _latest_with(history, "expiring_soon")
     rows = "".join(f"<tr><td>{E(s['id'])}</td><td>{E(s['check'])}</td><td>{E(s['finding'])}</td><td>{E(s['expires'])}</td>"
-                   f"<td class=num>{s['days_left']}</td><td>{E(s['owner'])}</td></tr>" for s in items)
+                   f"<td class=num>{E(str(s['days_left']))}</td><td>{E(s['owner'])}</td></tr>" for s in items)
     return ("<table><thead><tr><th>Id</th><th>Check</th><th>Finding</th><th>Expires</th><th>Days left</th><th>Owner</th></tr></thead>"
             f"<tbody>{rows or '<tr><td colspan=6>None expiring in the next 14 days</td></tr>'}</tbody></table>")
 
@@ -196,7 +208,7 @@ def tile_expiring(history: list[dict]) -> str:
 def tile_warn(history: list[dict]) -> str:
     items = _latest_with(history, "warn_gates")
     rows = "".join(f"<tr><td>{E(g['check_id'])}</td><td>{E(g['mode'])}</td><td>{E(g['flip_date'])}</td>"
-                   f"<td class=num>{g['days_left']}</td><td>{E(g['owner'])}</td></tr>" for g in items)
+                   f"<td class=num>{E(str(g['days_left']))}</td><td>{E(g['owner'])}</td></tr>" for g in items)
     return ("<table><thead><tr><th>Gate</th><th>Mode</th><th>Blocks from (SAST)</th><th>Days left</th><th>Triage owner</th></tr></thead>"
             f"<tbody>{rows or '<tr><td colspan=5>No gate in warn mode</td></tr>'}</tbody></table>")
 
@@ -290,12 +302,14 @@ document.querySelectorAll('#verGrid tbody tr[data-state]').forEach(function(r){v
 r.style.display=(all||!ok)?'':'none'})}if(vs){vs.addEventListener('change',v);v();}"""
 
 
-def build(results_dir: Path | None, history_paths: list[str], now: datetime | None = None, title: str = "Security harness") -> str:
+def build(results_dir: Path | None, history_paths: list[str], now: datetime | None = None, title: str = "Security harness",
+          run_id: str | None = None) -> str:
     now = now or datetime.now(timezone.utc)
+    run_id = run_id if run_id is not None else (os.environ.get("GITHUB_RUN_ID") or None)
     history = [r for r in load_history(history_paths) if _ts(r["timestamp"]) >= now - timedelta(days=30)]
     results, _errors = read_dir(results_dir) if results_dir and Path(results_dir).exists() else ({}, [])
     sections = [
-        ("wide", "Latest status per check", tile_latest(history, results)),
+        ("wide", "Latest status per check", tile_latest(history, results, run_id)),
         ("wide", "Status over time (30 days)", tile_over_time(history, now)),
         ("", "New advisory matches by severity and component", tile_matches(history)),
         ("", "Heartbeat and last completed run per workflow", tile_heartbeat(history, now)),

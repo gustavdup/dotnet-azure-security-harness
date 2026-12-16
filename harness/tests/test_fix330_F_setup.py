@@ -54,12 +54,14 @@ if s.startswith("group show") and "tags" in q:
 if s.startswith("group show"):
     out("southafricanorth" if "location" in q else "rg-harness")
 if s.startswith("identity federated-credential list"):
+    if "name" in q:   # "name|subject" rows (3.3.0 final: a credential with the subject keeps its name)
+        out(os.environ.get("STUB_FIC_ROWS", "").replace("|", "\t").replace(",", "\n"))
     out(os.environ.get("STUB_FICS", "").replace(",", "\n"))
 if s.startswith("identity show"):
     out("aaaaaaaa-0000-0000-0000-000000000001")
 if s.startswith("deployment group show"):
     if "schemaVersion" in q:
-        out("2")
+        out(os.environ.get("STUB_SCHEMA", "3"))
     out("/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x" if "Id" in q else "value-" + q.split(".")[-2])
 if s.startswith("deployment") and " create" in s:
     out("Succeeded")
@@ -76,6 +78,8 @@ if s.startswith("rest --method get") and "diagnosticSettings?" in s:
     out(os.environ.get("STUB_ENTRA_EXPORTS", "").replace("|", "\t"))
 if s.startswith("rest --method get") and "diagnosticSettings/" in s:
     out(os.environ.get("STUB_ENTRA_SETTING", "{}"))
+if s.startswith("resource list") and os.environ.get("STUB_TAGGED_LIST_FAILS") and "harness-install" in q:
+    print("ERROR: listing failed", file=sys.stderr); sys.exit(1)
 if s.startswith("resource list"):
     out(os.environ.get("STUB_RESOURCES", "").replace("|", "\t"))
 out("")
@@ -95,6 +99,19 @@ def save():
 if a[:1] == ["repo"]:
     print(os.environ["STUB_REPO"]); sys.exit(0)
 if a[:1] == ["variable"]:
+    # Repo variables (3.3.0 final, R3-6): "OWNER/REPO NAME" -> value in env.json; gh's own words
+    # for a variable that is not there.
+    vars_ = st.setdefault("vars", {})
+    name, repo = a[2], a[a.index("--repo") + 1]
+    key = "%s %s" % (repo, name)
+    if a[1] == "get":
+        if key not in vars_:
+            print("variable %s was not found" % name, file=sys.stderr); sys.exit(1)
+        print(vars_[key]); sys.exit(0)
+    if a[1] == "set":
+        vars_[key] = a[a.index("--body") + 1]; save(); sys.exit(0)
+    if a[1] == "delete":
+        vars_.pop(key, None); save(); sys.exit(0)
     sys.exit(0)
 if a[:1] == ["api"]:
     method = a[a.index("--method") + 1] if "--method" in a else "GET"
@@ -146,7 +163,7 @@ echo "repo:o/app:environment:harness-main"
 '''
 
 
-def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False, cfg_over=None):
+def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False, cfg_over=None, repo_vars=None):
     tree = tmp_path / "tree"
     (tree / "harness" / "azure").mkdir(parents=True)
     shutil.copy(SETUP, tree / "harness" / "azure" / "setup.sh")
@@ -158,7 +175,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
     bin_ = tmp_path / "bin"
     stub.mkdir()
     bin_.mkdir()
-    (stub / "env.json").write_text(json.dumps({"env": env_state, "policies": list(policies)}))
+    (stub / "env.json").write_text(json.dumps({"env": env_state, "policies": list(policies), "vars": dict(repo_vars or {})}))
     (bin_ / "az").write_text(AZ)
     (bin_ / "gh").write_text(GH)
     real_py = shutil.which("python3")
@@ -185,9 +202,10 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
     return tree / "harness" / "azure" / "setup.sh", cfg, stub, bin_
 
 
-def _run(tmp_path, args, env_state, policies=(), use_teams="no", trace=False, url=None, cfg_over=None, stub_env=None, yes=True):
+def _run(tmp_path, args, env_state, policies=(), use_teams="no", trace=False, url=None, cfg_over=None, stub_env=None, yes=True,
+         repo_vars=None):
     # The M11 run logs every process (slow: a Python start per sed or grep); the others only az, gh and python3.
-    script, cfg, stub, bin_ = _sandbox(tmp_path, env_state, policies, use_teams, wrap_all=trace, cfg_over=cfg_over)
+    script, cfg, stub, bin_ = _sandbox(tmp_path, env_state, policies, use_teams, wrap_all=trace, cfg_over=cfg_over, repo_vars=repo_vars)
     env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "STUB_DIR": str(stub), "STUB_SUB": SUB,
            "STUB_TENANT": TENANT, "STUB_REPO": REPO, "LANG": "C"}
     if url:

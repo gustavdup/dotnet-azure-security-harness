@@ -95,6 +95,7 @@ jobs:
       vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
       deployments: read        # EST-05 deployment records
       id-token: write          # azure/login with OIDC, only when the Azure variables are set
+      packages: read           # pull the harness image when its package is private
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
@@ -347,8 +348,26 @@ jobs:
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         # EST-07's KEV pages (source dependabot-kev) go with the verdict payloads (3.3.0 review D5).
         run: bash "$HARNESS_HOME/bin/notify.sh" nightly-estate "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"
-      - name: Heartbeat (only when the run completed, whatever the verdict)
-        if: ${{ !cancelled() && env.HEARTBEAT_URL != '' }}
+      - # The heartbeat pings only when the checks were aggregated (verdict 0, 1 with a verdict.json,
+        # 2 or 5) and notify ran (0 or 2), whatever the verdict (3.3.0 final review F4-7): a
+        # configuration error (3) or a crash is not a living nightly. The tests run this script.
+        name: Alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          alive=false
+          case "${VERDICT_EXIT:-}" in
+            0|2|5) verdict=ran ;;
+            1) if [ -f harness-out/archive/verdict.json ]; then verdict=ran; else verdict=crashed; fi ;;
+            *) verdict=not-run ;;
+          esac
+          case "$verdict:${NOTIFY:-}" in ran:0|ran:2) alive=true ;; esac
+          echo "alive=$alive" >> "$GITHUB_OUTPUT"
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}: heartbeat $alive"
+      - name: Heartbeat (only when the checks and notify ran, whatever the verdict)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
         run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow nightly-estate
       - name: Save notify state
         if: always()
@@ -400,6 +419,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      packages: read           # pull the harness image when its package is private (read only, like the token)
     env:
       CI: "true"
       DOTNET_NOLOGO: "true"
@@ -464,6 +484,7 @@ jobs:
       contents: read           # the harness repo's own harness/ folder only (product repos: the image)
       actions: read            # the "Final verdict" job on each pull request's head commit
       pull-requests: read      # Dependabot pull requests and their review decision
+      packages: read           # pull the harness image when its package is private
     steps:
       - &collect-checkout
         name: Harness folder (the harness repo itself only; product repos use the pinned image)
@@ -523,6 +544,7 @@ jobs:
     permissions:
       contents: read           # the harness repo's own harness/ folder only (product repos: the image)
       actions: read            # runs, their jobs, and the pr-gate run archives (artifacts)
+      packages: read           # pull the harness image when its package is private
     steps:
       - *collect-checkout
       - *collect-python
@@ -543,6 +565,7 @@ jobs:
     permissions:
       contents: read           # the harness repo's own harness/ folder only (product repos: the image)
       id-token: write          # azure/login with OIDC; the identity may only write to the DCR
+      packages: read           # pull the harness image when its package is private
     steps:
       - *collect-checkout
       - *collect-python

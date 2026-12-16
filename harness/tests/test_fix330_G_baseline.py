@@ -92,6 +92,6 @@ def test_scheduled_workflows_accept_exit_5_and_pr_gate_does_not():
     assert '[ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]' in nightly
     aw = yaml.safe_load((REPO / ".github/workflows/advisory-watch.yml").read_text())
     step = next(s for j in aw["jobs"].values() for s in j.get("steps", []) if s.get("name") == "Result")
-    assert '"${VERDICT_EXIT:-2}" = "2"' in step["run"] and '= "5"' not in step["run"]
+    assert "0|5) ;;" in step["run"] and '= "5"' not in step["run"]
     gate = (REPO / ".github/workflows/pr-gate.yml").read_text()
     assert 'if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass"' in gate
