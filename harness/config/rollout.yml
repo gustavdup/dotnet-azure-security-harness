@@ -5,7 +5,7 @@
 #   block                  a FAIL blocks the pull request
 #   block-new              new findings block; backlog findings (covered by a dated baseline) warn,
 #                          until backlog_blocks_from, when they block too
-#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 SAST). At most 90
+#   warn-until:YYYY-MM-DD  warns before the date, blocks on and after it (00:00 local time). At most 90
 #                          days ahead. backlog_blocks_from, and every baseline's expires below, at
 #                          most 90 days ahead too.
 #   warn                   always warns, never blocks. Needs a note saying why. Only for PR-09,
@@ -22,7 +22,7 @@
 # The dates below are examples. Size the backlog on your repo first (the first runs show the counts),
 # then set each date 2 to 4 weeks after your switch-on day. A date in the past simply blocks.
 version: 1
-timezone_offset_hours: 2     # SAST. "Today" for every date in this file and in suppressions.yml
+timezone_offset_hours: 2     # hours from UTC. "Today" for every date in this file and in suppressions.yml
 default: block               # any gate not listed blocks
 
 gates:

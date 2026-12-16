@@ -209,7 +209,7 @@ def tile_warn(history: list[dict]) -> str:
     items = _latest_with(history, "warn_gates")
     rows = "".join(f"<tr><td>{E(g['check_id'])}</td><td>{E(g['mode'])}</td><td>{E(g['flip_date'])}</td>"
                    f"<td class=num>{E(str(g['days_left']))}</td><td>{E(g['owner'])}</td></tr>" for g in items)
-    return ("<table><thead><tr><th>Gate</th><th>Mode</th><th>Blocks from (SAST)</th><th>Days left</th><th>Triage owner</th></tr></thead>"
+    return ("<table><thead><tr><th>Gate</th><th>Mode</th><th>Blocks from (local time)</th><th>Days left</th><th>Triage owner</th></tr></thead>"
             f"<tbody>{rows or '<tr><td colspan=5>No gate in warn mode</td></tr>'}</tbody></table>")
 
 

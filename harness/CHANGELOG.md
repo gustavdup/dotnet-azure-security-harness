@@ -9,6 +9,9 @@ history record and dashboard shows it. Add an entry here with every change, newe
 
 ## 3.3.1 (17 Dec 2026)
 
+- Public content has no location hints: example phone country code is `1`, the example Azure region is `eastus`, the shipped `rollout.yml` template uses UTC (`timezone_offset_hours: 0`, also the default when the key is missing), and dates in docs say local time.
+- PR-06 reports `unit_test_project_removed` (and PR-06-SEC `security_test_removed`) when a test project is removed, instead of `no_unit_tests_found` with a `require_unit_tests` detail.
+
 **A fix release from the second full review of 3.3.0, the first upgrade and the first fresh install
 on the test setup.** It closes the ways a pull request could narrow or fake the gate that judges it,
 makes the nightly checks that were warn-able or dismissable block, stops setup from creating an

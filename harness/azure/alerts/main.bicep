@@ -23,7 +23,7 @@ param location string = resourceGroup().location
 
 // ---- receivers --------------------------------------------------------------------------------
 
-@description('People paged for the wake-up list: [{ name, countryCode, phoneNumber }]. countryCode without +, e.g. "27".')
+@description('People paged for the wake-up list: [{ name, countryCode, phoneNumber }]. countryCode without +, e.g. "1" (your country code).')
 param pageSmsReceivers array = []
 
 @description('Voice call receivers for the wake-up list: [{ name, countryCode, phoneNumber }].')

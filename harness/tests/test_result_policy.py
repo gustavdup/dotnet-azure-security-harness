@@ -74,7 +74,7 @@ def test_warn_until_flips_on_the_date_itself():
 
 
 def test_today_is_sast_not_utc():
-    # 22:30 UTC on the 10th is 00:30 SAST on the 11th: the gate already blocks.
+    # 22:30 UTC on the 10th is 00:30 local time on the 11th: the gate already blocks.
     now = datetime(2027, 1, 10, 22, 30, tzinfo=timezone.utc)
     assert P.today_local(2, now) == date(2027, 1, 11)
     assert P.today_local(2, datetime(2027, 1, 10, 21, 59, tzinfo=timezone.utc)) == date(2027, 1, 10)

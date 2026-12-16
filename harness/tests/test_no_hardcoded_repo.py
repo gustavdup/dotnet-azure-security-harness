@@ -197,8 +197,8 @@ def test_the_patterns_catch_what_they_should():
     assert SUBSCRIPTION.search(f'"subscription": "{guid}"') and SUBSCRIPTION.search(f"subscriptionId: '{guid}'")
     assert SUBSCRIPTION.search(f"/subscriptions/{ZERO_GUID}").group(2) == ZERO_GUID  # the placeholder, filtered out
     assert RESOURCE_GROUP.findall("rg-" + "prod-west") == ["rg-prod-west"]
-    num = "27" + ":" + "8" + "4" * 8
+    num = "44" + ":" + "8" + "4" * 8
     assert PHONE.findall(f"PAGE_SMS='{num}'") and PHONE.findall("call +" + "1 555 010 9999")
-    assert not PHONE.findall("27:XXXXXXXXX") and not PHONE.findall("12:30") and not PHONE.findall("sha256:" + "1" * 12)
-    assert EMAIL.findall("ops" + "@" + "acme.co.za") == ["acme.co.za"] and not _placeholder_mail("acme.co.za")
+    assert not PHONE.findall("44:XXXXXXXXX") and not PHONE.findall("12:30") and not PHONE.findall("sha256:" + "1" * 12)
+    assert EMAIL.findall("ops" + "@" + "acme.co.uk") == ["acme.co.uk"] and not _placeholder_mail("acme.co.uk")
     assert _placeholder_mail("example.invalid") and _placeholder_mail("users.noreply.github.com")

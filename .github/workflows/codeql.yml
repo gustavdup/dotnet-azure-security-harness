@@ -18,7 +18,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "41 1 * * 1"   # weekly full analysis, Monday 03:41 SAST
+    - cron: "41 1 * * 1"   # weekly full analysis, Monday 01:41 UTC
   # A product repo calls this from its own .github/workflows/codeql.yml (harness/templates/caller/).
   workflow_call:
 
