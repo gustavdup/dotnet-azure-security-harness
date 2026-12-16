@@ -1,4 +1,4 @@
-<!-- Security harness 3.2.1: paste into AGENTS.md, CLAUDE.md or .github/copilot-instructions.md -->
+<!-- Security harness: paste into AGENTS.md, CLAUDE.md or .github/copilot-instructions.md -->
 ## Pull requests: work in drafts, mark ready to merge
 
 - Open every pull request as a draft: `gh pr create --draft`.
