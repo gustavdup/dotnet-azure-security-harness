@@ -11,6 +11,7 @@ environment and the fix named), on the full run and on --add-repo.
 Every process the script starts goes through a logging wrapper (az, gh and python3 stubs; real
 sed, awk, grep, tr, mktemp and the rest), so "never an argument" is checked for all of them."""
 import json
+import re
 import os
 import shutil
 import stat
@@ -274,3 +275,15 @@ def test_no_teams_sends_no_webhook_parameter(tmp_path):
         if c["tool"] == "az" and "harness-monitoring" in c["argv"] and "create" in c["argv"]:
             assert all("teamsWebhookUrl" not in f["text"] for f in c["param_files"])
             assert not any("teamsWebhookUrl" in x for x in c["argv"])
+
+
+def test_legacy_rule_list_names_every_rule_the_templates_create():
+    """setup.sh finds and tears down rules by these exact names: a rule missing here is left behind."""
+    text = (ROOT / "harness/azure/setup.sh").read_text()
+    listed = set(re.search(r'LEGACY_RULES="([^"]*)"', text).group(1).split())
+    want = set()
+    for f in ("harness/azure/results/main.bicep", "harness/azure/alerts/main.bicep"):
+        b = (ROOT / f).read_text()
+        want |= set(re.findall(r"legacy: '([a-z0-9-]+)'", b)) | set(re.findall(r"legacyNames \? '([a-z0-9-]+)'", b))
+    assert "harness-gate-result-missing" in want and "harness-escalate-to-backup" in want
+    assert want <= listed, want - listed

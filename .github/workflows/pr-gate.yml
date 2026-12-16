@@ -913,6 +913,9 @@ jobs:
       draft-message: ${{ steps.final.outputs.message }}
       summary: ${{ steps.fixit.outputs.summary }}
       notes: ${{ steps.fixit.outputs.notes }}
+      # sha256 of archive/verdict.json as Aggregate wrote it: the notify job refuses an archive that
+      # does not match (3.3.0 fix M15). A job output, so no artifact upload can change it.
+      verdict-sha256: ${{ steps.verdict-seal.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1064,6 +1067,13 @@ jobs:
             --digest "security-tests=$D_SECURITY_TESTS" --digest "iac=$D_IAC" --digest "policy=$D_POLICY" \
             --digest "selftest=$D_SELFTEST" --digest "dependency-review=$D_DEPENDENCY_REVIEW" --no-step-summary "${draft[@]}"
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - name: Seal the verdict (the notify job checks the archive against it)
+        id: verdict-seal
+        if: always()
+        working-directory: ${{ runner.temp }}   # outside the checkout: no file of the pull request beside the step
+        run: |
+          f="$GITHUB_WORKSPACE/harness-out/archive/verdict.json"
+          [ -f "$f" ] && echo "sha=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT" || true
       - name: Fix-it summary on this check (what blocks, where, how to fix)
         # The same text as the sticky pull request comment, shown where the red X is: the job
         # summary of this check run, one annotation per blocking check, the full report collapsed
@@ -1235,6 +1245,8 @@ jobs:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+          # The verdict job's seal of verdict.json; empty when it wrote none (verdict_missing.py).
+          HARNESS_VERDICT_SHA256: ${{ needs.verdict.outputs.verdict-sha256 }}
         run: bash "$HARNESS_HOME/bin/notify.sh" pr-gate "harness-out/archive/verdict.json" ""
       - name: Save notify state
         if: always()
