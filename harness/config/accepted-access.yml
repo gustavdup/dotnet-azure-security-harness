@@ -1,6 +1,8 @@
 # Accepted access for GH-ACCESS, the nightly access drift check (harness/README.md#gh-access-access-drift).
 # The harness default, used when a repo has no .harness/accepted-access.yml. Product repos copy
-# harness/templates/settings/accepted-access.yml.
+# harness/templates/settings/accepted-access.yml. It never carries baseline_recorded_at: that line
+# says "this repo's baseline was reviewed", which only the repo's own file can say. Without it
+# GH-ACCESS is BASELINE on the first night and FAIL baseline_marker_missing from the second.
 #
 # GH-ACCESS lists who and what can get into the repo: collaborators and teams with their role,
 # pending invitations, deploy keys (read or write), webhooks (host only), GitHub Apps on the

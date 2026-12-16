@@ -20,6 +20,10 @@ Decision (harness/README.md, "GH-ACCESS"):
   same run wins over it). The detail lists the unaccepted high entries it absorbed. The owner
   removes what is not expected, accepts every expected high entry, then commits
   `baseline_recorded_at: YYYY-MM-DD` to accepted-access.yml.
+- Once a saved state exists (from the second night on), the marker is required: without it the run is
+  FAIL baseline_marker_missing with the line to commit, every night until it is committed (3.3.0
+  final round, R1-I2/R2-I6). Only the first night, or a night after the cache was lost before the
+  marker was ever committed, is BASELINE.
 - With that marker present, a category with no saved state (the cache was cleared or evicted, the
   file was not in the expected shape, or the category could not be read on the night the state was
   rebuilt) is not re-baselined (3.3.0 review M2): it is compared
@@ -58,6 +62,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import tokens
 from .scanners import Outcome
 
 CHECK_ID = "GH-ACCESS"
@@ -83,8 +88,8 @@ PERMISSION = {
     "app": "organisation permission 'Administration: read' (an organisation owner's token)",
     "runner": "repository permission 'Administration: read'",
 }
-TOKEN_HELP = ("BASELINE_TOKEN or ESTATE_READER_TOKEN: one fine-grained token with read-only Administration, "
-              "Webhooks, Variables, Secret scanning alerts, Dependabot alerts and Code scanning alerts")
+TOKEN_HELP = ("BASELINE_TOKEN or ESTATE_READER_TOKEN: one fine-grained token with read-only "
+              + tokens.READER_PERMISSIONS)
 PERSONAL_APPS = ("personal account: GitHub has no API that lists the apps installed on a personal account for a "
                  "personal access token (it needs a GitHub App user token). Review Settings > Applications > "
                  "Installed GitHub Apps by hand, or move the repo to an organisation")
@@ -445,6 +450,11 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     # (the whole state lost or malformed, or a category that was unreadable on the night the state
     # was rebuilt) is compared with accepted-access.yml only, never quietly re-baselined.
     state_lost = marker is not None
+    # No marker although a baseline exists from an earlier night: FAIL baseline_marker_missing
+    # (decision 4 of the 3.3.0 final round: from the second night, no grace period). The date to
+    # commit is any day up to today; today is offered.
+    marker_missing = marker is None and bool(prev_cats)
+    marker_day = today.isoformat()
     rep_entries = []
     infra, not_conf, partial = [], [], []
     read_kinds = []
@@ -569,12 +579,28 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
         items = [f"{'HIGH' if e.severity == 'high' else 'warn'} {_line(e, extra)}" for e, extra in high + warn]
         lost_high = any(x.startswith("no saved state for ") for _, x in high)
         reason = "state_lost" if lost_high else "access_drift" if high else "access_drift_warn"
+        if marker_missing:
+            tail_s = (f"accepted-access.yml has no `baseline_recorded_at: {marker_day}` line (commit it once the "
+                      "baseline is reviewed)" + (f". {tail_s}" if tail_s else ""))
         detail = (f"{len(high)} high, {len(warn)} warn access entries not accepted: " + "; ".join(items[:8])
                   + (f" (+{len(items) - 8} more)" if len(items) > 8 else "") + (f". {tail_s}" if tail_s else ""))
         bad_kinds = {e.kind for e, _ in high + warn}
         passed = sum(1 for k in read_kinds if k not in bad_kinds)
         return (Outcome("FAIL", reason, passed, max(total, 1), new_findings=len(high), backlog_findings=len(warn),
                         detail=detail, findings=findings), new_state, report)
+    if marker_missing:
+        # A baseline was recorded on an earlier night (a saved state exists) and the reviewed marker is
+        # still not committed: never a pass (3.3.0 R1-I2/R2-I6). Without the marker a deleted cache
+        # would turn new access into a quiet baseline.
+        line = f"baseline_recorded_at: {marker_day}"
+        msg = (f"accepted-access.yml has no `{line}` line: a baseline exists but nothing reviewed says so, so a "
+               "deleted cache would re-baseline new access quietly. Review the baseline, accept every expected "
+               f"high entry, then commit `{line}` to accepted-access.yml")
+        passed = max(total - 1, 0)
+        return (Outcome("FAIL", "baseline_marker_missing", passed, max(total, 1), new_findings=1,
+                        detail=msg + (f". {tail_s}" if tail_s else ""),
+                        findings=[{"file": None, "line": None, "rule": "baseline_marker_missing", "severity": "high",
+                                   "message": msg}]), new_state, report)
     if infra:
         return Outcome("ERROR", "token_cannot_read", detail=tail_s), new_state, report
     if lost_kinds:

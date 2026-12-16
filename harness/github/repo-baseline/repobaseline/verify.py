@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,8 @@ PERMISSIONS = [
     ("/rulesets", "Administration: read"),
     ("/actions/permissions", "Administration: read"),
     ("/contents/", "Contents: read"),
+    ("/codeowners/errors", "Contents: read"),
+    ("/collaborators", "Metadata: read"),
 ]
 
 
@@ -114,8 +117,9 @@ def code_scanning_off(resp) -> bool:
 
 CODEQL_WORKFLOW = ".github/workflows/codeql.yml"
 # The harness CodeQL workflow runs on every push to main and weekly: a newest analysis older than
-# this means CodeQL has stopped running on the default branch.
-MAX_CODEQL_AGE_DAYS = 8
+# this means CodeQL has stopped running on the default branch. Two weekly runs plus a day of slack,
+# so one delayed or dropped scheduled run on a quiet repo is not a FAIL (R2-M10).
+MAX_CODEQL_AGE_DAYS = 15
 
 
 def codeql_analysis_row(runner, base: str, admin: bool, default_branch: str, now=None) -> Row:
@@ -259,7 +263,28 @@ def auto_merge_via_graphql(runner, owner: str, repo: str):
     return repo_flag_via_graphql(runner, owner, repo, "autoMergeAllowed")
 
 
-def floor_rows(d: dict | None, default_branch: str, cfg: dict) -> list[Row]:
+def writers_check(runner, base: str, cfg: dict) -> tuple[str, str]:
+    """When the single-maintainer escape is set: is there really one person who can write? (R2-I7)
+    ("ok", "") without the escape or with one writer; ("fail", why) with more than one; ("error", why)
+    when the list cannot be read. Collaborators with push or higher, which on an organisation repo
+    includes members through teams and the owners (Metadata: read). Bots and apps do not count."""
+    br = cfg["branch_ruleset"]
+    if not (br.get("single_maintainer") and str(br.get("single_maintainer_reason") or "").strip()):
+        return "ok", ""
+    path = f"{base}/collaborators?permission=push&per_page=100"
+    r = runner.get(path)
+    if not r.ok or not isinstance(r.data, list):
+        k, w = classify(r, True, path)
+        return "error", f"single_maintainer is set but who can write is not readable: {w or 'unexpected response'}"
+    people = sorted(str(x.get("login")) for x in r.data if isinstance(x, dict) and x.get("type", "User") == "User")
+    if len(people) > 1:
+        return "fail", (f"single_maintainer is set but {len(people)}{'+' if len(r.data) >= 100 else ''} people can "
+                        f"write ({', '.join(people[:10])}): each can merge their own pull request. Raise the "
+                        "approvals to the floor and drop the escape")
+    return "ok", ""
+
+
+def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[str, str] = ("ok", "")) -> list[Row]:
     """The baseline floor, checked on the live default-branch ruleset WITHOUT the config's ruleset
     values (I8): a weakened baseline.toml that matches a weakened ruleset still fails here. The only
     config value read is the single-maintainer escape, which can never make the approvals row PASS.
@@ -314,12 +339,48 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict) -> list[Row]:
     else:
         detail = f"required_approving_review_count={n}, require_code_owner_review={cor}, require_last_push_approval={lpa}"
         br = cfg["branch_ruleset"]
-        if br.get("single_maintainer") and str(br.get("single_maintainer_reason") or "").strip():
+        if writers[0] != "ok":
+            rows.append(Row("ruleset.branch.floor.approvals", FAIL if writers[0] == "fail" else ERROR,
+                            f"{writers[1]} ({detail}; {floor})"))
+        elif br.get("single_maintainer") and str(br.get("single_maintainer_reason") or "").strip():
             rows.append(Row("ruleset.branch.floor.approvals", NOT_CONFIGURED,
                             f"single maintainer: {br['single_maintainer_reason'].strip()} ({detail}; {floor})"))
         else:
             rows.append(Row("ruleset.branch.floor.approvals", FAIL, f"{detail} ({floor})"))
     return rows
+
+
+def tag_floor_row(d: dict | None) -> Row:
+    """ruleset.tag.floor (3.3.0 final round, R2-I4 and R2-M1), on the live release-tag ruleset without
+    the config's values: active; covers every v* tag (FLOOR_TAG_SAMPLES) with no exclude matching one
+    and no other condition; update, deletion and force push blocked; NO bypass actor (a bypass covers
+    every rule of its ruleset, so with one the admin could move or delete a release tag)."""
+    rid = "ruleset.tag.floor"
+    if d is None:
+        return Row(rid, FAIL, "release-tag ruleset not readable or not found: release tags can be moved or deleted")
+    if "bypass_actors" not in d:
+        return Row(rid, ERROR, "bypass_actors not returned: the token needs 'Administration: read'")
+    bad: list[str] = []
+    if d.get("enforcement") != "active":
+        bad.append(f"enforcement={d.get('enforcement')}")
+    c = _norm_conditions(d.get("conditions"))
+    inc, exc = c["ref_name"]["include"], c["ref_name"]["exclude"]
+    uncovered = [t for t in C.FLOOR_TAG_SAMPLES if not any(C.tag_pattern_matches(p, t) for p in inc)]
+    if uncovered:
+        bad.append(f"does not cover release tags {uncovered} (include={inc})")
+    excluded = [t for t in C.FLOOR_TAG_SAMPLES if any(C.tag_pattern_matches(p, t) for p in exc)]
+    if excluded:
+        bad.append(f"exclude={exc} matches release tags {excluded}")
+    if len(c) > 1:
+        bad.append(f"other conditions {sorted(k for k in c if k != 'ref_name')}")
+    if d.get("bypass_actors"):
+        bad.append(f"{len(d['bypass_actors'])} bypass actor(s): they can move or delete a release tag")
+    types = {r.get("type") for r in d.get("rules") or []}
+    for t, what in (("update", "update"), ("deletion", "deletion"), ("non_fast_forward", "force push")):
+        if t not in types:
+            bad.append(f"{what} not blocked")
+    return Row(rid, FAIL if bad else PASS, "; ".join(bad) if bad else
+               "active on every v* tag, no exclude, no bypass, update, deletion and force push blocked")
 
 
 def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Context | None]:
@@ -513,11 +574,17 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         if k == "ok" and isinstance(r.data, list):
             live: dict = {}
             rows += _check_ruleset("ruleset.branch", branch_exp, r.data, runner, base, admin, live)
-            rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg)
-            rows.append(codeowners_floor_row(runner, base, ctx.default_branch, cfg))
+            writers = writers_check(runner, base, cfg)
+            rows += floor_rows(live.get("ruleset"), ctx.default_branch, cfg, writers)
+            rows.append(codeowners_floor_row(runner, base, ctx.default_branch, cfg, writers))
             if not cs_wanted:
                 rows.append(Row("ruleset.branch.code_scanning", SKIPPED, f"not required: {cs_reason}"))
-            rows += _check_ruleset("ruleset.tag", tag_exp, r.data, runner, base, admin)
+            tag_live: dict = {}
+            rows += _check_ruleset("ruleset.tag", tag_exp, r.data, runner, base, admin, tag_live)
+            rows.append(tag_floor_row(tag_live.get("ruleset")))
+            creation_exp = P.tag_creation_ruleset_payload(cfg)
+            if creation_exp is not None:
+                rows += _check_ruleset("ruleset.tag_creation", creation_exp, r.data, runner, base, admin)
         else:
             reason = w or "unexpected response"
             rows += [Row("ruleset.branch", ERROR if k != "absent" else FAIL, f"rulesets list: {reason}"),
@@ -526,22 +593,24 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     # Environments ------------------------------------------------------------
     cap = caps["environments"]
     rev_cap = caps["environment_reviewers"]
-    if cfg["environments"]:
-        if not cap.available:
+    if not cap.available:
+        for name in cfg["environments"]:
+            rows.append(Row(f"env.{name}", SKIPPED, cap.reason))
+    else:
+        # Read even when the config lists no environment: env.harness-main.floor is checked whatever
+        # the config says (R2-M2).
+        r = runner.get(f"{base}/environments?per_page=100")
+        k, w = classify(r, admin)
+        if k != "ok":
             for name in cfg["environments"]:
-                rows.append(Row(f"env.{name}", SKIPPED, cap.reason))
+                rows.append(Row(f"env.{name}", ERROR, f"environments list: {w}"))
+            rows.append(Row(f"env.{C.HARNESS_ENV}.floor", ERROR, f"environments list: {w}"))
         else:
-            r = runner.get(f"{base}/environments?per_page=100")
-            k, w = classify(r, admin)
-            if k != "ok":
-                for name in cfg["environments"]:
-                    rows.append(Row(f"env.{name}", ERROR, f"environments list: {w}"))
-            else:
-                envs = {e.get("name"): e for e in (r.data or {}).get("environments", [])}
-                for name, env_cfg in cfg["environments"].items():
-                    rows += _check_environment(name, env_cfg, envs.get(name), ctx, runner,
-                                               base, admin, rev_cap)
-                rows.append(harness_env_floor_row(envs.get(C.HARNESS_ENV), ctx, runner, base, admin))
+            envs = {e.get("name"): e for e in (r.data or {}).get("environments", [])}
+            for name, env_cfg in cfg["environments"].items():
+                rows += _check_environment(name, env_cfg, envs.get(name), ctx, runner,
+                                           base, admin, rev_cap)
+            rows.append(harness_env_floor_row(envs.get(C.HARNESS_ENV), ctx, runner, base, admin))
 
     # Actions -----------------------------------------------------------------
     act = cfg["actions"]
@@ -660,7 +729,7 @@ CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 CODEOWNERS_PROBE_WORKFLOW = ".github/workflows/any-workflow.yml"
 # The settings files that grant exceptions or decide who hears about what (3.3.0 fix G, A2 follow-up):
 # each must have a real owner, checked one by one because a later CODEOWNERS line wins.
-SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml")
+SETTINGS_FILES = C.SETTINGS_FILES
 
 
 def _codeowners_regex(pattern: str):
@@ -686,8 +755,26 @@ def _codeowners_regex(pattern: str):
         else:
             out += _re.escape(pat[i]); i += 1
     head = "" if anchored else "(?:.*/)?"
-    tail = "/.*" if is_dir else "(?:/.*)?"
+    last = pat.rsplit("/", 1)[-1]
+    if is_dir:
+        tail = "/.*"
+    elif last != "**" and ("*" in last or "?" in last):
+        # GitHub: `docs/*` matches the files directly in docs/, not further nested files (R2-I5).
+        tail = ""
+    else:
+        tail = "(?:/.*)?"
     return _re.compile(f"^{head}{out}{tail}$")
+
+
+_OWNER_LOGIN = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_OWNER_TEAM = re.compile(r"^@[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
+_OWNER_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def owner_shape_ok(word: str) -> bool:
+    """A CODEOWNERS owner GitHub can bind: @login, @org/team or an e-mail address (R2-I5). Any other
+    word (`nobody`, `TODO`) is not an owner."""
+    return bool(_OWNER_LOGIN.match(word) or _OWNER_TEAM.match(word) or _OWNER_EMAIL.match(word))
 
 
 def codeowners_owner(text: str, path: str) -> list[str]:
@@ -704,11 +791,12 @@ def codeowners_owner(text: str, path: str) -> list[str]:
         except Exception:  # noqa: BLE001 - an unreadable pattern owns nothing
             continue
         if rx.match(path):
-            owners = parts[1:]
+            owners = [o for o in parts[1:] if owner_shape_ok(o)]
     return owners or []
 
 
-def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> Row:
+def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict,
+                         writers: tuple[str, str] = ("ok", "")) -> Row:
     """codeowners.floor (3.3.0 fix A2): the default branch's CODEOWNERS names an owner for every file
     under /.github/ and for the baseline config's folder. A pull request that adds a workflow posting
     its own "Final verdict", or switches the gate off, changes /.github/; code owner review of that
@@ -721,7 +809,10 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> R
     single = str(br.get("single_maintainer_reason") or "").strip() if br.get("single_maintainer") else ""
 
     def gap(detail: str) -> Row:
-        # The single-maintainer escape (no second person to own anything): NOT_CONFIGURED, never PASS.
+        # The single-maintainer escape (no second person to own anything): NOT_CONFIGURED, never PASS,
+        # and only while one person can write (writers_check).
+        if single and writers[0] != "ok":
+            return Row(rid, FAIL if writers[0] == "fail" else ERROR, f"{writers[1]} ({detail})")
         return Row(rid, NOT_CONFIGURED, f"single maintainer: {single} ({detail})") if single else Row(rid, FAIL, detail)
     text, where = None, ""
     for loc in CODEOWNERS_LOCATIONS:
@@ -746,6 +837,19 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> R
                                    "give the token the fine-grained permission 'Contents: read'")
         return gap("no CODEOWNERS on the default branch (.github/, root or docs/): code owner review binds "
                    "to nothing, so a change to the workflows needs no code owner")
+    # GitHub's own reading of the file (R2-I5): an unknown owner, a team without write access, a bad
+    # pattern. A line GitHub cannot use binds nobody, whatever its text says. Contents: read.
+    er = runner.get(f"{base}/codeowners/errors?ref={default_branch}")
+    if not er.ok or not isinstance(er.data, dict) or not isinstance(er.data.get("errors"), list):
+        k, w = classify(er, True, f"{base}/codeowners/errors")
+        return Row(rid, ERROR, f"cannot read GitHub's CODEOWNERS errors: {w or 'unexpected response'}; "
+                               "give the token the fine-grained permission 'Contents: read'")
+    if er.data["errors"]:
+        errs = er.data["errors"]
+        shown = "; ".join(f"line {e.get('line')}: {e.get('kind')} {str(e.get('source') or '').strip()!r}"
+                          for e in errs[:5])
+        return Row(rid, FAIL, f"{where}: GitHub reports {len(errs)} error(s) and ignores those owners ({shown}"
+                              + (", ..." if len(errs) > 5 else "") + ")")
     cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")
     sdir = C.settings_dir_in_repo(cfg)
     probes = ([CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])

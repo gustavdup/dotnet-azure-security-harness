@@ -99,13 +99,16 @@ class FloorConfigTests(unittest.TestCase):
 
 
 class TagRulesetTests(unittest.TestCase):
-    def test_admin_bypass_only_on_the_tag_ruleset(self):
+    def test_admin_bypass_only_on_the_creation_ruleset(self):
+        # 3.3.0 final round (R2-I4): the bypass covers creation only; update and deletion have none.
         cfg = base_cfg(tag_ruleset={"restrict_creation": True, "admin_bypass": True})
-        tag = P.tag_ruleset_payload(cfg)
-        self.assertEqual(tag["bypass_actors"], [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}])
-        self.assertEqual([r["type"] for r in tag["rules"]], ["update", "deletion", "non_fast_forward", "creation"])
+        tag, creation = P.tag_ruleset_payload(cfg), P.tag_creation_ruleset_payload(cfg)
+        self.assertEqual(tag["bypass_actors"], [])
+        self.assertEqual([r["type"] for r in tag["rules"]], ["update", "deletion", "non_fast_forward"])
+        self.assertEqual(creation["bypass_actors"], [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}])
+        self.assertEqual([r["type"] for r in creation["rules"]], ["creation"])
         self.assertEqual(P.branch_ruleset_payload(cfg)["bypass_actors"], [])
-        self.assertEqual(P.tag_ruleset_payload(base_cfg())["bypass_actors"], [])
+        self.assertIsNone(P.tag_creation_ruleset_payload(base_cfg()))
 
 
 class VerifyFloorTests(unittest.TestCase):
@@ -209,20 +212,21 @@ class VerifyFloorTests(unittest.TestCase):
 
     def test_tag_admin_bypass_matches_exactly(self):
         cfg = vcfg(tag_ruleset={"restrict_creation": True, "admin_bypass": True})
+        self.assertEqual(status(self.run_rows(cfg), "ruleset.tag_creation.bypass"), V.PASS)
         self.assertEqual(status(self.run_rows(cfg), "ruleset.tag.bypass"), V.PASS)
 
         def extra(r):
-            r["repos/o/r/rulesets/2"].data["bypass_actors"].append(
+            r["repos/o/r/rulesets/3"].data["bypass_actors"].append(
                 {"actor_id": 1, "actor_type": "Integration", "bypass_mode": "always"})
-        self.assertEqual(status(self.run_rows(cfg, extra), "ruleset.tag.bypass"), V.FAIL)
+        self.assertEqual(status(self.run_rows(cfg, extra), "ruleset.tag_creation.bypass"), V.FAIL)
 
         def none(r):
-            r["repos/o/r/rulesets/2"].data["bypass_actors"] = []
-        self.assertEqual(status(self.run_rows(cfg, none), "ruleset.tag.bypass"), V.FAIL)
+            r["repos/o/r/rulesets/3"].data["bypass_actors"] = []
+        self.assertEqual(status(self.run_rows(cfg, none), "ruleset.tag_creation.bypass"), V.FAIL)
 
         def pull_request_mode(r):
-            r["repos/o/r/rulesets/2"].data["bypass_actors"][0]["bypass_mode"] = "pull_request"
-        self.assertEqual(status(self.run_rows(cfg, pull_request_mode), "ruleset.tag.bypass"), V.FAIL)
+            r["repos/o/r/rulesets/3"].data["bypass_actors"][0]["bypass_mode"] = "pull_request"
+        self.assertEqual(status(self.run_rows(cfg, pull_request_mode), "ruleset.tag_creation.bypass"), V.FAIL)
 
     def test_delete_branch_on_merge(self):
         def off(r):
@@ -280,9 +284,8 @@ class PlanDiffTests(unittest.TestCase):
 
     def test_adding_a_bypass_is_weaker(self):
         cfg = base_cfg(tag_ruleset={"restrict_creation": True, "admin_bypass": True})
-        live = P.tag_ruleset_payload(base_cfg())
-        diff, weaker, _, _ = PL.ruleset_diff(P.tag_ruleset_payload(cfg), live)
-        self.assertTrue(any("adds rule creation" in d for d in diff))
+        live = P.tag_creation_ruleset_payload(base_cfg(tag_ruleset={"restrict_creation": True}))
+        diff, weaker, _, _ = PL.ruleset_diff(P.tag_creation_ruleset_payload(cfg), live)
         self.assertTrue(any("adds bypass actor" in w for w in weaker))
 
     def test_unmanaged_live_parameters_are_kept(self):

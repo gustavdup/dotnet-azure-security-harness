@@ -24,7 +24,10 @@ GITHUB_ACTIONS_APP_ID = 15368
 FLOOR_CHECK = "Final verdict"
 # Booleans in [branch_ruleset] and [tag_ruleset] that must stay true.
 FLOOR_BRANCH_TRUE = ("dismiss_stale_reviews", "block_force_push", "block_deletion")
-FLOOR_TAG_TRUE = ("block_update", "block_deletion")
+FLOOR_TAG_TRUE = ("block_update", "block_deletion", "block_force_push")
+# Release tags the tag floor must cover (tag_ruleset.patterns, and the live ruleset's include with no
+# exclude matching one): samples of the harness's vX.Y.Z tags (R2-M1).
+FLOOR_TAG_SAMPLES = ("v0.0.1", "v3.3.0", "v10.20.30")
 # [security] switches that must stay on (EST-07 and HX-VERSIONS read Dependabot; secret scanning and
 # push protection apply wherever the tier or visibility makes them available).
 FLOOR_SECURITY_TRUE = ("dependabot_alerts", "dependabot_security_updates", "secret_scanning", "push_protection")
@@ -33,6 +36,10 @@ FLOOR_SECURITY_TRUE = ("dependabot_alerts", "dependabot_security_updates", "secr
 FLOOR_ACTIONS = {"default_workflow_permissions": ("read",), "can_approve_pull_request_reviews": (False,),
                  "allowed_actions": ("selected", "local_only"), "fork_pr_run_workflows": (False,),
                  "fork_pr_require_approval": (True,)}
+# The harness settings files that grant exceptions or decide who hears about what. One list for
+# codeowners.floor (verify, each must have a real owner) and for the security owner's rows in the
+# CODEOWNERS block init writes (R2-M3: the security owner alone owns them).
+SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml")
 # The environment that holds the harness secrets and the Azure identity: main only.
 HARNESS_ENV = "harness-main"
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
@@ -112,8 +119,12 @@ DEFAULTS: dict = {
         "block_deletion": True,
         "block_force_push": True,
         "restrict_creation": False,
-        # true: the Repository admin role is the ruleset's only bypass actor, so only a repo admin
-        # can create (with restrict_creation), move or delete a matching tag.
+        # Creation lives in its own ruleset (3.3.0 final round, R2-I4): a bypass actor covers every
+        # rule of its ruleset, so the update, deletion and force-push ruleset never has one.
+        "creation_name": "baseline-release-tag-creation",
+        # true (needs restrict_creation): the Repository admin role is the only bypass actor of the
+        # creation ruleset, so only a repo admin can create a matching tag. Nobody, the admin
+        # included, can move or delete one.
         "admin_bypass": False,
     },
     "environments": {},
@@ -297,6 +308,12 @@ def validate(cfg: dict) -> None:
     for k in ("restrict_creation", "admin_bypass"):
         if not isinstance(cfg["tag_ruleset"][k], bool):
             errors.append(f"tag_ruleset.{k} must be true or false")
+    tr = cfg["tag_ruleset"]
+    if not isinstance(tr["creation_name"], str) or not tr["creation_name"].strip() or tr["creation_name"] == tr["name"]:
+        errors.append("tag_ruleset.creation_name must be a non-empty name other than tag_ruleset.name")
+    if tr["admin_bypass"] is True and tr["restrict_creation"] is not True:
+        errors.append("tag_ruleset.admin_bypass needs restrict_creation = true (the bypass is on the creation "
+                      "ruleset only; nobody bypasses update or deletion)")
     errors += floor_problems(cfg)
     for name, env in cfg["environments"].items():
         if env["deploy_from"] not in ("default_branch", "any"):
@@ -346,6 +363,9 @@ def floor_problems(cfg: dict) -> list[str]:
     for k in FLOOR_TAG_TRUE:
         if tr[k] is not True:
             errors.append(f"floor: tag_ruleset.{k} must be true (release tags must not move)")
+    pats = tr["patterns"] if isinstance(tr["patterns"], list) else []
+    if not all(any(isinstance(p, str) and tag_pattern_matches(p, t) for p in pats) for t in FLOOR_TAG_SAMPLES):
+        errors.append(f"floor: tag_ruleset.patterns {pats} must cover every v* release tag (for example \"v*\")")
     for k in FLOOR_SECURITY_TRUE:
         if cfg["security"][k] is not True:
             errors.append(f"floor: security.{k} must be true")
@@ -378,6 +398,18 @@ def floor_problems(cfg: dict) -> list[str]:
                           "the approval, a workflow under /.github/ included, merges unreviewed; only a "
                           "single-maintainer repo may turn it off, with single_maintainer = true and a reason)")
     return errors
+
+
+def tag_pattern_matches(pattern: str, tag: str) -> bool:
+    """A ruleset ref_name pattern (fnmatch, `*` not crossing `/`; refs/tags/ prefix optional; ~ALL
+    matches every ref) against a tag name."""
+    if pattern == "~ALL":
+        return True
+    p = pattern[len("refs/tags/"):] if pattern.startswith("refs/tags/") else pattern
+    if p.startswith("refs/"):
+        return False
+    rx = re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+    return re.fullmatch(rx, tag) is not None
 
 
 def single_maintainer_gap(cfg: dict) -> str:
