@@ -1,25 +1,28 @@
 # Code owners for the security harness. A change to any path below needs a review from an owner
 # (enforced by the main ruleset's "require review from code owners" rule, applied by
-# harness/github/repo-baseline). Each owner team needs at least two people, or its only member cannot get
-# their own change merged.
+# harness/github/repo-baseline). In a team, give the security-owner paths (rollout, suppressions,
+# accepted access, baselines, alert routes, advisory decisions, alert rules) a second person, so
+# nobody approves their own exceptions.
 #
-# Replace @CHANGE-ME-org/... with the real teams before switching on the ruleset.
+# This repo has one maintainer: every path names that owner, and the baseline uses the
+# single_maintainer escape (the approvals floor is NOT_CONFIGURED, never PASS). Each owner line
+# carries the TEST REPO marker; replace the owner at hand-over.
 
 # Gate definitions, workflows, actions and Dependabot
-/.github/                         @CHANGE-ME-org/harness-owners
+/.github/                                @gustavdup  # TEST REPO
 # Harness code, rollout dates, suppressions, baselines, alert routes
-/harness/                         @CHANGE-ME-org/harness-owners
-/harness/config/rollout.yml       @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/config/suppressions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/config/accepted-access.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/**/*.baseline.json      @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/harness/config/advisory-decisions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/                                @gustavdup  # TEST REPO
+/harness/config/rollout.yml              @gustavdup  # TEST REPO
+/harness/config/suppressions.yml         @gustavdup  # TEST REPO
+/harness/config/accepted-access.yml      @gustavdup  # TEST REPO
+/harness/**/*.baseline.json              @gustavdup  # TEST REPO
+/harness/config/alert-routes.yml         @gustavdup  # TEST REPO
+/harness/config/advisory-decisions.yml   @gustavdup  # TEST REPO
 # Infrastructure as code
-/.harness/                        @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
-/fixture-app/infra/               @CHANGE-ME-org/harness-owners
-/examples/                        @CHANGE-ME-org/harness-owners
+/.harness/                               @gustavdup  # TEST REPO
+/fixture-app/infra/                      @gustavdup  # TEST REPO
+/examples/                               @gustavdup  # TEST REPO
 # Azure alert rules (Entra and control-plane). Must stay after /harness/ (later lines win).
-/harness/azure/alerts/            @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/azure/alerts/                   @gustavdup  # TEST REPO
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)
-/**/assign-roles-*.sh             @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/**/assign-roles-*.sh                    @gustavdup  # TEST REPO
