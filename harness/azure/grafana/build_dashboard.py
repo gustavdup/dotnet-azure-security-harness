@@ -8,7 +8,7 @@ harness/azure/grafana/dashboard.bicep. The same files can be imported by hand (N
 
 This script is the only source: never edit the JSON files by hand. It writes (3.3.0):
 
-  dashboard-action.json    "Action needed" (resource security-harness, the name bookmarks know):
+  dashboard-action.json    "Action needed" (resource security-harness-action):
                            open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
                            failed security updates, security pull requests waiting, expiring
                            suppressions; rows Advisories and Identity (Azure alerts)
@@ -62,11 +62,13 @@ from harnesslib import doclinks  # noqa: E402  (every linked repo path and ancho
 T = "HarnessResults_CL"
 DS_TYPE = "grafana-azure-monitor-datasource"
 DS = {"type": DS_TYPE, "uid": "${ds}"}
-UID = "security-harness"
+UID = "security-harness-action"
 
 # Markers that dashboard.bicep replaces with the deploying subscription id and workspace resource id.
 # A value that is not in a variable's list is ignored by Grafana, which then picks the first entry.
 DEFAULT_SUBSCRIPTION = "harness-default-subscription"
+# The Entra tenant id, for portal links (3.3.1, item 22). The Bicep template writes tenant().tenantId.
+DEFAULT_TENANT = "harness-default-tenant"
 DEFAULT_WORKSPACE = "harness-default-workspace"
 
 # Filters from the variables. $__contains turns "All" into 1 == 1.
@@ -94,10 +96,20 @@ DELIVERED = f"""{T} | where RecordType == "delivery"
     strcat(Ch, ": ", outcome))
 | summarize SentTo = strcat_array(make_list(Text), "; ") by dedup_key"""
 
+# Azure portal links carry the tenant (a marker the Bicep template replaces) and the subscription (the
+# Subscription variable, which Grafana puts into a query and a link before it runs). A link without a
+# tenant opens on the signed-in user's home tenant, and without a subscription on a blade that asks
+# for one; 3.3.0 had neither.
+PORTAL = f"https://portal.azure.com/#@{DEFAULT_TENANT}"
+AZURE_RESOURCE = f"{PORTAL}/resource"
+ALERTS_URL = f"{PORTAL}/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub"
+ACTIVITY_LOG_URL = f"{AZURE_RESOURCE}/subscriptions/$sub/events"
+ENTRA_AUDIT_URL = f"{PORTAL}/view/Microsoft_AAD_IAM/AuditLogList.ReactView"
+ALERT_HISTORY_URL = ALERTS_URL
+
 # Route "page" rows are paged by the harness-w6 rule through Azure Monitor. Its delivery is in
 # Azure alert history (Azure Resource Graph), which a Log Analytics query cannot join, so the
 # row links there.
-ALERT_HISTORY_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade"  # VERIFY link
 WITH_AZURE = ('| extend SentTo = iff(route == "page", strcat(iff(isempty(SentTo), "", strcat(SentTo, "; ")), '
               '"Azure alert: see Alert history"), SentTo)\n'
               '| extend AzureAlert = iff(route == "page", "Alert history", ""), '
@@ -144,10 +156,6 @@ PENDING_PR_URL = f'iff(isnotempty(repo) and pending_pr matches regex @"#[0-9]+",
 RELEASE_URL = ('case(isnotempty(url), url, component_type == "action", strcat("https://github.com/", component_id, "/releases"), '
                'component_type == "python-requirements", strcat("https://pypi.org/project/", tostring(split(component_id, ":")[1]), "/"), '
                + doc_url("versions-file") + ')')
-AZURE_RESOURCE = "https://portal.azure.com/#@/resource"
-ACTIVITY_LOG_URL = "https://portal.azure.com/#view/Microsoft_Azure_ActivityLog/ActivityLogBlade"  # VERIFY link
-ENTRA_AUDIT_URL = "https://portal.azure.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Audit"  # VERIFY link
-ALERTS_URL = "https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade"  # VERIFY link
 
 # ---------------------------------------------------------------------------------------------- styling
 
@@ -380,7 +388,7 @@ NAMED = ("| lookup kind=leftouter CheckNames on check_id\n"
 # The three dashboards: uid (also the default resource name), title, output file, and the marker
 # that dashboard.bicep replaces with the portal URL of that dashboard (header links).
 DASHBOARDS = {
-    "action": {"uid": "security-harness", "title": "Security harness: action needed", "file": "dashboard-action.json"},
+    "action": {"uid": "security-harness-action", "title": "Security harness: action needed", "file": "dashboard-action.json"},
     "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "dashboard-health.json"},
     "activity": {"uid": "security-harness-activity", "title": "Security harness: pull requests and Actions",
                  "file": "dashboard-activity.json"},
@@ -425,6 +433,7 @@ LAST_ROW_STATE = LAST_ROW.replace(F_TIME, STATE_TIME)
 # Scheduled workflows every connected repo runs, and how often (3.3.0, M28). Late workflows and the
 # Heartbeat table start from this list for every repo that sent any row in STATE_DAYS, so a
 # workflow that never sent a row, or went quiet before the time range, is LATE, not missing.
+COLLECTOR_LATE_HOURS = 26   # a collector marker older than this is missing (the nightly runs every 24)
 SCHEDULED = (("advisory-watch", 10), ("nightly-estate", 26))
 # A run counts as completed when its overall is PASS, FAIL or BASELINE (3.3.0 final, R3-14: the
 # first GH-ACCESS night is BASELINE, a completed run, never LATE).
@@ -651,7 +660,7 @@ prs
 ]
 
 RUN_LINK = ("link_run", "GitHub Actions run")
-ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc", "Response card"),
+ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"),
                "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
 
 
@@ -802,15 +811,29 @@ HEALTH_TILES = [
          "for every repo that sent rows in 90 days: a workflow that never sent a row, or stopped before the time "
          "range, counts too. Click: its runs.", "Workflow runs", state=True),
     stat("Collectors failing", f"""{LAST_ROW}
-{T}
+let expected = union (print source = "security_pr"), (print source = "workflow_run");
+let repos = {T}
+| where TimeGenerated > ago(3d)
+| where RecordType == "check" and isnotempty(repo)
+{F_REPO}
+| distinct repo;
+let markers = {T}
 | where TimeGenerated > ago(3d)
 | where RecordType == "inbox_snapshot"
-{F_REPO}
-| summarize arg_max(TimeGenerated, outcome, run_id) by repo, source
-| where outcome != "PASS"
-| summarize Value = count(), link_value = take_any({GH}, "/actions/runs/", run_id))""", pos(8, 0, 4, 4),
-         "Nightly collectors (Dependabot pull requests, Actions runs) whose latest run could not read GitHub. "
-         "Click: that run.", "GitHub Actions run"),
+| summarize arg_max(TimeGenerated, outcome, run_id) by repo, source;
+repos
+| extend k = 1
+| join kind=inner (expected | extend k = 1) on k
+| project repo, source
+| join kind=leftouter markers on repo, source
+| where isempty(outcome) or outcome != "PASS" or TimeGenerated < ago({COLLECTOR_LATE_HOURS}h)
+| summarize Value = count(), link_value = take_any(iff(isnotempty(run_id), strcat("https://github.com/", repo, "/actions/runs/", run_id),
+    strcat("https://github.com/", repo, "/actions/workflows/nightly-estate.yml")))
+| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""", pos(8, 0, 4, 4),
+         "Nightly collectors (Dependabot pull requests, Actions runs) that could not read GitHub, or that sent no "
+         f"marker row for {COLLECTOR_LATE_HOURS} hours, for every repo that sent check rows in 3 days (a collector "
+         "that stopped sending counts, not only one that sent an error). Click: that run, or the nightly workflow.",
+         "GitHub Actions run"),
     stat("Failed deliveries", f"""{LAST_ROW}
 {T}
 | where TimeGenerated > ago(7d)
@@ -1053,10 +1076,14 @@ ACTIVITY = [
          "their date (Harness health: gates in warn mode)."),
     table("Minutes by gate mode (pull requests)", f"""{PR_RUNS}
 | where event == "pull_request"
-| summarize Runs = count(), Minutes = sum(billable_minutes), ["Median minutes"] = percentile(duration_s, 50) / 60.0 by Mode = coalesce(mode, "unknown")
+| summarize Runs = count(), Minutes = sum(billable_minutes), ["Median minutes"] = percentile(duration_s, 50) / 60.0,
+    arg_max(TimeGenerated, repo, run_id, run_url, workflow) by Mode = coalesce(mode, "unknown")
 | extend ["Median minutes"] = round(["Median minutes"], 1)
-| order by Minutes desc""", pos(14, 12, 10, 8), "draft: quick checks only (3.2.1 draft mode). full: the whole gate. "
-          "Minutes are estimated: each job rounded up to a whole minute."),
+| order by Minutes desc
+| project Mode, Runs, Minutes, ["Median minutes"], link_run = {RUN_URL}""", pos(14, 12, 10, 8),
+          "draft: quick checks only (3.2.1 draft mode). full: the whole gate. "
+          "Minutes are estimated: each job rounded up to a whole minute. Click a row for the newest run of that mode.",
+          links={"Mode": RUN_LINK, "Runs": RUN_LINK}),
     table("Run durations and estimated minutes per workflow", f"""{RUNS}
 | summarize Runs = count(), Failed = countif(conclusion == "failure"), ["Median (min)"] = round(percentile(duration_s, 50) / 60.0, 1),
     ["95th percentile (min)"] = round(percentile(duration_s, 95) / 60.0, 1), Minutes = sum(billable_minutes),
@@ -1120,10 +1147,12 @@ ADVISORIES = [
 {F_TIME}
 | where RecordType == "alert" and isnotempty(advisory_id) and status == "FAIL" and confidence == "high"
 {F_REPO}
-| summarize Matches = dcount(dedup_key) by Severity = severity
+| summarize Matches = dcount(dedup_key), arg_max(TimeGenerated, url, advisory_id) by Severity = severity
 | extend Rank = case(Severity == "critical", 0, Severity == "high", 1, Severity == "medium", 2, Severity == "low", 3, 4)
 | order by Rank asc
-| project Severity, Matches""", pos(0, 0, 8, 8)),
+| project Severity, Matches, link_advisory = {ADVISORY_URL}""", pos(0, 0, 8, 8),
+          "Click a row for the newest advisory of that severity.",
+          links={"Severity": ("link_advisory", "Advisory"), "Matches": ("link_advisory", "Advisory")}),
     table("Matches by component (all severities)", f"""{T}
 {F_TIME}
 | where RecordType == "alert" and isnotempty(advisory_id) and status == "FAIL"
@@ -1133,8 +1162,8 @@ ADVISORIES = [
     by Component = component_id
 | order by Critical desc, High desc, Matches desc
 | project Component, Matches, Critical, High, Advisories, link_advisory = {ADVISORY_URL}""", pos(8, 0, 16, 8),
-          "Click Advisories for the newest advisory (GitHub advisory, NVD or the feed's own page).",
-          links={"Advisories": ("link_advisory", "Advisory")}),
+          "Click a row for its newest advisory (GitHub advisory, NVD or the feed's own page).",
+          links={c: ("link_advisory", "Advisory") for c in ("Component", "Matches", "Critical", "High", "Advisories")}),
     table("Pages sent (alerts that paged the on-duty person)", f"""{T}
 {F_TIME}
 | where RecordType == "alert" and route == "page"
@@ -1191,7 +1220,7 @@ alertsmanagementresources
     "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE", "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE", "MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE")
 | summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller
 | project Operation, Caller, Count, Last = TimeGenerated,
-    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/eventlogs"), "{ACTIVITY_LOG_URL}")
+    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/events"), "{ACTIVITY_LOG_URL}")
 | order by Last desc""", pos(12, 11, 12, 8), "Needs the Activity Log export (setup stage B). Click Operation for the "
           "Activity log of the newest resource it changed.",
           links={"Operation": ("link_resource", "Activity log of the resource")},
@@ -1533,6 +1562,7 @@ DEFAULTS = [
     (re.compile(r"\$__contains\(\w+, \$\w+\)"), "1 == 1"),
     (re.compile(r"\$state\b"), "Open"),
     (re.compile(r"\$show\b"), "Needs attention"),
+    (re.compile(r"\$sub\b"), DEFAULT_SUBSCRIPTION),
 ]
 
 OPERATORS = frozenset("""where summarize extend project project-away project-rename order sort top take limit join lookup
