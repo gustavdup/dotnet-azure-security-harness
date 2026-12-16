@@ -17,7 +17,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
-| `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
+| `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 ### What each check protects against
@@ -1070,6 +1070,25 @@ in the harness package settings on GitHub Packages, Manage Actions access, add e
 with Read (the callers grant `packages: read`). While this repo is public the package can be
 public and neither step is needed.
 
+<a id="ghcr-housekeeping"></a>
+**Package roles and housekeeping.** In the harness package settings, Manage Actions access, give
+this repo the **Write** role: the gate pushes `ci-<commit>` images and the release pushes
+`:X.Y.Z`. Do not give it Admin. With Admin, the job token of any workflow on any branch of this
+repo can delete package versions, a released image included, and every product repo on that
+release then fails at the image pull.
+
+The weekly `ghcr-cleanup` workflow only lists the `ci-<commit>` versions that may go. It stops
+(exit 2) when the release digests it protects are not complete: a `v*` tag missing from the
+checkout, a tag that pins no image digest, or a tag list it cannot read. The package admin deletes
+the listed versions from a laptop, with their own token, from a clone with every tag fetched:
+
+```sh
+git fetch origin --tags
+gh auth refresh -s read:packages,delete:packages
+GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr --owner OWNER \
+  --package dotnet-security-harness --repo OWNER/dotnet-security-harness --git . --apply
+```
+
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
@@ -1167,19 +1186,95 @@ product repo, gated by its own "Final verdict".
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
 
-The example releases 3.1.3.
+A release has four steps. The `release` workflow does steps 2 and 4 from `main`, in the
+`harness-release` environment: each run waits until a reviewer of that environment approves it.
+Step 3 is done by hand, and only the repo admin can do it: the `v*` tag ruleset lets the Repository
+admin role create a `v*` tag, and lets nobody move or delete one. The workflow never creates or
+pushes a tag. The example releases 3.1.3.
 
-1. Merge the change with `harness/VERSION` (`3.1.3`) and a `harness/CHANGELOG.md` entry.
-2. Run the `release` workflow on `main` with that version (`3.1.3`). It builds `harness/Dockerfile` (the
-   harness tree, with `SOURCE` = this repo), pushes `ghcr.io/OWNER/dotnet-security-harness:3.1.3`,
-   checks the image (extract, `harnesslib --help`) and prints the digest.
-3. On a branch `release/v3.1.3` cut from that `main` commit, set `HARNESS_IMAGE` in the
-   reusable workflows that run harness code (pr-gate, nightly-estate, advisory-watch,
-   dependabot-auto-merge, full-scan; codeql runs none) to `ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest>`
-   (`harness/bin/pin-image.sh`), commit, tag that commit `v3.1.3` and create the GitHub release with the digest in its notes.
-   This step is done by a person with a token that may change workflow files: a workflow's own
-   `GITHUB_TOKEN` cannot. The tag ruleset keeps `v*` tags from moving.
-   Push only the tag (`git push origin v3.1.3`), then delete the local `release/v3.1.3` branch
-   (3.2.0): the tag keeps the release commit, and a branch next to it invites a second, different
-   "release" commit. If a `release/v*` branch was pushed by an older procedure, delete it on GitHub
-   after the tag exists (`git push origin --delete release/v3.1.3`).
+1. Merge the change through a pull request, with `harness/VERSION` (`3.1.3`) and a
+   `harness/CHANGELOG.md` entry. Call that merge commit on `main` X.
+2. **Build.** Run the `release` workflow on `main` with version `3.1.3` and step `build`, and
+   approve the run. Before it builds, `harnesslib.releasecheck preflight` checks that:
+   - X is on `main` and was merged there through a pull request whose "Final verdict" passed;
+   - `harness/VERSION` and the CHANGELOG say 3.1.3;
+   - no tag `v3.1.3` exists, and no image `ghcr.io/OWNER/dotnet-security-harness:3.1.3` exists. A
+     version is pushed once. To redo a release, release the next patch version.
+
+   It then builds `harness/Dockerfile` (the harness tree, with `SOURCE` = this repo) and pushes
+   `:3.1.3`. It writes a CycloneDX SBOM of the image, then attests the build provenance and the
+   SBOM for the image digest (GitHub artifact attestations). It checks the pushed image and uploads
+   the artifact `release-image-3.1.3`, which holds the image reference and the SBOM. The run
+   summary prints the commands for step 3.
+3. **Tag (owner, by hand).** Cut the release commit on X, set the image pin in every workflow that
+   carries the `# harness-image` line, tag the commit and push the tag only:
+
+   ```sh
+   git fetch origin && git switch --detach X
+   harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest from step 2>
+   git commit -am "Release v3.1.3: pin the harness image" && git tag -a v3.1.3 -m v3.1.3
+   git push origin v3.1.3          # the tag only: no release/* branch on GitHub
+   git switch main
+   ```
+
+   A workflow's own `GITHUB_TOKEN` cannot change workflow files, so a person makes this commit.
+   The commit never reaches `main`, because `main` keeps an empty pin: the harness repo's own gate
+   runs the harness from its checkout.
+4. **Publish.** Run the `release` workflow on `main` again with version `3.1.3` and step
+   `publish`, and approve it. It runs the checks in [Verifying a harness release](#verifying-a-harness-release)
+   on the tag. It creates the GitHub release only when every check passes, with the image
+   reference in the notes and the SBOM attached. If a check fails, no release is made. The tag
+   cannot be deleted (ruleset), so tell the product repos not to take it, fix the cause and
+   release the next patch version.
+
+<a id="release-attestation"></a>
+#### Attestation and the repo's plan
+
+GitHub offers artifact attestations on public repos on every current plan. On private or internal
+repos it offers them only on GitHub Enterprise Cloud. On a private repo on Free, Pro or Team, the
+attest step in step 2 fails, and then no release can be made.
+
+If the harness repo lives there, set `harness/config/release.yml` to `attestation: unavailable`
+with a one-line `attestation_unavailable_reason`, through a pull request. The release then skips
+attestation and still runs every other check. The attestation row reads NOT_CONFIGURED (never
+PASS), and the release notes say "Not attested: <reason>".
+
+Required reviewers on an environment of a private repo also need a paid plan (repo-baseline prints
+what it cannot set). Cosign keyless signing is not used: it writes the repo and workflow names to
+the public Sigstore transparency log, which a private harness repo should not publish.
+
+<a id="verifying-a-harness-release"></a>
+#### Verifying a harness release
+
+Anyone with read access to the harness repo can check a release, for example before approving the
+Dependabot pull request that moves a product repo to it. Run this from a clone of the harness, with
+`gh` signed in:
+
+```sh
+git fetch origin --tags
+python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.1.3 --repo OWNER/dotnet-security-harness
+```
+
+It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
+could not run):
+
+| Check | What it means |
+|---|---|
+| lineage | The tagged commit has exactly one parent, X |
+| version | `harness/VERSION` and the CHANGELOG at the tag are the tag's version |
+| on main | X is on `main` |
+| reviewed | X was merged into `main` through a pull request, and "Final verdict" from GitHub Actions passed on its head. Approvals are the branch ruleset's job |
+| pins | The tag changes nothing but the `HARNESS_IMAGE ... # harness-image` line, in every workflow that has one (at least five), all set to `ghcr.io/<repo>:<version>@sha256:<digest>` |
+| built | A successful `release` run on `main` for X recorded that same image reference. The artifact is kept 90 days |
+| attested | The build provenance and the SBOM of that digest verify with `gh attestation verify`, signed by this repo's `.github/workflows/release.yml` on `refs/heads/main`, source commit X. NOT_CONFIGURED when `release.yml` says `attestation: unavailable` |
+
+To check only the attestation of the image digest a product repo runs:
+
+```sh
+gh attestation verify oci://ghcr.io/OWNER/dotnet-security-harness:3.1.3@sha256:<digest> \
+  --repo OWNER/dotnet-security-harness \
+  --signer-workflow OWNER/dotnet-security-harness/.github/workflows/release.yml \
+  --source-ref refs/heads/main --deny-self-hosted-runners
+# the SBOM: add --predicate-type https://cyclonedx.org/bom (--format json prints it)
+```

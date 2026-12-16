@@ -40,6 +40,8 @@ components:
       latest_from: { github_release: actions/cache }, advisories: { ecosystem: actions, package: actions/cache } }
   - { id: actions/upload-artifact, name: actions/upload-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
       latest_from: { github_release: actions/upload-artifact }, advisories: { ecosystem: actions, package: actions/upload-artifact } }
+  - { id: actions/attest, name: actions/attest (release provenance and SBOM), type: action, pinned_in: workflows, updated_by: github-actions,
+      latest_from: { github_release: actions/attest }, advisories: { ecosystem: actions, package: actions/attest } }
   - { id: actions/download-artifact, name: actions/download-artifact, type: action, pinned_in: workflows, updated_by: github-actions,
       latest_from: { github_release: actions/download-artifact }, advisories: { ecosystem: actions, package: actions/download-artifact } }
   - { id: actions/dependency-review-action, name: actions/dependency-review-action, type: action, pinned_in: workflows,
@@ -72,6 +74,10 @@ components:
       updated_by: docker-scanners, latest_from: { github_release: Azure/azure-cli, tag_prefix: "azure-cli-" },
       advisories: { ecosystem: pip, package: azure-cli },
       reason: "Used by hand for Bicep build and lint (harness/docs/BUILD-NOTES.md); no workflow runs it" }
+  - { id: syft, name: Syft (release SBOM), type: scanner-image, pinned_in: harness/images/syft/Dockerfile,
+      updated_by: docker-scanners, latest_from: { github_release: anchore/syft },
+      advisories: { ecosystem: go, package: github.com/anchore/syft },
+      reason: "Run by the release workflow only: the CycloneDX SBOM of the harness image (harness/README.md#releasing-the-harness)" }
 
   # ---------------------------------------------------------------- Python
   - { id: harness-requirements, name: Harness engine (harness/requirements.txt), type: python-requirements,
