@@ -40,6 +40,14 @@ from pathlib import Path
 import yaml
 
 MAX_LIFE_DAYS = {"critical": 7, "high": 30, "medium": 90, "low": 180}
+# Checks whose exceptions may last longer than their severity allows (3.3.0 owner decision): a PR-05
+# entry is one method that may be called without a login, a design decision reviewed once a year.
+MAX_LIFE_DAYS_BY_CHECK = {"PR-05": 365}
+
+
+def max_life_days(check: str, severity: str) -> int | None:
+    """The longest an exception may last, created to expires (None: no limit for this severity)."""
+    return MAX_LIFE_DAYS_BY_CHECK.get(check, MAX_LIFE_DAYS.get(severity))
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
@@ -412,11 +420,10 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             # A text compare: role names ("[Dev lead]", "[Security owner]") count as different even
             # when owners.yml maps both to the same person (harness/README.md#suppressions).
             out.errors.append(f"{where}: approver must not be the owner")
-        if s.severity in MAX_LIFE_DAYS and (s.expires - s.created).days > MAX_LIFE_DAYS[s.severity]:
-            out.errors.append(
-                f"{where}: a {s.severity} exception may last at most {MAX_LIFE_DAYS[s.severity]} days "
-                f"({s.created} to {s.expires})"
-            )
+        life = max_life_days(s.check, s.severity)
+        if life is not None and (s.expires - s.created).days > life:
+            what = f"a {s.check}" if s.check in MAX_LIFE_DAYS_BY_CHECK else f"a {s.severity}"
+            out.errors.append(f"{where}: {what} exception may last at most {life} days ({s.created} to {s.expires})")
         if s.expires < today:
             out.errors.append(f"{where} ({s.check} {s.finding}) expired on {s.expires}; owner {s.owner}")
             continue

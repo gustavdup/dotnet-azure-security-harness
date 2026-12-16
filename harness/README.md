@@ -250,7 +250,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
      owner: "[Dev lead]"
      approved_by: "[Security owner]"   # must not be the owner
      created: 2027-01-04               # required
-     expires: 2027-02-03               # at most 7 days for critical, 30 high, 90 medium, 180 low
+     expires: 2027-02-03               # at most 7 days for critical, 30 high, 90 medium, 180 low (PR-05: 365)
    ```
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
@@ -268,7 +268,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
    | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
    | EST-07 | GHSA id | the open Dependabot alert no longer counts |
    | PR-01-CA | an analyser rule (`CA3001`), or `CA3001:src/App/Orders.cs` for one file | the analyser warning no longer counts, and HX-SUPPRESS accepts a `#pragma warning disable`, `[SuppressMessage]`, `NoWarn` or config severity for that rule (in that file) |
-   | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry |
+   | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry. May last up to 365 days, whatever its severity |
    | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
 
    An entry for any other check fails HX-POLICY: an exception that is accepted but never applied

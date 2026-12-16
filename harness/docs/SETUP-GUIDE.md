@@ -1527,7 +1527,8 @@ Enable the workflow again.
 ### 6.1 Add a suppression
 
 Follow `harness/README.md#suppressions`. Pull request, security owner approves, at most 30 days for
-High and 7 days for Critical. Secrets are never suppressed.
+High and 7 days for Critical (a PR-05 entry, one method callable without a login: up to 365 days,
+whatever its severity). Secrets are never suppressed.
 
 ### 6.2 Change rollout dates
 
