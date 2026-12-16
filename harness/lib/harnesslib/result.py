@@ -33,7 +33,7 @@ KEY_ORDER = (
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",
 )
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_SAFE = re.compile(r"[\r\n]+")
+_SAFE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")   # line breaks and every other control character
 
 
 class ContractError(ValueError):
@@ -406,26 +406,32 @@ def findings_path(findings_dir: Path, check_id: str) -> Path:
     return Path(findings_dir) / f"{_check_id(check_id)}.json"
 
 
+def clean_finding(f: dict) -> dict:
+    """One display-only finding as the harness keeps it: known keys only, strings (line an int),
+    control characters removed, at most 300 characters each, a test assertion redacted. Used when a
+    finding is written and again when one is read (3.3.0: a findings file is written by a job that
+    may have run the pull request's code, so the reader does not trust its shape either)."""
+    line = f.get("line")
+    try:
+        line = int(line) if line not in (None, "") and not isinstance(line, bool) else None
+    except (TypeError, ValueError):
+        line = None
+    item = {"file": _SAFE.sub(" ", str(f["file"]))[:300] if f.get("file") else None, "line": line,
+            "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]}
+    for k in EXTRA_KEYS:
+        if f.get(k) not in (None, ""):
+            v = _SAFE.sub(" ", str(f[k]))[:300]
+            item[k] = redact(v) if k == "assertion" else v
+    return item
+
+
 def write_findings(findings_dir: Path, check_id: str, findings: list[dict]) -> Path | None:
     """Write the display-only findings list for one check. An empty list removes the file."""
     path = findings_path(findings_dir, check_id)
     if not findings:
         path.unlink(missing_ok=True)
         return None
-    clean = []
-    for f in findings[:MAX_FINDINGS]:
-        line = f.get("line")
-        try:
-            line = int(line) if line not in (None, "") else None
-        except (TypeError, ValueError):
-            line = None
-        item = {"file": str(f["file"]) if f.get("file") else None, "line": line,
-                "message": _SAFE.sub(" ", str(f.get("message") or ""))[:300]}
-        for k in EXTRA_KEYS:
-            if f.get(k) not in (None, ""):
-                v = _SAFE.sub(" ", str(f[k]))[:300]
-                item[k] = redact(v) if k == "assertion" else v
-        clean.append(item)
+    clean = [clean_finding(f) for f in findings[:MAX_FINDINGS] if isinstance(f, dict)]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(clean, indent=1), encoding="utf-8")
     return path
@@ -440,5 +446,5 @@ def read_findings(findings_dir: Path | None, check_id: str) -> list[dict]:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return []
-        return [f for f in data if isinstance(f, dict)] if isinstance(data, list) else []
+        return [clean_finding(f) for f in data[:MAX_FINDINGS] if isinstance(f, dict)] if isinstance(data, list) else []
     return []

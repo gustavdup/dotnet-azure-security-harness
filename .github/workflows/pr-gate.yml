@@ -403,8 +403,11 @@ jobs:
           set +e
           out="$GITHUB_WORKSPACE/harness-out"
           cd "$APP_ROOT"
-          dotnet build "$APP_SOLUTION" -c Release -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
-            -p:NuGetAudit=false 2>&1 | tee "$out/build.log"
+          # The analysers as global properties: a project file or a response file cannot switch them
+          # off (3.3.0 fix I15). No -p:NoWarn= here: it would break an app built with TreatWarningsAsErrors.
+          dotnet build "$APP_SOLUTION" -c Release -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=false -p:EnableNETAnalyzers=true -p:RunAnalyzers=true -p:RunAnalyzersDuringBuild=true \
+            -p:AnalysisModeSecurity=All -p:AnalysisLevelSecurity=latest 2>&1 | tee "$out/build.log"
           echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
       - name: Record and seal PR-01-CA (before the unit tests run)
         id: seal-build
