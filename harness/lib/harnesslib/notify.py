@@ -243,6 +243,12 @@ def _status_record(p: dict) -> bool:
     return ":status:" in p["dedup_key"]
 
 
+def _notice(p: dict) -> bool:
+    """An advisory-watch one-off notice (dedup key <check>:<feed>:notice:<kind>:<run id>): sent to its
+    channel every time, never kept open, since no later payload could resolve it (R3-13)."""
+    return ":notice:" in p["dedup_key"]
+
+
 class NotifyState:
     """open alerts, pending (failed) deliveries and carried delivery records, persisted with actions/cache.
 
@@ -511,6 +517,8 @@ def notify(
         else:
             work.append((pend["payload"], attempts, pend))
     work += [(p, int(merged.get(p["dedup_key"], {}).get("attempts", 0) or 0), merged.get(p["dedup_key"])) for p in fresh]
+    # Pages first (stable): a Teams backlog over the per-run post cap never holds back a new page.
+    work.sort(key=lambda w: not w[0].get("page"))
 
     azure_keys: list[str] = []   # open alerts whose row is in this run's Azure batch
     page_keys: list[str] = []    # open alerts routed page in this run
@@ -521,10 +529,11 @@ def notify(
         status_record = _status_record(p)
         pure_retry = pend is not None and key not in fresh_keys
         entry = None
-        if p["status"] == "BASELINE" or status_record:
+        if p["status"] == "BASELINE" or status_record or _notice(p):
             # A first-run record neither opens nor resolves an alert: an open FAIL or ERROR of the
             # same check stays open (a baseline never hides one), and nothing goes to a channel. A
-            # per-feed status record of the advisory watch is a result row, never an open alert.
+            # per-feed status record of the advisory watch is a result row, never an open alert; a
+            # one-off notice is an alert row that goes to its channel but is never kept open.
             alert_state = ""
         elif p["status"] == "PASS":
             if opened:

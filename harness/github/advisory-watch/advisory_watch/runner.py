@@ -102,6 +102,9 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
 
 
 def _status_payload(check_id, feed_id, status, severity, title, summary, run_url, dedup_suffix="status") -> dict:
+    """dedup_suffix "status": a per-feed status record (a result row in notify). "notice:<kind>": a
+    one-off notice (error streak, state reset, baseline) that goes to Teams but never opens an
+    alert, since nothing could resolve it (3.3.0 final review R3-13)."""
     return P.make(
         check_id=check_id,
         source=feed_id,
@@ -275,7 +278,7 @@ def run(
                             check, feed_id, "ERROR", rules.error_escalation_severity,
                             f"{feed_id} feed has been ERROR for {n} runs in a row",
                             f"Latest reason: {reason}. New advisories from this feed are not being seen.",
-                            run_url, f"error-streak-{fs.get('last_success', 'never')}",
+                            run_url, f"notice:error-streak-{fs.get('last_success', 'never')}",
                         ),
                         "teams",
                         feed_id,
@@ -386,7 +389,7 @@ def run(
                     check, "state", "BASELINE" if quiet else "ERROR", "info" if quiet else rules.error_escalation_severity, title,
                     f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
                     "baseline_absorbed).",
-                    run_url, "state-reset" if state_reset_reason else "baseline",
+                    run_url, "notice:state-reset" if state_reset_reason else "notice:baseline",
                 ),
                 "status" if quiet else "teams",
                 "state",

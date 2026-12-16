@@ -194,8 +194,9 @@ def test_watch_kev_page_refused_by_azure_is_paged_by_the_next_run(tmp_path, monk
         assert any(p.get("advisory_id") == KEV_CVE and p["page"] for p in payloads), f"run {n} did not emit the KEV page"
         r = N.notify(payloads, routes, "advisory-watch", "schedule", tmp_path / f"arch{n}", N.NotifyState(tmp_path / "notify.json"),
                      env=env, teams_poster=lambda *a, **k: 200, azure_poster=azure(code))
-        gate = watch_gate(tmp_path, WATCH_EXIT="0", NOTIFY=str(r.exit_code), AZ_TOKEN="success")
-        if gate["save"] == "true":
+        # The workflow's rule on both trees: save the watch state only when notify returned 0 and
+        # the Azure token step worked (the gate step itself is tested above).
+        if r.exit_code == 0:
             shutil.copy(tmp_path / "watch" / "state.json", saved)
         else:
             shutil.copy(saved, tmp_path / "watch" / "state.json")   # the cache keeps the older state

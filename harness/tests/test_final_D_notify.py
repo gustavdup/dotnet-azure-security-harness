@@ -271,3 +271,23 @@ def test_teams_and_azure_exclude_the_same_events(tmp_path, routes):
                  teams_poster=t, azure_poster=a)
         assert t.got == [] and a.got == [], ev
     assert set(N.PR_EVENTS) == {"pull_request", "pull_request_target"}
+
+
+def test_watch_notices_go_to_teams_but_never_stay_open(tmp_path, routes):
+    """R3-13: the error-streak, state-reset and baseline notices hold the run id; nothing resolves them."""
+    notice = kev(page=False, status="ERROR", severity="high", source="msrc",
+                 dedup_key="advisory-watch:msrc:notice:error-streak-never:77")
+    t = Poster(200)
+    r = go(tmp_path, routes, [notice], 1, env={"TEAMS_WEBHOOK_URL": TEAMS}, teams=t)
+    assert len(t.got) == 1 and r.envelopes[0]["RecordType"] == "alert" and r.envelopes[0]["state"] == ""
+    assert N.NotifyState(tmp_path / "state.json").data["open"] == {}
+
+
+def test_a_new_page_is_not_held_back_by_a_teams_backlog(tmp_path, routes):
+    """Pending retries over the per-run post cap never push a new page to pending."""
+    env = {"TEAMS_WEBHOOK_URL": TEAMS}
+    backlog = [fail(dedup_key=f"nightly-estate:X{i}", summary=f"s{i}") for i in range(25)]
+    go(tmp_path, routes, backlog, 1, env=env, teams=Poster(500), workflow="nightly-estate")
+    t = Poster(200)
+    r = go(tmp_path, routes, [kev()], 2, env=env, teams=t)
+    assert "[PAGE]" in str(t.got[0]) and r.unsent_pages == 0

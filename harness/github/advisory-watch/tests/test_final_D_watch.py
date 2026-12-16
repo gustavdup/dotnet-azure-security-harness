@@ -80,3 +80,12 @@ def test_configuration_error_still_writes_a_result_file(tmp_path):
     text = rf.read_text(encoding="utf-8")
     assert "STATUS=ERROR" in text and "REASON=configuration_error" in text and "CHECK_ID=advisory-watch" in text
     assert "DETAIL=" in text and "\n" not in text.split("DETAIL=", 1)[1].rstrip("\n")
+
+
+def test_one_off_notices_carry_the_notice_marker(tmp_path, components, rules):
+    """R3-13: notify keeps these out of its open alerts by the ':notice:' segment of the key."""
+    from .test_runner import go
+    _, _, sink = go(tmp_path, components, rules, baseline=True)
+    state = [a for a in sink.alerts() if a["source"] == "state"]
+    assert state and all(":notice:baseline:" in a["dedup_key"] for a in state)
+    assert all(":status:" in p["dedup_key"] for p in sink.statuses())
