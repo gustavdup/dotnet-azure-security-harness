@@ -75,7 +75,10 @@ def test_release_syft_is_the_dockerfile_pin(tmp_path):
     ref = out.read_text().strip().removeprefix("image=")
     assert ref == versions.image_pins(ROOT / "harness" / "images")["SYFT_IMAGE"]
     sbom = next(s for s in doc["jobs"]["build"]["steps"] if s.get("name", "").startswith("SBOM"))
-    assert sbom["env"]["SYFT_IMAGE"] == "${{ steps.syft.outputs.image }}"
+    # 3.3.1 M: the ghcr.io copy of that pin (same digest), else Docker Hub by the same digest.
+    assert sbom["env"]["SYFT_IMAGE"] == "${{ steps.syftpull.outputs.image }}"
+    pull = next(s for s in doc["jobs"]["build"]["steps"] if s.get("id") == "syftpull")
+    assert pull["env"]["REF"] == "${{ steps.syft.outputs.image }}" and "image-sources" in pull["run"]
     assert "--network none" in sbom["run"] and "docker.sock" not in sbom["run"]
     assert "components | length" in sbom["run"]                     # an empty SBOM fails
 

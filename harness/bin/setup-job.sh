@@ -48,6 +48,52 @@ pins=$(python -P -m harnesslib image-pins) || exit 3
 if ! lines_ok "$pins" '[A-Z][A-Z0-9_]*_IMAGE' 0; then
   echo "::error title=harness::image-pins printed a line that is not NAME_IMAGE=value; nothing is written"; exit 3
 fi
+# The scanner images this job runs (3.3.1 M): from the harness repo's mirror on ghcr.io, a copy
+# with the same digest (.github/workflows/mirror-scanners.yml), because anonymous Docker Hub pulls
+# on shared runners hit its rate limit. Three tries with a pause; then the Docker Hub reference with
+# the same digest, never a tag. The reference that pulled is exported, so the scanner step's docker
+# run uses that local copy. A private mirror package is pulled with the job token in a throwaway
+# Docker config, as the harness image is (no token left on disk for later steps).
+pull_retry() {  # pull_retry <ref> <1: ghcr.io, may log in with the job token>
+  local i
+  for i in 1 2 3; do
+    if docker pull -q "$1" >/dev/null 2>&1; then return 0; fi
+    if [ "$2" = 1 ] && [ -n "${GH_TOKEN:-}" ] &&
+       (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+        echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR:-harness}" --password-stdin >/dev/null 2>&1 &&
+        docker pull -q "$1" >/dev/null 2>&1); then
+      return 0
+    fi
+    [ "$i" = 3 ] || sleep $((i * 5))
+  done
+  return 1
+}
+sources=$(python -P -m harnesslib image-sources) || exit 3
+while read -r var hub mirror rest; do
+  [ -n "$var" ] || continue
+  digest="${hub##*@}"
+  if [ -n "$rest" ] || [[ ! "$var" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ]] || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+     [[ ! "$mirror" =~ ^ghcr\.io/[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || [ "${mirror##*@}" != "$digest" ] ||
+     ! printf '%s\n' "$pins" | LC_ALL=C grep -qxF "$var=$hub"; then
+    echo "::error title=harness::image-sources printed a line that is not NAME_IMAGE <pinned ref> <mirror ref with the same digest>; nothing is written"; exit 3
+  fi
+  if pull_retry "$mirror" 1; then
+    used="$mirror"; echo "$var from the harness mirror: $mirror"
+  elif pull_retry "$hub" 0; then
+    used="$hub"; echo "::warning title=harness::$var: the mirror $mirror could not be pulled (not mirrored yet, or no access); pulled $hub from Docker Hub, same digest"
+  else
+    used="$hub"; echo "::warning title=harness::$var: neither the mirror $mirror nor Docker Hub $hub could be pulled; the scanner step tries Docker Hub again and fails if it cannot"
+  fi
+  new=""
+  while IFS= read -r ln; do
+    if [ "${ln%%=*}" = "$var" ]; then ln="$var=$used"; fi
+    new+="$ln"$'\n'
+  done <<< "$pins"
+  pins="${new%$'\n'}"
+done <<< "$sources"
+if ! lines_ok "$pins" '[A-Z][A-Z0-9_]*_IMAGE' 0; then
+  echo "::error title=harness::the scanner image lines are not NAME_IMAGE=value; nothing is written"; exit 3
+fi
 app=""
 if [ "${1:-}" != "--no-app" ]; then
   # APP_ROOT, APP_SOLUTION (relative to APP_ROOT), APP_GLOBAL_JSON, APP_INFRA_DIR from app.yml.

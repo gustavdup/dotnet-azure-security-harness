@@ -1316,6 +1316,20 @@ def cmd_image_pins(a):
     return 0
 
 
+def cmd_image_sources(a):
+    """'NAME_IMAGE <docker hub ref> <mirror ref>' per mirrored scanner image this job runs (setup-job.sh,
+    mirror-scanners.yml, release.yml). The harness repo: --source, else the harness image's SOURCE,
+    else this repo when it is the harness repo."""
+    src = a.source or paths.source() or (os.environ.get("GITHUB_REPOSITORY", "") if paths.is_central() else "")
+    base = versions.mirror_base(src)
+    if not base:
+        print("::warning title=harness::the harness repo is not known (no SOURCE): scanner images come from Docker Hub", file=sys.stderr)
+        return 0
+    for var, hub, mirror in versions.image_sources(HOME / "images", base, None if a.all else a.job):
+        print(f"{var} {hub} {mirror}")
+    return 0
+
+
 def cmd_semgrep_rules(a):
     err = updates.semgrep_rules_error(updates.load_updates(S("updates.yml")))
     if err:
@@ -1812,6 +1826,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("app-env", help="print APP_* lines for $GITHUB_ENV from .harness/app.yml (harness/config/app.yml in the harness repo)"); s.set_defaults(fn=cmd_app_env)
     s = sub.add_parser("image-pins", help="print NAME_IMAGE=ref for every harness/images/<tool>/Dockerfile")
     s.set_defaults(fn=cmd_image_pins)
+    s = sub.add_parser("image-sources", help="print 'NAME_IMAGE hub-ref mirror-ref' for the mirrored scanner images a job runs")
+    s.add_argument("--job", default=os.environ.get("GITHUB_JOB", "")); s.add_argument("--all", action="store_true")
+    s.add_argument("--source", default="", help="the harness repo owner/repo (default: the harness image's SOURCE)")
+    s.set_defaults(fn=cmd_image_sources)
     s = sub.add_parser("semgrep-rules", help="exit 3 with a configuration error unless updates.yml semgrep_rules is usable")
     s.set_defaults(fn=cmd_semgrep_rules)
     s = sub.add_parser("automerge", help="decide whether to turn on auto-merge for a Dependabot pull request")
