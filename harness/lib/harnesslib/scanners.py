@@ -326,15 +326,19 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
     skipped: list[str] = []
     findings: list[dict] = []
     # Results per project, by exact name (3.3.1, G6): the TRX file's stem (the workflow names it after
-    # the project) or the test assembly's file name. A substring match let one project stand in for another.
+    # the project), a folder of the test assembly's path (the project folder) or the assembly's own name.
+    # A substring match let one project stand in for another (App.Tests for App.Tests.Integration).
     per_project: dict[str, int] = {}
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError) as exc:
             return Outcome("ERROR", "trx_unreadable", detail=f"{p.name}: {exc}")
-        names = {p.stem.lower()} | {Path(str(u.get("storage", "")).replace("\\", "/")).stem.lower()
-                                    for u in root.iterfind(".//t:TestDefinitions/t:UnitTest", _TRX_NS) if u.get("storage")}
+        names = {p.stem.lower()}
+        for u in root.iterfind(".//t:TestDefinitions/t:UnitTest", _TRX_NS):
+            storage = str(u.get("storage") or "").replace("\\", "/").lower()
+            # The test assembly's path: its folders (the project folder) and its file name.
+            names |= {seg for seg in storage.split("/") if seg} | ({Path(storage).stem} if storage else set())
         n_results = sum(1 for _ in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS))
         for n in names:
             per_project[n] = per_project.get(n, 0) + n_results

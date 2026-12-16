@@ -99,13 +99,11 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "FINDINGS", tmp_path / "findings")
     monkeypatch.delenv("HARNESS_SETTINGS_DIR", raising=False)
     monkeypatch.setenv("HARNESS_BASE_REF", base)
-    M._APP_CACHE.clear()
 
     def change(files: dict[str, str | None]):
         _write(root, files)
         _git(root, "add", "-A")
         _git(root, "commit", "-q", "-m", "pr", "--allow-empty")
-        M._APP_CACHE.clear()
     root.change = change
     root.base = base
     return root
@@ -155,7 +153,6 @@ def test_a_push_and_a_first_install_read_the_checkout(repo, monkeypatch):
     empty = _git(repo, "rev-parse", "HEAD")
     _git(repo, "checkout", "-q", "-f", "main")
     monkeypatch.setenv("HARNESS_BASE_REF", empty)
-    M._APP_CACHE.clear()
     assert M._app().infra_dir == "deploy"
 
 
@@ -247,7 +244,6 @@ def test_projects_not_built_on_the_base_passes(repo, tmp_path, monkeypatch):
                  ".harness/app.yml": yaml.safe_dump({"version": 1, "solution": "App.sln",
                                                      "projects_not_built": ["tools/Uploader/Uploader.csproj"]})})
     monkeypatch.setenv("HARNESS_BASE_REF", _git(repo, "rev-parse", "HEAD"))   # merged: now the base has it
-    M._APP_CACHE.clear()
     r = _restore(tmp_path, repo)
     assert (r.status, r.reason) == ("PASS", "ok")
 

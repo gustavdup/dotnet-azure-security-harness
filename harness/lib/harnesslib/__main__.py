@@ -100,9 +100,6 @@ def _base_settings_raw(name: str, ref: str):
     return "absent", None
 
 
-_APP_CACHE: dict = {}
-
-
 def _base_app_raw():
     """The base commit's app.yml (scope keys), or None on a push, on a first install (no settings
     folder on the base) and when the settings are not in the repo."""
@@ -458,9 +455,6 @@ def _manifest(arg: str) -> Path:
 
 def _app() -> appcfg.App:
     """app.yml. On a pull request the scope keys (appcfg.SCOPE_KEYS) come from the base commit."""
-    key = (str(REPO), str(SETTINGS), str(CENTRAL), os.environ.get("HARNESS_BASE_REF", ""), os.environ.get("HARNESS_SETTINGS_DIR", ""))
-    if key in _APP_CACHE:
-        return _APP_CACHE[key]
     base_raw = _base_app_raw()
     try:
         app = appcfg.load(REPO, S("app.yml").parent, base_raw=base_raw)
@@ -469,7 +463,6 @@ def _app() -> appcfg.App:
             raise
         raise policy.PolicyError(f"{exc}. On a pull request {', '.join(appcfg.SCOPE_KEYS)} are read from the base commit: "
                                  "change them in a pull request of their own first, then move or rename the files") from None
-    _APP_CACHE[key] = app
     return app
 
 
@@ -826,7 +819,7 @@ def cmd_iac_scope(a):
     if app.infra_dir:
         print(app.infra_dir)
         return 0
-    bicep = scanners.bicep_outside(_tracked_files(), ".", _skip_prefixes())
+    bicep = sorted(f for f in _tracked_files() if f.lower().endswith(".bicep") and not f.startswith(_skip_prefixes() or ("\0",)))
     if bicep:
         detail = (f"app.yml says infra_dir: none, but the repo holds {len(bicep)} .bicep file(s), e.g. "
                   f"{', '.join(bicep[:5])}: set infra_dir to their folder")
