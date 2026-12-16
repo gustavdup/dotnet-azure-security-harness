@@ -505,7 +505,7 @@ def test_setup_asks_few_questions_with_recommended_settings():
 
 def test_setup_teardown_selects_by_tag_and_old_names(tmp_path):
     ws_id = _SUBP + "Microsoft.OperationalInsights/workspaces/shared"
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
                          env={"FAKE_RG_EXISTS": "x"})
     assert p.returncode == 0, p.stdout + p.stderr
     assert any(c.startswith("az resource list") and "harness-install" in c for c in calls.splitlines())
@@ -632,16 +632,21 @@ def _teardown_fake(tmp_path, tagged=""):
 
 def test_setup_teardown_deletes_the_group_only_when_setup_created_it(tmp_path):
     env = {"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _teardown_fake(tmp_path)}
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env=env)
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env=env)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "az group delete" not in calls and "setup did not create the group" in p.stdout
     delete = next(c for c in calls.splitlines() if c.startswith("az resource delete"))
     assert "harness-w1-priv-role-added" in delete and "actiongroups/ag-harness-page" in delete
     # A storage account that happens to start with harness-, an untagged workspace, another VM: kept.
     assert "harness-notes" not in delete and "law-harness" not in delete and "someone-elses-vm" not in delete
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    # 3.3.0 (M25): setup created the group, but it now also holds resources that are not this
+    # install's: only the harness resources go, the group stays.
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    assert "az group delete" not in calls and "someone-elses-vm" in p.stdout
+    all_tagged = {**env, "FAKE_RG_RESOURCES": _MIXED.replace("\\n", "\\tharness-app\\n")}
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**all_tagged, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
     assert "az group delete" in calls
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "\\tsetup\\n"})
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**all_tagged, "FAKE_RG_TAG": "\\tsetup\\n"})
     assert "az group delete" in calls  # created by setup before 3.2.0 (harness=setup)
 
 

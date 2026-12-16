@@ -4,7 +4,8 @@
 #   harness/azure/setup.sh                      ask, show the plan, then apply (after a "yes")
 #   harness/azure/setup.sh --dry-run            ask, show the plan, change nothing
 #   harness/azure/setup.sh --config F --yes     no questions: answers from F (a pipeline, a re-run)
-#   harness/azure/setup.sh --teardown           remove what this script created (asks first)
+#   harness/azure/setup.sh --teardown           remove what this script created (asks first: type the
+#                                               resource group name; with --yes, --confirm-group NAME instead)
 #   harness/azure/setup.sh --only dashboard     deploy only the three Grafana dashboards (with --config F --yes:
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
@@ -37,7 +38,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
 
 usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
     --adopt) ADOPT=1; shift ;;
     --lower-retention) LOWER_RETENTION=1; shift ;;
     --keep-github) KEEP_GITHUB=1; shift ;;
+    --confirm-group) CONFIRM_GROUP="${2:-}"; shift 2 ;;
     --only) ONLY="${2:-}"; shift 2; case "$ONLY" in dashboard|missed-run-rules) ;; *) echo "--only takes: dashboard, missed-run-rules" >&2; exit 2 ;; esac ;;
     --add-repo) ADD_REPO="${2:-}"; shift 2
       printf '%s\n' "$ADD_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "--add-repo takes OWNER/REPO" >&2; exit 2; } ;;
@@ -1116,23 +1118,45 @@ collect_adopt_place() {
 # harness resources in it.
 teardown_mode() {
   RG_TAG="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.harness]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
-  TEARDOWN_MODE=resources
+  TEARDOWN_MODE=resources; FOREIGN_RESOURCES=""
   if [ "$(get WORKSPACE_MODE)" != existing ]; then
     case " $RG_TAG " in *" harness-setup "*|*" setup "*) TEARDOWN_MODE=group ;; esac
+  fi
+  # 3.3.0 (M25): the group goes only when everything in it is this install's (tag harness-install).
+  # Anything else someone put there since, or a listing that fails, keeps the group: only the
+  # harness resources are removed.
+  if [ "$TEARDOWN_MODE" = group ]; then
+    local all
+    if ! all="$(az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\"]" -o tsv 2>/dev/null)"; then
+      TEARDOWN_MODE=resources; FOREIGN_RESOURCES="(the group's resources could not be listed)"
+    else
+      FOREIGN_RESOURCES="$(printf '%s\n' "$all" | awk -F'\t' -v stem="$STEM" 'NF && $4 != stem {printf "%s ", $1}')"
+      [ -z "$FOREIGN_RESOURCES" ] || TEARDOWN_MODE=resources
+    fi
   fi
 }
 # The harness resources: anything tagged with this install, and the names from before 3.2.0 (no
 # tags) of the types the harness creates only. Filtered here, not in a --query, so no name from
 # setup.env can change the selection.
 teardown_ids() {
+  # 3.3.0 (M25): the tag harness-install=<stem>, or the exact names an install from before 3.2.0
+  # used (LEGACY_RULES, the action groups and Logic Apps in setup.env and their old defaults).
+  # Never a prefix: a team's own alert called harness-api-latency stays.
+  local rules ags las
+  rules="$(echo $LEGACY_RULES | tr '[:upper:]' '[:lower:]')"
+  ags="$(lc "$(get AG_PAGE_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) ag-harness-page ag-harness-page-backup ag-harness-notify")"
+  las="$(lc "$(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) la-harness-teams la-harness-escalation")"
   az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\"]" -o tsv 2>/dev/null | awk -F'\t' \
-    -v stem="$STEM" -v dcr="$(lc "$DCR_NAME")" -v idn="$(lc "$ID_NAME")" -v dash="$(lc "$DASHBOARD")" -v dash_h="$(lc "$DASH_HEALTH")" -v dash_a="$(lc "$DASH_ACTIVITY")" -v keepws="$(get WORKSPACE_MODE)" '
+    -v stem="$STEM" -v dcr="$(lc "$DCR_NAME")" -v idn="$(lc "$ID_NAME")" -v dash="$(lc "$DASHBOARD")" -v dash_h="$(lc "$DASH_HEALTH")" -v dash_a="$(lc "$DASH_ACTIVITY")" -v keepws="$(get WORKSPACE_MODE)" \
+    -v rules="$rules" -v ags="$ags" -v las="$las" '
+    BEGIN { n = split(rules, a, " "); for (i = 1; i <= n; i++) R[a[i]] = 1
+            n = split(ags, a, " "); for (i = 1; i <= n; i++) G[a[i]] = 1
+            n = split(las, a, " "); for (i = 1; i <= n; i++) L[a[i]] = 1 }
     { n = tolower($1); t = tolower($2); sel = 0
       if ($4 == stem) sel = 1
-      if (n ~ /^harness-/ && (t == "microsoft.insights/scheduledqueryrules" || t == "microsoft.insights/metricalerts")) sel = 1
-      if (n ~ /^wt-harness-/ && t == "microsoft.insights/webtests") sel = 1
-      if (n ~ /^ag-harness-/ && t == "microsoft.insights/actiongroups") sel = 1
-      if (n ~ /^la-harness-/ && t == "microsoft.logic/workflows") sel = 1
+      if ((n in R) && t == "microsoft.insights/scheduledqueryrules") sel = 1
+      if ((n in G) && t == "microsoft.insights/actiongroups") sel = 1
+      if ((n in L) && t == "microsoft.logic/workflows") sel = 1
       if ((n == "dcr-harness-results" || n == dcr) && t == "microsoft.insights/datacollectionrules") sel = 1
       if (n == idn && t == "microsoft.managedidentity/userassignedidentities") sel = 1
       if ((n == dash || n == dash_h || n == dash_a) && t == "microsoft.dashboard/dashboards") sel = 1
@@ -1140,6 +1164,9 @@ teardown_ids() {
       if (sel) print $3 }'
 }
 
+teardown_repos() {  # GITHUB_REPO and every repo with a federated credential on the identity (read before it is deleted)
+  { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
+}
 created_export() {  # created_export activity|entra: setup created this export (3.3.0, I12)
   # Recorded at creation; an export with this install's own per-install name (diag-<stem>-...) is
   # also its own, from before the record existed.
@@ -1153,11 +1180,18 @@ teardown() {
  1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS and this install created it
  2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it
  3 Subscription-scope role assignments of the escalation Logic App identity
- 4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the names from before 3.2.0 of the harness resource types: rules, action groups, Logic Apps, web tests, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)')")
- 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
+ 4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG; every resource in it carries harness-install=$STEM)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the exact names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ -n "$FOREIGN_RESOURCES" ] && echo " (it also holds resources that are not this install's: $FOREIGN_RESOURCES)" || { [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)'; })")
+ 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environments are kept)
 EOF
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing deleted."; exit 0; }
-  confirm "Delete these? Type the resource group name to confirm" "$RG"
+  # 3.3.0 (M25): --yes does not skip this; unattended, the group name comes from --confirm-group.
+  if [ "$YES" = 1 ]; then
+    [ "$CONFIRM_GROUP" = "$RG" ] || die "teardown with --yes needs --confirm-group $RG (the resource group name); nothing deleted"
+  else
+    local ans; printf '%s [%s]: ' "Delete these? Type the resource group name to confirm" "" > "$TTY"; IFS= read -r ans < "$TTY" || ans=""
+    [ "$ans" = "$RG" ] || die "not confirmed; nothing deleted"
+  fi
+  local repos; repos="$(teardown_repos)"
   # Only a setting that sends to this install's workspace: never another install's export.
   local t
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
@@ -1193,8 +1227,13 @@ EOF
     az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
   fi
   if [ "$KEEP_GITHUB" = 0 ]; then
-    for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
-      gh variable delete "$v" --repo "$REPO" 2>/dev/null || true
+    # Every connected repo (3.3.0, M25): a repo added with --add-repo would otherwise keep trying to
+    # log in to an identity that is gone.
+    local r
+    for r in $repos; do
+      for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
+        gh variable delete "$v" --repo "$r" 2>/dev/null || true
+      done
     done
   fi
   say "Teardown done. The answers file $CONFIG is kept."

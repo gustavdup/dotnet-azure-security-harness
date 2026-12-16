@@ -82,10 +82,76 @@ def test_a_new_export_is_recorded_as_created(tmp_path):
 def test_teardown_deletes_only_exports_this_install_created(tmp_path):
     over = {"ENTRA_EXPORT": "yes", "ACTIVITY_LOG_EXPORT": "yes", "ENTRA_SETTING": CENTRAL, "ACTIVITY_LOG_SETTING": "diag-platform-activity"}
     stub = {"STUB_ENTRA_EXPORTS": f"{CENTRAL}|{WS_ID}", "STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"}
-    p, calls, _ = _run(tmp_path / "foreign", ["--teardown"], SELECTED, cfg_over=over, stub_env=stub)
+    p, calls, _ = _run(tmp_path / "foreign", ["--teardown", "--confirm-group", "rg-harness"], SELECTED, cfg_over=over, stub_env=stub)
     assert _deletes(calls) == [], p.stdout[-2000:]
     assert f"{CENTRAL}: kept, this install did not create it" in p.stdout
     assert "diag-platform-activity: kept, this install did not create it" in p.stdout
     over.update(ENTRA_SETTING_CREATED="yes", ACTIVITY_LOG_SETTING_CREATED="yes")
-    p, calls, _ = _run(tmp_path / "own", ["--teardown"], SELECTED, cfg_over=over, stub_env=stub)
+    p, calls, _ = _run(tmp_path / "own", ["--teardown", "--confirm-group", "rg-harness"], SELECTED, cfg_over=over, stub_env=stub)
     assert len(_deletes(calls)) == 2, p.stdout[-2000:]
+
+
+# --------------------------------------------------------------------------- M25: teardown removes only the harness
+
+RID = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-harness/providers/"
+
+
+def _res(*items):
+    """STUB_RESOURCES: name|type|id|harness-install tag, one per line."""
+    return "\n".join(f"{n}|{t}|{RID}{t}/{n}|{tag}" for n, t, tag in items)
+
+
+def _resource_deletes(calls):
+    return " ".join(" ".join(c["argv"]) for c in _az(calls, "resource", "delete"))
+
+
+def test_teardown_selects_exact_legacy_names_never_a_prefix(tmp_path):
+    res = _res(("harness-w1-priv-role-added", "Microsoft.Insights/scheduledQueryRules", ""),
+               ("harness-gate-result-missing", "Microsoft.Insights/scheduledQueryRules", ""),
+               ("harness-api-latency", "Microsoft.Insights/metricAlerts", ""),             # a team's own alerts
+               ("harness-team-errors", "Microsoft.Insights/scheduledQueryRules", ""),
+               ("ag-harness-oncall-team", "Microsoft.Insights/actionGroups", ""),
+               ("la-harness-reports", "Microsoft.Logic/workflows", ""),
+               ("ag-harness-page", "Microsoft.Insights/actionGroups", ""),
+               ("alert-harness-w4-monitoring-changed", "Microsoft.Insights/scheduledQueryRules", "harness"))
+    p, calls, _ = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED, stub_env={"STUB_RESOURCES": res})
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    d = _resource_deletes(calls)
+    for gone in ("harness-w1-priv-role-added", "harness-gate-result-missing", "/ag-harness-page", "alert-harness-w4-monitoring-changed"):
+        assert gone in d, gone
+    for kept in ("harness-api-latency", "harness-team-errors", "ag-harness-oncall-team", "la-harness-reports"):
+        assert kept not in d, kept
+
+
+def test_a_group_setup_created_is_kept_when_it_holds_anything_else(tmp_path):
+    res = _res(("log-harness", "Microsoft.OperationalInsights/workspaces", "harness"),
+               ("stteamdata", "Microsoft.Storage/storageAccounts", ""))
+    p, calls, _ = _run(tmp_path / "mixed", ["--teardown", "--confirm-group", "rg-harness"], SELECTED,
+                       stub_env={"STUB_RESOURCES": res, "STUB_RG_TAG": "harness-setup|"})
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert _az(calls, "group", "delete") == [] and "stteamdata" in p.stdout
+    assert "stteamdata" not in _resource_deletes(calls)
+    only_ours = _res(("log-harness", "Microsoft.OperationalInsights/workspaces", "harness"))
+    p, calls, _ = _run(tmp_path / "ours", ["--teardown", "--confirm-group", "rg-harness"], SELECTED,
+                       stub_env={"STUB_RESOURCES": only_ours, "STUB_RG_TAG": "harness-setup|"})
+    assert len(_az(calls, "group", "delete")) == 1
+
+
+def _any_delete(calls):
+    return [c for c in calls if any(x == "delete" for x in c["argv"])]
+
+
+def test_unattended_teardown_needs_the_group_name(tmp_path):
+    p, calls, _ = _run(tmp_path / "none", ["--teardown"], SELECTED)
+    assert p.returncode != 0 and "--confirm-group rg-harness" in p.stderr and _any_delete(calls) == []
+    p, calls, _ = _run(tmp_path / "wrong", ["--teardown", "--confirm-group", "rg-other"], SELECTED)
+    assert p.returncode != 0 and _any_delete(calls) == []
+
+
+def test_teardown_removes_the_variables_on_every_connected_repo(tmp_path):
+    fics = "repo:o/app:environment:harness-main,repo:org2@123/svc@456:environment:harness-main"
+    p, calls, _ = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED, stub_env={"STUB_FICS": fics})
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    deleted = {(c["argv"][2], c["argv"][4]) for c in calls if c["tool"] == "gh" and c["argv"][:2] == ["variable", "delete"]}
+    for repo in ("o/app", "org2/svc"):
+        assert ("AZURE_CLIENT_ID", repo) in deleted and ("HARNESS_AZURE_SCHEMA", repo) in deleted

@@ -49,8 +49,12 @@ def out(x=""):
 q = a[a.index("--query") + 1] if "--query" in a else ""
 if s.startswith("account show"):
     out(os.environ["STUB_TENANT"] if "tenantId" in q else os.environ["STUB_SUB"])
+if s.startswith("group show") and "tags" in q:
+    out(os.environ.get("STUB_RG_TAG", "").replace("|", "\t"))
 if s.startswith("group show"):
     out("southafricanorth" if "location" in q else "rg-harness")
+if s.startswith("identity federated-credential list"):
+    out(os.environ.get("STUB_FICS", "").replace(",", "\n"))
 if s.startswith("identity show"):
     out("aaaaaaaa-0000-0000-0000-000000000001")
 if s.startswith("deployment group show"):
