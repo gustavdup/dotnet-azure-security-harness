@@ -197,7 +197,7 @@ def _actors(actors) -> list[tuple]:
 def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str, admin: bool,
                    live_out: dict | None = None) -> list[Row]:
     rule_ids = [f"{prefix}.{r['type']}" for r in expected["rules"]]
-    all_ids = [f"{prefix}.exists", f"{prefix}.enforcement", f"{prefix}.conditions",
+    all_ids = [f"{prefix}.exists", f"{prefix}.target", f"{prefix}.enforcement", f"{prefix}.conditions",
                f"{prefix}.bypass", *rule_ids]
     match = [r for r in listing if r.get("name") == expected["name"]
              and r.get("source_type", "Repository") == "Repository"]
@@ -214,6 +214,11 @@ def _check_ruleset(prefix: str, expected: dict, listing: list, runner, base: str
     if live_out is not None:
         live_out["ruleset"] = d
     rows = [Row(f"{prefix}.exists", PASS, f"id {rid}")]
+    # 3.3.1 (R2-331-1): the ruleset is found by name, so a same-named ruleset re-created for other
+    # refs (a tag ruleset turned into a branch ruleset, or the reverse) must not pass.
+    rows.append(Row(f"{prefix}.target", PASS if d.get("target") == expected["target"] else FAIL,
+                    f"target={d.get('target')}" + ("" if d.get("target") == expected["target"]
+                                                   else f" (want {expected['target']})")))
     rows.append(Row(f"{prefix}.enforcement",
                     PASS if d.get("enforcement") == "active" else FAIL,
                     f"enforcement={d.get('enforcement')}"))
@@ -298,6 +303,8 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[st
         return [Row("ruleset.branch.floor", FAIL, "default-branch ruleset not readable or not found: no floor"),
                 Row("ruleset.branch.floor.approvals", FAIL, "default-branch ruleset not readable or not found")]
     bad: list[str] = []
+    if d.get("target") != "branch":
+        bad.append(f"target={d.get('target')} (want branch)")
     if d.get("enforcement") != "active":
         bad.append(f"enforcement={d.get('enforcement')}")
     c = _norm_conditions(d.get("conditions"))
@@ -328,7 +335,7 @@ def floor_rows(d: dict | None, default_branch: str, cfg: dict, writers: tuple[st
         if t not in rules:
             bad.append(f"{what} not blocked")
     rows = [Row("ruleset.branch.floor", FAIL if bad else PASS,
-                "; ".join(bad) if bad else "active on the default branch, no bypass, Final verdict from GitHub Actions, "
+                "; ".join(bad) if bad else "branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, "
                                            "pull request rule, force push and deletion blocked")]
     n = (pr or {}).get("required_approving_review_count", 0) or 0
     cor = (pr or {}).get("require_code_owner_review") is True
@@ -361,6 +368,8 @@ def tag_floor_row(d: dict | None) -> Row:
     if "bypass_actors" not in d:
         return Row(rid, ERROR, "bypass_actors not returned: the token needs 'Administration: read'")
     bad: list[str] = []
+    if d.get("target") != "tag":
+        bad.append(f"target={d.get('target')} (want tag): it does not protect tags")
     if d.get("enforcement") != "active":
         bad.append(f"enforcement={d.get('enforcement')}")
     c = _norm_conditions(d.get("conditions"))
@@ -380,7 +389,7 @@ def tag_floor_row(d: dict | None) -> Row:
         if t not in types:
             bad.append(f"{what} not blocked")
     return Row(rid, FAIL if bad else PASS, "; ".join(bad) if bad else
-               "active on every v* tag, no exclude, no bypass, update, deletion and force push blocked")
+               "tag ruleset active on every v* tag, no exclude, no bypass, update, deletion and force push blocked")
 
 
 def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Context | None]:
@@ -730,6 +739,8 @@ CODEOWNERS_PROBE_WORKFLOW = ".github/workflows/any-workflow.yml"
 # The settings files that grant exceptions or decide who hears about what (3.3.0 fix G, A2 follow-up):
 # each must have a real owner, checked one by one because a later CODEOWNERS line wins.
 SETTINGS_FILES = C.SETTINGS_FILES
+# The rest of the settings folder (app.yml, guard.yml, owners.yml, baselines, ...; 3.3.1, G4).
+SETTINGS_SCOPE_FILES = C.SETTINGS_SCOPE_FILES
 
 
 def _codeowners_regex(pattern: str):
@@ -853,14 +864,14 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict,
     cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")
     sdir = C.settings_dir_in_repo(cfg)
     probes = ([CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])
-              + [f"{sdir}/{n}" if sdir else n for n in SETTINGS_FILES])
+              + [f"{sdir}/{n}" if sdir else n for n in SETTINGS_FILES + SETTINGS_SCOPE_FILES])
     # An owner still named CHANGE-ME is nobody.
     missing = [p for p in probes if not [o for o in codeowners_owner(text, p) if C.PLACEHOLDER not in o]]
     if missing:
         return gap(f"{where}: no code owner for {', '.join(missing)} (add /.github/ and the settings folder "
                    "with an owner team; repo-baseline init writes that block)")
     return Row(rid, PASS, f"{where}: /.github/, {cfg_path or 'the baseline config'} and the settings files in "
-                          f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES)}) have code owners")
+                          f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES + SETTINGS_SCOPE_FILES)}) have code owners")
 
 
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:
@@ -952,7 +963,7 @@ def _check_environment(name, env_cfg, env, ctx, runner, base, admin, rev_cap) ->
     if has_reviewers:
         if not rev_cap.available:
             # Configured but not possible on this plan: never a pass, named in the result reason.
-            for s in ("reviewers", "prevent_self_review", "wait_timer"):
+            for s in ("reviewers", "prevent_self_review", "wait_timer", "admin_bypass"):
                 rows.append(Row(f"{p}.{s}", NOT_CONFIGURED, rev_cap.reason))
         else:
             rules = env.get("protection_rules") or []
@@ -974,7 +985,21 @@ def _check_environment(name, env_cfg, env, ctx, runner, base, admin, rev_cap) ->
             wv = (wt or {}).get("wait_timer", 0)
             rows.append(Row(f"{p}.wait_timer", PASS if wv == env_cfg["wait_timer"] else FAIL,
                             f"wait_timer={wv}"))
+            rows.append(admin_bypass_row(p, env))
     return rows
+
+
+def admin_bypass_row(p: str, env: dict) -> Row:
+    """env.<name>.admin_bypass (3.3.1, R2-331-4): an environment with reviewers must not let a repo
+    admin deploy past them (GitHub's default, can_admins_bypass true). A missing field is ERROR."""
+    rid = f"{p}.admin_bypass"
+    if "can_admins_bypass" not in env:
+        return Row(rid, ERROR, "can_admins_bypass not returned: cannot tell whether an admin can skip the reviewers")
+    v = env.get("can_admins_bypass")
+    if v is False:
+        return Row(rid, PASS, "can_admins_bypass=false: nobody deploys past the reviewers")
+    return Row(rid, FAIL, f"can_admins_bypass={v}: a repo admin can deploy without the reviewers' approval "
+                          "(apply sends false)")
 
 
 # ---------------------------------------------------------------- summary and result file

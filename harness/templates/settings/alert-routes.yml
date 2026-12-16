@@ -80,6 +80,8 @@ github:
     medium: teams
     low: summary
     info: summary
+  # severity_route, workflow_route, pass_route and error_route take teams or summary only (3.3.1):
+  # only the allow-listed checks and sources above may page.
   # Workflow-level overrides, applied before severity.
   workflow_route:
     pr-gate:

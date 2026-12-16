@@ -64,8 +64,9 @@ replaced. Read-only: verify makes only GET calls. The clock is fixed at {now}.
 - Run 1: the baseline applied. PASS; the rows the plan cannot offer are SKIPPED or NOT_CONFIGURED
   with the reason, never PASS.
 - Run 2: drift. Each changed setting is FAIL, including the floor rows that read the live
-  settings without the config: a bypass actor on the release-tag ruleset, a CODEOWNERS line
-  GitHub cannot use, and the harness-main environment open to every branch.
+  settings without the config: a bypass actor on the release-tag ruleset, the tag creation ruleset
+  re-created under its own name for branches, a CODEOWNERS line GitHub cannot use, and the
+  harness-main environment open to every branch.
 - Run 3: a token without admin rights and without Contents: read. Every setting it cannot read is
   ERROR naming the permission, never PASS.
 """
@@ -122,7 +123,8 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
     envs = []
     for name, env in cfg["environments"].items():
         envs.append({"name": name, "deployment_branch_policy": None if env["deploy_from"] == "any" else
-                     {"protected_branches": False, "custom_branch_policies": True}, "protection_rules": []})
+                     {"protected_branches": False, "custom_branch_policies": True}, "protection_rules": [],
+                     "can_admins_bypass": not (env["required_reviewers"] or env["reviewer_teams"])})
         r[f"{b}/environments/{name}/deployment-branch-policies?per_page=100"] = Response(200, {
             "branch_policies": P.deployment_branch_policies(env, "main")})
     if C.HARNESS_ENV not in cfg["environments"]:
@@ -143,6 +145,7 @@ def drifted_routes(cfg: dict) -> dict[str, Response]:
     r = applied_routes(cfg)
     b = f"repos/{REPO}"
     r[f"{b}/rulesets/102"].data["bypass_actors"] = [dict(P.ADMIN_BYPASS)]
+    r[f"{b}/rulesets/103"].data["target"] = "branch"
     r[b].data["allow_auto_merge"] = True
     r[f"{b}/codeowners/errors?ref=main"] = Response(200, {"errors": [
         {"line": 3, "column": 1, "kind": "Unknown owner", "source": "/.github/ @example-owner/former-team",

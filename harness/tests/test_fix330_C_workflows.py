@@ -127,4 +127,4 @@ def test_automerge_disarms_after_a_persons_push():
     decide = next(s for s in merge["steps"] if s.get("id") == "decide")
     assert '--pr "$NUMBER"' in decide["run"]
     off = [s for s in merge["steps"] if "--disable-auto" in str(s.get("run", ""))]
-    assert off and off[0]["if"] == "steps.decide.outputs.allow != 'true'"
+    assert off and off[0]["if"] == "always() && steps.decide.outputs.allow != 'true'"   # 3.3.1 R2-331-6

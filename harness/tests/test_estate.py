@@ -147,10 +147,11 @@ def test_watch_heartbeat_ten_hours(monkeypatch):
     monkeypatch.setenv("HARNESS_CENTRAL", "0")  # a product repo
     def runs(hours):
         ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return lambda p: (200, {"workflow_runs": [{"updated_at": ts, "created_at": ts}]})
+        return lambda p: (200, {"default_branch": "main"} if p == "/repos/o/r" else
+                          {"workflow_runs": [{"updated_at": ts, "created_at": ts, "head_branch": "main", "event": "schedule"}]})
     assert E.watch_heartbeat(runs(9.5), "o/r", NOW, {}).status == "PASS"
     assert E.watch_heartbeat(runs(10.5), "o/r", NOW, {}).reason == "watch_missed_runs"
-    assert E.watch_heartbeat(lambda p: (200, {"workflow_runs": []}), "o/r", NOW, {}).reason == "watch_never_succeeded"
+    assert E.watch_heartbeat(lambda p: (200, {"default_branch": "main", "workflow_runs": []}), "o/r", NOW, {}).reason == "watch_never_succeeded"
     assert E.watch_heartbeat(lambda p: (500, None), "o/r", NOW, {}).status == "ERROR"
 
 
@@ -158,7 +159,8 @@ def test_watch_heartbeat_harness_repo_allows_a_daily_watch(monkeypatch):
     # The harness repo runs its own watch once a day (3.2.0): 30 hours there, 10 in a product repo.
     def runs(hours):
         ts = (NOW - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return lambda p: (200, {"workflow_runs": [{"updated_at": ts, "created_at": ts}]})
+        return lambda p: (200, {"default_branch": "main"} if p == "/repos/o/r" else
+                          {"workflow_runs": [{"updated_at": ts, "created_at": ts, "head_branch": "main", "event": "schedule"}]})
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
     assert E.watch_heartbeat(runs(25), "o/r", NOW, {}).status == "PASS"
     assert E.watch_heartbeat(runs(31), "o/r", NOW, {}).reason == "watch_missed_runs"
@@ -235,8 +237,9 @@ def test_fortigate_diff():
 
 
 def test_approved_change_records_expire(tmp_path):
-    (tmp_path / "a.yml").write_text("section: system admin\nexpires: 2026-12-20\n")
-    (tmp_path / "b.yml").write_text("section: vpn ssl settings\nexpires: 2026-12-01\n")
+    rec = "reason: planned change\nowner: alice\napproved_by: bob\ncreated: 2026-11-20\n"
+    (tmp_path / "a.yml").write_text("section: system admin\nexpires: 2026-12-20\n" + rec)
+    (tmp_path / "b.yml").write_text("section: vpn ssl settings\nexpires: 2026-12-01\n" + rec)
     assert E.approved_change_keys(tmp_path, TODAY) == {"system admin"}
 
 
@@ -432,13 +435,14 @@ def test_est07_reads_every_page_oldest_first_and_says_when_truncated(fixtures):
     rep = {}
     o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []}, kev_min_entries=0,
                         report=rep, gh_pages=pages(3))
-    assert "sort=created&direction=asc" in seen[0] and len(seen) == 3
+    opened = [x for x in seen if "state=dismissed" not in x]   # 3.3.1 also reads dismissed alerts (one page here)
+    assert "sort=created&direction=asc" in seen[0] and len(opened) == 3
     assert rep["summary"]["open"] == 300 and o.status == "FAIL" and o.new_findings == 100   # page 3 is overdue
     seen.clear()
     rep = {}
     o = E.github_alerts(lambda p: (500, None), "o/r", {}, NOW, {}, set(), gh_graphql=no_err, kev_json={"vulnerabilities": []}, kev_min_entries=0,
                         report=rep, gh_pages=pages(25))
-    assert len(seen) == 20 and rep["summary"]["open"] == E.MAX_ALERTS
+    assert len([x for x in seen if "state=dismissed" not in x]) == 20 and rep["summary"]["open"] == E.MAX_ALERTS
     assert "truncated: only the oldest 2000 open Dependabot alerts were read" in o.detail
 
 

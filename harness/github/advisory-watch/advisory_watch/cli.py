@@ -35,6 +35,8 @@ def parse_args(argv=None):
     ap.add_argument("--summary-json", default=None, help="also write the run summary as JSON here")
     ap.add_argument("--decisions", default=None, help="advisory-decisions.yml: decided matches stop escalating")
     ap.add_argument("--open-items", default=None, help="write the open advisory items (for the notify step) here")
+    ap.add_argument("--tracked-file", default=None,
+                    help="the tracked items (fixed due times), saved after every run; defaults to tracked.json in the state dir")
     return ap.parse_args(argv)
 
 
@@ -71,6 +73,7 @@ def main(argv=None) -> int:
             result_file=Path(args.result_file) if args.result_file else None,
             decisions=load_decisions(Path(args.decisions) if args.decisions else None, date.today()),
             open_items_file=Path(args.open_items) if args.open_items else None,
+            tracked_file=Path(args.tracked_file) if args.tracked_file else None,
         )
         http_cfg = cfg.get("http") or {}
         http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)),

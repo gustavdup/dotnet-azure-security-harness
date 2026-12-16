@@ -20,6 +20,12 @@ Every workflow reports through this module. Checks never talk to a channel direc
   retry.max_attempts on, every run that still cannot post it is a final failure (notify ERROR).
 - A page that reached no channel at all (no Teams post, no Azure row) is a final failure too, so
   the advisory watch keeps the match unseen and the run red until a channel exists.
+- In the advisory watch only (3.3.1, W1), a teams-route alert that had nowhere to go (no Teams URL,
+  no Azure row, and not waiting in the Teams retry queue) is a final failure as well: the watch
+  marks a match seen only when its state is saved, and that happens only when notify exits 0. The
+  nightly and the pr-gate keep exit 0 for the same case (a GitHub-only install has no channel).
+- Only allow-listed checks and sources may page (3.3.1, AZ-1): `page` is refused in error_route,
+  pass_route, severity_route and workflow_route, since no Azure rule pages an ERROR row.
 
 Sinks: stdout (always), file (run archive, always), teams (only if TEAMS_WEBHOOK_URL is set),
 azure_monitor (only if AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID and a token are set,
@@ -105,11 +111,18 @@ class Routes:
 
 
 ROUTE_WORDS = ("page", "teams", "summary")
+# The routes a setting may name (3.3.1, AZ-1). Paging is only for the allow-listed checks and sources
+# (page_allowed_checks, page_allowed_sources): an ERROR or a medium FAIL routed page by a setting
+# reached no Azure rule (finding-opened takes route teams, W-6 takes FAIL only), so it was silent.
+SETTING_ROUTE_WORDS = ("teams", "summary")
 
 
 def _route_value(value, where: str) -> str:
-    if value not in ROUTE_WORDS:
-        raise P.PolicyError(f"alert-routes.yml: {where} has unknown route {value!r} (one of {', '.join(ROUTE_WORDS)})")
+    if value == "page":
+        raise P.PolicyError(f"alert-routes.yml: {where} may not be page: only page_allowed_checks and page_allowed_sources page "
+                            f"(no alert rule pages a row routed page by a setting). Use one of {', '.join(SETTING_ROUTE_WORDS)}")
+    if value not in SETTING_ROUTE_WORDS:
+        raise P.PolicyError(f"alert-routes.yml: {where} has unknown route {value!r} (one of {', '.join(SETTING_ROUTE_WORDS)})")
     return value
 
 
@@ -391,6 +404,9 @@ class AzureMonitorSink:
                         error="" if ok else f"HTTP {status}")
 
 
+# The workflow whose state marks a match seen only when notify exits 0 (W1).
+WATCH_WORKFLOW = "advisory-watch"
+
 # Events whose runs never post to a channel (they hold no secrets): one list for Teams and Azure
 # (3.3.0 final review R3-18).
 PR_EVENTS = ("pull_request", "pull_request_target")
@@ -413,6 +429,7 @@ class NotifyRun:
     failed_final: int = 0
     pending: int = 0
     unsent_pages: int = 0  # pages that reached no channel in this run or before (counted in failed_final)
+    unsent_alerts: int = 0  # advisory watch only: teams-route alerts that had nowhere to go (counted in failed_final)
     deliveries: list[Delivery] = field(default_factory=list)
     envelopes: list[dict] = field(default_factory=list)
     azure: str = "not_configured"
@@ -434,6 +451,7 @@ class NotifyRun:
         else:
             azure = f"azure_monitor FAILED ({az.error or 'error'})"
         unsent = f"; pages that reached no channel {self.unsent_pages}" if self.unsent_pages else ""
+        unsent += f"; alerts that had nowhere to go {self.unsent_alerts}" if self.unsent_alerts else ""
         return (f"notify: {payloads} payloads; teams sent {self.sent} ({self.teams}), pending retry {self.pending}; "
                 f"{azure}{unsent}; final failures {self.failed_final}")
 
@@ -522,6 +540,7 @@ def notify(
 
     azure_keys: list[str] = []   # open alerts whose row is in this run's Azure batch
     page_keys: list[str] = []    # open alerts routed page in this run
+    teams_keys: list[str] = []   # advisory watch only: open alerts routed teams in this run (W1)
     for p, attempts, pend in work:
         key = p["dedup_key"]
         route = route_for(p, routes, workflow, event)
@@ -563,6 +582,8 @@ def notify(
             shown = route if teams_due or (azure is not None and azure_route != "summary") else "summary"
             if route == "page":
                 page_keys.append(key)
+            elif route == "teams" and workflow == WATCH_WORKFLOW and event not in PR_EVENTS:
+                teams_keys.append(key)
         else:
             teams_due = to_channel
             # A retried [RESOLVED] post goes to Teams only: its Azure row went with its first run (R3-5).
@@ -643,6 +664,19 @@ def notify(
             run.deliveries.append(Delivery(key, "page", "failed",
                                            error="page reached no channel: no Teams post and no Azure row took it"))
             print(f"::error::page {key} reached no channel (no Teams post, no Azure row): connect Teams or Azure", file=out)
+    # The same for a teams-route alert of the advisory watch (3.3.1, W1; owner decision 11): the watch
+    # saves its state (and so marks the match seen) only when notify exits 0, so an alert no channel
+    # took must not exit 0 there. A post waiting in the Teams retry queue is not counted: it is still
+    # on its way, and the max_attempts rule above turns it into a final failure in time.
+    for key in dict.fromkeys(teams_keys):
+        took = (state.data["open"].get(key) or {}).get("delivered") or {}
+        if not (took.get("teams") or took.get("azure")) and key not in state.data["pending"]:
+            run.unsent_alerts += 1
+            run.failed_final += 1
+            run.deliveries.append(Delivery(key, "teams", "failed",
+                                           error=f"alert had nowhere to go: Teams {run.teams}; Azure {run.azure}"))
+            print(f"::error::alert {key} had nowhere to go (Teams {run.teams}; Azure {run.azure}): the advisory watch keeps it "
+                  "unseen until TEAMS_WEBHOOK_URL or Azure works", file=out)
     with (archive_dir / "deliveries.jsonl").open("a", encoding="utf-8") as fh:
         for d in run.deliveries:
             fh.write(json.dumps({**envelope_base, **d.row()}, sort_keys=True) + "\n")

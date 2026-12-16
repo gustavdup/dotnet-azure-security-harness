@@ -42,13 +42,14 @@ def test_item_stays_open_after_the_feed_stops_listing_it(tmp_path, components, r
 
 def test_decision_resolves_once_then_drops(tmp_path, components, rules):
     go(tmp_path, components, rules, open_items_file=tmp_path / "items.json")
-    dec = {GHSA: {"decision": "not_affected", "owner": "sec", "date": "2026-12-14", "note": ""}}
+    dec = {GHSA: {"decision": "not_affected", "owner": "sec", "approved_by": "lead", "date": "2026-12-14", "expires": "2027-06-14",
+                  "note": ""}}
     go(tmp_path, components, rules, now=NOW + timedelta(hours=1), decisions=dec, open_items_file=tmp_path / "items.json")
     res = _items(tmp_path)[GHSA[0]]
     assert res["state"] == "Resolved" and res["due"] == "2026-12-15T12:00:00Z"   # due kept: overdueBase needs it
     assert "not_affected by sec" in res["summary"]
     go(tmp_path, components, rules, now=NOW + timedelta(hours=2), decisions=dec, open_items_file=tmp_path / "items.json")
-    assert GHSA[0] not in _items(tmp_path)
+    assert GHSA[0] not in _items(tmp_path)   # decided: quiet while the decision holds (kept in tracked.json, 3.3.1 W3)
     assert GHSA[0] in json.dumps(json.loads((tmp_path / "state.json").read_text())["feeds"]["github_advisories"]["seen"])
 
 
@@ -61,9 +62,7 @@ def test_escalating_match_is_never_absorbed_by_a_baseline(tmp_path, components, 
 
 def test_already_seen_match_is_tracked_from_now(tmp_path, components, rules):
     go(tmp_path, components, rules)
-    st = json.loads((tmp_path / "state.json").read_text())
-    st.pop("tracked")   # a state from before tracking existed
-    (tmp_path / "state.json").write_text(json.dumps(st))
+    (tmp_path / "tracked.json").unlink()   # a state from before tracking existed
     _, _, sink = go(tmp_path, components, rules, now=NOW + timedelta(hours=3), open_items_file=tmp_path / "items.json")
     it = _items(tmp_path)[GHSA[0]]
     assert it["state"] == "Open" and it["due"] == "2026-12-15T15:00:00Z"
@@ -86,12 +85,12 @@ def test_rows_carry_due_and_state():
 
 @pytest.mark.parametrize("body", [
     "decisions: {a: 1}",
-    "decisions:\n  - {advisory_id: A, component_id: c, decision: maybe, owner: x, date: 2026-12-01}",
-    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, date: 2026-12-01}",
-    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, date: 2027-01-01}",
-    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, date: 2026-02-30}",
-    "decisions:\n  - {advisory_id: A, decision: affected, owner: x, date: 2026-12-01}",
-    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, date: 2026-12-01, by: y}",
+    "decisions:\n  - {advisory_id: A, component_id: c, decision: maybe, owner: x, approved_by: y, date: 2026-12-01, expires: 2027-03-01}",
+    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, approved_by: y, date: 2026-12-01, expires: 2027-03-01}",
+    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, approved_by: y, date: 2027-01-01, expires: 2027-03-01}",
+    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, approved_by: y, date: 2026-02-30, expires: 2027-03-01}",
+    "decisions:\n  - {advisory_id: A, decision: affected, owner: x, approved_by: y, date: 2026-12-01, expires: 2027-03-01}",
+    "decisions:\n  - {advisory_id: A, component_id: c, decision: affected, owner: x, approved_by: y, date: 2026-12-01, expires: 2027-03-01, by: y}",
     "other: []",
 ])
 def test_malformed_decisions_fail_closed(tmp_path, body):

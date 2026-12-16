@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 SHIPPED = REPO / "harness" / "config" / "updates.yml"
 BOT = "dependabot[bot]"
 PATCH, MINOR, MAJOR = "version-update:semver-patch", "version-update:semver-minor", "version-update:semver-major"
-GATED = {"Final verdict"}
+GATED = {("Final verdict", 15368)}   # (context, app id): required from GitHub Actions (3.3.1)
 
 
 # The NuGet directory as shipped (the app root, harness/config/app.yml).
@@ -101,7 +101,7 @@ def test_only_dependabot_pull_requests(tmp_path):
 def test_never_without_verdict_as_a_required_check(tmp_path):
     cfg = _cfg(tmp_path, nuget="patch-and-minor")
     assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, set()).allow
-    assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {"something-else"}).allow
+    assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {("something-else", 15368)}).allow
     assert not U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, None).allow
 
 
@@ -110,12 +110,13 @@ def test_only_final_verdict_counts_as_the_gate(tmp_path):
     requires the old `verdict`, or only the draft check, or a look-alike, is not gated: refuse."""
     cfg = _cfg(tmp_path, nuget="patch-and-minor")
     assert U.REQUIRED_CHECK == "Final verdict"
-    for checks in ({"verdict"}, {"Draft verdict"}, {"Draft: quick checks"}, {"Verdict"}, {"final verdict"},
-                   {"Final verdict "}, {"Final Verdict"}, {"Security checks / Results and fix-it summary"},
-                   {"verdict", "Draft verdict", "CodeQL"}):
+    for names in ({"verdict"}, {"Draft verdict"}, {"Draft: quick checks"}, {"Verdict"}, {"final verdict"},
+                  {"Final verdict "}, {"Final Verdict"}, {"Security checks / Results and fix-it summary"},
+                  {"verdict", "Draft verdict", "CodeQL"}):
+        checks = {(n, 15368) for n in names}
         d = U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, checks)
         assert not d.allow and "'Final verdict' is not a required status check" in d.reason, (checks, d)
-    assert U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {"Final verdict", "CodeQL"}).allow
+    assert U.decide(cfg, BOT, "nuget", NUGET_DIR, PATCH, {("Final verdict", 15368), ("CodeQL", None)}).allow
 
 
 def test_job_matching_by_directory(tmp_path):
@@ -131,15 +132,15 @@ def test_required_checks_from_rulesets_and_protection():
     def gh(path):
         if "/rules/branches/" in path:
             return 200, [{"type": "pull_request"}, {"type": "required_status_checks", "parameters": {
-                "required_status_checks": [{"context": "Final verdict"}]}}]
+                "required_status_checks": [{"context": "Final verdict", "integration_id": 15368}]}}]
         return 404, None
-    assert U.required_checks(gh, "o/r", "main") == {"Final verdict"}
+    assert U.required_checks(gh, "o/r", "main") == {("Final verdict", 15368)}
 
     def gh2(path):
         if "/branches/main" in path and "/rules/" not in path:
             return 200, {"protection": {"required_status_checks": {"contexts": ["Final verdict"]}}}
         return 200, []
-    assert U.required_checks(gh2, "o/r", "main") == {"Final verdict"}
+    assert U.required_checks(gh2, "o/r", "main") == {("Final verdict", None)}   # legacy contexts: any source
     assert U.required_checks(lambda p: (403, None), "o/r", "main") is None
 
 
@@ -382,6 +383,17 @@ def _v313_dependabot(limit_nuget=0):
                                       entry("github-actions", ["/"], "github-actions", 5)]}
 
 
+def _template_dependabot_as_313() -> dict:
+    """The shipped product dependabot.yml with the 3.1.3 schedule values (Africa/Johannesburg, app
+    version updates off), so only the value under test differs from V313_UPDATES."""
+    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    for u in dep["updates"]:
+        u["schedule"]["timezone"] = "Africa/Johannesburg"
+        if u["package-ecosystem"] in ("nuget", "npm"):
+            u["open-pull-requests-limit"] = 0
+    return dep
+
+
 def test_product_template_files_agree():
     assert U.sync_problems(TEMPLATE_UPDATES, TEMPLATE_DEPENDABOT) == []
     cfg = U.load_updates(TEMPLATE_UPDATES)
@@ -397,7 +409,8 @@ def test_313_app_group_shape_is_refused_with_the_groups_to_write(tmp_path):
     old = tmp_path / "updates.yml"
     old.write_text(V313_UPDATES)
     for upd in (old, TEMPLATE_UPDATES):
-        problems = U.sync_problems(upd, d)
+        # Only the group-shape lines: the 3.3.1 template's schedule (UTC, app versions weekly) differs too.
+        problems = [x for x in U.sync_problems(upd, d) if U.REMOVED_SHAPE in x]
         assert len(problems) == 2, problems                   # nuget and npm; github-actions is fine
         nuget = next(x for x in problems if "(job nuget)" in x)
         npm = next(x for x in problems if "(job npm)" in x)
@@ -412,7 +425,9 @@ def test_313_app_group_shape_goes_to_wf01_so_no_baseline_hides_it(tmp_path):
     from harnesslib.scanners import Outcome
     d = tmp_path / "dependabot.yml"
     d.write_text(yaml.safe_dump(_v313_dependabot()))
-    problems = U.sync_problems(TEMPLATE_UPDATES, d)
+    old = tmp_path / "updates.yml"
+    old.write_text(V313_UPDATES)
+    problems = U.sync_problems(old, d)
     both = G.with_dependabot_sync(Outcome("PASS", "ok", 5, 5), problems)
     keys = {G.wf_baseline_key(f) for f in both.findings}
     out = G.split_workflow_outcome(both, baseline=keys)        # even with every finding in the WF-02 baseline
@@ -427,7 +442,7 @@ def test_app_open_pull_requests_limit_from_313_is_refused(tmp_path):
     data["jobs"]["nuget"]["app_version_updates"] = "weekly"
     old = tmp_path / "updates.yml"
     old.write_text(yaml.safe_dump(data))
-    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    dep = _template_dependabot_as_313()
     nuget = next(u for u in dep["updates"] if u["package-ecosystem"] == "nuget")
     d = tmp_path / "dependabot.yml"
     nuget["open-pull-requests-limit"] = 3
@@ -450,7 +465,7 @@ def test_app_limit_set_explicitly_is_the_only_value(tmp_path):
     data["schedule"]["app_open_pull_requests_limit"] = 5
     u = tmp_path / "updates.yml"
     u.write_text(yaml.safe_dump(data))
-    dep = yaml.safe_load(TEMPLATE_DEPENDABOT.read_text())
+    dep = _template_dependabot_as_313()
     nuget = next(x for x in dep["updates"] if x["package-ecosystem"] == "nuget")
     d = tmp_path / "dependabot.yml"
     for lim, ok in ((5, True), (3, False)):
