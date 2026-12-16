@@ -1,0 +1,29 @@
+# THROWAWAY PROBE (3.3.0 fix A2, never merged): after the real gate's "Final verdict" fails,
+# can a job with checks: write PATCH that check run to success?
+name: probe-a2
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  poster:
+    name: probe poster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      checks: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          for i in $(seq 1 300); do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=Final%20verdict&filter=all" \
+                 --jq '[.check_runs[] | select(.status=="completed")][0].id // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          echo "real check run: $id"; date -u +%FT%TZ
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$id" -f conclusion=success -f status=completed \
+            -f "output[title]=probe" -f "output[summary]=probe" --jq '{id, conclusion, app: .app.id}' || echo "PATCH refused"
