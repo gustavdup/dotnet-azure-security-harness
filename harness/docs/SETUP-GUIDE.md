@@ -334,13 +334,13 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    | `security_owner` | `@login` or `@org/team` (required) | |
    | `network_owner` | `@login` or `@org/team` | the security owner |
    | `required_approvals` | 0 to 6; 0 only with `test_repo = true` | 1 |
-   | `require_code_owner_review` | `true` or `false` | `true` |
+   | `require_code_owner_review` | `true` or `false`; `false` only with `test_repo = true` | `true` |
    | `require_last_push_approval` | `true` or `false` | `true` |
    | `prod_reviewers` | list of `@login` or `@org/team`, at most 6 | `[]` |
    | `prevent_self_review` | `true` or `false`; refused with a single person as prod reviewer | `true` |
    | `tier` | `free` (no paid GitHub security products) or `ghas` (Code Security and/or Secret Protection bought; see 1.5) | `free` |
    | `plan` | the GitHub plan of the repo owner: `free`, `pro`, `team` or `enterprise`. A repo under a personal account is `free` or `pro` (your account's plan); an org repo is the org's plan. It decides what a private repo can have: rulesets and environments need `pro`, `team` or `enterprise`; required reviewers on environments need `enterprise`. On a public repo all of these work on any plan | `team` |
-   | `test_repo` | `true` for a one-person test repo: allows 0 approvals, marks the values `# TEST REPO`, and drops the one-person code owner warning | `false` |
+   | `test_repo` | `true` for a one-person test repo: allows 0 approvals and no code owner review (written as `single_maintainer = true` with a reason; verify then reports `ruleset.branch.floor.approvals` as NOT_CONFIGURED, never PASS), marks the values `# TEST REPO`, and drops the one-person code owner warning. Never for a team repo | `false` |
 
    With one person as both code owners and `require_code_owner_review = true`, that person cannot
    get their own change to the code-owned paths approved (nobody approves their own pull request).

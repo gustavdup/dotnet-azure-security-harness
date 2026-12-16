@@ -31,14 +31,14 @@ from pathlib import Path
 
 import yaml
 
-from . import doclinks, draftstatus, report
+from . import doclinks, draftstatus, mdsafe, report
 from .result import redact
 
 MARKER = "<!-- harness-verdict -->"
 BOT_LOGIN = "github-actions[bot]"
 MAX_PER_CHECK = 10
 MAX_BODY = 60000  # GitHub's limit is 65536 characters
-GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
+GHSA = mdsafe.GHSA_RE
 
 # pr-gate job names (the `name:` of each job) per check id. A test keeps this in step with
 # .github/workflows/pr-gate.yml (the `job-status --check` arguments of each job).
@@ -162,26 +162,24 @@ def _entry(v) -> Hint:
 
 
 def esc(text, limit: int = 300) -> str:
-    """Finding text for a table cell: one line, no HTML, no @mentions, no table breaks."""
-    s = " ".join(str(text if text is not None else "").split())
-    if len(s) > limit:
-        s = s[:limit - 3] + "..."
-    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    s = s.replace("|", "\\|").replace("`", "'")
-    return s.replace("@", "@​")
+    """Finding text for a table cell: one line, no markdown, no HTML, no @mentions, no table breaks
+    (mdsafe.text; review I4)."""
+    return mdsafe.text(text, limit)
 
 
-def code(text) -> str:
-    s = " ".join(str(text or "").split()).replace("`", "'").replace("|", "\\|")
-    return f"`{s}`" if s else ""
+def code(text, limit: int = 300) -> str:
+    """A one-line code span for a file, rule id or test name (mdsafe.code)."""
+    return mdsafe.code(text, limit)
 
 
 def _fmt(template: str, f: dict, job_link: str) -> str:
+    """A fix-hints.yml template with the finding's values filled in. Every value is escaped; the
+    advisory becomes a link only when it holds a valid GHSA or CVE id, and the link is built from
+    that id, never from the supplied value (review I4)."""
     adv = f.get("advisory") or ""
-    m = GHSA.search(adv)
     vals = {"package": esc(f.get("package") or "the package", 120), "version": esc(f.get("version") or "?", 60),
             "severity": esc(f.get("severity") or "", 20), "job": job_link,
-            "advisory": f"[{m.group(0)}]({adv})" if m and adv.startswith("https://") else (esc(adv, 120) or "the advisory")}
+            "advisory": mdsafe.advisory_link(adv) or "the advisory"}
     return re.sub(r"\{(package|version|severity|advisory|job)\}", lambda x: vals[x.group(1)], template).replace("\n", " ")
 
 
@@ -253,8 +251,8 @@ def _group_label(g: str) -> str:
 
 def _job_link(check: str, ctx: Context, text: str = "") -> str:
     name = CHECK_JOB.get(check, "")
-    url = ctx.job_urls.get(name) or ctx.run_url
-    label = text or (f"{name} job" if name else "run")
+    url = mdsafe.safe_url(ctx.job_urls.get(name)) or mdsafe.safe_url(ctx.run_url)
+    label = text or (f"{esc(name, 60)} job" if name else "run")
     return f"[{label}]({url})" if url else label
 
 
@@ -446,7 +444,7 @@ def _package_fix(check: str, f: dict, ctx: Context, job_link: str) -> str:
         return ""
     if fx == "":
         tail = "or close this update" if ctx.dependabot else "or drop the change" if check == "PR-03" else "or remove the package"
-        return _fmt(f"{{advisory}} has no fixed version of {{package}} yet: add a dated {check} suppression with the GHSA id "
+        return _fmt(f"{{advisory}} has no fixed version of {{package}} yet: add a dated {esc(check, 20)} suppression with the GHSA id "
                     f"(harness/README.md#suppressions), {tail}.", f, job_link)
     v = esc(fx, 40)
     if ctx.dependabot:
@@ -510,7 +508,7 @@ def _block_date(r: dict, warn_gates: list) -> str:
         if g.get("check_id") == r["check_id"]:
             if not g.get("flip_date"):
                 return "always warns (never blocks)"
-            return f"blocks from {g.get('flip_date')} ({g.get('days_left')} days)"
+            return f"blocks from {esc(g.get('flip_date'), 20)} ({esc(g.get('days_left'), 10)} days)"
     m = re.search(r"\d{4}-\d{2}-\d{2}", str(r.get("mode", "")))
     return f"blocks from {m.group(0)}" if m else "warn only"
 
@@ -534,7 +532,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     if not verdict:
         lines += ["### Security harness: no verdict", "",
                   "The `verdict` job did not produce its report (cancelled, or it crashed). This is not a pass.",
-                  f"Open the [run]({ctx.run_url}) and re-run the failed jobs." if ctx.run_url else "Re-run the workflow."]
+                  f"Open the [run]({mdsafe.safe_url(ctx.run_url)}) and re-run the failed jobs." if mdsafe.safe_url(ctx.run_url) else "Re-run the workflow."]
         return "\n".join(lines) + "\n"
     rows = [r for r in verdict.get("rows") or [] if isinstance(r, dict) and r.get("check_id")]
     results_row = next((r for r in rows if r["check_id"] == "HX-RESULTS" and r.get("outcome") == "BLOCK"), None)
@@ -570,8 +568,9 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         if not_run:
             lines += ["Not run in a draft: " + ", ".join(f"{esc(r['check_id'], 20)} {esc(r.get('name', ''), 120)}" for r in not_run), ""]
     commit = str(ctx.head_sha or verdict.get("commit") or "")[:7]
-    meta = [f"Commit `{commit}`" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
-    links = [f"[run summary]({ctx.run_url})" if ctx.run_url else "", f"[how to read this]({ctx.readme_url})"]
+    meta = [f"Commit {code(commit, 12)}" if commit else "", f"harness {esc(verdict.get('harness_version') or '-', 20)} ({esc(verdict.get('harness_source') or 'workspace', 80)})"]
+    run_url, readme_url, rollout_url = mdsafe.safe_url(ctx.run_url), mdsafe.safe_link(ctx.readme_url), mdsafe.safe_link(ctx.rollout_url)
+    links = [f"[run summary]({run_url})" if run_url else "", f"[how to read this]({readme_url})" if readme_url else ""]
     lines += [", ".join(m for m in meta if m) + ". " + " · ".join(x for x in links if x), ""]
     if ctx.head_sha and ctx.current_head and ctx.current_head != ctx.head_sha:
         lines += [f"These results are for an older commit ({esc(ctx.head_sha[:7], 7)}); a newer run is in progress or was cancelled.", ""]
@@ -582,7 +581,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     upcoming = [u for u in verdict.get("upcoming_blocks") or [] if isinstance(u, dict)]
     if upcoming:
         lines += [f"**Blocks soon:** {esc(_upcoming_text(u), 300)}." for u in upcoming[:5]]
-        lines += [f"Fix them before then, or move the date in rollout.yml with a reviewed change ([rollout dates]({ctx.rollout_url})).", ""]
+        lines += [f"Fix them before then, or move the date in rollout.yml with a reviewed change ({f'[rollout dates]({rollout_url})' if rollout_url else 'rollout dates'}).", ""]
     if overall == "CONFIG_ERROR":
         lines += [f"- {esc(e)}" for e in verdict.get("errors") or []] + [""]
     if tampered:
@@ -593,7 +592,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
         lines += [f"- {esc(e.get('message', ''), 250)}" for e in (results_row.get("findings") or [])[:5]]
         if untrusted:
             lines += ["", "Not counted because of this (each blocks until the results are trusted again, whatever its "
-                      "rollout mode): " + ", ".join(f"{_job_link(r['check_id'], ctx, r['check_id'])} {esc(r.get('name', ''), 120)}"
+                      "rollout mode): " + ", ".join(f"{_job_link(r['check_id'], ctx, esc(r['check_id'], 20))} {esc(r.get('name', ''), 120)}"
                                                     for r in untrusted)]
         lines.append("")
     elif untrusted:
@@ -636,7 +635,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines.append(FOOTER)
     body = "\n".join(lines) + "\n"
     if len(body) > MAX_BODY:
-        body = body[:MAX_BODY - 200] + f"\n\n(cut to fit; see the [run summary]({ctx.run_url}))\n"
+        body = body[:MAX_BODY - 200] + (f"\n\n(cut to fit; see the [run summary]({run_url}))\n" if run_url else "\n\n(cut to fit; see the run summary)\n")
     return body
 
 
@@ -841,7 +840,7 @@ def _entry_full(st: dict, content: str) -> str:
 
 
 def _entry_short(st: dict) -> str:
-    link = f" · [run]({st['url']})" if str(st.get("url") or "").startswith("https://") else ""
+    link = f" · [run]({mdsafe.safe_url(st.get('url'))})" if mdsafe.safe_url(st.get("url")) else ""
     return f"- {summary_line(st)}{link}"
 
 

@@ -2,11 +2,12 @@
 
 Shape:
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "created": "...", "updated": "...",
   "feeds": {
     "<feed_id>": {
-      "seen": {"<dedup_key>": "<first seen, ISO 8601 UTC>"},
+      "seen": {"<dedup_key>": "<first seen, ISO 8601 UTC>"},          # alerted (delivered)
+      "seen_baseline": {"<dedup_key>": "<absorbed, ISO 8601 UTC>"}, # absorbed by a baseline, never alerted
       "consecutive_infra": 0,
       "last_status": "PASS|FAIL|INFRA",
       "last_run": "...",
@@ -16,6 +17,11 @@ Shape:
     }
   }
 }
+
+"seen" holds only matches that were alerted. A baseline run (--baseline, a lost state, a feed's
+first run) puts what it absorbs in "seen_baseline" instead, so EST-01 never counts an absorbed
+KEV match as recorded. Schema 2 (3.3.0) added seen_baseline; a schema 1 file is "unavailable" and
+re-seeded, because its "seen" mixes alerted and absorbed matches.
 """
 from __future__ import annotations
 
@@ -25,7 +31,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_SCHEMA_VERSION = 1
+STATE_SCHEMA_VERSION = 2
 
 
 def utcnow_iso() -> str:
@@ -61,6 +67,7 @@ class State:
     def feed(self, feed_id: str) -> dict:
         f = self.data["feeds"].setdefault(feed_id, {})
         f.setdefault("seen", {})
+        f.setdefault("seen_baseline", {})
         f.setdefault("consecutive_infra", 0)
         f.setdefault("cache", {})
         return f
@@ -69,10 +76,18 @@ class State:
         return feed_id in self.data["feeds"]
 
     def is_seen(self, feed_id: str, key: str) -> bool:
+        """Alerted before (delivered)."""
         return key in self.feed(feed_id)["seen"]
+
+    def is_baseline_seen(self, feed_id: str, key: str) -> bool:
+        """Absorbed by a baseline run without an alert."""
+        return key in self.feed(feed_id)["seen_baseline"]
 
     def mark_seen(self, feed_id: str, key: str, when: str | None = None) -> None:
         self.feed(feed_id)["seen"].setdefault(key, when or utcnow_iso())
+
+    def mark_baseline(self, feed_id: str, key: str, when: str | None = None) -> None:
+        self.feed(feed_id)["seen_baseline"].setdefault(key, when or utcnow_iso())
 
     def record_success(self, feed_id: str, status: str) -> None:
         f = self.feed(feed_id)

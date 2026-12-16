@@ -145,9 +145,9 @@ class PayloadTests(unittest.TestCase):
         other = copy.deepcopy(rule)
         other["parameters"]["required_status_checks"] = [{"context": "Final verdict", "integration_id": 1}]
         self.assertTrue(any("source 1" in d for d in V.compare_rule(rule, other)))
-        anyapp = base_cfg(branch_ruleset={"status_checks_integration_id": 0})
-        checks = P.branch_ruleset_payload(anyapp)["rules"][1]["parameters"]["required_status_checks"]
-        self.assertEqual(checks, [{"context": "Final verdict"}])
+        # M10 (3.3.0): app id 0 (any source) is refused by the floor.
+        with self.assertRaises(C.ConfigError):
+            base_cfg(branch_ruleset={"status_checks_integration_id": 0})
 
     def test_code_scanning_rule(self):
         """Code scanning merge protection: CodeQL, security alerts high or higher, errors. Only when
@@ -176,10 +176,10 @@ class PayloadTests(unittest.TestCase):
         types = [r["type"] for r in P.branch_ruleset_payload(base_cfg())["rules"]]
         self.assertNotIn("required_signatures", types)
 
-    def test_no_status_checks_omits_rule(self):
-        cfg = base_cfg(branch_ruleset={"required_status_checks": []})
-        types = [r["type"] for r in P.branch_ruleset_payload(cfg)["rules"]]
-        self.assertNotIn("required_status_checks", types)
+    def test_no_status_checks_refused(self):
+        # 3.3.0 floor: an empty list used to drop the rule; now it is a config error.
+        with self.assertRaises(C.ConfigError):
+            base_cfg(branch_ruleset={"required_status_checks": []})
 
     def test_tag_ruleset(self):
         body = P.tag_ruleset_payload(base_cfg())
@@ -483,6 +483,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     r = {
         b: Response(200, {"permissions": {"admin": admin}, "visibility": visibility, "default_branch": "main",
                           "owner": {"type": "Organization"}, "allow_auto_merge": cfg["repo"]["allow_auto_merge"],
+                          "delete_branch_on_merge": cfg["repo"]["delete_branch_on_merge"],
                           "security_and_analysis": {"secret_scanning": {"status": "enabled"},
                                                     "secret_scanning_push_protection": {"status": "enabled"},
                                                     "code_security": {"status": "enabled"}}}),
@@ -610,7 +611,7 @@ class VerifyTests(unittest.TestCase):
         routes["repos/o/r"].data.pop("allow_auto_merge")
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(routes))
         self.assertEqual(next(r for r in rows if r.id == "repo.allow_auto_merge").status, V.INFRA)
-        step = next(s for s in PL.build_plan(cfg, ctx()) if s.body == {"allow_auto_merge": False})
+        step = next(s for s in PL.build_plan(cfg, ctx()) if (s.body or {}).get("allow_auto_merge") is False)
         self.assertEqual((step.method, step.path), ("PATCH", "repos/o/r"))
         bad = copy.deepcopy(cfg)
         bad["repo"]["allow_auto_merge"] = "yes"
@@ -723,7 +724,7 @@ class VerifyTests(unittest.TestCase):
         cfg = base_cfg(tier="ghas", plan="team")
         rows, _ = V.run_verify(cfg, "o", "r", FakeRunner(compliant_routes(cfg)))
         status = {r.id: r.status for r in rows}
-        self.assertEqual(status["env.prod.reviewers"], "SKIPPED")
+        self.assertEqual(status["env.prod.reviewers"], "NOT_CONFIGURED")  # 3.3.0: never a quiet skip
         self.assertEqual(status["env.prod.deployment_branches"], "PASS")
 
     def test_extra_deploy_branch_fails(self):
@@ -856,7 +857,7 @@ class TwoFactorTests(unittest.TestCase):
         s = V.summarise(rows)
         # The rest of the repo is compliant: the run may be green, but the row is not counted as a
         # pass and the reason says what was not checked.
-        self.assertEqual(s["not_configured"], 1)
+        self.assertEqual(s["not_configured"], 1)  # self.cfg() is enterprise: env reviewers are checked
         self.assertEqual(s["passed"], s["total"])
         self.assertEqual(s["passed"], sum(1 for r in rows if r.status == V.PASS))
         self.assertIn("not_configured=1", s["reason"])
@@ -961,6 +962,12 @@ class RecordingGh:
     writes: list = []
     fail_on: str | None = None
 
+    @staticmethod
+    def live_branch_ruleset() -> dict:
+        """The live ruleset id 7: what the clean config wants, so the diff has nothing weaker."""
+        cfg = C.parse_config(__import__("tomllib").loads(CLEAN_TOML))
+        return {"id": 7, **P.branch_ruleset_payload(cfg, P.Context("o", "r", "private", "enterprise", "ghas", "main"))}
+
     def __init__(self, allow_writes=False, timeout=60):
         self.allow_writes = allow_writes
 
@@ -970,6 +977,8 @@ class RecordingGh:
                                   "default_branch": "main", "owner": {"type": "Organization"}})
         if path.startswith("users/"):
             return Response(200, {"id": {"users/alice": 11, "users/bob": 12}[path]})
+        if path == "repos/o/r/rulesets/7":
+            return Response(200, RecordingGh.live_branch_ruleset())
         if "rulesets" in path:
             return Response(200, [{"id": 7, "name": "baseline-default-branch", "source_type": "Repository"}])
         if path.startswith("repos/o/r/labels"):

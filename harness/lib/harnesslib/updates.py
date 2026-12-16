@@ -10,6 +10,9 @@ not in workflow expressions:
   request is judged by every dependency in it (fetch-metadata's updated-dependencies-json), not
   only by the aggregate update type, and a `<job>-major` group is never taken;
 - NEVER the docker ecosystem (the scanner images): a new scanner can change what the gate finds;
+- NEVER when any commit on the pull request is not Dependabot's own (foreign_commits): a person who
+  pushes to a Dependabot branch turns auto-merge off (the workflow's disarm job), and it is not
+  turned on again;
 - NEVER when "Final verdict" (the caller's `verdict` job) is not a required status check on the
   base branch, because
   `gh pr merge --auto` on a branch without required checks merges at once.
@@ -623,6 +626,46 @@ def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, upda
         return Decision(False, f"'{REQUIRED_CHECK}' is not a required status check on the base branch; "
                                "auto-merge would merge without the gate", job.id)
     return Decision(True, f"job {job.id} allows {job.auto_merge}; {level} update; merges when '{REQUIRED_CHECK}' passes", job.id)
+
+
+# A Dependabot commit: author dependabot[bot], committed and signed by GitHub (committer web-flow,
+# verified). A person who sets Dependabot's e-mail as the author of their own commit cannot make
+# GitHub's signature, so the commit is not verified as web-flow.
+DEPENDABOT_COMMITTERS = {"web-flow", DEPENDABOT_LOGIN}
+
+
+def foreign_commits(commits: list | None) -> str:
+    """'' when every commit of the pull request is Dependabot's own; else why auto-merge must be off.
+    commits is the list from GET /repos/{repo}/pulls/{n}/commits, or None when it could not be read.
+    A merge of main made with the "Update branch" button is a person's commit too: auto-merge stays
+    off and a person reviews (fix-330 M5)."""
+    if commits is None:
+        return "could not read the pull request's commits; refusing"
+    if not commits:
+        return "the pull request has no commits; refusing"
+    for c in commits:
+        if not isinstance(c, dict):
+            return "unreadable commit in the pull request; refusing"
+        sha = str(c.get("sha") or "?")[:12]
+        author = (c.get("author") or {}).get("login") or ""
+        committer = (c.get("committer") or {}).get("login") or ""
+        verified = (((c.get("commit") or {}).get("verification") or {}).get("verified")) is True
+        if author != DEPENDABOT_LOGIN or committer not in DEPENDABOT_COMMITTERS or not verified:
+            return (f"commit {sha} is not Dependabot's own (author {author or '?'}, committer {committer or '?'}, "
+                    f"{'signed' if verified else 'not verified'}): a person's change waits for a person")
+    return ""
+
+
+def pr_commits(gh_get_page, repo: str, number: str) -> list | None:
+    """Every commit of a pull request (paged), or None when any page could not be read."""
+    out: list = []
+    path: str | None = f"/repos/{repo}/pulls/{number}/commits?per_page=100"
+    while path:
+        code, page, path = gh_get_page(path)
+        if code != 200 or not isinstance(page, list):
+            return None
+        out.extend(page)
+    return out
 
 
 def required_checks(gh_get, repo: str, branch: str) -> set[str] | None:
