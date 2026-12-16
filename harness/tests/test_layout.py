@@ -500,6 +500,7 @@ def test_setup_asks_few_questions_with_recommended_settings():
     text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
     collect = re.search(r"^collect\(\) \{.*?^\}", text, re.M | re.S).group(0)
     place = re.search(r"^collect_place\(\) \{.*?^\}", text, re.M | re.S).group(0)
+    place += re.search(r"^place_subscription\(\) \{.*?^\}", text, re.M | re.S).group(0)   # 3.3.0 M26
     recommended = collect.split('if [ "$NOASK" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then')[0]
     asked = re.findall(r"\bask ([A-Z_]+)", recommended + place)
     assert set(asked) == {"SUBSCRIPTION_ID", "WORKSPACE_ID", "RESOURCE_GROUP", "LOCATION", "EMAILS", "PAGE_SMS", "PAGE_VOICE",
