@@ -31,6 +31,7 @@ Updated for 3.2.0 (December 2026). Highest value first. **Status**: Open (not st
 | 16 | **Richer security test examples**: low-privilege user, lockout, destination guard (tests refuse any non-test database), a pull request review checklist | The examples cover T01 to T04 only | Open | Nothing | M |
 | 17 | **Advisory watch, layer 1** (a faster first pass for critical advisories on the stack) | Layer 2 runs every 4 hours | Open | Nothing | M |
 | 18 | One folder per Azure alert rule (optional) | Easier to find and change one alert | Open | Nothing | S |
+| 19 | **Gate as an organisation required workflow**: an organisation ruleset "Require workflows to pass" that runs the gate caller from a central repo at a pinned commit; test it live (fake "Final verdict" from another workflow, gate switched off in the pull request) and add it to repo-baseline for organisation repos | A job token can post a check or status named "Final verdict" that the ruleset counts (3.3.0 live test). WF-01 turns the real one red, but until it exists, or when a pull request switches its gate off, only code owner review of `/.github/` stops a merge. A required workflow cannot be edited or switched off by the pull request | Open | An organisation-owned repo | M |
 
 Also open, from the ideas in GAPS.md section C: added-lines-only custom lint, EF Core migration
 order lint, architecture tests per module, a permission matrix beyond T01 and T02, a

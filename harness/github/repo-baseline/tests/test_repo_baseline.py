@@ -528,7 +528,14 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     r[f"{b}/{path}"] = Response(200, body)
     for name, value in P.harness_variables(cfg, c).items():
         r[f"{b}/actions/variables/{name}"] = Response(200, {"name": name, "value": value})
+    # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
+    r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
     return r
+
+
+def codeowners_response(text: str) -> Response:
+    import base64
+    return Response(200, {"type": "file", "content": base64.b64encode(text.encode()).decode()})
 
 
 class VerifyTests(unittest.TestCase):
@@ -934,7 +941,7 @@ class GenerateTests(unittest.TestCase):
     def test_codeowners_no_duplicate_when_folder_covered(self):
         cfg = base_cfg(codeowners={"owners": ["@o/s"], "paths": ["/tools/repo-baseline/"]})
         rules = [ln for ln in G.codeowners(cfg).splitlines() if ln and not ln.startswith("#")]
-        self.assertEqual(rules, ["/tools/repo-baseline/".ljust(40) + " @o/s"])
+        self.assertEqual(rules, ["/.github/".ljust(40) + " @o/s", "/tools/repo-baseline/".ljust(40) + " @o/s"])
 
 
 if __name__ == "__main__":

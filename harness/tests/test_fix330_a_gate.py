@@ -291,9 +291,11 @@ def test_semgrep_not_scanned_is_infra(tmp_path, errors, skipped):
 
 
 def test_semgrep_partial_parse_and_chosen_skips_are_not_infra(tmp_path):
-    errors = [{"type": ["PartialParsing", [{"path": "src/Program.cs"}]], "level": "warn", "path": "src/Program.cs"}]
+    # 3.3.0 fix A2: a note only with a small unparsed span; a C# file an ignore pattern left out is INFRA
+    # (test_fix330_a2_gaps.py).
+    sp = {"start": {"line": 1, "col": 1}, "end": {"line": 1, "col": 30}}
+    errors = [{"type": ["PartialParsing", [{"path": "src/Program.cs"}]], "level": "warn", "path": "src/Program.cs", "spans": [sp]}]
     skipped = [{"path": "src/Program.cs", "reason": "analysis_failed_parser_or_internal_error"},
-               {"path": "test/T.cs", "reason": "semgrepignore_patterns_match"},
                {"path": "harness/x.cs", "reason": "cli_exclude_flags_match"},
                {"path": "big.json", "reason": "exceeded_size_limit"},
                {"path": "a.py", "reason": "wrong_language"}]

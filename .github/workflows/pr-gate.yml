@@ -270,6 +270,9 @@ jobs:
           # folders are scanned like any other code.
           excl=$(python -m harnesslib semgrep-excludes) || exit 3
           if [ -n "$excl" ]; then extra+=("$excl"); fi
+          # The harness's own root .semgrepignore: it turns Semgrep's default ignore list (test/, tests/,
+          # build/, vendor/, ...) off, so a C# file in such a folder is scanned (3.3.0 fix A2).
+          python -m harnesslib semgrep-ignorefile --dir . || exit 3
           # --disable-nosem: a `nosemgrep` comment is no exception (suppressions.yml is the only place).
           # --verbose puts the skipped files in the report and --max-target-bytes 0 lifts the size limit:
           # a C# file Semgrep leaves out is INFRA, never clean (3.3.0 fix I16). Its log stays out of the job log.

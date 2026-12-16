@@ -488,8 +488,11 @@ repo-baseline (1.3) does this. To check or do it by hand:
 
 1. Add `Final verdict` (exactly, with the capital F and the space), with source **GitHub
    Actions**. Only "Final verdict"; not "Draft verdict", which a draft reports. The individual
-   jobs are its inputs. Bound to GitHub Actions, a "Final verdict" status from another app or the
-   commit status API does not satisfy it.
+   jobs are its inputs. Bound to GitHub Actions, a "Final verdict" from another GitHub App does not
+   satisfy it. A check run or commit status posted with a workflow job's own token does (tested in
+   3.3.0): WF-01 fails any job that could post one, and code owner review of `/.github/` with
+   approval of the last push (the repo-baseline floor) stops a pull request that adds such a job or
+   switches the gate off. See [What "Final verdict" proves](../README.md#required-check-trust).
 2. Tick "Require branches to be up to date before merging".
 
 "Final verdict" is the small job in your `pr-gate.yml` caller (job id `verdict`). It passes only when the harness verdict
@@ -501,6 +504,15 @@ failed. Do not make them required: "Final verdict" applies the same rules and al
 results, skipped tests and INFRA.
 
 **Check:** open any pull request. The merge box lists "Final verdict" as required.
+
+**Recommended for a repo in an organisation: require the gate as a workflow.** An organisation
+ruleset can "Require workflows to pass before merging" and name a workflow file in another repo
+(for example the gate caller kept in a central repo, pinned to a commit). GitHub then runs that
+file, not the pull request's copy, and waits for that run, so neither a check posted by another
+workflow nor a pull request that switches its own gate off can satisfy it. Organisation rulesets
+only (Settings of the organisation > Repository > Rulesets, organisation owner); a personal account
+cannot use it, and the harness has not tested it yet (docs/TODO.md). Until then the floor above
+(code owner review of `/.github/`, approval of the last push) is the control.
 
 ### 1.9 Open the pull request
 
