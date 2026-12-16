@@ -121,7 +121,7 @@ jobs:
     auto_merge: "off"
   docker-scanners:
     name: Docker (scanners)
-    covers: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI images
+    covers: Gitleaks, Semgrep, Checkov, actionlint, Azure CLI, Syft images
     kind: harness
     ecosystem: docker
     directories: ["/harness/images/*"]
