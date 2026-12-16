@@ -179,7 +179,7 @@ def test_check_job_map_matches_pr_gate():
     assert seen and all(P.CHECK_JOB[cid] == name for cid, name in seen.items()), seen
     assert {k for k in P.CHECK_JOB if k not in ("HX-POLICY", "HX-RESULTS")} == set(seen)
     comment = wf["jobs"]["comment"]
-    assert comment["permissions"] == {"actions": "read", "pull-requests": "write"}
+    assert comment["permissions"] == {"actions": "read", "pull-requests": "write", "packages": "read"}
     assert comment["needs"] == ["verdict"] and "pull_request" in comment["if"]
     assert "secrets." not in yaml.safe_dump(comment)
 

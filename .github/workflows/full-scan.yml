@@ -54,6 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,6 +154,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,6 +193,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     env:
       CI: "true"                       # locked restore (RestoreLockedMode in Directory.Build.props)
@@ -280,6 +283,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -319,6 +323,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -348,6 +353,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

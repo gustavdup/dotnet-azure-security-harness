@@ -252,6 +252,10 @@ def cmd_parse_dotnet(a):
             vulnerable = json.loads(Path(a.vulnerable).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             missing = f"dotnet list package --vulnerable gave no report: {str(exc)[:150]}"
+        else:
+            missing = scanners.vulnerable_list_problem(vulnerable)
+            if missing:
+                vulnerable = None
     active = policy.load_suppressions(S("suppressions.yml"), _today()).active
     urls = {s.nuget_advisory_url for s in active if s.nuget_advisory_url}
     missing_canary, projects = None, []
@@ -288,10 +292,19 @@ def cmd_parse_dotnet(a):
 
 
 def _manifest(arg: str) -> Path:
+    """The stack manifest: --manifest, else <settings>/stack-manifest.yml. Only the harness repo
+    falls back to the harness's example manifest; a product repo without its own is a configuration
+    error, never a silent run against the example stack (3.3.0 final fix P4-A5)."""
     if arg:
         return REPO / arg
     own = SETTINGS / "stack-manifest.yml"
-    return own if own.exists() else HOME / "github" / "advisory-watch" / "stack-manifest.yml"
+    if own.exists():
+        return own
+    if paths.is_central():
+        return HOME / "github" / "advisory-watch" / "stack-manifest.yml"
+    raise policy.PolicyError(f"{own.relative_to(REPO) if own.is_relative_to(REPO) else own} is missing: the advisory watch "
+                             "and EST-01 match this repo's own stack. Copy harness/templates/settings/stack-manifest.yml "
+                             "into the settings folder and list the components")
 
 
 def _app() -> appcfg.App:
@@ -423,7 +436,11 @@ def cmd_keyfiles(a):
             return (REPO / f).read_bytes()[:200000]
         except OSError:
             return b""
-    o = scanners.scan_key_files(files, read, guard["key_file_extensions"], guard["pem_private_key_marker"], guard.get("key_file_allowlist") or [],
+    # A key_file_allowlist line counts only with an active PR-04-KEYS suppression naming the path
+    # (owner, reason, expiry); a line without one fails HX-SUPPRESS (3.3.0 final fix R1-M2).
+    backed = policy.key_files_allowed(policy.load_suppressions(S("suppressions.yml"), _today()).active)
+    allow = [str(p).strip() for p in guard.get("key_file_allowlist") or [] if str(p).strip() in backed]
+    o = scanners.scan_key_files(files, read, guard["key_file_extensions"], guard["pem_private_key_marker"], allow,
                                 read_bytes, tuple(guard.get("content_checked_key_extensions") or (".pem", ".snk")))
     return _finish("PR-04-KEYS", o)
 
@@ -668,6 +685,12 @@ def cmd_suppression_audit(a):
         allowed = analysers.anonymous_allowed(active)
         for name, text in _anonymous_allowlists().items():
             problems += analysers.allowlist_problems(name, text, allowed)
+        # PR-04-KEYS (3.3.0 final fix R1-M2): key_file_allowlist lines without an active PR-04-KEYS suppression.
+        keys = policy.key_files_allowed(active)
+        for entry in _guard().get("key_file_allowlist") or []:
+            if str(entry).strip() not in keys:
+                problems.append(f"guard.yml key_file_allowlist lets {str(entry).strip()!r} through but no active PR-04-KEYS "
+                                "suppression in suppressions.yml names it (owner, reason, expiry); add one, or remove the line")
         return guards.suppression_audit(files, problems)
     return _with_start("HX-SUPPRESS", run)
 
@@ -994,6 +1017,10 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
         status = row.get("status", "")
         if row["outcome"] == "BLOCK" and status not in ("FAIL", "ERROR"):
             status = "FAIL"
+        elif row["outcome"] not in ("PASS", "BASELINE") and status == "PASS":
+            # 3.3.0 final fix R3-7: a raw PASS under any other outcome (ERROR for a probe run, say)
+            # is sent as ERROR, so it never resolves an open alert of the same check.
+            status = "ERROR"
         elif row["outcome"] == "BASELINE":
             status = "BASELINE"   # the aggregator allowed it (result.BASELINE_ALLOWED); quiet, never a pass
         elif status not in ("PASS", "FAIL", "ERROR"):

@@ -281,7 +281,7 @@ def test_full_scan_jobs_are_read_only_hardened_and_pin_the_image_on_one_marked_l
     doc = _doc(WF)
     assert text.count("# harness-image\n") == 1 and doc["permissions"] == {}
     for name, job in doc["jobs"].items():
-        assert job["permissions"] == {"contents": "read"}, name
+        assert job["permissions"] == {"contents": "read", "packages": "read"}, name
         assert "timeout-minutes" in job and job["runs-on"] == "ubuntu-24.04", name
     assert not re.search(r"\$\{\{\s*secrets\.", text) and "id-token" not in text
     o = G.workflow_hardening({".github/workflows/full-scan.yml": text, ".github/workflows/full-scan-harness.yml": SELF.read_text()})

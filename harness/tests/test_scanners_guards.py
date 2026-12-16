@@ -258,7 +258,7 @@ def test_selftest_job_feeds_the_verdict():
     wf = _y.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/pr-gate.yml").read_text())
     job = wf["jobs"]["selftest"]
     assert "selftest" in wf["jobs"]["verdict"]["needs"]
-    assert job["permissions"] == {"contents": "read"}
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
     # 3.2.0: skipped unless the caller asks for it. Only gate.yml (the harness repo) does; a skip
     # there never passes, because a central run expects HX-SELFTEST (test_aggregate).
     assert job["if"].startswith("inputs.selftest && ")   # and not a draft (3.2.1 draft mode)
