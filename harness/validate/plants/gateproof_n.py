@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Planted reproducers for 3.3.1 group N: the gate proof check (GH-GATEPROOF; G1, F-NEW-1, F-NEW-2),
 its lock, and the EST-07 suppression severity check (F-NEW-4), run against a harness tree's own code.
+Group Y (the final review) adds: a quiet window, a run for another base branch or before a retarget,
+the page cap, PR-01/PR-07 block-new without a date, two NuGet Audit source gaps and a custom Fact
+attribute.
 
   gateproof_n.py --tree <checkout>
 
@@ -221,6 +224,31 @@ def p_rollout_block_new_no_date():
     return all("backlog_blocks_from" in g for g in got), "; ".join(str(g)[:90] or "(allowed)" for g in got)
 
 
+def p_nuget_disabled_no_clear():
+    """3.3.1 F-06: nuget.org switched off by key in disabledPackageSources, with no <clear />."""
+    from harnesslib import guards as GD
+    cfg = ('<configuration><packageSources><add key="local" value="./packages" /></packageSources>'
+           '<disabledPackageSources><add key="nuget.org" value="true" /></disabledPackageSources></configuration>')
+    out = GD.nuget_config_problems({"NuGet.Config": cfg})
+    return bool(out) and "no vulnerability data" in out[0], "; ".join(out)[:150] or "not named"
+
+
+def p_restore_config_file():
+    """3.3.1 F-06: RestoreConfigFile points restore at a config whose name is not NuGet.Config."""
+    from harnesslib import guards as GD
+    props = "<Project><PropertyGroup><RestoreConfigFile>build/feeds.xml</RestoreConfigFile></PropertyGroup></Project>"
+    out = GD.nuget_audit_problems({"Directory.Build.props": props}, set())
+    return any("RestoreConfigFile" in o for o in out), "; ".join(out)[:150] or "not named"
+
+
+def p_custom_fact_removed():
+    """3.3.1 F-08: a security test under [MultiTenantFact] is deleted: the compare must see it go."""
+    from harnesslib import scanners as SC
+    base = "public class T { [MultiTenantFact] public void tenant_A_cannot_read_tenant_B() { } }"
+    gone = SC.removed_tests(SC.test_names(base), SC.test_names("public class T { }"), set())
+    return gone == ["T.tenant_A_cannot_read_tenant_B"], f"removed: {gone}"
+
+
 def _alert(n, sev, ghsa):
     return {"number": n, "state": "open", "created_at": _ts(NOW - timedelta(days=40)),
             "updated_at": _ts(NOW - timedelta(days=1)), "security_advisory": {"severity": sev, "ghsa_id": ghsa,
@@ -288,6 +316,9 @@ PLANTS = [("N gateproof: skip-ci head with a fake Final verdict", p_skip_ci_fake
           ("Y gateproof: more than ten pages of closed pull requests", p_page_cap),
           ("N rollout GH-GATEPROOF warn-until or block-new", p_rollout_gateproof_warn),
           ("Y rollout PR-01 or PR-07 block-new without a date", p_rollout_block_new_no_date),
+          ("Y NuGet.Config disables nuget.org without clear", p_nuget_disabled_no_clear),
+          ("Y RestoreConfigFile in an MSBuild file", p_restore_config_file),
+          ("Y security test under a custom Fact attribute removed", p_custom_fact_removed),
           ("N EST-07 suppression understates the alert", p_est07_understated),
           ("N PR-06-SEC removal entry without an approver", p_pr06sec_removal_no_approver)]
 CONTROLS = [("control: N gateproof good repo passes", c_good_repo),

@@ -1150,8 +1150,9 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
 
 
 # Test methods, read from the source (G6, F-NEW-5): the attribute, then the method's name.
-_TEST_ATTR = re.compile(r"\[\s*(?:[\w.]+\.)?(?:Fact|Theory|SkippableFact|SkippableTheory|Test|TestCase|TestMethod|DataTestMethod)"
-                        r"(?:Attribute)?\b")
+# Any attribute whose name ends in Fact, Theory, Test, TestCase or TestMethod (3.3.1 F-08): custom ones
+# derived from xUnit's ([MultiTenantFact], [RetryFact]) are tests too.
+_TEST_ATTR = re.compile(r"\[\s*(?:[\w.]+\.)?\w*(?:Fact|Theory|Test|TestCase|TestMethod)(?:Attribute)?\b")
 _TYPE_DECL = re.compile(r"\b(?:class|record|struct)\s+(?P<name>[A-Za-z_]\w*)")
 _METHOD = re.compile(r"(?:\s*\[[^\]]*\])*\s*(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|unsafe|new)\s+)*"
                      r"[\w<>\[\],.?]+(?:\s*<[^>()]*>)?\s+(?P<name>[A-Za-z_]\w*)\s*(?:<[^>()]*>)?\s*\(")
@@ -1204,7 +1205,8 @@ def _type_spans(t: str) -> list[tuple[int, int, str]]:
 def test_names(text: str) -> set[str]:
     """Class.Method for every test method ([Fact], [Theory] and the like) in one C# file. The class is
     the innermost type whose body holds the method."""
-    t = _without_comments(text)
+    # String literals blanked (3.3.1 F-08): a test kept only as text in a string is no test.
+    t = _STRING.sub(lambda m: " " * len(m.group(0)), _without_comments(text))
     spans = _type_spans(t)
     out = set()
     for m in _TEST_ATTR.finditer(t):
