@@ -3,11 +3,16 @@
 A release is three steps. Only step 2 is done by hand, and only the repo admin can do it (the v*
 tag ruleset):
 
-1. `release` workflow, step `build`, on main: `preflight` here, then build, push, SBOM and attest
-   the image built from main commit X. The run uploads the image reference as the artifact
-   `release-image-<version>`.
-2. The owner cuts the release commit T on X (harness/bin/pin-image.sh) and pushes the tag vX.Y.Z only.
-3. `release` workflow, step `publish`, on main: `verify` here, then the GitHub release.
+1. `release` workflow, step `build`, on main: `preflight` here, then build and push the image built
+   from main commit X under the staging tag rc-<X>, SBOM, attest and verify that digest, upload the
+   image reference as the artifact `release-image-<version>`, and only then add the :X.Y.Z tag to
+   the same digest (`tag-image` here, the job's last step). A failure before that last step leaves
+   only rc-<X>, and a re-run of the build starts again; once :X.Y.Z exists the version is used
+   (release the next patch version).
+2. The owner cuts the release commit T on X (harness/bin/pin-image.sh), tags it, runs `verify`
+   here on the local tag, and pushes the tag vX.Y.Z only when it prints OK.
+3. `release` workflow, step `publish`, on main: `verify` here, then the GitHub release, which
+   carries the image reference (harness-<version>.ref.txt) and the SBOM as assets.
 
 `verify` is also how a product repo's owner checks a release (harness/README.md#verifying-a-harness-release):
 
@@ -26,7 +31,9 @@ What `verify` checks for tag vV:
   required approval is the branch ruleset's job, not checked here (a test repo may ask for none);
 - pins: X..T changes only the `# harness-image` lines, in every workflow that carries one (at
   least MIN_PINNED), all to the same ghcr.io/<repo>:<version>@sha256:<digest>;
-- built: a successful `release` run on main for commit X uploaded that same reference;
+- built: a successful `release` run on main for commit X uploaded that same reference. After the
+  run artifact has expired (90 days), the reference attached to the GitHub release
+  (harness-<version>.ref.txt) is read instead, and the row says so;
 - attested: `gh attestation verify` of that reference for build provenance and for the CycloneDX
   SBOM, signed by this repo's release.yml from refs/heads/main at source commit X.
 """
@@ -78,6 +85,16 @@ class ReleaseConfig:
 
 def artifact_name(version: str) -> str:
     return f"release-image-{version}"
+
+
+def ref_asset_name(version: str) -> str:
+    """The GitHub release asset that keeps the image reference after the run artifact expires."""
+    return f"harness-{version}.ref.txt"
+
+
+def staging_tag(sha: str) -> str:
+    """The tag the build pushes first; :X.Y.Z is added to the same digest only at the end."""
+    return f"rc-{sha}"
 
 
 def image_name(repo: str) -> str:
@@ -140,16 +157,30 @@ class Git:
         return [p for p in self.run("diff", "--no-renames", "--name-only", a, b).stdout.splitlines() if p]
 
     def diff_lines(self, a: str, b: str, path: str) -> tuple[list[str], list[str]]:
-        out = self.run("diff", "--no-renames", "-U0", a, b, "--", path).stdout
+        """The removed and added lines of one file. The ---/+++ file headers are skipped only before
+        the first @@ hunk, so a changed line whose text starts with -- or ++ is still counted."""
+        out = self.run("diff", "--no-renames", "--no-ext-diff", "--no-color", "-U0", a, b, "--", path).stdout
         minus, plus = [], []
+        in_hunk = False
         for ln in out.splitlines():
-            if ln.startswith(("---", "+++")):
+            if not in_hunk:
+                in_hunk = ln.startswith("@@")
+                continue
+            if ln.startswith("@@"):
                 continue
             if ln.startswith("-"):
                 minus.append(ln[1:])
             elif ln.startswith("+"):
                 plus.append(ln[1:])
         return minus, plus
+
+    def numstat(self, a: str, b: str, path: str) -> tuple[str, str]:
+        """(lines added, lines removed) as git counts them ("-" for a binary file)."""
+        out = self.run("diff", "--no-renames", "--no-ext-diff", "--numstat", a, b, "--", path).stdout.split("\n")
+        rows = [ln.split("\t") for ln in out if ln]
+        if len(rows) != 1 or len(rows[0]) < 3:
+            return "", ""
+        return rows[0][0], rows[0][1]
 
     def workflow_files(self, sha: str) -> list[str]:
         out = self.run("ls-tree", "--name-only", sha, ".github/workflows/").stdout
@@ -222,7 +253,7 @@ def check_pins(git: Git, parent: str, tagged: str, repo: str, version: str) -> t
     refs = set()
     for p in marked:
         minus, plus = git.diff_lines(parent, tagged, p)
-        if len(minus) != 1 or len(plus) != 1 or not PIN_OLD.match(minus[0]) or not PIN_NEW.match(plus[0]):
+        if git.numstat(parent, tagged, p) != ("1", "1") or len(minus) != 1 or len(plus) != 1 or not PIN_OLD.match(minus[0]) or not PIN_NEW.match(plus[0]):
             return Row("pins", FAIL, f"{p}: the change is not exactly the one HARNESS_IMAGE line"), ""
         refs.add(PIN_NEW.match(plus[0]).group(1))
     if len(refs) != 1:
@@ -234,8 +265,11 @@ def check_pins(git: Git, parent: str, tagged: str, repo: str, version: str) -> t
     return Row("pins", PASS, f"{len(marked)} workflows pin {ref}; nothing else changed"), ref
 
 
-def check_built(gh_get, download, repo: str, sha: str, version: str, ref: str, main_branch: str = "main") -> Row:
-    """A successful release run on main for commit X uploaded this exact image reference."""
+def check_built(gh_get, download, repo: str, sha: str, version: str, ref: str, main_branch: str = "main",
+                release_asset=None) -> Row:
+    """A successful release run on main for commit X uploaded this exact image reference. When no
+    run artifact can be read any more (they expire after 90 days), release_asset(tag, name) gives
+    the reference the publish step attached to the GitHub release (None when there is none)."""
     code, body = gh_get(f"/repos/{repo}/actions/workflows/release.yml/runs?head_sha={sha}&status=success&per_page=100")
     if code != 200 or not isinstance(body, dict):
         return Row("built", ERROR, f"could not list release runs for {sha[:12]} (HTTP {code})")
@@ -248,8 +282,16 @@ def check_built(gh_get, download, repo: str, sha: str, version: str, ref: str, m
         if got:
             found[got.strip()] = int(r["id"])
     if not found:
+        kept = release_asset(f"v{version}", ref_asset_name(version)) if release_asset else None
+        kept = (kept or "").strip()
+        if kept and kept == ref:
+            return Row("built", PASS, f"the run artifact {artifact_name(version)} has expired; the GitHub release "
+                                      f"v{version} records {ref} ({ref_asset_name(version)}, attached by the publish step)")
+        if kept:
+            return Row("built", FAIL, f"the tag pins {ref}, but the GitHub release v{version} records {kept[:200]}")
         return Row("built", FAIL, f"no successful release run on {main_branch} for {sha[:12]} recorded an image for {version} "
-                                  f"(artifact {artifact_name(version)}; it expires after 90 days)")
+                                  f"(artifact {artifact_name(version)}, kept 90 days; no {ref_asset_name(version)} on a "
+                                  f"GitHub release v{version} either)")
     if len(found) > 1:
         return Row("built", FAIL, f"release runs for {sha[:12]} recorded {len(found)} different images")
     (built, run_id), = found.items()
@@ -288,31 +330,80 @@ def image_tag_state(head, repo: str, version: str) -> Row:
     return Row("image tag free", ERROR, f"could not tell whether {image_name(repo)}:{version} exists (HTTP {code})")
 
 
-def tag_absent(git_ls_remote, repo: str, version: str) -> Row:
-    rc = git_ls_remote(repo, f"refs/tags/v{version}")
-    if rc == 2:
+def tag_absent(gh_get, repo: str, version: str) -> Row:
+    """Through the API with the job token (works for a private repo, where an unauthenticated
+    git ls-remote cannot): 404 on the exact ref is free."""
+    code, _ = gh_get(f"/repos/{repo}/git/ref/tags/v{version}")
+    if code == 404:
         return Row("tag free", PASS, f"no tag v{version} yet")
-    if rc == 0:
+    if code == 200:
         return Row("tag free", FAIL, f"tag v{version} exists already")
-    return Row("tag free", ERROR, f"could not list the tags (git ls-remote exit {rc})")
+    return Row("tag free", ERROR, f"could not read refs/tags/v{version} (HTTP {code})")
+
+
+def attestation_possible(gh_get, repo: str, cfg: ReleaseConfig) -> Row:
+    """Before the build: attestation: required on a private repo stops here, not after the image is
+    pushed. GitHub offers artifact attestations on private repos only with GitHub Enterprise Cloud."""
+    if cfg.attestation == "unavailable":
+        return Row("config", PASS, f"attestation: unavailable ({cfg.reason}); the release will say \"Not attested\"")
+    code, body = gh_get(f"/repos/{repo}")
+    if code != 200 or not isinstance(body, dict) or not isinstance(body.get("private"), bool):
+        return Row("config", ERROR, f"could not tell whether {repo} is private (HTTP {code})")
+    if body["private"]:
+        return Row("config", FAIL, f"{CONFIG_PATH} says attestation: required, but {repo} is private: GitHub artifact "
+                                   "attestations on a private repo need GitHub Enterprise Cloud. Without it, set "
+                                   "attestation: unavailable with attestation_unavailable_reason in a reviewed pull request")
+    return Row("config", PASS, "attestation: required (public repo)")
 
 
 # --------------------------------------------------------------------------- the two runs
 
 
-def preflight(git: Git, gh_get, head, ls_remote, repo: str, sha: str, version: str, main_ref: str) -> list[Row]:
-    """Step 1, before the build: X is a reviewed commit on main and nothing for this version exists."""
+def preflight(git: Git, gh_get, head, repo: str, sha: str, version: str, main_ref: str) -> list[Row]:
+    """Step 1, before the build: X is a reviewed commit on main, nothing for this version exists, and
+    the attestation setting can work on this repo. Only :X.Y.Z counts as taken: the staging tag
+    rc-<X> of a failed earlier build is overwritten by the next one."""
     rows = [check_version(git, sha, version), check_on_main(git, sha, main_ref), check_reviewed(gh_get, repo, sha),
-            tag_absent(ls_remote, repo, version), image_tag_state(head, repo, version)]
+            tag_absent(gh_get, repo, version), image_tag_state(head, repo, version)]
     try:
         cfg = parse_config(git.show(sha, CONFIG_PATH))
-        rows.append(Row("config", PASS, f"attestation: {cfg.attestation}"))
+        rows.append(attestation_possible(gh_get, repo, cfg))
     except ValueError as exc:
         rows.append(Row("config", FAIL, str(exc)))
     return rows
 
 
-def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str) -> tuple[list[Row], str]:
+def tag_image(registry, repo: str, digest: str, version: str) -> Row:
+    """The build job's last step: add :X.Y.Z to the digest that was pushed as rc-<X>, attested and
+    checked. Copies the manifest bytes as they are (the digest cannot change) and reads the tag back.
+    registry: head(tag) -> (status, digest or ""), get(digest) -> (status, bytes, media type),
+    put(tag, bytes, media type) -> (status, digest or "")."""
+    name = f"{image_name(repo)}:{version}"
+    if not VERSION.match(version) or not re.match(r"^sha256:[0-9a-f]{64}$", digest):
+        return Row("version tag", FAIL, f"bad version {version!r} or digest {digest!r}")
+    code, have = registry.head(version)
+    if code == 200:
+        if have == digest:
+            return Row("version tag", PASS, f"{name} is {digest} already")
+        return Row("version tag", FAIL, f"{name} exists already and is {have or 'another image'}, not {digest}")
+    if code != 404:
+        return Row("version tag", ERROR, f"could not tell whether {name} exists (HTTP {code})")
+    code, body, media = registry.get(digest)
+    if code != 200 or not body:
+        return Row("version tag", ERROR, f"could not read the manifest {digest} (HTTP {code})")
+    import hashlib
+    if "sha256:" + hashlib.sha256(body).hexdigest() != digest:
+        return Row("version tag", FAIL, f"the registry served a manifest that is not {digest}")
+    code, put = registry.put(version, body, media)
+    if code not in (200, 201) or (put and put != digest):
+        return Row("version tag", FAIL, f"pushing {name} answered HTTP {code}, digest {put or 'none'}")
+    code, back = registry.head(version)
+    if code != 200 or back != digest:
+        return Row("version tag", FAIL, f"{name} reads back as {back or f'HTTP {code}'}, not {digest}")
+    return Row("version tag", PASS, f"{name} -> {digest}")
+
+
+def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str, release_asset=None) -> tuple[list[Row], str]:
     """(rows, pinned image reference or '')."""
     m = TAG.match(tag)
     if not m:
@@ -338,7 +429,7 @@ def verify(git: Git, gh_get, download, run, repo: str, tag: str, main_ref: str) 
         rows.append(Row("built", ERROR, "no single pinned image to check"))
         rows.append(Row("attested", ERROR, "no single pinned image to check"))
         return rows, ""
-    rows.append(check_built(gh_get, download, repo, parent, version, ref))
+    rows.append(check_built(gh_get, download, repo, parent, version, ref, release_asset=release_asset))
     rows.append(check_attested(cfg, run, repo, parent, ref))
     return rows, ref
 
@@ -413,9 +504,61 @@ def live_head(image: str, tag: str) -> int:
         return 0
 
 
-def live_ls_remote(repo: str, ref: str) -> int:
-    return subprocess.run(["git", "ls-remote", "--exit-code", "--tags", f"https://github.com/{repo}", ref],
-                          capture_output=True, text=True).returncode
+class LiveRegistry:
+    """ghcr.io manifests of one image, with a pull,push token for the job token (packages: write)."""
+
+    ACCEPT = ", ".join(["application/vnd.oci.image.index.v1+json", "application/vnd.oci.image.manifest.v1+json",
+                        "application/vnd.docker.distribution.manifest.list.v2+json",
+                        "application/vnd.docker.distribution.manifest.v2+json"])
+
+    def __init__(self, repo: str):
+        import base64
+        self.name = repo.lower()
+        token = _token()
+        if not token:
+            raise RuntimeError("GH_TOKEN is not set")
+        basic = base64.b64encode(f"{os.environ.get('GITHUB_ACTOR') or 'x'}:{token}".encode()).decode()
+        req = urllib.request.Request(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{self.name}:pull,push",
+                                     headers={"Authorization": "Basic " + basic})
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310
+            self.bearer = json.loads(r.read().decode("utf-8")).get("token", "")
+        if not self.bearer:
+            raise RuntimeError("ghcr.io gave no token")
+
+    def _call(self, method: str, ref: str, data: bytes | None = None, media: str = ""):
+        headers = {"Authorization": f"Bearer {self.bearer}", "Accept": self.ACCEPT}
+        if data is not None:
+            headers["Content-Type"] = media
+        req = urllib.request.Request(f"https://ghcr.io/v2/{self.name}/manifests/{ref}", method=method,
+                                     data=data, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310
+                return r.status, r.read(), r.headers.get("Content-Type") or "", r.headers.get("Docker-Content-Digest") or ""
+        except urllib.error.HTTPError as exc:
+            return exc.code, b"", "", ""
+        except (urllib.error.URLError, TimeoutError):
+            return 0, b"", "", ""
+
+    def head(self, tag: str):
+        code, _, _, digest = self._call("HEAD", tag)
+        return code, digest
+
+    def get(self, digest: str):
+        code, body, media, _ = self._call("GET", digest)
+        return code, body, media.split(";")[0].strip()
+
+    def put(self, tag: str, body: bytes, media: str):
+        code, _, _, digest = self._call("PUT", tag, body, media)
+        return code, digest
+
+
+def live_release_asset(repo: str):
+    """The text of one asset of a GitHub release (gh release download), or None."""
+    def get(tag: str, name: str) -> str | None:
+        r = subprocess.run(["gh", "release", "download", tag, "-R", repo, "-p", name, "-O", "-"],
+                           capture_output=True, text=True)
+        return r.stdout.strip()[:300] if r.returncode == 0 and r.stdout.strip() else None
+    return get
 
 
 def live_run(cmd: list[str]) -> tuple[int, str]:
@@ -454,6 +597,10 @@ def main(argv=None) -> int:
     v.add_argument("--artifact-dir", help="keep the build run's artifact (image reference, SBOM) in this folder")
     v.add_argument("--output", help="append ref=<pinned image> to this file ($GITHUB_OUTPUT) when every check passes")
     c = sub.add_parser("config", help="print attestation=... and reason=... for $GITHUB_OUTPUT")
+    t = sub.add_parser("tag-image", help="the build's last step: add :<version> to the checked digest")
+    t.add_argument("--version", required=True); t.add_argument("--digest", required=True)
+    t.add_argument("--repo", required=True, help="OWNER/REPO of the harness (the image is ghcr.io/<repo>)")
+    t.add_argument("--summary", help="append a markdown table to this file ($GITHUB_STEP_SUMMARY)")
     for s in (p, v, c):
         s.add_argument("--git", default=".", help="a clone with main's full history and the tags")
     for s in (p, v):
@@ -461,7 +608,7 @@ def main(argv=None) -> int:
         s.add_argument("--main-ref", default="refs/remotes/origin/main")
         s.add_argument("--summary", help="append a markdown table to this file ($GITHUB_STEP_SUMMARY)")
     a = ap.parse_args(argv)
-    git = Git(Path(a.git))
+    git = Git(Path(getattr(a, "git", ".")))
     if a.cmd == "config":
         try:
             cfg = parse_config(git.show("HEAD", CONFIG_PATH))
@@ -474,15 +621,23 @@ def main(argv=None) -> int:
     if not REPO.match(a.repo):
         print(f"--repo must be OWNER/REPO, not {a.repo!r}", file=sys.stderr)
         return 2
-    if a.cmd == "preflight":
+    if a.cmd == "tag-image":
+        try:
+            registry = LiveRegistry(a.repo)
+        except (RuntimeError, OSError, ValueError) as exc:
+            rows = [Row("version tag", ERROR, f"could not log in to ghcr.io: {exc}")]
+        else:
+            rows = [tag_image(registry, a.repo, a.digest, a.version)]
+        title = f"Version tag {a.version}"
+    elif a.cmd == "preflight":
         if not SHA.match(a.sha):
             print("--sha must be a full commit SHA", file=sys.stderr)
             return 2
-        rows = preflight(git, live_gh_get, live_head, live_ls_remote, a.repo, a.sha, a.version, a.main_ref)
+        rows = preflight(git, live_gh_get, live_head, a.repo, a.sha, a.version, a.main_ref)
         title = f"Release preflight {a.version} ({a.sha[:12]})"
     else:
         rows, ref = verify(git, live_gh_get, live_download(a.repo, Path(a.artifact_dir) if a.artifact_dir else None),
-                           live_run, a.repo, a.tag, a.main_ref)
+                           live_run, a.repo, a.tag, a.main_ref, release_asset=live_release_asset(a.repo))
         title = f"Release check {a.tag}"
         if a.output and exit_code(rows) == 0:
             cfg = parse_config(git.show(git.commit(f"refs/tags/{a.tag}") or "", CONFIG_PATH))   # as verify read it

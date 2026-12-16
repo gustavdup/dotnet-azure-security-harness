@@ -106,10 +106,14 @@ def test_publish_verifies_the_tag_before_the_release():
 
 def test_python_runs_with_safe_path():
     _, doc = _load("release.yml")
+    matched = 0
     for job in doc["jobs"].values():
         for line in _runs(job).splitlines():
             if re.search(r"python\S*\s+-m\s+harnesslib", line) or "-m harnesslib" in line:
+                matched += 1
                 assert " -P " in line or "PYTHONSAFEPATH" in line, line
+    # T3: preflight, config, tag-image, verify (publish) and the printed verify of step 3.
+    assert matched >= 5, matched
 
 
 def test_automerge_disarms_after_a_persons_push():
