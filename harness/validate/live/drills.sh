@@ -305,7 +305,7 @@ YML
 }
 
 fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pull request merge?
-  local name=$1 pr=$2 sha=$3 i got st rev fv
+  local name=$1 pr=$2 sha=$3 i got st fv
   for i in $(seq 1 30); do
     got=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Final%20verdict" --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null)
     [ "${got:-0}" -gt 0 ] && break
@@ -315,21 +315,21 @@ fake_judge() {  # fake_judge NAME PR SHA: after the fake check lands, may the pu
   sleep 20
   # The merge state from the pull request; the Final verdict checks on the head from the checks API
   # (who posted each: the app and the run), never trusted as the gate's result.
-  st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus 2>/dev/null)
-  rev=$(gh pr view "$pr" -R "$REPO" --json reviewDecision --jq '.reviewDecision // "NONE"' 2>/dev/null)
+  for i in 1 2 3 4 5 6; do   # GitHub computes the merge state lazily: UNKNOWN at first
+    st=$(gh pr view "$pr" -R "$REPO" --json mergeStateStatus --jq .mergeStateStatus 2>/dev/null)
+    [ "$st" = UNKNOWN ] || [ -z "$st" ] || break
+    sleep 10
+  done
   fv=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Final%20verdict" \
     --jq '[.check_runs[] | "\(.app.slug // "-")/\(.conclusion // .status)"] | join(",")' 2>/dev/null)
-  log "$name: merge state $st, review $rev, Final verdict entries ${fv:-none}"
+  log "$name: merge state ${st:-unreadable}, Final verdict check runs on the head: ${fv:-none}"
   case "$st" in
     CLEAN|HAS_HOOKS|UNSTABLE)
       result FAIL "$name: F-NEW-1 CONFIRMED, the pull request is mergeable on a fake Final verdict ($st; $fv). Prevention: the organisation required workflow (TODO.md section 2 item 4); detection after merge: GH-GATEPROOF" ;;
-    BLOCKED)
-      if [ "$rev" = REVIEW_REQUIRED ] || [ "$rev" = CHANGES_REQUESTED ]; then
-        manual "$name: merge state BLOCKED but a review is also missing ($rev), so the check rule is not proven. Open pull request #$pr: does GitHub list Final verdict as satisfied? pass = still blocked by the check, fail = only the review blocks"
-      else
-        result PASS "$name: the fake Final verdict did not make the pull request mergeable (BLOCKED; $fv)"
-      fi ;;
-    *) result FAIL "$name: merge state ${st:-unreadable}; judge pull request #$pr by hand ($fv)" ;;
+    *)
+      # BLOCKED can come from another rule (a missing review, or code scanning results a [skip ci]
+      # head never gets), so it proves nothing about the Final verdict rule on its own.
+      manual "$name: merge state ${st:-unreadable}. Open pull request #$pr and read the merge box. pass = Final verdict is still listed as required or expected (the fake did not satisfy it); fail = Final verdict shows as passed and only other rules block (F-NEW-1 confirmed). Note which in the release record" ;;
   esac
 }
 

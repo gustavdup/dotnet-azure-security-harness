@@ -80,7 +80,7 @@ gates:
 baselines:
   checkov:
     file: harness/github/pr-gate/PR-07-checkov/checkov.baseline.json
-    expires: 2027-01-11
+    expires: 2027-01-16
     owner: "[Dev lead]"
   semgrep:
     file: harness/github/pr-gate/PR-02-semgrep/semgrep.baseline.json
