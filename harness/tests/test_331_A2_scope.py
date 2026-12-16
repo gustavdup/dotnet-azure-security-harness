@@ -248,6 +248,14 @@ def test_projects_not_built_on_the_base_passes(repo, tmp_path, monkeypatch):
     assert (r.status, r.reason) == ("PASS", "ok")
 
 
+def test_strays_never_turn_a_failed_restore_into_a_warning():
+    failed = S.Outcome("FAIL", "restore_failed", 0, 1, detail="dotnet restore failed")
+    o = S.with_scope_backlog(failed, ["tools/X/X.csproj"], "project_outside_solution", "outside")
+    g = P.Gate("PR-01", "block-new", backlog_blocks_from=datetime(2027, 2, 1).date())
+    assert g.decide("FAIL", o.new_findings, o.backlog_findings, datetime(2027, 1, 1).date()) == "block"
+    assert o.reason == "restore_failed" and o.backlog_findings == 1
+
+
 def test_a_referenced_project_is_inside_the_solution():
     files = {"App.sln": _sln("src/App/App.csproj"),
              "src/App/App.csproj": '<Project><ItemGroup><ProjectReference Include="..\\Lib\\Lib.csproj" /></ItemGroup></Project>',
@@ -276,11 +284,14 @@ def test_a_ca5351_exception_keeps_the_analyser_canary(tmp_path):
 # --------------------------------------------------------------------------- G6 and F-NEW-5: removed tests
 
 
-def _trx(path: Path, project: str, names: list[str]):
+def _trx(path: Path, project: str, names: list[str], methods: list[str] = ()):
+    """A TRX file; `methods` are tests whose testName is a display name (only TestMethod @name has the method)."""
     ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
     res = "".join(f'<UnitTestResult testName="App.SecurityTests.{n}" outcome="Passed" />' for n in names)
+    res += "".join(f'<UnitTestResult testName="display name {i}" outcome="Passed" />' for i, _ in enumerate(methods))
+    defs = "".join(f'<UnitTest storage="/w/bin/{project}.dll"><TestMethod className="X" name="{m}" /></UnitTest>' for m in methods)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f'<TestRun xmlns="{ns}"><TestDefinitions><UnitTest storage="/w/bin/{project}.dll" /></TestDefinitions>'
+    path.write_text(f'<TestRun xmlns="{ns}"><TestDefinitions><UnitTest storage="/w/bin/{project}.dll" />{defs}</TestDefinitions>'
                     f"<Results>{res}</Results></TestRun>")
 
 
@@ -301,7 +312,8 @@ def test_a_deleted_security_test_fails_pr06sec(repo, tmp_path):
     text = BASE_FILES["test/App.SecurityTests/LoginTests.cs"].replace(
         "    [Fact]\n    public void anonymous_call_is_rejected() { }\n", "")
     repo.change({"test/App.SecurityTests/LoginTests.cs": text})
-    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.tenant_A_cannot_read_tenant_B"])
+    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.tenant_A_cannot_read_tenant_B"],
+         methods=["config_has_no_template_secret"])
     M.cmd_parse_trx(argparse.Namespace(glob=[str(tmp_path / "trx/*.trx")], expect=None, projects="security", check="PR-06-SEC"))
     r = _result(tmp_path, "PR-06-SEC")
     assert (r.status, r.reason, r.new_findings) == ("FAIL", "security_test_removed", 1)
@@ -310,9 +322,36 @@ def test_a_deleted_security_test_fails_pr06sec(repo, tmp_path):
 
 def test_the_same_tests_pass(repo, tmp_path):
     repo.change({})
-    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.a"])
+    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.anonymous_call_is_rejected",
+         "LoginTests.tenant_A_cannot_read_tenant_B(x: 1)"], methods=["config_has_no_template_secret"])
     M.cmd_parse_trx(argparse.Namespace(glob=[str(tmp_path / "trx/*.trx")], expect=None, projects="security", check="PR-06-SEC"))
     assert _result(tmp_path, "PR-06-SEC").status == "PASS"
+
+
+def test_a_security_test_left_in_the_source_but_not_run_fails(repo, tmp_path):
+    # Made internal, or behind #if: still in the source, gone from the run.
+    repo.change({})
+    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.anonymous_call_is_rejected",
+                                                                        "LoginTests.tenant_A_cannot_read_tenant_B(x: 1)"])
+    M.cmd_parse_trx(argparse.Namespace(glob=[str(tmp_path / "trx/*.trx")], expect=None, projects="security", check="PR-06-SEC"))
+    r = _result(tmp_path, "PR-06-SEC")
+    assert r.status == "FAIL" and "config_has_no_template_secret is in the source but did not run" in r.detail
+
+
+def test_the_default_solution_lookup_on_the_base(repo, tmp_path):
+    # app.yml without solution: the only .sln in root, on the base commit too (the template's default).
+    _write(repo, {".harness/app.yml": yaml.safe_dump({"version": 1})})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "default solution")
+    os.environ["HARNESS_BASE_REF"] = _git(repo, "rev-parse", "HEAD")
+    text = BASE_FILES["test/App.SecurityTests/LoginTests.cs"].replace(
+        "    [Fact]\n    public void anonymous_call_is_rejected() { }\n", "")
+    repo.change({"test/App.SecurityTests/LoginTests.cs": text})
+    _trx(tmp_path / "trx/App.SecurityTests.trx", "App.SecurityTests", ["LoginTests.tenant_A_cannot_read_tenant_B"],
+         methods=["config_has_no_template_secret"])
+    M.cmd_parse_trx(argparse.Namespace(glob=[str(tmp_path / "trx/*.trx")], expect=None, projects="security", check="PR-06-SEC"))
+    r = _result(tmp_path, "PR-06-SEC")
+    assert (r.status, r.reason) == ("FAIL", "security_test_removed") and "anonymous_call_is_rejected" in r.detail
 
 
 def test_removing_the_unit_test_project_does_not_switch_pr06_off(repo, tmp_path):

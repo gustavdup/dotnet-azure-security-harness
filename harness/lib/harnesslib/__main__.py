@@ -547,7 +547,7 @@ def _base_tree_app(ref: str, raw: dict):
         root = appcfg._clean("root", data["root"])
         sln = str(data["solution"] or "")
         if not sln:
-            listed = _git("ls-tree", "--name-only", "-z", ref, "--", "" if root == "." else root + "/").stdout.decode()
+            listed = _git("ls-tree", "--name-only", "-z", ref, "--", "." if root == "." else root + "/").stdout.decode()
             found = [n.rsplit("/", 1)[-1] for n in listed.split("\0") if n.lower().endswith((".sln", ".slnx"))]
             if len(found) != 1:
                 return None
@@ -578,17 +578,20 @@ def _allowed_removals(check: str) -> set[str]:
             and s.approved_by.strip().lower() != s.owner.strip().lower()}
 
 
-def _removed_tests(kind: str) -> tuple[list[str], list[str]]:
-    """(removed projects, removed tests) for one kind of test project, compared with the base commit
-    (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the source)
-    are compared for the security tests only; a unit test may come and go, a unit test project may not."""
+def _removed_tests(kind: str) -> tuple[list[str], list[str], set[str]]:
+    """(removed projects, removed tests, kept tests) for one kind of test project, compared with the base
+    commit (G6, F-NEW-5). Empty on a push and on a first install. Tests (Class.Method, read from the
+    source) are compared for the security tests only; a unit test may come and go, a unit test project
+    may not. kept: the base's security tests the pull request still has (each must run)."""
     ref = _base()
     raw = _base_app_raw()
     if not ref or raw is None:
-        return [], []
+        return [], [], set()
     base_app = _base_tree_app(ref, raw)
     if base_app is None:
-        return [], []
+        # Never a quiet skip: the comparison could not be made.
+        raise policy.PolicyError("app.yml on the base commit does not name a solution that exists there (set solution:), "
+                                 "so the test projects cannot be compared with it")
     b_root, b_sln, _, _ = base_app
     app = _app()   # the scope keys are the base commit's already
     base_read = _base_read(ref)
@@ -600,18 +603,21 @@ def _removed_tests(kind: str) -> tuple[list[str], list[str]]:
     head_names = {Path(p).stem.lower() for p in head_p}
     gone = sorted({Path(p).stem for p in base_p if Path(p).stem.lower() not in head_names} - allowed)
     tests: list[str] = []
+    kept: set[str] = set()
     if kind == "security":
         base_files = [f for f in _git("ls-tree", "-r", "--name-only", "-z", ref).stdout.decode().split("\0") if f]
-        tests = scanners.removed_tests(_tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read),
-                                       allowed)
-    return gone, tests
+        b_tests, h_tests = _tests_in(base_p, base_files, base_read), _tests_in(head_p, _tracked_files(), _head_read)
+        tests = scanners.removed_tests(b_tests, h_tests, allowed)
+        kept = {t for t in b_tests & h_tests if t not in allowed}
+    return gone, tests, kept
 
 
-def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[str]) -> scanners.Outcome:
-    if not gone and not tests:
+def _with_removed(o: scanners.Outcome, kind: str, gone: list[str], tests: list[str], not_run: list[str] = ()) -> scanners.Outcome:
+    if not gone and not tests and not not_run:
         return o
     check = "PR-06-SEC" if kind == "security" else "PR-06"
-    items = [(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
+    items = ([(p, f"test project {p} is gone") for p in gone] + [(t, f"security test {t} is gone") for t in tests]
+             + [(t, f"security test {t} is in the source but did not run") for t in not_run])
     what = [x for _, x in items]
     reason = "security_test_removed" if kind == "security" else "unit_test_project_removed"
     found = [{"file": None, "line": None, "rule": reason, "test": name,
@@ -663,7 +669,11 @@ def cmd_parse_trx(a):
         def run():
             security, unit = _test_projects()
             projects = security if a.projects == "security" else unit
-            gone, tests = _removed_tests(a.projects)
+            gone, tests, kept = _removed_tests(a.projects)
+            # A base security test still in the source must also run: a class made internal or a method
+            # behind #if stays in the source but leaves the run (matched by method name).
+            ran = scanners.trx_method_names(paths) if paths else set()
+            not_run = sorted(t for t in kept if t.rsplit(".", 1)[-1] not in ran) if ran else []
             if not projects:
                 o = scanners.Outcome("FAIL", f"no_{a.projects}_tests_found", 0, 1, new_findings=1,
                                      detail=("no test project name matches app.yml security_test_projects"
@@ -673,7 +683,7 @@ def cmd_parse_trx(a):
             else:
                 o = scanners.parse_trx(paths, expect + [Path(p).stem for p in projects])
             # A test or test project the base commit has and this pull request does not (G6, F-NEW-5).
-            return _with_removed(o, a.projects, gone, tests)
+            return _with_removed(o, a.projects, gone, tests, not_run)
         if a.projects == "unit":
             try:
                 # NOT_CONFIGURED only when no unit test project disappeared since the base commit (F-NEW-5):
@@ -838,13 +848,24 @@ def cmd_bicep_guard(a):
         return 0                       # recorded by iac-scope
 
     def run():
-        files = guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep")
-        # The basic-auth guard is a static read: it reads the Bicep outside infra_dir too (G3).
-        for f in _bicep_outside():
-            t = _head_read(f)
-            if t is not None:
-                files[f] = t
-        return guards.bicep_basic_auth(files)
+        o = guards.bicep_basic_auth(guards.read_tree(REPO, f"{_app().infra_dir}/**/*.bicep"))
+        # The basic-auth guard is a static read, so it reads the Bicep outside infra_dir too (G3), on its
+        # own (a policy there must never cover a site in infra_dir). A web app there that allows basic
+        # auth is a finding; one the guard cannot read only adds a note: PR-07 lists the file already
+        # (bicep_outside_infra_dir), under owner decision 4's warn window.
+        strays = {f: t for f in _bicep_outside() if (t := _head_read(f)) is not None}
+        if not strays:
+            return o
+        so = guards.bicep_basic_auth(strays)
+        if so.status == "FAIL":
+            if o.status == "PASS":
+                return so
+            if o.status == "FAIL":
+                return scanners.Outcome("FAIL", o.reason, o.passed, o.total + so.total, new_findings=o.new_findings + so.new_findings,
+                                        detail=f"{o.detail}; {so.detail}"[:400], findings=list(o.findings) + list(so.findings))
+        elif so.status == "ERROR" and o.status in ("PASS", "FAIL"):
+            o.detail = (o.detail + "; " if o.detail else "") + f"outside infra_dir, not read: {so.detail}"[:200]
+        return o
     return _with_start("PR-07-BASICAUTH", run)
 
 

@@ -1136,6 +1136,10 @@ def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> 
     and block after it, or at once under `block`. A new finding still blocks; an ERROR stays ERROR."""
     if not items:
         return o
+    if o.status == "FAIL" and not o.new_findings and not o.backlog_findings:
+        # A FAIL with no counts (a failed restore) blocks under block-new; strays added as backlog
+        # must not turn it into a backlog-only warning: it counts as one new finding.
+        o = Outcome(o.status, o.reason, o.passed, o.total, 1, 0, o.detail, list(o.findings))
     text = f"{what}: {_short(items)}"
     found = [{"file": f, "line": None, "rule": reason, "message": f"{what}: {f}"} for f in items]
     if o.status == "PASS":
@@ -1213,6 +1217,23 @@ def test_names(text: str) -> set[str]:
         inner = [sp for sp in spans if sp[0] < m.start() < sp[1]]
         cls = max(inner)[2] if inner else "?"
         out.add(f"{cls}.{mm.group('name')}")
+    return out
+
+
+def trx_method_names(paths: list[Path]) -> set[str]:
+    """The test method names a run reported (TestDefinitions/UnitTest/TestMethod @name, else the last
+    part of testName without theory arguments). Unreadable files give nothing (parse_trx reports them)."""
+    out: set[str] = set()
+    for p in paths:
+        try:
+            root = ET.parse(p).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        for m in root.iterfind(".//t:TestDefinitions/t:UnitTest/t:TestMethod", _TRX_NS):
+            if m.get("name"):
+                out.add(m.get("name"))
+        for r in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS):
+            out.add(r.get("testName", "").partition("(")[0].rsplit(".", 1)[-1])
     return out
 
 
