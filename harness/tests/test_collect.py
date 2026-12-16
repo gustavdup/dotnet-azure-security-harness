@@ -549,7 +549,7 @@ def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never
     fire, _, quiet = q.partition("join kind=leftanti")
     assert re.findall(r'RecordType == "(\w+)"', fire) == ["workflow_run"]
     assert re.findall(r'RecordType == "(\w+)"', quiet) == ["check"]          # no collector type keeps it quiet
-    assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(1h)" in q
+    assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(${60 + overlapMinutes}m)" in q
     block = text[text.index(f"legacy: '{FIRED_BY_COLLECTOR}'"):]
     block = block[:block.index("}")]
     assert "actionGroup: notifyActionGroupId" in block and "severity: 2" in block

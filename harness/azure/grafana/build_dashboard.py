@@ -171,6 +171,8 @@ STATUS_COLOURS = {
     "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
     # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
+    # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
+    "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow",
 }
 # Shown text for a stored word. INFRA is stored by the harness but shown as ERROR: the check could
 # not run (permission, outage, timeout, no results); never a pass.
@@ -266,6 +268,7 @@ def table(title: str, kql: str, grid: dict, description: str = "", dashboard_tim
 # A state tile whose source check could not give current data shows this value instead of a count
 # (never a quiet 0), mapped to its error text in orange (ERROR's colour). See SOURCE_ERROR.
 ERROR_VALUE = -1
+NO_DATA = "no data"
 
 
 def stat(title: str, kql: str, grid: dict, description: str, link_title: str, warn_at: int = 1, colour: str = "red",
@@ -274,11 +277,16 @@ def stat(title: str, kql: str, grid: dict, description: str, link_title: str, wa
 
     state: the tile shows a current state (what is open or blocked now), so it never depends on the
     time picker: its query must use fixed lookbacks (STATE_TIME), and the dashboard time is off.
-    error_text: shown, in orange, when the query returns Value == ERROR_VALUE (its source in ERROR)."""
+    error_text: shown, in orange, when the query returns Value == ERROR_VALUE (its source in ERROR).
+
+    A state tile with no result at all (the query failed, the table is not there yet) says "no data" in
+    grey, never a green 0 (3.3.0, M28); a count tile over the time range keeps 0."""
     mappings = [{"type": "value", "options": {str(ERROR_VALUE): {"text": error_text, "color": "orange", "index": 0}}}] if error_text else []
+    if state:
+        mappings.append({"type": "special", "options": {"match": "null", "result": {"text": NO_DATA, "color": "text", "index": 1}}})
     return {"id": next(_ids), "type": "stat", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [la_target(kql, dashboard_time=not state)],
-            "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": "0", "color": {"mode": "thresholds"},
+            "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": NO_DATA if state else "0", "color": {"mode": "thresholds"},
                                          "mappings": mappings,
                                          "thresholds": {"mode": "absolute", "steps": [
                                              {"color": "green", "value": None}, {"color": colour, "value": warn_at}]}},
@@ -408,6 +416,28 @@ LAST_ROW = f"""let newest = {T}
 STATE_DAYS = 90
 STATE_TIME = f"| where TimeGenerated > ago({STATE_DAYS}d)"
 LAST_ROW_STATE = LAST_ROW.replace(F_TIME, STATE_TIME)
+
+# Scheduled workflows every connected repo runs, and how often (3.3.0, M28). Late workflows and the
+# Heartbeat table start from this list for every repo that sent any row in STATE_DAYS, so a
+# workflow that never sent a row, or went quiet before the time range, is LATE, not missing.
+SCHEDULED = (("advisory-watch", 10), ("nightly-estate", 26))
+EXPECTED_LETS = f"""let expected = union {", ".join(f'(print workflow = "{w}", ExpectedHours = {h})' for w, h in SCHEDULED)};
+let repos = {T} {STATE_TIME} | where isnotempty(repo) {F_REPO} | distinct repo;
+let completed = {T}
+{STATE_TIME}
+| where RecordType == "check" and isnotempty(run_id)
+{F_REPO}
+| summarize LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")) by repo, workflow;
+let expectedRuns = repos
+| extend k = 1
+| join kind=inner (expected | extend k = 1) on k
+| project repo, workflow, ExpectedHours
+| join kind=leftouter completed on repo, workflow
+| project repo, workflow, ExpectedHours, LastCompleted
+| where $__contains(workflow, $workflow);"""
+EXPECTED_RUNS = f"""{EXPECTED_LETS}
+expectedRuns
+| extend LastCompleted = coalesce(LastCompleted, datetime(2000-01-01))"""
 
 # Sources of the open-work tiles that a check fills (3.3.0 fix M13). A tile built on rows from the
 # newest good run would read 0 once that run is older than its window (3 days) while the source
@@ -609,13 +639,28 @@ ALERT_LINKS = {"Alert": ("link_alert", "Advisory or run"), "Source": ("link_doc"
                "When": RUN_LINK, "Azure alert": ("link_azure", "Azure alert history")}
 
 
+# Advisory items the watch tracks until a decision (3.3.0, I13): an open item stays in the alerts
+# table past the 7 days of its alert row, until its advisory_item row says Resolved. One row per
+# dedup_key: the alert row when there is one, with the item's state, else the item itself.
+OPEN_ITEMS = f"""let items = {T}
+{STATE_TIME}
+| where RecordType == "advisory_item"
+{F_ALL}
+| summarize arg_max(TimeGenerated, *) by dedup_key;"""
+
+
 def alerts_table(title: str, internal: bool, grid: dict, description: str) -> dict:
     return table(title, f"""{CHECK_NAMES}
-{T}
+{OPEN_ITEMS}
+let alerts = {T}
 | where TimeGenerated > ago(7d)
 | where RecordType == "alert"
 {F_ALL}
-| summarize arg_max(TimeGenerated, *) by dedup_key
+| summarize arg_max(TimeGenerated, *) by dedup_key;
+alerts
+| union (items | join kind=leftanti alerts on dedup_key | extend route = "teams", status = "FAIL")
+| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key
+| extend state = coalesce(ItemState, state)
 | where "$state" == "All" or state == "$state"
 {NAMED}
 | where Internal == {'true' if internal else 'false'}
@@ -633,7 +678,8 @@ def alerts_table(title: str, internal: bool, grid: dict, description: str) -> di
 
 ACTION = [
     alerts_table("Open alerts (pages first)", False, pos(0, 4, 24, 9),
-                 "Last 7 days, pages first, then most severe. State: the State variable (default Open). Sent to: the "
+                 "Last 7 days, pages first, then most severe; an advisory the watch tracks stays until it is decided "
+                 "(advisory-decisions.yml). State: the State variable (default Open). Sent to: the "
                  "latest delivery per channel; pages go through Azure Monitor (see Alert history). The harness's own "
                  "health alerts are on the Harness health dashboard. Click Alert for the advisory or the run, Check for "
                  "the response card, When for the run."),
@@ -731,17 +777,13 @@ HEALTH_TILES = [
          pos(0, 0, 4, 4), "Checks that could not run on their latest run (ERROR, stored as INFRA: permission, outage, "
          "timeout, no results). Never a pass; fix the setup, not the code. Click: the run of such a check.",
          "GitHub Actions run", colour="orange", state=True),
-    stat("Late workflows", f"""{LAST_ROW}
-{T}
-{F_TIME}
-| where RecordType == "check" and isnotempty(run_id)
-{F_ALL}
-| summarize LastCompleted = maxif(TimeGenerated, overall in ("PASS", "FAIL")) by repo, workflow
-| extend ExpectedHours = iff(workflow == "advisory-watch", 10, 26)
-| where workflow != "pr-gate" and (isnull(LastCompleted) or now() - LastCompleted > ExpectedHours * 1h)
+    stat("Late workflows", f"""{LAST_ROW_STATE}
+{EXPECTED_RUNS}
+| where LastCompleted < now() - ExpectedHours * 1h
 | summarize Value = count(), link_value = take_any({WORKFLOW_URL})""", pos(4, 0, 4, 4),
-         "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, others 26). "
-         "Click: its runs.", "Workflow runs"),
+         "Scheduled workflows with no completed run within their interval (advisory watch 10 hours, nightly 26), "
+         "for every repo that sent rows in 90 days: a workflow that never sent a row, or stopped before the time "
+         "range, counts too. Click: its runs.", "Workflow runs", state=True),
     stat("Collectors failing", f"""{LAST_ROW}
 {T}
 | where TimeGenerated > ago(3d)
@@ -758,7 +800,8 @@ HEALTH_TILES = [
 | where RecordType == "delivery" and outcome == "failed"
 {F_ALL}
 | summarize Value = count(), link_value = take_any({RUN_URL})""", pos(12, 0, 4, 4),
-         "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). Click: a run.",
+         "Alerts or row batches that could not be delivered (Teams, Azure Monitor, heartbeat). A failed Azure "
+         "Monitor batch and every heartbeat are counted with the next run's batch. Click: a run.",
          "GitHub Actions run"),
     stat("Tokens expiring", f"""{LAST_ROW_STATE}
 {T}
@@ -785,8 +828,9 @@ HEALTH_TILES = [
 ]
 
 HEALTH = [
-    table("Heartbeat: latest run and last success per workflow and repo", f"""{T}
-{F_TIME}
+    table("Heartbeat: latest run and last success per workflow and repo", f"""{EXPECTED_LETS}
+{T}
+{STATE_TIME}
 | where RecordType == "check" and isnotempty(run_id)
 {F_ALL}
 | summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id
@@ -795,7 +839,8 @@ HEALTH = [
 | extend ExpectedHours = case(workflow == "advisory-watch", 10, workflow == "pr-gate", int(null), 26)
 | extend HoursSince = round((now() - LastCompleted) / 1h, 1)
 | extend Freshness = case(isnull(ExpectedHours), "", isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
-| join kind=leftouter ({T} {F_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by repo, workflow) on repo, workflow
+| union (expectedRuns | where isnull(LastCompleted) | extend Freshness = "LATE")
+| join kind=leftouter ({T} {STATE_TIME} | where RecordType == "delivery" and channel == "heartbeat" | summarize arg_max(TimeGenerated, outcome) by repo, workflow) on repo, workflow
 | project Repository = repo, Workflow = workflow, ["Latest run"] = TimeGenerated, ["Latest result"] = Overall, ["Last success"] = LastSuccess,
     ["Hours since last completed run"] = HoursSince, ["Expected every (h)"] = ExpectedHours, Freshness,
     ["Heartbeat outcome"] = outcome, link_workflow = {WORKFLOW_URL}, link_run = {RUN_URL},
@@ -805,7 +850,7 @@ HEALTH = [
           "completed run (PASS or FAIL) within the expected interval (pr-gate runs on demand: no interval). Click "
           "Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
           links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
-                 "Last success": ("link_success", "Successful runs")}),
+                 "Last success": ("link_success", "Successful runs")}, dashboard_time=False),
     table("Nightly collectors (rows for the dashboards)", f"""{T}
 | where TimeGenerated > ago(7d)
 | where RecordType == "inbox_snapshot"

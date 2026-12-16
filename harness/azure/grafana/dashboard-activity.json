@@ -1318,6 +1318,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -1747,6 +1759,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2075,6 +2099,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -2581,6 +2617,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }
@@ -3155,6 +3203,18 @@
         "Baseline": {
          "color": "text",
          "index": 47
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 48
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 49
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 50
         }
        }
       }

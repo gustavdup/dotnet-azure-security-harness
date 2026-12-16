@@ -55,7 +55,7 @@ def la_queries(dash):
 KQL_WORDS = set("""
 where summarize by extend project order asc desc join kind leftouter inner on and or not in has startswith
 between take distinct count true false null real datetime let typeof string int bool dynamic matches regex top
-lookup union getschema ColumnName
+lookup union print leftanti getschema ColumnName
 HarnessResults_CL PrimaryResult CheckNames check_title check_internal
 """.split())
 

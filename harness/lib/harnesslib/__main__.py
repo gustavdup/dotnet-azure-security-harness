@@ -1153,7 +1153,8 @@ def cmd_heartbeat(a):
     if not url:
         print(f"heartbeat: {a.url_env} not set; nothing sent")
         return 0
-    d = notify.heartbeat(url, Path(a.archive))
+    st = notify.NotifyState(Path(a.state)) if a.state else None
+    d = notify.heartbeat(url, Path(a.archive), state=st, workflow=a.workflow)
     print(f"heartbeat: {d.outcome} {d.http_status or ''} {d.error}")
     return 0 if d.outcome == "sent" else 2
 
@@ -1301,6 +1302,7 @@ def main(argv=None) -> int:
     s.add_argument("--rows-verdict", help="verdict.json used only for dashboard rows (no payloads)")
     s.set_defaults(fn=cmd_notify)
     s = sub.add_parser("heartbeat"); s.add_argument("--url-env", default="HEARTBEAT_URL"); s.add_argument("--archive", required=True)
+    s.add_argument("--state", default=""); s.add_argument("--workflow", default="")   # the record goes with the next run's batch
     s.set_defaults(fn=cmd_heartbeat)
     s = sub.add_parser("history"); s.add_argument("--verdict", required=True); s.add_argument("--archive", required=True)
     s.add_argument("--history", required=True); s.add_argument("--keep-days", type=int, default=30); s.set_defaults(fn=cmd_history)

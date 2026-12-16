@@ -122,6 +122,8 @@ def open_item_rows(doc: dict) -> list[dict]:
         rows.append({"RecordType": "advisory_item", "check_id": it.get("check_id"), "dedup_key": it["dedup_key"],
                      "state": it["state"], "due": it["due"], "severity": it.get("severity"),
                      "advisory_id": it.get("advisory_id"), "component_id": it.get("component_id"),
-                     "title": it.get("title"), "url": it.get("url"), "source": it.get("feed"),
-                     "summary": it.get("summary")})
+                     # alert_title and kev are HarnessResults_CL columns (3.3.0, F): a KEV item escalates
+                     # through the overdue-kev rule (kev == true), every other one through overdue.
+                     "alert_title": it.get("title"), "kev": it.get("kev") is True, "url": it.get("url"),
+                     "source": it.get("feed"), "summary": it.get("summary")})
     return rows

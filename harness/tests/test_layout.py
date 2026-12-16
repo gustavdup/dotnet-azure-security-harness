@@ -201,9 +201,9 @@ def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
     """3.1.2 counted 10 rules plus the missed-run rules whatever the answers (install finding 15)."""
     p, _, _ = _setup(tmp_path, "--dry-run")
     # 3.2.0: the open-finding rule at the chosen frequency, two hourly overdue rules.
-    assert "11 alert rules x USD 0.50 + 3 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n= USD 8.00" in p.stdout, p.stdout + p.stderr
+    assert "11 alert rules x USD 0.50 + 3 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n+ 2 hourly source-silent rules x USD 0.50\n= USD 9.00" in p.stdout, p.stdout + p.stderr
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\nSECURITY_ALERT_RULES='no'\n")
-    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n= USD 1.00" in p.stdout
+    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n+ 0 hourly source-silent rules x USD 0.50\n= USD 1.00" in p.stdout
     assert "AzureActivity (W-3, W-4, N-5, N-6): no" in p.stdout and "could never fire" in p.stdout
     # The workspace already gets the Activity Log from another setting: the rules stay.
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\n", env={"FAKE_SUB_EXPORTS": f"other\\t{_WS}\\n"})
@@ -227,9 +227,10 @@ def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     assert "(subscription diagnostic setting harness-activity-log): yes" in p.stdout
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"{_ACT_313}\\t{_WS}\\n"})
     assert f"(subscription diagnostic setting {_ACT_313}): yes" in p.stdout
-    # A setting someone else made that sends here is not taken over (it is only a source of rows).
+    # A setting someone else made that sends here is not taken over (it is only a source of rows),
+    # and 3.3.0 (I12) creates no second export beside it: every row would arrive twice.
     p, _, _ = _setup(tmp_path, "--dry-run", env={"FAKE_SUB_EXPORTS": f"theirs\\t{_WS}\\n"})
-    assert f"(subscription diagnostic setting {_ACT}): yes" in p.stdout
+    assert "not created: setting theirs (not this install's) already sends the Activity Log here" in p.stdout
 
 
 def test_setup_add_repo_touches_only_the_credential_and_github(tmp_path):
@@ -448,8 +449,12 @@ def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     for k, v in (("WORKSPACE_NAME", "law-harness"), ("IDENTITY_NAME", "id-harness-github"), ("DCR_NAME", "dcr-harness-results"),
                  ("AG_PAGE_NAME", "ag-harness-page"), ("AG_NOTIFY_NAME", "ag-harness-notify"), ("LOGIC_TEAMS_NAME", "la-harness-teams"),
-                 ("RULE_NAMES", "legacy"), ("ACTIVITY_LOG_SETTING", "my-own-export")):
+                 ("RULE_NAMES", "legacy")):
         assert f"{k}='{v}'" in cfg, k
+    # 3.3.0 (I12): --adopt takes an export only by this install's exact name; another one that
+    # sends here is shown as read only and never written to setup.env as this install's.
+    assert "ACTIVITY_LOG_SETTING='my-own-export'" not in cfg
+    assert "Not this install's, read only (never changed or deleted): Activity Log setting my-own-export" in p.stdout
     assert not [c for c in calls.splitlines() if " create" in c or " delete" in c or "variable set" in c]
 
 
@@ -481,7 +486,7 @@ def test_setup_removes_rules_that_can_never_fire(tmp_path):
     assert mon["enableActivityRules"] is False and mon["enableEntraRules"] is False
     # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
     p, calls, _ = _setup(tmp_path, "--dry-run", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
-    assert p.returncode == 0 and "W-1 W-2 N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
+    assert p.returncode == 0 and "W-1 W-2 W-4b N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
     line = _c3(p.stdout)
     assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
     # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
@@ -495,6 +500,7 @@ def test_setup_asks_few_questions_with_recommended_settings():
     text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
     collect = re.search(r"^collect\(\) \{.*?^\}", text, re.M | re.S).group(0)
     place = re.search(r"^collect_place\(\) \{.*?^\}", text, re.M | re.S).group(0)
+    place += re.search(r"^place_subscription\(\) \{.*?^\}", text, re.M | re.S).group(0)   # 3.3.0 M26
     recommended = collect.split('if [ "$NOASK" = 1 ] || [ "$(get RECOMMENDED)" = no ]; then')[0]
     asked = re.findall(r"\bask ([A-Z_]+)", recommended + place)
     assert set(asked) == {"SUBSCRIPTION_ID", "WORKSPACE_ID", "RESOURCE_GROUP", "LOCATION", "EMAILS", "PAGE_SMS", "PAGE_VOICE",
@@ -505,7 +511,7 @@ def test_setup_asks_few_questions_with_recommended_settings():
 
 def test_setup_teardown_selects_by_tag_and_old_names(tmp_path):
     ws_id = _SUBP + "Microsoft.OperationalInsights/workspaces/shared"
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW + f"WORKSPACE_MODE='existing'\nWORKSPACE_ID='{ws_id}'\n",
                          env={"FAKE_RG_EXISTS": "x"})
     assert p.returncode == 0, p.stdout + p.stderr
     assert any(c.startswith("az resource list") and "harness-install" in c for c in calls.splitlines())
@@ -632,16 +638,21 @@ def _teardown_fake(tmp_path, tagged=""):
 
 def test_setup_teardown_deletes_the_group_only_when_setup_created_it(tmp_path):
     env = {"FAKE_RG_EXISTS": "x", "FAKE_RG_RESOURCES": _teardown_fake(tmp_path)}
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env=env)
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env=env)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "az group delete" not in calls and "setup did not create the group" in p.stdout
     delete = next(c for c in calls.splitlines() if c.startswith("az resource delete"))
     assert "harness-w1-priv-role-added" in delete and "actiongroups/ag-harness-page" in delete
     # A storage account that happens to start with harness-, an untagged workspace, another VM: kept.
     assert "harness-notes" not in delete and "law-harness" not in delete and "someone-elses-vm" not in delete
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    # 3.3.0 (M25): setup created the group, but it now also holds resources that are not this
+    # install's: only the harness resources go, the group stays.
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**env, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
+    assert "az group delete" not in calls and "someone-elses-vm" in p.stdout
+    all_tagged = {**env, "FAKE_RG_RESOURCES": _MIXED.replace("\\n", "\\tharness-app\\n")}
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**all_tagged, "FAKE_RG_TAG": "harness-setup\\tsetup\\n"})
     assert "az group delete" in calls
-    p, calls, _ = _setup(tmp_path, "--teardown", extra=_NEW, env={**env, "FAKE_RG_TAG": "\\tsetup\\n"})
+    p, calls, _ = _setup(tmp_path, "--teardown", "--confirm-group", _APP_RG, extra=_NEW, env={**all_tagged, "FAKE_RG_TAG": "\\tsetup\\n"})
     assert "az group delete" in calls  # created by setup before 3.2.0 (harness=setup)
 
 

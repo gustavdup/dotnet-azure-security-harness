@@ -312,7 +312,11 @@ param missedRunRulesEnabled bool = true
 param securityRulesEnabled bool = true
 
 var freq = 'PT${evaluationFrequencyMinutes}M'
-var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes}m)'
+// 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one
+// period apart and a row is not always queryable the second it is ingested, so a window of exactly
+// one period can miss a row between two runs. The price is a rare second alert for the same row.
+var overlapMinutes = 5
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
 
 // Overdue items (vuln_alert and finding_issue rows, schema 2) carry a due date and a stable
 // dedup_key; the collectors send a fresh snapshot row per open item every 4 hours (finding issues
@@ -321,7 +325,7 @@ var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes}m)'
 // was written arrived in the last hour: one alert per item when it becomes overdue, none on the
 // following snapshots. It depends on those re-sent snapshots: a 2-day window is the longest Azure
 // allows for an hourly rule.
-var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(1h)'
+var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
 
 var rules = [
   {
@@ -378,7 +382,7 @@ var rules = [
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(36h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(1h)'
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(36h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: false

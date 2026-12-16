@@ -4,7 +4,8 @@
 #   harness/azure/setup.sh                      ask, show the plan, then apply (after a "yes")
 #   harness/azure/setup.sh --dry-run            ask, show the plan, change nothing
 #   harness/azure/setup.sh --config F --yes     no questions: answers from F (a pipeline, a re-run)
-#   harness/azure/setup.sh --teardown           remove what this script created (asks first)
+#   harness/azure/setup.sh --teardown           remove what this script created (asks first: type the
+#                                               resource group name; with --yes, --confirm-group NAME instead)
 #   harness/azure/setup.sh --only dashboard     deploy only the three Grafana dashboards (with --config F --yes:
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
@@ -37,7 +38,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
-YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
 
 usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
     --adopt) ADOPT=1; shift ;;
     --lower-retention) LOWER_RETENTION=1; shift ;;
     --keep-github) KEEP_GITHUB=1; shift ;;
+    --confirm-group) CONFIRM_GROUP="${2:-}"; shift 2 ;;
     --only) ONLY="${2:-}"; shift 2; case "$ONLY" in dashboard|missed-run-rules) ;; *) echo "--only takes: dashboard, missed-run-rules" >&2; exit 2 ;; esac ;;
     --add-repo) ADD_REPO="${2:-}"; shift 2
       printf '%s\n' "$ADD_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "--add-repo takes OWNER/REPO" >&2; exit 2; } ;;
@@ -65,7 +67,8 @@ for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not ins
 # ------------------------------------------------------------------------------------- answers
 KEYS="SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_NAME WORKSPACE_ID RETENTION_DAYS
 FREQUENCY_MINUTES EMAILS PAGE_SMS PAGE_VOICE BACKUP_SMS BACKUP_VOICE USE_TEAMS PIPELINE_CALLER_IDS GITHUB_REPO
-GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ENTRA_EXPORT ENTRA_SETTING ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
+GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_EXPORT ENTRA_SETTING
+ENTRA_SETTING_CREATED ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
 MISSED_RUN_RULES SECURITY_ALERT_RULES HARNESS_TABLE_RETENTION_DAYS HARNESS_ACTIVITY_RETENTION_DAYS RECOMMENDED
 DCR_NAME AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME RULE_NAMES DASHBOARD_NAME"
 
@@ -92,7 +95,7 @@ validate_keys() {
   local k re v
   for k in SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_ID WORKSPACE_NAME IDENTITY_NAME DCR_NAME \
            AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME RULE_NAMES \
-           ACTIVITY_LOG_SETTING ENTRA_SETTING GITHUB_REPO GITHUB_ENVIRONMENT; do
+           ACTIVITY_LOG_SETTING ENTRA_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_SETTING_CREATED GITHUB_REPO GITHUB_ENVIRONMENT; do
     v="$(get "$k")"; [ -n "$v" ] || continue
     case "$k" in
       SUBSCRIPTION_ID|TENANT_ID) re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ;;
@@ -108,6 +111,7 @@ validate_keys() {
       DASHBOARD_NAME) re='^[A-Za-z0-9][-A-Za-z0-9]{1,29}$' ;;
       RULE_NAMES) re='^(legacy|caf)$' ;;
       ACTIVITY_LOG_SETTING|ENTRA_SETTING) re='^[A-Za-z0-9_-]{1,64}$' ;;
+      *_CREATED) re='^(yes|no)$' ;;
       GITHUB_REPO) re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ;;
       GITHUB_ENVIRONMENT) re='^[A-Za-z0-9_.-]{1,255}$' ;;
     esac
@@ -228,17 +232,26 @@ put_default() { [ -n "$(get "$1")" ] || put "$1" "$2"; }
 
 # Subscription, resource group and region. The subscription is the current az one unless setup.env
 # names one (always shown in the plan). The region is asked only for a new resource group.
-collect_place() {
+# 3.3.0 (M26): with nobody to ask (--yes, no terminal), the subscription and the resource group
+# come from setup.env only: never the az default subscription or "rg-harness" by default. A
+# tenant in setup.env that is not the subscription's tenant stops setup (another sign-in).
+place_subscription() {
   if [ -z "$(get SUBSCRIPTION_ID)" ]; then
+    [ "$NOASK" = 1 ] && die "SUBSCRIPTION_ID is missing in $CONFIG (no terminal to ask); setup never takes the current az subscription without asking. Set it in $CONFIG"
     local cur; cur="$(az account show --query id -o tsv 2>/dev/null || true)"
-    if [ -n "$cur" ]; then put SUBSCRIPTION_ID "$cur"
-    else
-      [ "$NOASK" = 0 ] && az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv | sed 's/^/   /' > "$TTY"
-      ask SUBSCRIPTION_ID "Subscription id" "" '^[0-9a-f-]{36}$'
-    fi
+    az account list --query "[?state=='Enabled'].{name:name, id:id}" -o tsv 2>/dev/null | sed 's/^/   /' > "$TTY" || true
+    ask SUBSCRIPTION_ID "Subscription id" "$cur" '^[0-9a-f-]{36}$'
   fi
   printf '%s\n' "$(get SUBSCRIPTION_ID)" | grep -Eq '^[0-9a-f-]{36}$' || die "SUBSCRIPTION_ID is not a subscription id"
-  put TENANT_ID "$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv)"
+  local t; t="$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv 2>/dev/null || true)"
+  [ -n "$t" ] || die "subscription $(get SUBSCRIPTION_ID) is not visible to the signed-in account (az login to its tenant)"
+  if [ -n "$(get TENANT_ID)" ] && [ "$(lc "$(get TENANT_ID)")" != "$(lc "$t")" ]; then
+    die "TENANT_ID in $CONFIG is $(get TENANT_ID), but subscription $(get SUBSCRIPTION_ID) is in tenant $t: signed in to another tenant? Nothing changed"
+  fi
+  put TENANT_ID "$t"
+}
+collect_place() {
+  place_subscription
   put_default WORKSPACE_MODE new
   if [ "$(get WORKSPACE_MODE)" = existing ]; then
     # Only from setup.env: an existing workspace elsewhere (WORKSPACE_ID); its group holds the install.
@@ -249,6 +262,7 @@ collect_place() {
     put LOCATION "$(az monitor log-analytics workspace show $(S) --ids "$wid" --query location -o tsv)"
     return
   fi
+  [ -n "$(get RESOURCE_GROUP)" ] || [ "$NOASK" = 0 ] || die "RESOURCE_GROUP is missing in $CONFIG (no terminal to ask); setup never takes rg-harness by default. Set it in $CONFIG"
   ask RESOURCE_GROUP "Resource group (created if missing; every other name is derived from it)" "rg-harness" '^[-A-Za-z0-9_.()]{1,90}$'
   RG_LOCATION="$(az group show $(S) -n "$(get RESOURCE_GROUP)" --query location -o tsv 2>/dev/null || true)"
   if [ -n "$RG_LOCATION" ]; then put LOCATION "$RG_LOCATION"
@@ -285,7 +299,8 @@ PY
 LEGACY_RULES="harness-w1-priv-role-added harness-w2-sp-credential-added harness-w3-app-change-outside-pipeline
 harness-w4-diagnostic-settings-changed harness-n4-new-user-or-guest harness-n8-app-or-consent harness-n5-role-assignment
 harness-n6-key-vault-access harness-escalate-to-backup harness-w6-kev-page harness-watch-missed harness-nightly-missed
-harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing"
+harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing
+harness-w4b-audit-logs-silent harness-w4c-activity-log-silent"
 T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/userAssignedIdentities
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
@@ -467,11 +482,21 @@ export_name() {  # export_name activity|entra
   n="$(printf '%s' "$n" | tr -c 'A-Za-z0-9_-' '-')"
   printf '%s' "${n:0:64}"
 }
-export_to_ws() {  # export_to_ws "<lines>" [any]: the name of a setting that sends to this workspace
-  # Without "any" only a harness name (harness-activity-log, harness-entra and their 3.1.3 per-install
-  # forms, diag-...): a setting someone else made stays theirs. --adopt takes any name.
-  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v any="${2:-}" \
-    'tolower($2) == w && (any != "" || $1 ~ /^(harness-activity-log|harness-entra|diag-)/) {print $1; exit}'
+owned_names() {  # owned_names activity|entra: the exact names this install's export can have
+  # 3.3.0 (I12): exact names, never a prefix. A setting someone else made (diag-entra-central, ...)
+  # is never taken as this install's, also not with --adopt: it is only ever read.
+  if [ "$1" = activity ]; then printf '%s\n' harness-activity-log "harness-activity-log-$RG-$WS" "$(export_name activity)"
+  else printf '%s\n' harness-entra "harness-entra-$RG-$WS" "$(export_name entra)"; fi
+}
+export_to_ws() {  # export_to_ws "<lines>" activity|entra: this install's setting that sends to this workspace
+  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v own="$(owned_names "$2" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')" \
+    'BEGIN {n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1}
+     tolower($2) == w && (tolower($1) in mine) {print $1; exit}'
+}
+foreign_to_ws() {  # foreign_to_ws "<lines>" activity|entra: another setting (not this install's) that sends here
+  printf '%s\n' "$1" | awk -F'\t' -v w="$(lc "$WS_ID")" -v own="$(owned_names "$2" | tr '[:upper:]' '[:lower:]' | tr '\n' ' ')" \
+    'BEGIN {n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1}
+     tolower($2) == w && !(tolower($1) in mine) {print $1; exit}'
 }
 export_target() {  # export_target "<lines>" NAME: the workspace id that setting sends to, or nothing
   printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print $2; exit}'
@@ -503,15 +528,23 @@ resolve_exports() {
   ENTRA_RULES=no; ENTRA_SOURCE=""
   if [ "$(get ENTRA_EXPORT)" = yes ]; then ENTRA_RULES=yes
   else ENTRA_EXPORTS="$(entra_exports)" || { ENTRA_READ=no; ENTRA_EXPORTS=""; }; fi
-  local adopt_any=""; [ "$ADOPT" = 1 ] && adopt_any=any
+  # 3.3.0 (I12): when another team's setting already sends the Activity Log or AuditLogs here,
+  # this install creates no second export (every row would arrive twice) and never changes or
+  # deletes that one: it is the source, read only (ACT_FOREIGN / ENTRA_FOREIGN).
+  ACT_FOREIGN=""; ENTRA_FOREIGN=""
   if [ -z "$(get ACTIVITY_LOG_SETTING)" ]; then
-    ACT_NAME="$(export_to_ws "$SUB_EXPORTS" $adopt_any)"; ACT_NAME="${ACT_NAME:-$(export_name activity)}"
-    put ACTIVITY_LOG_SETTING "$ACT_NAME"
+    ACT_NAME="$(export_to_ws "$SUB_EXPORTS" activity)"
+    [ -n "$ACT_NAME" ] || ACT_FOREIGN="$(foreign_to_ws "$SUB_EXPORTS" activity)"
+    ACT_NAME="${ACT_NAME:-$(export_name activity)}"
+    [ -n "$ACT_FOREIGN" ] || put ACTIVITY_LOG_SETTING "$ACT_NAME"
   fi
   if [ -z "$(get ENTRA_SETTING)" ]; then
-    ENTRA_NAME="$(export_to_ws "$ENTRA_EXPORTS" $adopt_any)"; ENTRA_NAME="${ENTRA_NAME:-$(export_name entra)}"
-    put ENTRA_SETTING "$ENTRA_NAME"
+    ENTRA_NAME="$(export_to_ws "$ENTRA_EXPORTS" entra)"
+    [ -n "$ENTRA_NAME" ] || ENTRA_FOREIGN="$(foreign_to_ws "$ENTRA_EXPORTS" entra)"
+    ENTRA_NAME="${ENTRA_NAME:-$(export_name entra)}"
+    [ -n "$ENTRA_FOREIGN" ] || put ENTRA_SETTING "$ENTRA_NAME"
   fi
+  [ -n "$ENTRA_FOREIGN" ] && [ "$(get ENTRA_EXPORT)" = yes ] && ENTRA_SOURCE="$ENTRA_FOREIGN"
   if [ "$ENTRA_RULES" = no ] && [ "$ENTRA_READ" = yes ]; then
     ENTRA_SOURCE="$(printf '%s\n' "$ENTRA_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
     [ -n "$ENTRA_SOURCE" ] && ENTRA_RULES=yes
@@ -540,7 +573,7 @@ resolve_exports() {
   # Activity Log: from this install's export, or from another subscription setting that already
   # sends it here.
   ACTIVITY_RULES=no; ACTIVITY_SOURCE=""
-  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then ACTIVITY_RULES=yes; ACTIVITY_SOURCE="$ACT_NAME"
+  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then ACTIVITY_RULES=yes; ACTIVITY_SOURCE="${ACT_FOREIGN:-$ACT_NAME}"
   else
     ACTIVITY_SOURCE="$(printf '%s\n' "$SUB_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
     [ -n "$ACTIVITY_SOURCE" ] && ACTIVITY_RULES=yes
@@ -557,6 +590,9 @@ resolve_exports() {
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
   nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
+  # 3.3.0 (I14): W-4b (no AuditLogs for a day) and W-4c (no Activity Log for two days), hourly, with
+  # the Entra and the Activity Log rules.
+  nsilent=$(( $( [ "$ENTRA_RULES" = yes ] && echo 1 || echo 0 ) + $( [ "$ACTIVITY_RULES" = yes ] && echo 1 || echo 0 ) ))
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
   nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
   TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
@@ -574,14 +610,16 @@ stale_rules() {
   if [ "$ACTIVITY_RULES" = no ]; then
     if [ "$SUB_READ" = yes ]; then
       for spec in harness-w3-app-change-outside-pipeline:w3-app-changed-outside-pipeline harness-w4-diagnostic-settings-changed:w4-monitoring-changed \
-                  harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed; do stale_one "$spec"; done
-    else STALE_KEPT="$STALE_KEPT W-3 W-4 N-5 N-6"; fi
+                  harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed \
+                  harness-w4c-activity-log-silent:w4c-activity-log-silent; do stale_one "$spec"; done
+    else STALE_KEPT="$STALE_KEPT W-3 W-4 W-4c N-5 N-6"; fi
   fi
   if [ "$ENTRA_RULES" = no ]; then
     if [ "$ENTRA_READ" = yes ]; then
       for spec in harness-w1-priv-role-added:w1-privileged-role-added harness-w2-sp-credential-added:w2-app-credential-added \
-                  harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added; do stale_one "$spec"; done
-    else STALE_KEPT="$STALE_KEPT W-1 W-2 N-4 N-8"; fi
+                  harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added \
+                  harness-w4b-audit-logs-silent:w4b-entra-audit-log-silent; do stale_one "$spec"; done
+    else STALE_KEPT="$STALE_KEPT W-1 W-2 W-4b N-4 N-8"; fi
   fi
 }
 stale_one() {  # stale_one LEGACY:SUFFIX: the rule under either name, if it exists in the group
@@ -599,13 +637,19 @@ stage_remove_stale() {
   az resource delete $(S) --ids $STALE_IDS -o none
 }
 
+b_text() {  # b_text FOREIGN KEY WHAT SUFFIX: the plan's B1/B2 state
+  if [ -n "$1" ] && [ "$(get "$2")" = yes ]; then
+    printf 'not created: setting %s (not this install'"'"'s) already sends %s here; used as the source, never changed or deleted' "$1" "$3"
+  else printf '%s%s' "$(get "$2")" "$( [ "$(get "$2")" = yes ] && printf '%s' "$4")"; fi
+}
+
 plan() {
   step "Plan (subscription $SUB, tenant $(get TENANT_ID))"
   print_names
   cat <<EOF
  A  Resource group $RG ($LOC$( [ -n "$RG_EXISTS" ] && echo ', exists' || echo ', new')) and workspace $WS, $(get RETENTION_DAYS) days default retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
- B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(get ACTIVITY_LOG_EXPORT)
- B2 Entra export, diagnostic setting $ENTRA_NAME: $(get ENTRA_EXPORT) (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'))
+ B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(b_text "$ACT_FOREIGN" ACTIVITY_LOG_EXPORT "the Activity Log" "")
+ B2 Entra export, diagnostic setting $ENTRA_NAME: $(b_text "$ENTRA_FOREIGN" ENTRA_EXPORT AuditLogs " (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'); categories already on stay on)")
  C  harness/azure/alerts/main.bicep: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME),
     rules every $(get FREQUENCY_MINUTES) minutes: Entra (W-1, W-2, N-4, N-8): $ENTRA_RULES$( [ -n "$ENTRA_SOURCE" ] && echo " (the workspace already receives AuditLogs from setting $ENTRA_SOURCE)"), AzureActivity (W-3, W-4, N-5, N-6): $ACTIVITY_RULES$( [ -n "$ACTIVITY_SOURCE" ] && [ "$(get ACTIVITY_LOG_EXPORT)" = no ] && echo " (the workspace already receives the Activity Log from setting $ACTIVITY_SOURCE)"),
     Teams Logic App: $(get USE_TEAMS)
@@ -624,11 +668,13 @@ plan() {
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
     HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
 Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
-= USD $(python3 -I -c "print(f'{$nrules*$per+($nmissed+$nsec)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
++ $nsilent hourly source-silent rules x USD 0.50
+= USD $(python3 -I -c "print(f'{$nrules*$per+($nmissed+$nsec+$nsilent)*0.5:.2f}')") per month, plus Log Analytics ingestion (small for the harness; AuditLogs and AzureActivity
 depend on the tenant), harness rows kept $TABLE_DAYS days (beyond 31 days about USD 0.10 per GB a month, cents for the harness)
 and a few cents for Logic App runs.
-Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying the rules
-writes alert rules and action groups, which rule W-4 (sev 0, page) reports once its own rule exists.
+Side effects: each action group sends a "you were added" e-mail or SMS to every receiver. Deploying
+writes alert rules, action groups, the DCR, the table, Logic Apps and the federated credential, which
+rule W-4 (sev 0, page) reports once its own rule exists.
 EOF
   if [ "$ACTIVITY_RULES" = no ]; then
     say "WARNING: no Activity Log reaches $WS (ACTIVITY_LOG_EXPORT=no and no subscription setting sends it there):"
@@ -677,26 +723,47 @@ stage_a() {
 }
 
 stage_b() {
-  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
+  if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] && [ -n "$ACT_FOREIGN" ]; then
+    say "B1 skipped: setting $ACT_FOREIGN (not this install's) already sends the Activity Log to $WS"
+  elif [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     step "B1 Activity Log export"
+    local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
     az deployment sub create $(S) -n "$ACT_NAME" -l "$LOC" -f "$ROOT/harness/azure/alerts/activity-log.bicep" \
       -p workspaceId="$WS_ID" settingName="$ACT_NAME" --query properties.provisioningState -o tsv
+    # Recorded so teardown deletes only an export this install created (3.3.0, I12).
+    [ -n "$had" ] || { put ACTIVITY_LOG_SETTING_CREATED yes; save_config; }
   fi
-  if [ "$(get ENTRA_EXPORT)" = yes ]; then
+  if [ "$(get ENTRA_EXPORT)" = yes ] && [ -n "$ENTRA_FOREIGN" ]; then
+    say "B2 skipped: Entra setting $ENTRA_FOREIGN (not this install's) already sends to $WS; it is never changed"
+  elif [ "$(get ENTRA_EXPORT)" = yes ]; then
     step "B2 Entra export (az rest PUT, tenant level, no elevated access needed)"
-    local body; body="$(mktemp)"
-    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" > "$body" <<'PY'
+    local body cur had; body="$(mktemp)"; cur="$(mktemp)"
+    had="$(export_target "$ENTRA_EXPORTS" "$ENTRA_NAME")"
+    # An existing setting keeps every category that is on (3.3.0, I12): the PUT replaces the whole
+    # setting, so a body with AuditLogs alone would switch off sign-in and risk logs tenant-wide.
+    if [ -n "$had" ]; then
+      az rest --method get --url "$ENTRA_URL" -o json > "$cur" 2>/dev/null \
+        || { rm -f "$body" "$cur"; die "B2: could not read Entra setting $ENTRA_NAME before changing it; nothing changed"; }
+    else printf '{}' > "$cur"; fi
+    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" "$cur" > "$body" <<'PY'
 import json, sys
-print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": [
-    {"category": "AuditLogs", "enabled": True},
-    {"category": "SignInLogs", "enabled": sys.argv[2] == "yes"}]}}))
+cur = json.load(open(sys.argv[3])) or {}
+logs = {l["category"]: dict(l) for l in (cur.get("properties") or {}).get("logs") or [] if l.get("category")}
+logs.setdefault("AuditLogs", {"category": "AuditLogs"})["enabled"] = True
+if sys.argv[2] == "yes":
+    logs.setdefault("SignInLogs", {"category": "SignInLogs"})["enabled"] = True
+else:
+    logs.setdefault("SignInLogs", {"category": "SignInLogs", "enabled": False})
+print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": list(logs.values())}}))
 PY
+    rm -f "$cur"
     if ! az rest --method put --url "$ENTRA_URL" --body @"$body" --query name -o tsv; then
       say "   Entra export failed. Needs Security Administrator or Global Administrator. SignInLogs need Entra ID P1."
       say "   Portal: Entra admin centre > Monitoring and health > Diagnostic settings (harness/docs/SETUP-GUIDE.md 2.3)."
       rm -f "$body"; return 1
     fi
     rm -f "$body"
+    [ -n "$had" ] || { put ENTRA_SETTING_CREATED yes; save_config; }
   fi
 }
 
@@ -959,13 +1026,14 @@ set_schema_other_repos() {  # every other repo with a credential on the identity
 # ------------------------------------------------------------------------------------- more repos
 add_repo() {
   # One more product repo on an existing install: its own federated credential on the existing
-  # identity, its GitHub environment and the five variables. No Azure resource is (re)deployed, so
-  # nothing pages and no action group re-sends its "you were added" message.
+  # identity, its GitHub environment and the five variables. No Azure resource is (re)deployed and no
+  # action group re-sends its "you were added" message. The federated credential write is one of the
+  # operations W-4 watches (3.3.0, I14): it pages once.
   [ -f "$CONFIG" ] || die "--add-repo needs the answers of the existing install: $CONFIG not found (use --config FILE)"
   load_config "$CONFIG"
+  place_subscription
   derive
   REPO="$ADD_REPO"
-  [ -n "$(get TENANT_ID)" ] || put TENANT_ID "$(az account show --subscription "$SUB" --query tenantId -o tsv)"
   step "Plan: add $REPO to the install in $RG (subscription $SUB)"
   CLIENT_ID="$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)"
   [ -n "$CLIENT_ID" ] || die "identity $ID_NAME not found in $RG: run setup.sh for the first repo first"
@@ -981,6 +1049,8 @@ add_repo() {
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge 2 ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
+ Side effect: rule W-4 (page) reports the new federated credential once (a new credential on the
+ GitHub identity is one way to write rows as the harness). Tell the on-call person first.
  The missed-run rules watch the workspace, not each repo: while one repo still sends rows, another that
  stops is not reported by them.
 PLAN
@@ -1031,6 +1101,7 @@ adopt() {
   step "Adopt: names of the install in $RG (subscription $SUB)"
   print_names
   say "    Activity Log export: $ACT_NAME   Entra export: $ENTRA_NAME"
+  [ -z "$ACT_FOREIGN$ENTRA_FOREIGN" ] || say "    Not this install's, read only (never changed or deleted): ${ACT_FOREIGN:+Activity Log setting $ACT_FOREIGN }${ENTRA_FOREIGN:+Entra setting $ENTRA_FOREIGN}"
   say "    Retention: workspace $(get RETENTION_DAYS) days, HarnessResults_CL $(get HARNESS_TABLE_RETENTION_DAYS) days"
   [ -z "${ADOPTED// /}" ] && say "NOTE: no resource of an install from before 3.2.0 found in $RG; the names above are the derived ones."
   [ -z "$NAME_PROBLEMS" ] || die "names are not clear:$NAME_PROBLEMS"
@@ -1040,9 +1111,7 @@ adopt() {
 }
 
 collect_adopt_place() {
-  if [ -z "$(get SUBSCRIPTION_ID)" ]; then put SUBSCRIPTION_ID "$(az account show --query id -o tsv 2>/dev/null || true)"; fi
-  [ -n "$(get SUBSCRIPTION_ID)" ] || die "no subscription: az login, or set SUBSCRIPTION_ID in $CONFIG"
-  [ -n "$(get TENANT_ID)" ] || put TENANT_ID "$(az account show --subscription "$(get SUBSCRIPTION_ID)" --query tenantId -o tsv)"
+  place_subscription
   put_default WORKSPACE_MODE new
   if [ -z "$(get RESOURCE_GROUP)" ]; then
     [ "$NOASK" = 1 ] && die "RESOURCE_GROUP is missing in $CONFIG (no terminal to ask)"
@@ -1057,23 +1126,45 @@ collect_adopt_place() {
 # harness resources in it.
 teardown_mode() {
   RG_TAG="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.harness]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
-  TEARDOWN_MODE=resources
+  TEARDOWN_MODE=resources; FOREIGN_RESOURCES=""
   if [ "$(get WORKSPACE_MODE)" != existing ]; then
     case " $RG_TAG " in *" harness-setup "*|*" setup "*) TEARDOWN_MODE=group ;; esac
+  fi
+  # 3.3.0 (M25): the group goes only when everything in it is this install's (tag harness-install).
+  # Anything else someone put there since, or a listing that fails, keeps the group: only the
+  # harness resources are removed.
+  if [ "$TEARDOWN_MODE" = group ]; then
+    local all
+    if ! all="$(az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\"]" -o tsv 2>/dev/null)"; then
+      TEARDOWN_MODE=resources; FOREIGN_RESOURCES="(the group's resources could not be listed)"
+    else
+      FOREIGN_RESOURCES="$(printf '%s\n' "$all" | awk -F'\t' -v stem="$STEM" 'NF && $4 != stem {printf "%s ", $1}')"
+      [ -z "$FOREIGN_RESOURCES" ] || TEARDOWN_MODE=resources
+    fi
   fi
 }
 # The harness resources: anything tagged with this install, and the names from before 3.2.0 (no
 # tags) of the types the harness creates only. Filtered here, not in a --query, so no name from
 # setup.env can change the selection.
 teardown_ids() {
+  # 3.3.0 (M25): the tag harness-install=<stem>, or the exact names an install from before 3.2.0
+  # used (LEGACY_RULES, the action groups and Logic Apps in setup.env and their old defaults).
+  # Never a prefix: a team's own alert called harness-api-latency stays.
+  local rules ags las
+  rules="$(echo $LEGACY_RULES | tr '[:upper:]' '[:lower:]')"
+  ags="$(lc "$(get AG_PAGE_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) ag-harness-page ag-harness-page-backup ag-harness-notify")"
+  las="$(lc "$(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) la-harness-teams la-harness-escalation")"
   az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\"]" -o tsv 2>/dev/null | awk -F'\t' \
-    -v stem="$STEM" -v dcr="$(lc "$DCR_NAME")" -v idn="$(lc "$ID_NAME")" -v dash="$(lc "$DASHBOARD")" -v dash_h="$(lc "$DASH_HEALTH")" -v dash_a="$(lc "$DASH_ACTIVITY")" -v keepws="$(get WORKSPACE_MODE)" '
+    -v stem="$STEM" -v dcr="$(lc "$DCR_NAME")" -v idn="$(lc "$ID_NAME")" -v dash="$(lc "$DASHBOARD")" -v dash_h="$(lc "$DASH_HEALTH")" -v dash_a="$(lc "$DASH_ACTIVITY")" -v keepws="$(get WORKSPACE_MODE)" \
+    -v rules="$rules" -v ags="$ags" -v las="$las" '
+    BEGIN { n = split(rules, a, " "); for (i = 1; i <= n; i++) R[a[i]] = 1
+            n = split(ags, a, " "); for (i = 1; i <= n; i++) G[a[i]] = 1
+            n = split(las, a, " "); for (i = 1; i <= n; i++) L[a[i]] = 1 }
     { n = tolower($1); t = tolower($2); sel = 0
       if ($4 == stem) sel = 1
-      if (n ~ /^harness-/ && (t == "microsoft.insights/scheduledqueryrules" || t == "microsoft.insights/metricalerts")) sel = 1
-      if (n ~ /^wt-harness-/ && t == "microsoft.insights/webtests") sel = 1
-      if (n ~ /^ag-harness-/ && t == "microsoft.insights/actiongroups") sel = 1
-      if (n ~ /^la-harness-/ && t == "microsoft.logic/workflows") sel = 1
+      if ((n in R) && t == "microsoft.insights/scheduledqueryrules") sel = 1
+      if ((n in G) && t == "microsoft.insights/actiongroups") sel = 1
+      if ((n in L) && t == "microsoft.logic/workflows") sel = 1
       if ((n == "dcr-harness-results" || n == dcr) && t == "microsoft.insights/datacollectionrules") sel = 1
       if (n == idn && t == "microsoft.managedidentity/userassignedidentities") sel = 1
       if ((n == dash || n == dash_h || n == dash_a) && t == "microsoft.dashboard/dashboards") sel = 1
@@ -1081,18 +1172,34 @@ teardown_ids() {
       if (sel) print $3 }'
 }
 
+teardown_repos() {  # GITHUB_REPO and every repo with a federated credential on the identity (read before it is deleted)
+  { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
+}
+created_export() {  # created_export activity|entra: setup created this export (3.3.0, I12)
+  # Recorded at creation; an export with this install's own per-install name (diag-<stem>-...) is
+  # also its own, from before the record existed.
+  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] || [ "$ACT_NAME" = "$(export_name activity)" ]
+  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] || [ "$ENTRA_NAME" = "$(export_name entra)" ]; fi
+}
 teardown() {
   teardown_mode
   step "Teardown plan$( [ "$DRY" = 1 ] && echo ' (dry run: nothing is deleted)')"
   cat <<EOF
- 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS
- 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS
+ 1 Entra diagnostic setting $ENTRA_NAME (tenant level): $(get ENTRA_EXPORT), only if it sends to $WS and this install created it
+ 2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it
  3 Subscription-scope role assignments of the escalation Logic App identity
- 4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the names from before 3.2.0 of the harness resource types: rules, action groups, Logic Apps, web tests, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)')")
- 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $REPO: $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environment is kept)
+ 4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG; every resource in it carries harness-install=$STEM)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the exact names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ -n "$FOREIGN_RESOURCES" ] && echo " (it also holds resources that are not this install's: $FOREIGN_RESOURCES)" || { [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)'; })")
+ 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environments are kept)
 EOF
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing deleted."; exit 0; }
-  confirm "Delete these? Type the resource group name to confirm" "$RG"
+  # 3.3.0 (M25): --yes does not skip this; unattended, the group name comes from --confirm-group.
+  if [ "$YES" = 1 ]; then
+    [ "$CONFIRM_GROUP" = "$RG" ] || die "teardown with --yes needs --confirm-group $RG (the resource group name); nothing deleted"
+  else
+    local ans; printf '%s [%s]: ' "Delete these? Type the resource group name to confirm" "" > "$TTY"; IFS= read -r ans < "$TTY" || ans=""
+    [ "$ans" = "$RG" ] || die "not confirmed; nothing deleted"
+  fi
+  local repos; repos="$(teardown_repos)"
   # Only a setting that sends to this install's workspace: never another install's export.
   local t
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
@@ -1101,6 +1208,7 @@ EOF
     if [ "$t" = "-" ]; then :
     elif [ -z "$t" ]; then say "$ENTRA_NAME: not found (or no rights to read it)"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ENTRA_NAME: kept, it sends to another workspace ($t)"
+    elif ! created_export entra; then say "$ENTRA_NAME: kept, this install did not create it (ENTRA_SETTING_CREATED is not yes)"
     else az rest --method delete --url "$ENTRA_URL" -o none && say "deleted $ENTRA_NAME" || say "$ENTRA_NAME: not deleted (no rights)"; fi
   fi
   if [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
@@ -1109,6 +1217,7 @@ EOF
     if [ "$t" = "-" ]; then :
     elif [ -z "$t" ]; then say "$ACT_NAME: not found"
     elif [ "$(lc "$t")" != "$(lc "$WS_ID")" ]; then say "$ACT_NAME: kept, it sends to another workspace ($t)"
+    elif ! created_export activity; then say "$ACT_NAME: kept, this install did not create it (ACTIVITY_LOG_SETTING_CREATED is not yes)"
     else az monitor diagnostic-settings subscription delete $(S) -n "$ACT_NAME" --yes -o none && say "deleted $ACT_NAME" || say "$ACT_NAME: not deleted"; fi
   fi
   local la_pid
@@ -1126,8 +1235,13 @@ EOF
     az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
   fi
   if [ "$KEEP_GITHUB" = 0 ]; then
-    for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
-      gh variable delete "$v" --repo "$REPO" 2>/dev/null || true
+    # Every connected repo (3.3.0, M25): a repo added with --add-repo would otherwise keep trying to
+    # log in to an identity that is gone.
+    local r
+    for r in $repos; do
+      for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
+        gh variable delete "$v" --repo "$r" 2>/dev/null || true
+      done
     done
   fi
   say "Teardown done. The answers file $CONFIG is kept."
