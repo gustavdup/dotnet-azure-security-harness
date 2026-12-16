@@ -83,6 +83,14 @@ class CodeownersFloorTests(unittest.TestCase):
         self.assertIn("no CODEOWNERS", r.detail)
         self.assertEqual(V.summarise(rows)["status"], V.FAIL)
 
+    def test_no_file_and_no_contents_access_is_infra(self):
+        def m(r):
+            r.pop(CO)
+            r.pop(f"{B}/contents/?ref=main")
+        r = row(run(base_cfg(), m), "codeowners.floor")
+        self.assertEqual(r.status, V.INFRA)
+        self.assertIn("Contents: read", r.detail)
+
     def test_root_location_is_read(self):
         def m(r):
             r[f"{B}/contents/CODEOWNERS?ref=main"] = r.pop(CO)

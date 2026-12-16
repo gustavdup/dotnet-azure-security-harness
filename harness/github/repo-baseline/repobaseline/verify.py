@@ -49,6 +49,7 @@ PERMISSIONS = [
     ("/private-vulnerability-reporting", "Administration: read"),
     ("/rulesets", "Administration: read"),
     ("/actions/permissions", "Administration: read"),
+    ("/contents/", "Contents: read"),
 ]
 
 
@@ -733,6 +734,13 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> R
             k, w = classify(r, True, f"{base}/contents/{loc}")
             return Row(rid, INFRA, f"{loc}: {w or 'unexpected response'}")
     if text is None:
+        # 404 at every location: absent only if the token can read the repo's files at all (a token
+        # without Contents: read may get 404 on a private repo); else INFRA, never a guess.
+        root = runner.get(f"{base}/contents/?ref={default_branch}")
+        if not root.ok:
+            k, w = classify(root, False, f"{base}/contents/")
+            return Row(rid, INFRA, f"cannot read the repo's files to find CODEOWNERS: {w or 'HTTP ' + str(root.status)}; "
+                                   "give the token the fine-grained permission 'Contents: read'")
         return gap("no CODEOWNERS on the default branch (.github/, root or docs/): code owner review binds "
                    "to nothing, so a change to the workflows needs no code owner")
     cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")

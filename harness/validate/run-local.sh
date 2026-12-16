@@ -22,6 +22,13 @@ DOTNET_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
 # harnesslib/ or json.py in the repo is never imported (the workflows' B1 rule).
 export PYTHONPATH="$HARNESS_HOME/lib" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 HARNESS_HOME HARNESS_REPO_ROOT="$REPO" \
   HARNESS_RESULTS_DIR="$OUT/results" HARNESS_FINDINGS_DIR="$OUT/findings"
+# The repo's own settings (app.yml, rollout.yml, suppressions.yml, ...): .harness/, or the overlay's
+# harness/config/. Harness-owned files (checks.yml, rules, pins) always come from HARNESS_HOME.
+if [ -z "${HARNESS_SETTINGS_DIR:-}" ]; then
+  if [ -d "$REPO/.harness" ]; then HARNESS_SETTINGS_DIR=.harness
+  elif [ -d "$REPO/harness/config" ]; then HARNESS_SETTINGS_DIR=harness/config; fi
+fi
+[ -n "${HARNESS_SETTINGS_DIR:-}" ] && export HARNESS_SETTINGS_DIR
 # Scanner images: the same pins as the workflows, from harness/images/<tool>/Dockerfile.
 pins=$("$PY" -P -m harnesslib image-pins) || { echo "scanner image pins unreadable" >&2; exit 3; }
 eval "$(printf '%s\n' "$pins" | sed -n 's/^\([A-Z_]*_IMAGE\)=\(.*\)$/\1="\2"/p')"
@@ -46,6 +53,15 @@ h start PR-02; h start PR-05
 extra=(); diff=()
 if [ -n "$BASE" ]; then extra=(--baseline-commit "$(git -C "$REPO" rev-parse "$BASE")"); diff=(--diff-aware); fi
 # The harness's root .semgrepignore (no default ignore list) and the gate's flags (3.3.0 fix A2, I16).
+# The repo is the user's own checkout: put back its .semgrepignore (or remove ours) when the script ends.
+if git -C "$REPO" ls-files --error-unmatch .semgrepignore >/dev/null 2>&1; then
+  trap 'git -C "$REPO" checkout -q -- .semgrepignore' EXIT
+elif [ -e "$REPO/.semgrepignore" ]; then
+  cp -p "$REPO/.semgrepignore" "$OUT/tools/semgrepignore.saved"
+  trap 'cp -p "$OUT/tools/semgrepignore.saved" "$REPO/.semgrepignore"' EXIT
+else
+  trap 'rm -f "$REPO/.semgrepignore"' EXIT
+fi
 h semgrep-ignorefile --dir "$REPO" || exit 3
 docker run --rm -v "$REPO":/src -v "$HARNESS_HOME":/harness:ro -v "$OUT/tools":/out -w /src "$SEMGREP_IMAGE" sh -c \
   'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules \

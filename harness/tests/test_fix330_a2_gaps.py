@@ -29,11 +29,17 @@ RUN_LOCAL = HARNESS / "validate" / "run-local.sh"
 CA = yaml.safe_load((HARNESS / "config" / "guard.yml").read_text())["ca_security_rule_pattern"]
 
 
-def parse(tmp_path, errors=(), skipped=(), scanned=("src/a.cs",), diff_aware=True):
+def parse(tmp_path, errors=(), skipped=(), scanned=("src/a.cs",), diff_aware=True, sources=None):
+    """sources: repo-relative path -> text, written under tmp_path/repo and read back as Semgrep's input."""
+    repo = tmp_path / "repo"
+    for rel, text in (sources or {}).items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text)
+    repo.mkdir(exist_ok=True)
     rep = tmp_path / "semgrep.json"
     rep.write_text(json.dumps({"results": [], "errors": list(errors),
                                "paths": {"scanned": list(scanned), "skipped": list(skipped)}}))
-    return S.parse_semgrep(rep, diff_aware, set(), set())
+    return S.parse_semgrep(rep, diff_aware, set(), set(), read_source=S.read_repo_file(repo))
 
 
 def span(line, col, end_line, end_col):
@@ -98,30 +104,63 @@ def test_workflows_write_the_ignore_file_before_semgrep(name):
 # --------------------------------------------------------------------------- partial parsing
 
 
-def test_small_spans_are_a_note(tmp_path):
-    # Shapes from Semgrep 1.188.0: a primary constructor line, a list pattern, the `$` of a raw string.
-    errors = [partial("src/B.cs", span(2, 1, 2, 34)), partial("src/C.cs", span(6, 45, 6, 53)),
-              partial("src/Q.cs", span(4, 52, 4, 53))]
-    skipped = [{"path": p, "reason": "analysis_failed_parser_or_internal_error"} for p in ("src/B.cs", "src/C.cs", "src/Q.cs")]
-    out = parse(tmp_path, errors=errors, skipped=skipped)
+# Real Semgrep 1.188.0 shapes: the source line, and the span it reported on it.
+PRIMARY_CTOR = "using System.Data.SqlClient;\npublic class Svc(SqlConnection c)\n{\n}\n"
+LIST_PATTERN = "class C {\n  void N(object o) { if (o is [_, .. var rest]) { } }\n}\n"
+PARTIAL_CLASS = "var app = 1;\npublic partial class Program\n"
+RAW_DOLLAR = ('class Repo {\n  object C(DbContext db, string name) {\n'
+              '    return db.Database.ExecuteSqlRaw($$"""SELECT * FROM T WHERE N = \'{{name}}\'""");\n  }\n}\n')
+
+
+def test_small_spans_without_strings_are_a_note(tmp_path):
+    errors = [partial("src/B.cs", span(2, 1, 2, 34)), partial("src/C.cs", span(2, 32, 2, 40)),
+              partial("src/P.cs", span(2, 1, 2, 29))]
+    skipped = [{"path": p, "reason": "analysis_failed_parser_or_internal_error"} for p in ("src/B.cs", "src/C.cs", "src/P.cs")]
+    out = parse(tmp_path, errors=errors, skipped=skipped,
+                sources={"src/B.cs": PRIMARY_CTOR, "src/C.cs": LIST_PATTERN, "src/P.cs": PARTIAL_CLASS})
     assert out["PR-02-HX"].status == "PASS", out["PR-02-HX"]
     assert "partly parsed" in out["PR-02-HX"].detail and "src/B.cs" in out["PR-02-HX"].detail
 
 
+def test_one_character_raw_string_span_is_not_scanned(tmp_path):
+    """Semgrep 1.188.0 reports the `$` of `$$\"\"\"...{{name}}...\"\"\"` as a 1-character span; the
+    SQL injection in it was missed in one live file (another file with the same line was caught). A
+    size cap alone would call it a note."""
+    out = parse(tmp_path, errors=[partial("src/Repo.cs", span(3, 38, 3, 39))],
+                skipped=[{"path": "src/Repo.cs", "reason": "analysis_failed_parser_or_internal_error"}],
+                sources={"src/Repo.cs": RAW_DOLLAR})
+    for c in ("PR-02", "PR-02-HX", "PR-05"):
+        assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
+
+
 @pytest.mark.parametrize("spans", [
-    [span(10, 1, 14, 2)],                          # several lines no rule saw
-    [span(10, 1, 10, 1 + S.SEMGREP_PARTIAL_MAX_CHARS + 1)],
-    [span(3, 1, 3, 5), span(20, 1, 25, 1)],        # one small, one large
+    [span(1, 1, 3, 2)],                            # several lines no rule saw
+    [span(1, 1, 1, 1 + S.SEMGREP_PARTIAL_MAX_CHARS + 1)],
+    [span(1, 1, 1, 5), span(2, 1, 3, 1)],          # one small, one large
+    [span(9, 1, 9, 3)],                            # a line the file does not have
     [],                                            # no span listed: size unknown
 ])
 def test_large_or_unknown_spans_are_not_scanned(tmp_path, spans):
     e = partial("src/Repo.cs", *spans)
     if not spans:
         e.pop("spans")
-    out = parse(tmp_path, errors=[e], skipped=[{"path": "src/Repo.cs", "reason": "analysis_failed_parser_or_internal_error"}])
+    out = parse(tmp_path, errors=[e], skipped=[{"path": "src/Repo.cs", "reason": "analysis_failed_parser_or_internal_error"}],
+                sources={"src/Repo.cs": "x" * 200 + "\n" + "y" * 200 + "\n" + "z\n"})
     for c in ("PR-02", "PR-02-HX", "PR-05"):
         assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
         assert "src/Repo.cs" in out[c].detail
+
+
+@pytest.mark.parametrize("text", ['"a"', "'a'", "a + b", "$x", "@x", "`x`"])
+def test_small_span_holding_a_string_or_concatenation_is_not_scanned(tmp_path, text):
+    out = parse(tmp_path, errors=[partial("src/A.cs", span(1, 1, 1, 1 + len(text)))],
+                sources={"src/A.cs": text + "\n"})
+    assert out["PR-02-HX"].status == "INFRA", (text, out["PR-02-HX"])
+
+
+def test_unreadable_source_is_not_scanned(tmp_path):
+    out = parse(tmp_path, errors=[partial("src/Gone.cs", span(1, 1, 1, 5))])
+    assert out["PR-02"].status == "INFRA"
 
 
 def test_partial_parse_error_level_is_not_scanned(tmp_path):

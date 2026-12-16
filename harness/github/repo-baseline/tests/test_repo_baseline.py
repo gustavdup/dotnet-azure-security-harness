@@ -530,6 +530,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
         r[f"{b}/actions/variables/{name}"] = Response(200, {"name": name, "value": value})
     # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
     r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
+    r[f"{b}/contents/?ref=main"] = Response(200, [{"name": "README.md", "type": "file"}])
     return r
 
 

@@ -410,10 +410,12 @@ NuGet Audit and the analysers always see the whole tree.
 Semgrep scans every tracked C# file, test projects included: the harness writes its own root
 `.semgrepignore` before each scan, which turns Semgrep's default ignore list (`test/`, `tests/`,
 `build/`, `vendor/` and others, at any depth) off (3.3.0). A C# file Semgrep still leaves out (too
-big, timed out, a `.semgrepignore` of the pull request, or a parse failure larger than one line of
-80 characters) makes PR-02, PR-02-HX and PR-05 INFRA `semgrep_file_not_scanned`, never a pass. A
-small unparsed span (a primary constructor, a list pattern) is a note in the detail: Semgrep scanned
-the rest of the file. Findings in test code are findings; except one through `suppressions.yml`.
+big, timed out, a `.semgrepignore` of the pull request, or code it could not parse) makes PR-02,
+PR-02-HX and PR-05 INFRA `semgrep_file_not_scanned`, never a pass. The one exception is a small
+unparsed span: one line, at most 80 characters, no quote, `$`, `@`, `+` or backtick in it (a
+primary constructor header, a list pattern). That is a note in the detail: Semgrep scanned the rest
+of the file. A `$$"""...{{x}}..."""` raw string is a 1-character span (`$`) whose contents Semgrep
+did not always see in testing, so it is not scanned. Findings in test code are findings; except one through `suppressions.yml`.
 
 **PR-02-HX** ("Injection flaws", always blocks) is the harness's own Semgrep rules (`harness-*`
 other than the ABP guard, today `harness-efcore-raw-sql-concatenation`: SQL text built from
@@ -947,7 +949,7 @@ applies: with one required approval, someone must still approve each pull reques
 
 **Reader tokens.** One token is enough for every reader in the nightly: a fine-grained personal
 access token (or a GitHub App) on this repo with these repository permissions, all **Read**:
-Administration, Metadata, Variables, Environments, Actions, Issues, Webhooks, Code scanning alerts, Secret
+Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret
 scanning alerts, Dependabot alerts (SETUP-GUIDE 1.2). Store it as the secret `BASELINE_TOKEN` on
 the `harness-main` environment (`gh secret set BASELINE_TOKEN --env harness-main`; a repository
 secret works too); `ESTATE_READER_TOKEN` is only needed if
