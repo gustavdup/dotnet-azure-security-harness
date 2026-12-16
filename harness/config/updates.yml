@@ -5,8 +5,10 @@
 #   kind: harness   the harness's own pins (GitHub Actions, harness Python packages, scanner
 #                   images). Version and security updates always on, on `schedule`, grouped.
 #   kind: app       the team's own packages (NuGet, npm). The team chooses per ecosystem:
-#     app_version_updates:  off | weekly | monthly   default off. A version update can break the
-#                           app, so whether and how often they arrive is the team's call. Off sets
+#     app_version_updates:  off | weekly | monthly   default weekly (3.3.1; off before). Without
+#                           version updates nothing proposes the major upgrade a security fix
+#                           can need. A version update can break the app, so whether and how
+#                           often they arrive is the team's call; this repo keeps them off. Off sets
 #                           open-pull-requests-limit: 0 in dependabot.yml (GitHub: "prevent version
 #                           updates for a given package-ecosystem"); security updates still come.
 #     app_security_updates: on                       default on: one grouped pull request per
@@ -72,7 +74,7 @@ semgrep_rules: live
 schedule:
   interval: daily                 # harness pins: a fix is proposed as soon as the cooldown allows (3.2.0)
   time: "06:00"
-  timezone: Africa/Johannesburg
+  timezone: UTC
   cooldown_days: 7
   open_pull_requests_limit: 5     # harness jobs
   app_open_pull_requests_limit: 3 # app jobs, when their version updates are on

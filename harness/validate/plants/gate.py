@@ -30,7 +30,8 @@ HERE = Path(__file__).resolve().parent
 PY = Path(sys.executable)
 FIXTURES = HERE / "fixtures"
 # The placeholder harness repo the simulated product repo calls (never a real repo name).
-SOURCE = "example-owner/dotnet-security-harness"
+PLACEHOLDER_SOURCE = "example-owner/dotnet-security-harness"
+SOURCE = PLACEHOLDER_SOURCE   # set in main() by derive_source()
 SIM_SHA = "1" * 40
 # The day the scenario dates below were written. Dates in a scenario's .harness files are moved by
 # (today - SNAPSHOT) days, so windows such as warn-until (at most 90 days ahead) and suppression
@@ -1066,6 +1067,22 @@ SCENARIOS = {
 }
 
 
+def derive_source(tree: Path, override: str = "") -> str:
+    """The approved harness source the simulated callers name and the fake image's SOURCE file holds.
+    --source wins. Else a release commit's pinned image (HARNESS_IMAGE in the shipped pr-gate.yml, set
+    by pin-image.sh as ghcr.io/<owner>/<repo>:<tag>@sha256:...) names it, the same value release.yml
+    writes into the image's SOURCE file; so the suite passes on the exact tagged commit. Else the
+    placeholder (a development tree has no pinned image)."""
+    if override:
+        return override
+    wf = tree / ".github/workflows/pr-gate.yml"
+    if wf.is_file():
+        m = re.search(r"^\s*HARNESS_IMAGE:\s*'?ghcr\.io/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+):", wf.read_text(encoding="utf-8"), re.M)
+        if m:
+            return m.group(1)
+    return PLACEHOLDER_SOURCE
+
+
 def build_sim(tree: Path, dest: Path) -> None:
     """The simulated product repo: the tree's fixture-app, its settings templates as .harness/, its
     caller templates pinned to a placeholder harness repo, and its Dependabot template. Built from
@@ -1305,11 +1322,12 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
 
 
 def main():
-    global TREE, WORK
+    global TREE, WORK, SOURCE
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", required=True)
     ap.add_argument("--only", default="", help="comma-separated scenario names")
     ap.add_argument("--work", default=str(WORK), help="scratch folder (default: %(default)s)")
+    ap.add_argument("--source", default="", help="approved harness source the plants use (default: from the pinned image, else a placeholder)")
     ap.add_argument("--keep", action="store_true", help="keep the fake harness image of each run")
     ap.add_argument("--list", action="store_true", help="print the scenario names and exit")
     a = ap.parse_args()
@@ -1322,6 +1340,7 @@ def main():
         sys.exit(f"unknown scenario: {', '.join(unknown)}")
     names = [n for n in SCENARIOS if not only or n in only]
     TREE, WORK = Path(a.tree).resolve(), Path(a.work).resolve()
+    SOURCE = derive_source(TREE, a.source)
     if (WORK / "sim").exists():
         shutil.rmtree(WORK / "sim")
     WORK.mkdir(parents=True, exist_ok=True)

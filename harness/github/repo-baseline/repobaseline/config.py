@@ -40,6 +40,12 @@ FLOOR_ACTIONS = {"default_workflow_permissions": ("read",), "can_approve_pull_re
 # codeowners.floor (verify, each must have a real owner) and for the security owner's rows in the
 # CODEOWNERS block init writes (R2-M3: the security owner alone owns them).
 SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml")
+# Every other file in the settings folder that decides what the gate scans or how it judges (3.3.1, G4):
+# app.yml (solution, infra_dir, test projects), guard.yml, owners.yml, the update and estate settings,
+# and the scanner baselines. codeowners.floor needs a real owner for each, so a CODEOWNERS that names
+# only SETTINGS_FILES does not pass. init owns them through its /<settings>/ line.
+SETTINGS_SCOPE_FILES = ("app.yml", "guard.yml", "owners.yml", "updates.yml", "estate.yml", "stack-manifest.yml",
+                        "baselines/checkov.baseline.json", "baselines/semgrep.baseline.json")
 # The environment that holds the harness secrets and the Azure identity: main only.
 HARNESS_ENV = "harness-main"
 MAX_ENV_REVIEWERS = 6  # GitHub limit for required reviewers per environment
@@ -118,14 +124,16 @@ DEFAULTS: dict = {
         "block_update": True,
         "block_deletion": True,
         "block_force_push": True,
-        "restrict_creation": False,
+        # On by default (3.3.1, item 15): only a repo admin creates a release tag.
+        "restrict_creation": True,
         # Creation lives in its own ruleset (3.3.0 final round, R2-I4): a bypass actor covers every
         # rule of its ruleset, so the update, deletion and force-push ruleset never has one.
         "creation_name": "baseline-release-tag-creation",
         # true (needs restrict_creation): the Repository admin role is the only bypass actor of the
         # creation ruleset, so only a repo admin can create a matching tag. Nobody, the admin
-        # included, can move or delete one.
-        "admin_bypass": False,
+        # included, can move or delete one. When the config does not set it, it follows
+        # restrict_creation (parse_config), so restrict_creation = false alone still loads.
+        "admin_bypass": True,
     },
     "environments": {},
     # Issue and pull request labels. The required set is every label in [[labels.label]] plus
@@ -184,6 +192,9 @@ def parse_config(raw: dict, dependabot_text: str | None = None) -> dict:
     dependabot_text: the content of labels.dependabot_file, if it was found (load_config reads it).
     """
     cfg = _merge(DEFAULTS, raw)
+    if "admin_bypass" not in (raw.get("tag_ruleset") or {}):
+        # Without a creation ruleset there is nothing to bypass; the default follows restrict_creation.
+        cfg["tag_ruleset"]["admin_bypass"] = cfg["tag_ruleset"]["restrict_creation"] is True
     cfg["environments"] = {
         name: _merge(ENV_DEFAULTS, env or {}) for name, env in cfg.get("environments", {}).items()
     }

@@ -52,8 +52,10 @@ replaces the configured sinks), `--feed ID` (repeatable, also switches on a
 disabled feed), `--state-dir`, `--result-file`, `--summary-json`, `--config`,
 `--manifest`, `--rules`, `--decisions` (`advisory-decisions.yml`: a decided
 match stops escalating), `--open-items` (where to write the open items for the
-notify step). The workflow (`.github/workflows/advisory-watch.yml`) always
-passes `--baseline-if-missing`, `--decisions` and `--open-items`.
+notify step), `--tracked-file` (the tracked items and their fixed due times;
+default `tracked.json` in the state dir). The workflow
+(`.github/workflows/advisory-watch.yml`) always passes `--baseline-if-missing`,
+`--decisions`, `--open-items` and `--tracked-file`.
 
 Exit codes follow the harness contract: `0` run completed (status PASS, FAIL
 for new matches, which the watch reports but never blocks on, or BASELINE:
@@ -110,10 +112,16 @@ For each advisory and each component:
 
 Special cases:
 
-- KEV matches are strict: vendor plus product. For KEV entries filed under
-  "Multiple Products", the entry's own text is offered as the product name, so
-  an unanchored pattern such as `\bFortiOS\b` names it, but the vendor must
-  still match exactly. Switch off with `multiple_products_text_match: false`.
+- KEV matches need the vendor plus the product. The product is the component's
+  `products` list or its `kev_product_patterns` (CISA's own spelling, for
+  example "FortiOS and FortiProxy"). For KEV entries filed under "Multiple
+  Products", the entry's own text is offered as the product name, so an
+  unanchored pattern such as `\bFortiOS\b` names it, but the vendor must still
+  match exactly. Switch off with `multiple_products_text_match: false`.
+- KEV also joins on CVE: a KEV entry whose CVE already matched a component
+  through another feed (this run or an earlier one) is a KEV match for that
+  component, whatever CISA calls the product. It alerts and pages like any KEV
+  match.
 - ABP release notes that use security words are reported with confidence
   capped at low: a release is a hint, not an advisory.
 - Feeds whose items are all scoped (GitHub advisories, dotnet issues with a
@@ -144,17 +152,26 @@ code: a `page_when` rule without `kev: true` is a configuration error. A match *
 |---|---|---|
 | `critical-internet-facing` | Severity critical, the component is `internet_facing: true`, high confidence | still open after 24 hours (with Azure) |
 
-"Open" means no decision yet in `<settings>/advisory-decisions.yml` (advisory id, component id,
-`affected` or `not_affected`, owner, date; template in `harness/templates/settings/`). A decision
+"Open" means no decision in force in `<settings>/advisory-decisions.yml` (advisory id, component
+id, `affected` or `not_affected`, owner, `approved_by` (a second person, not the owner), date and
+`expires` (at most 365 days after the date); template in `harness/templates/settings/`). A decision
 covers one advisory id on one component, as the feed names it: the same CVE seen through MSRC
 (`CVE-...`), GitHub advisories (`GHSA-...`) and dotnet announcements is three open items and needs
 three decisions. A decision for a KEV page changes nothing (pages are not tracked). From the run
 that first sees such a match, every run writes it to `advisory-open-items.json` in the run archive
 with a fixed `due` (first seen plus the hours above). The notify step sends it to
 `HarnessResults_CL` as an `advisory_item` row (state Open), so the Azure overdue rule escalates it
-once `due` passes. A decision sends it once more as Resolved and ends the tracking. The item stays
-open after the advisory leaves the feed's window, and a baseline never absorbs it. A malformed
-decisions file is a configuration error (ERROR), never read as "no decisions".
+once `due` passes. A decision sends it once more as Resolved; the item then stays quiet while the
+decision holds. When the decision expires (or is removed) the item is Open again with a new `due`,
+even if the feed no longer lists the advisory. The item stays open after the advisory leaves the
+feed's window, and a baseline never absorbs it. A malformed decisions file, or a decision without
+an approver, with the owner as approver or without a bounded expiry, is a configuration error
+(ERROR), never read as "no decisions".
+
+The tracked items and their due times live in their own file (`--tracked-file`), not in the watch
+state: the workflow keeps it in its own cache entry and saves it after every run. The watch state is
+saved only when notify delivered everything, so while delivery keeps failing every run starts from
+the same older state; the due time still does not move, and the overdue rule still fires.
 
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
@@ -245,10 +262,12 @@ because its `seen` mixed alerted and absorbed matches.
   the file the notify step reads, so "accepted" is not yet "delivered": the
   workflow saves the watch state only when notify delivered everything (notify
   exit 0, and the Azure login worked when Azure is on). A Teams outage, a failed
-  Azure login or Logs Ingestion call, or a page that reached no channel (no
-  Teams webhook and no Azure) leaves the state unsaved and the run red; the
-  next run finds the same matches and sends them again (a KEV page included),
-  so a match is not lost.
+  Azure login or Logs Ingestion call, or any alert that reached no channel (a
+  page, or a Teams-route match, with no Teams webhook and no Azure: 3.3.1)
+  leaves the state unsaved and the run red; the next run finds the same matches
+  and sends them again (a KEV page included), so a match is not lost. Without
+  Azure, `TEAMS_WEBHOOK_URL` is therefore required: with neither, every run
+  with a new match is red until one is set.
 - Notify records an alert as open per channel (Teams, Azure). It folds a
   repeat of an open alert to the `summary` route for a channel only after
   that channel took the first send, so a channel that missed the first send

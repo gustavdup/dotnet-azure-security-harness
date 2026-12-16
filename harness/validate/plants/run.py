@@ -53,13 +53,13 @@ def run_script(tree: Path, script: str, extra: list[str], log: Path) -> list[tup
     return rows
 
 
-def run_gate(tree: Path, names: list[str], jobs: int, work: Path, logs: Path) -> list[tuple[str, str, str]]:
+def run_gate(tree: Path, names: list[str], jobs: int, work: Path, logs: Path, source: str = "") -> list[tuple[str, str, str]]:
     chunks = [names[i::jobs] for i in range(jobs)] if jobs > 1 else [names]
     chunks = [c for c in chunks if c]
 
     def one(i_chunk):
         i, chunk = i_chunk
-        return run_script(tree, "gate.py", ["--only", ",".join(chunk), "--work", str(work / f"w{i}")], logs / f"gate-{i}.log")
+        return run_script(tree, "gate.py", ["--only", ",".join(chunk), "--work", str(work / f"w{i}"), *(["--source", source] if source else [])], logs / f"gate-{i}.log")
     with ThreadPoolExecutor(max_workers=len(chunks)) as ex:
         return [r for rows in ex.map(one, enumerate(chunks)) for r in rows]
 
@@ -72,6 +72,7 @@ def main() -> int:
     ap.add_argument("--only", default="", help="comma-separated gate scenario names (a partial run never passes)")
     ap.add_argument("--jobs", type=int, default=1, help="parallel gate workers (default 1; 3 on a laptop)")
     ap.add_argument("--work", default="", help="scratch folder (default: a new temporary folder)")
+    ap.add_argument("--source", default="", help="approved harness source for the gate plants (default: from the pinned image)")
     ap.add_argument("--report", default="", help="also write the summary to this file")
     a = ap.parse_args()
     tree = Path(a.tree).resolve()
@@ -97,7 +98,7 @@ def main() -> int:
         expected = [str(n) for n in manifest["suites"][s]]
         if s == "gate":
             names = [n for n in a.only.split(",") if n] or expected
-            rows = run_gate(tree, names, max(1, a.jobs), work, logs)
+            rows = run_gate(tree, names, max(1, a.jobs), work, logs, a.source)
             if a.only:
                 expected = names
         else:

@@ -63,6 +63,74 @@ def target_frameworks(project_texts: dict[str, str]) -> dict[str, list[str]]:
     return out
 
 
+_TFM_ELEM = re.compile(r"<(TargetFrameworks?|TargetFrameworkVersion)(?:\s[^>]*)?>([^<]*)</\1>")
+_PROP = re.compile(r"<([A-Za-z_][A-Za-z0-9_.-]{0,100})(?:\s[^>]*)?>([^<]{0,300})</\1>")
+_REF = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_.-]{0,100})\)")
+
+
+def _skip(p: Path) -> bool:
+    parts = set(p.parts)
+    return "bin" in parts or "obj" in parts or "node_modules" in parts
+
+
+def _props(texts) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for t in texts:
+        for m in _PROP.finditer(t):
+            if m.group(1) not in ("TargetFramework", "TargetFrameworks") or "$(" not in m.group(2):
+                out.setdefault(m.group(1), m.group(2).strip())
+    return out
+
+
+def _expand(value: str, props: dict[str, str]) -> str | None:
+    for _ in range(6):
+        if "$(" not in value:
+            return value
+        value = _REF.sub(lambda m: props.get(m.group(1), "\0"), value)
+        if "\0" in value:
+            return None
+    return None if "$(" in value else value
+
+
+def project_tfms(repo: Path, app_root: str = ".") -> tuple[dict[str, list[str]], list[str]]:
+    """({tfm: [project paths]}, [projects whose target framework could not be read]) for every
+    .csproj under app_root (3.3.1, R2-331-8). A project's TFM is its own <TargetFramework(s)>, or,
+    when it has none, one set in a Directory.Build.props or other .props file (under app_root, or
+    Directory.Build.props at the repo root); $(Property) references are expanded from the project
+    and those files. A project left with no TFM, or one that names an unknown property, is unresolved:
+    EST-02 and PR-09 never pass on the SDK pin alone."""
+    repo = Path(repo)
+    base = repo / app_root
+    props_files = [p for p in base.rglob("*.props") if not _skip(p.relative_to(repo))]
+    top = repo / "Directory.Build.props"
+    if top.is_file() and top not in props_files:
+        props_files.append(top)
+    props_texts = [p.read_text(encoding="utf-8", errors="replace") for p in props_files]
+    props_tfms = [(m.group(1), m.group(2)) for t in props_texts for m in _TFM_ELEM.finditer(t)]
+    out: dict[str, list[str]] = {}
+    unresolved: list[str] = []
+    for p in sorted(base.rglob("*.csproj")):
+        rel = p.relative_to(repo)
+        if _skip(rel):
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
+        elems = [(m.group(1), m.group(2)) for m in _TFM_ELEM.finditer(text)] or props_tfms
+        if not elems:
+            unresolved.append(f"{rel} (no TargetFramework)")
+            continue
+        known = _props(props_texts + [text])
+        for _name, raw in elems:
+            val = _expand(raw, known)
+            if val is None:
+                unresolved.append(f"{rel} ({raw.strip()[:60]})")
+                continue
+            for tfm in val.split(";"):
+                tfm = tfm.strip()
+                if _NET.match(tfm):
+                    out.setdefault(tfm, []).append(str(rel))
+    return out, unresolved
+
+
 def _channel(index: dict, channel: str) -> dict | None:
     try:
         rows = index["releases-index"]
@@ -155,8 +223,7 @@ def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: i
         pinned = read_global_json(gj.read_text(encoding="utf-8"))
     except MetadataError as exc:
         return Outcome("FAIL", "global_json_unreadable", 0, 1, new_findings=1, detail=str(exc))
-    projects = {str(p.relative_to(repo)): p.read_text(encoding="utf-8", errors="replace")
-                for p in (Path(repo) / app_root).rglob("*.csproj") if "/bin/" not in str(p) and "/obj/" not in str(p)}
+    tfms, unresolved = project_tfms(Path(repo), app_root)
     try:
         index = fetch_json(http_get, INDEX_URL)
         t = vtuple(pinned)
@@ -164,4 +231,12 @@ def run(repo: Path, http_get, today: date, grace_days: int = 0, eol_warn_days: i
         rel = fetch_json(http_get, row["releases.json"]) if row else {"releases": [{"release-date": "1970-01-01", "security": False}]}
     except Exception as exc:  # network or format: fail closed
         return Outcome("ERROR", "release_metadata_unavailable", detail=f"{type(exc).__name__}: {exc}"[:300])
-    return evaluate(pinned, index, rel, today, target_frameworks(projects), grace_days, eol_warn_days)
+    o = evaluate(pinned, index, rel, today, tfms, grace_days, eol_warn_days)
+    if unresolved:
+        what = f"target framework not read for {len(unresolved)} project(s): " + "; ".join(unresolved[:5])
+        if o.status == "PASS":
+            # The SDK pin alone proves nothing about the runtime the projects target.
+            return Outcome("ERROR", "tfm_unresolved", detail=(what + ". Set <TargetFramework> in the project or a "
+                                                              "Directory.Build.props as a literal netX.Y")[:400])
+        o.detail = (f"{o.detail}; {what}" if o.detail else what)[:400]
+    return o
