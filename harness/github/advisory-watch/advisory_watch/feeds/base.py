@@ -20,6 +20,9 @@ class FetchContext:
     baseline: bool = False
     options: dict = field(default_factory=dict)
     now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # The manifest changed since this feed's last good run (a new component or a corrected version):
+    # feeds that read a lookback window read a long one this run (3.3.0 review M18).
+    full_history: bool = False
 
 
 @dataclass

@@ -43,10 +43,12 @@ on:
         default: .harness
       draft-quick-checks:
         description: >-
-          3.2.1 draft mode. true (the caller template): a draft pull request runs the quick checks only
-          (secrets and key files, Semgrep, workflow and policy guards) and its verdict is never a pass;
-          marking it ready for review runs the full gate. The caller must list ready_for_review in its
-          pull_request types. false (older callers): every pull request runs the full gate.
+          Draft mode. true (the caller template): a draft pull request runs the quick checks only
+          (secrets and key files, Semgrep, workflow and policy guards); its result is draft-pass or
+          draft-fail, never pass, and the caller's job reports it as "Draft verdict", so the required
+          "Final verdict" is not reported for a draft. Marking it ready for review runs the full gate.
+          The caller must list ready_for_review in its pull_request types. false: every pull request
+          runs the full gate.
         type: boolean
         default: false
       selftest:
@@ -133,8 +135,11 @@ jobs:
             if ! docker pull -q "$HARNESS_IMAGE" >/dev/null 2>&1; then
               # A private harness package: the job token needs packages: read and the package
               # must grant this repo access (harness/README.md#central-harness).
-              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-              docker pull -q "$HARNESS_IMAGE" >/dev/null
+              # A throwaway Docker config, removed when the pull ends: the job token is never left on
+              # disk for the steps after this one, which may run the app's code (3.3.0 fix M4).
+              (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+               docker pull -q "$HARNESS_IMAGE" >/dev/null)
             fi
             cid=$(docker create "$HARNESS_IMAGE")
             docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
@@ -248,7 +253,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          mkdir -p harness-out/semgrep
+          # The report goes outside the checkout (3.3.0 fix I3): no file of the pull request can stand in for it.
+          mkdir -p "$RUNNER_TEMP/semgrep"
           extra=()
           if [ "$EVENT" = "pull_request" ]; then
             extra=(--baseline-commit "$PR_BASE")   # diff-aware: only findings this PR introduces
@@ -256,7 +262,7 @@ jobs:
           fi
           # Registry packs p/csharp and p/secrets are fetched at run time (updates.yml
           # semgrep_rules: live). "vendored" is not implemented yet and stops here with a
-          # configuration error, so PR-02, PR-02-HX and PR-05 stay INFRA (never PASS).
+          # configuration error: no report is written, so PR-02, PR-02-HX and PR-05 stay INFRA (never PASS).
           python -m harnesslib semgrep-rules || exit 3
           # The product repo's own extra rules: <settings>/semgrep-rules/, when it exists.
           if [ -d "$HARNESS_SETTINGS/semgrep-rules" ]; then extra+=(--config "/src/$HARNESS_SETTINGS/semgrep-rules"); fi
@@ -265,14 +271,16 @@ jobs:
           excl=$(python -m harnesslib semgrep-excludes) || exit 3
           if [ -n "$excl" ]; then extra+=("$excl"); fi
           # --disable-nosem: a `nosemgrep` comment is no exception (suppressions.yml is the only place).
+          # --verbose puts the skipped files in the report and --max-target-bytes 0 lifts the size limit:
+          # a C# file Semgrep leaves out is INFRA, never clean (3.3.0 fix I16). Its log stays out of the job log.
           # A .semgrepignore file fails HX-SUPPRESS; a full scan of 0 files is INFRA (parse-semgrep).
-          docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$PWD/harness-out/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
+          docker run --rm -v "$PWD":/src -v "$HARNESS_HOME":/harness:ro -v "$RUNNER_TEMP/semgrep":/out -w /src "$SEMGREP_IMAGE" sh -c \
             'git config --global --add safe.directory /src && semgrep scan --config p/csharp --config p/secrets \
-             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --quiet --json --output /out/semgrep.json --disable-nosem "$@"' \
-            semgrep "${extra[@]}"
+             --config /harness/github/pr-gate/PR-02-semgrep/rules --config /harness/github/pr-gate/PR-05-abp-guard/rules --metrics=off --verbose --max-target-bytes 0 --json --output /out/semgrep.json --disable-nosem "$@" 2>/out/semgrep.log' \
+            semgrep "${extra[@]}" || { tail -n 40 "$RUNNER_TEMP/semgrep/semgrep.log"; exit 3; }
       - name: Record PR-02, PR-02-HX and PR-05
         if: always()
-        run: python -m harnesslib parse-semgrep --report harness-out/semgrep/semgrep.json ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
+        run: python -m harnesslib parse-semgrep --report "$RUNNER_TEMP/semgrep/semgrep.json" ${DIFF_AWARE:+"$DIFF_AWARE"} --baseline "$(python -m harnesslib path baseline:semgrep)"
       - name: Results digest (the verdict checks the artifact against it)
         id: digest
         if: always()
@@ -301,7 +309,7 @@ jobs:
   # ------------------------------------------------------------------ PR-01, PR-01-CA, PR-01-MED, PR-06 (unit tests)
   build-test:
     name: Build, vulnerable packages and unit tests
-    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
     # from the event payload, never from repo content, and a draft verdict is never a pass.
     if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
@@ -395,8 +403,11 @@ jobs:
           set +e
           out="$GITHUB_WORKSPACE/harness-out"
           cd "$APP_ROOT"
-          dotnet build "$APP_SOLUTION" -c Release -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
-            -p:NuGetAudit=false 2>&1 | tee "$out/build.log"
+          # The analysers as global properties: a project file or a response file cannot switch them
+          # off (3.3.0 fix I15). No -p:NoWarn= here: it would break an app built with TreatWarningsAsErrors.
+          dotnet build "$APP_SOLUTION" -c Release -noAutoResponse -p:CustomAfterMicrosoftCommonProps="$RUNNER_TEMP/harness-nuget-audit.props" \
+            -p:NuGetAudit=false -p:EnableNETAnalyzers=true -p:RunAnalyzers=true -p:RunAnalyzersDuringBuild=true \
+            -p:AnalysisModeSecurity=All -p:AnalysisLevelSecurity=latest 2>&1 | tee "$out/build.log"
           echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
       - name: Record and seal PR-01-CA (before the unit tests run)
         id: seal-build
@@ -489,7 +500,7 @@ jobs:
   # red build job or a cancelled one must never stop the security tests. See harness/github/pr-gate/PR-06-SEC-security-tests/README.md.
   security-tests:
     name: Security tests (access, tenants, secrets)
-    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
     # from the event payload, never from repo content, and a draft verdict is never a pass.
     if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
@@ -598,7 +609,7 @@ jobs:
   # ------------------------------------------------------------------ PR-07, PR-07-BASICAUTH
   iac:
     name: Azure infrastructure settings
-    # Draft mode (3.2.1): skipped on a draft pull request when the caller opts in; the draft flag comes
+    # Draft mode: skipped on a draft pull request when the caller opts in; the draft flag comes
     # from the event payload, never from repo content, and a draft verdict is never a pass.
     if: ${{ !(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
@@ -626,7 +637,7 @@ jobs:
           CUSTOM: /harness/github/pr-gate/PR-07-checkov/custom-checks
           CANARY: /harness/github/pr-gate/PR-07-checkov/canary/public-blob.bicep
         run: |
-          mkdir -p harness-out/checkov
+          mkdir -p "$RUNNER_TEMP/checkov"   # outside the checkout (3.3.0 fix I3)
           # Checkov says nothing when --external-checks-dir is wrong: the custom checks just do not
           # run. Scan the canary first; every custom check must fail on it, or stop (PR-07 INFRA).
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -f "$CANARY" --framework bicep \
@@ -635,10 +646,10 @@ jobs:
           # `checkov:skip` comments show as skipped checks: parse-checkov counts each one as a finding
           # unless an active PR-07 entry in suppressions.yml covers it. A .checkov.yaml fails HX-SUPPRESS.
           docker run --rm -v "$PWD":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep \
-            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > harness-out/checkov/checkov.json
+            --external-checks-dir "$CUSTOM" --compact --soft-fail -o json > "$RUNNER_TEMP/checkov/checkov.json"
       - name: Record PR-07
         if: always() && steps.scope.outputs.dir != 'none'
-        run: python -m harnesslib parse-checkov --report harness-out/checkov/checkov.json --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
+        run: python -m harnesslib parse-checkov --report "$RUNNER_TEMP/checkov/checkov.json" --baseline "$(python -m harnesslib path baseline:checkov)" --dir "$APP_INFRA_DIR"
       - name: Basic-auth publishing guard (PR-07-BASICAUTH)
         if: always()
         run: python -m harnesslib bicep-guard
@@ -913,6 +924,7 @@ jobs:
       draft-message: ${{ steps.final.outputs.message }}
       summary: ${{ steps.fixit.outputs.summary }}
       notes: ${{ steps.fixit.outputs.notes }}
+      archive-digest: ${{ steps.archive-digest.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1086,6 +1098,10 @@ jobs:
           eof="EOF_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
           { echo "summary<<$eof"; head -c 600000 "$o/fixit.md" 2>/dev/null; echo; echo "$eof"
             echo "notes<<$eof"; grep -E '^::(error|warning|notice) ' "$o/fixit-notes.txt" | head -50; echo "$eof"; } >> "$GITHUB_OUTPUT"
+      - name: Run archive digest (the comment and notify jobs check the archive against it)
+        id: archive-digest
+        if: always()
+        run: echo "sha=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")" >> "$GITHUB_OUTPUT"
       - name: Run archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1110,8 +1126,13 @@ jobs:
             # Draft: draft-pass or draft-fail, never pass. The caller's job then reports as "Draft
             # verdict" (green or red), and the required "Final verdict" waits for the full run after ready for review.
             out=$(python -m harnesslib.draftstatus --verdict "$GITHUB_WORKSPACE/harness-out/archive/verdict.json" --exit "${VERDICT_EXIT:-3}") || out=""
-            printf '%s\n' "$out" | grep -E '^(result|problems|message)=' >> "$GITHUB_OUTPUT" || echo "result=draft-fail" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "$out" | grep -qx 'result=draft-pass'
+            # The result is one of two fixed values chosen here; the helper's lines are never copied
+            # through, so nothing it prints can make the result pass.
+            r=draft-fail; if printf '%s\n' "$out" | grep -qx 'result=draft-pass'; then r=draft-pass; fi
+            problems=$(printf '%s\n' "$out" | sed -n 's/^problems=\([0-9]\{1,6\}\)$/\1/p' | head -n 1)
+            message=$(printf '%s\n' "$out" | sed -n 's/^message=//p' | head -n 1 | tr -cd '[:print:]' | head -c 500)
+            { echo "result=$r"; [ -z "$problems" ] || echo "problems=$problems"; [ -z "$message" ] || echo "message=$message"; } >> "$GITHUB_OUTPUT"
+            [ "$r" = draft-pass ]
             exit $?
           fi
           if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass" >> "$GITHUB_OUTPUT"; else echo "result=fail" >> "$GITHUB_OUTPUT"; fi
@@ -1124,7 +1145,7 @@ jobs:
   # pull requests also start read-only; the job-level permissions below raise the token for them.
   comment:
     name: Post results to the pull request
-    # Draft mode (3.2.1): a draft updates the same comment too (coding agents read it): the draft
+    # Draft mode: a draft updates the same comment too (coding agents read it): the draft
     # headline, the quick-check results with their fixes, and the heavy checks as not run: draft.
     # !cancelled() (3.3): a run cancelled by a newer push writes nothing to the comment, whatever
     # its verdict job reported (that job runs under always() and reads the missing results as a fail).
@@ -1155,13 +1176,24 @@ jobs:
         with:
           name: harness-run-pr-gate-${{ github.run_id }}
           path: harness-out
+      - name: Run archive matches the verdict job's digest
+        env:
+          DIGEST: ${{ needs.verdict.outputs.archive-digest }}
+        run: |
+          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
+          if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
+            # Not the archive the verdict job wrote (3.3.0 fix M34): the comment says the verdict did not finish.
+            rm -rf "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/findings"
+            echo "::error title=harness::the run archive does not match the verdict job's digest; it is not used"
+            true
+          fi
       - name: Post or update the comment
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the 3.2.1 draft nudge counts runs on it (env, never in run:)
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}   # the draft nudge counts runs on it (env, never in run:)
           PR_ACTION: ${{ github.event.action }}                # ready_for_review: no nudge
           # 3.3 run history: a cancelled (superseded) run writes nothing to the comment.
           VERDICT_JOB_RESULT: ${{ needs.verdict.result }}
@@ -1200,6 +1232,17 @@ jobs:
         with:
           name: harness-run-pr-gate-${{ github.run_id }}
           path: harness-out
+      - name: Run archive matches the verdict job's digest
+        env:
+          DIGEST: ${{ needs.verdict.outputs.archive-digest }}
+        run: |
+          got=$(bash "$HARNESS_HOME/bin/archive-digest.sh" "$GITHUB_WORKSPACE/harness-out")
+          if [ -z "$DIGEST" ] || [ "$got" != "$DIGEST" ]; then
+            # Not the archive the verdict job wrote (3.3.0 fix M34): nothing is sent from it.
+            rm -rf "$GITHUB_WORKSPACE/harness-out/archive" "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/findings"
+            echo "::error title=harness::the run archive does not match the verdict job's digest; it is not used"
+            exit 3
+          fi
       - name: Restore notify state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

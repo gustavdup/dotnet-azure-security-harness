@@ -50,6 +50,7 @@ class AbpGithub(FeedAdapter):
         repos = ctx.options.get("repos") or ["aspnetboilerplate/aspnetboilerplate"]
         out: list[Advisory] = []
         total = 0
+        manifest_pkgs = {str(p.get("name") or "").lower() for c in ctx.components for p in c.packages}
         for repo in repos:
             advs = get_json(ctx, ADVISORIES_URL.format(repo=repo), params={"per_page": 100, "state": "published"})
             require(isinstance(advs, list), f"{repo} security-advisories: expected a list")
@@ -73,8 +74,11 @@ class AbpGithub(FeedAdapter):
                         published=a.get("published_at"),
                         severity=normalise_severity(a.get("severity")),
                         cves=[a["cve_id"]] if a.get("cve_id") else [],
-                        # The repo entry has no range, so drop it when package ranges exist.
-                        affected=affected[1:] if len(affected) > 1 else affected,
+                        # The repo entry has no range, so drop it only when a listed package is one the
+                        # manifest names (that package's range then decides); otherwise an advisory of
+                        # the very repo a component names would match only by keyword (3.3.0 review M17).
+                        affected=affected[1:] if any(
+                            x.kind == "package" and (x.name or "").lower() in manifest_pkgs for x in affected[1:]) else affected,
                     )
                 )
             r = ctx.http.get(RELEASES_ATOM.format(repo=repo))
