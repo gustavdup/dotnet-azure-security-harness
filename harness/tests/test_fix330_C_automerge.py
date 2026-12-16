@@ -60,7 +60,7 @@ def test_cli_refuses_without_pr_number(tmp_path, monkeypatch, capsys):
     (tmp_path / "updates.yml").write_text(yaml.safe_dump(data))
     monkeypatch.setattr(M, "S", lambda name: tmp_path / name)
     monkeypatch.setattr(M, "gh_get", lambda path: (200, [{"type": "required_status_checks", "parameters": {
-        "required_status_checks": [{"context": "Final verdict"}]}}]) if "/rules/" in path else (404, None))
+        "required_status_checks": [{"context": "Final verdict", "integration_id": 15368}]}}]) if "/rules/" in path else (404, None))
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     nuget_dir = data["jobs"]["nuget"]["directories"][0]

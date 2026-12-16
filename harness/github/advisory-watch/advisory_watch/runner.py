@@ -30,7 +30,7 @@ from .manifest import ConfigError
 from .matching import match_all
 from .models import Component, Match, severity_rank
 from .rules import Rules, notify_rule, should_page
-from .tracking import ITEMS_SCHEMA
+from .tracking import ITEMS_SCHEMA, load_tracked, save_tracked
 from .sinks import Sink, SinkError
 from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
@@ -52,6 +52,10 @@ class RunOptions:
     # I13: (advisory_id, component_id) -> decision, from advisory-decisions.yml (tracking.load_decisions)
     decisions: dict = field(default_factory=dict)
     open_items_file: Path | None = None   # where the tracked items go for the notify step
+    # 3.3.1 (W2): the tracked items live in their own file, saved after every run, so an item's due
+    # never moves when the dedup state is not saved (a delivery failed). Default: tracked.json next
+    # to the state file; the workflow keeps it in its own cache entry.
+    tracked_file: Path | None = None
 
 
 def _log(msg: str) -> None:
@@ -123,6 +127,15 @@ def _status_payload(check_id, feed_id, status, severity, title, summary, run_url
     )
 
 
+def _escalation_span(t: dict) -> timedelta:
+    """escalate_if_open_hours of a tracked item, from its own first_seen and due (24 hours if unreadable)."""
+    try:
+        span = datetime.fromisoformat(t["due"].replace("Z", "+00:00")) - datetime.fromisoformat(t["first_seen"].replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        span = timedelta(0)
+    return span if span > timedelta(0) else timedelta(hours=24)
+
+
 def _deliver(sinks: list[Sink], p: dict, route: str) -> str:
     """"ok" when every sink on this route accepted the payload, "deferred" when a
     sink only hit its per-run cap, "failed" when a sink could not deliver."""
@@ -179,7 +192,13 @@ def run(
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
     cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
     kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
-    tracked = state.data.setdefault("tracked", {})   # I13: seen key -> open item that must escalate
+    # I13: seen key -> open item that must escalate. Its own file (W2), never the dedup state: that is
+    # saved only when everything was delivered, and a restored older state used to restart the clock.
+    tracked_path = opts.tracked_file or state_path.with_name("tracked.json")
+    tracked, tracked_note = load_tracked(tracked_path)
+    if tracked_note:
+        _log(tracked_note)
+    state.data.pop("tracked", None)   # 3.3.0 kept it in the state file
     manifest_hash = hashlib.sha256(json.dumps(
         [{"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
           "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
@@ -419,17 +438,30 @@ def run(
     for p in statuses:
         _deliver(sinks, p, "status")
     # I13: every tracked item goes to the notify step each run, Open until a decision exists, then
-    # Resolved once (same dedup_key and due) and dropped from the state.
+    # Resolved once (same dedup_key and due). A decided item stays in the tracked file, quiet, while
+    # its decision holds; once the decision expires or is removed (3.3.1, W3) it is Open again with a
+    # new due, so a decision made against one version never closes the item for good.
     items = []
     for key, t in sorted(tracked.items()):
         dec = opts.decisions.get((t["advisory_id"], t["component_id"]))
+        reopened = False
+        if t.get("decided"):
+            if dec:
+                continue
+            first = now.replace(microsecond=0)
+            t.pop("decided", None)
+            t["due"] = (first + _escalation_span(t)).isoformat().replace("+00:00", "Z")
+            t["first_seen"] = first.isoformat().replace("+00:00", "Z")
+            reopened = True
+        lead = "The decision in advisory-decisions.yml expired or was removed; open again. " if reopened else ""
         item = {**t, "dedup_key": key, "state": "Resolved" if dec else "Open",
-                "summary": (f"Decided {dec['decision']} by {dec['owner']} on {dec['date']}." if dec
-                            else f"No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
+                "summary": (f"Decided {dec['decision']} by {dec['owner']} (approved by {dec['approved_by']}) on {dec['date']}, "
+                            f"until {dec['expires']}." if dec
+                            else f"{lead}No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
         items.append(item)
     for item in items:
         if item["state"] == "Resolved":
-            del tracked[item["dedup_key"]]
+            tracked[item["dedup_key"]]["decided"] = True
     summary["open_items"] = sum(1 for i in items if i["state"] == "Open")
     summary["resolved_items"] = sum(1 for i in items if i["state"] == "Resolved")
     if opts.open_items_file is not None:
@@ -447,6 +479,7 @@ def run(
             delivery_failed += 1
 
     state.save()
+    save_tracked(tracked_path, tracked)
 
     total = len([f for f in summary["feeds"].values() if f["status"] not in ("SKIPPED_CADENCE", "NOT_CONFIGURED")])
     passed = len([f for f in summary["feeds"].values() if f["status"] in ("PASS", "FAIL")])

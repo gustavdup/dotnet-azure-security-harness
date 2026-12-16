@@ -281,6 +281,15 @@ BUILD_FILE_PATTERNS = (
     "**/*.targets",
 )
 
+# The solution decides which projects the gate restores, audits, analyses and tests (3.3.1, G4): a
+# project left out of it is not scanned. Unanchored, like the build files.
+SOLUTION_PATTERNS = ("*.sln", "*.slnx")
+
+# PR-06-SEC's default project name patterns (harness/lib/harnesslib/app.py), used when app.yml does
+# not set security_test_projects.
+DEFAULT_SECURITY_TEST_PROJECTS = ("*.SecurityTests", "*.ProductionExposureTests")
+_SEC_TEST_SAFE = re.compile(r"[A-Za-z0-9_.*?-]+")
+
 # The local secret hook (harness/bin/install-hooks.sh): it runs on every developer's machine on each
 # commit, and its Gitleaks config decides what the hook lets through.
 HOOK_PATTERNS = ("/.githooks/",)
@@ -329,7 +338,41 @@ def anonymous_allowlist(repo_root: Path, settings_rel: str) -> str:
     return ""
 
 
-def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
+def security_test_projects(repo_root: Path, settings_rel: str) -> list[str]:
+    """PR-06-SEC's project name patterns from <settings>/app.yml (security_test_projects), or the
+    harness defaults when the file or the key is absent. Block list (`- "x"`) or flow list (`["x"]`).
+    A pattern with any character outside letters, digits, `_.-*?` is refused: it goes into CODEOWNERS."""
+    f = repo_root / settings_rel / "app.yml"
+    if not f.is_file():
+        return list(DEFAULT_SECURITY_TEST_PROJECTS)
+    lines = f.read_text(encoding="utf-8").splitlines()
+    found: list[str] | None = None
+    for i, ln in enumerate(lines):
+        m = re.match(r"^security_test_projects:\s*(.*?)\s*(#.*)?$", ln)
+        if not m:
+            continue
+        found = []
+        if m.group(1).startswith("["):
+            found = [x.strip().strip("'\"") for x in m.group(1).strip("[]").split(",") if x.strip()]
+        else:
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
+                    continue
+                im = re.match(r"^\s+-\s*(\"[^\"]*\"|'[^']*'|[^#\s]+)\s*(#.*)?$", nxt)
+                if not im:
+                    break
+                found.append(im.group(1).strip("'\""))
+        break
+    if not found:
+        return list(DEFAULT_SECURITY_TEST_PROJECTS)
+    for pat in found:
+        if not _SEC_TEST_SAFE.fullmatch(pat):
+            raise InitError(f"{f}: security_test_projects pattern {pat!r} has characters CODEOWNERS cannot take")
+    return found
+
+
+def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "",
+                     sec_tests: list[str] | tuple[str, ...] = DEFAULT_SECURITY_TEST_PROJECTS) -> str:
     both = " ".join(sorted({a.dev_lead, a.security_owner}))
     # The security owner alone owns the files that decide what the gate accepts (suppressions,
     # rollout, alert routes, owners, baseline, baselines), so their review is required, not one of
@@ -340,6 +383,10 @@ def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
         ("/.github/", a.dev_lead if a.dev_lead == a.security_owner else both),
         *[(p, both) for p in BUILD_FILE_PATTERNS],
         *[(p, both) for p in HOOK_PATTERNS],
+        *[(p, both) for p in SOLUTION_PATTERNS],
+        # 3.3.1 (G6, decision 3): a deleted or weakened security test is a security change, so the
+        # security owner alone owns the security test projects (folder and project file).
+        *[x for pat in sec_tests for x in ((f"**/{pat}/", sec), (f"**/{pat}.csproj", sec))],
         (f"/{settings_rel}/", a.dev_lead),
         *[(f"/{settings_rel}/{n}", sec) for n in C.SETTINGS_FILES],
         (f"/{settings_rel}/owners.yml", sec),
@@ -358,8 +405,14 @@ def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
     hooks_end = 1 + len(BUILD_FILE_PATTERNS) + len(HOOK_PATTERNS)
     body.append("# Local secret hook: runs on every developer's machine on each commit.")
     body += [f"{p:<40} {o}" for p, o in rows[1 + len(BUILD_FILE_PATTERNS):hooks_end]]
+    sln_end = hooks_end + len(SOLUTION_PATTERNS)
+    body.append("# Solution: decides which projects the gate restores, audits, analyses and tests.")
+    body += [f"{p:<40} {o}" for p, o in rows[hooks_end:sln_end]]
+    tests_end = sln_end + 2 * len(sec_tests)
+    body.append("# Security test projects (app.yml security_test_projects): PR-06-SEC runs them.")
+    body += [f"{p:<40} {o}" for p, o in rows[sln_end:tests_end]]
     body.append("# Harness settings")
-    body += [f"{p:<40} {o}" for p, o in rows[hooks_end:]]
+    body += [f"{p:<40} {o}" for p, o in rows[tests_end:]]
     return "\n".join(body + [END]) + "\n"
 
 
@@ -388,6 +441,7 @@ def replace_roles(text: str, a: Answers) -> str:
 def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str,
               harness_source: str = "") -> list[Path]:
     allow = anonymous_allowlist(repo_root, settings_rel)   # refuses a bad path before anything is written
+    sec_tests = security_test_projects(repo_root, settings_rel)   # same: refuses a bad pattern first
     settings = repo_root / settings_rel
     settings.mkdir(parents=True, exist_ok=True)
     out = []
@@ -406,7 +460,7 @@ def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, vis
     if after:
         print(f"WARNING: {co} has {len(after)} owner line(s) after the harness block; later lines win in "
               f"CODEOWNERS, so they can override it: {'; '.join(after[:5])}", file=sys.stderr)
-    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow)),
+    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow, sec_tests)),
                   encoding="utf-8")
     out.append(co)
     for name in ("rollout.yml", "alert-routes.yml"):

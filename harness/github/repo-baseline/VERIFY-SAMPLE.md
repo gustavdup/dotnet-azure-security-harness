@@ -8,8 +8,9 @@ replaced. Read-only: verify makes only GET calls. The clock is fixed at 2026-12-
 - Run 1: the baseline applied. PASS; the rows the plan cannot offer are SKIPPED or NOT_CONFIGURED
   with the reason, never PASS.
 - Run 2: drift. Each changed setting is FAIL, including the floor rows that read the live
-  settings without the config: a bypass actor on the release-tag ruleset, a CODEOWNERS line
-  GitHub cannot use, and the harness-main environment open to every branch.
+  settings without the config: a bypass actor on the release-tag ruleset, the tag creation ruleset
+  re-created under its own name for branches, a CODEOWNERS line GitHub cannot use, and the
+  harness-main environment open to every branch.
 - Run 3: a token without admin rights and without Contents: read. Every setting it cannot read is
   ERROR naming the permission, never PASS.
 
@@ -50,6 +51,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `security.code_scanning` | SKIPPED | tier=free: Code Security (CodeQL code scanning) is a paid add-on for private repos. Semgrep CE in CI covers static analysis until it is bought. |
 | `security.private_vulnerability_reporting` | SKIPPED | not applicable: private vulnerability reporting is offered for public repos only. On a private repo, outside reporters cannot see it anyway. # VERIFY |
 | `ruleset.branch.exists` | PASS | id 101 |
+| `ruleset.branch.target` | PASS | target=branch |
 | `ruleset.branch.enforcement` | PASS | enforcement=active |
 | `ruleset.branch.conditions` | PASS | include=['~DEFAULT_BRANCH'] exclude=[] |
 | `ruleset.branch.bypass` | PASS | no bypass actors |
@@ -58,25 +60,33 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.non_fast_forward` | PASS | matches |
 | `ruleset.branch.deletion` | PASS | matches |
 | `ruleset.branch.required_linear_history` | PASS | matches |
-| `ruleset.branch.floor` | PASS | active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
+| `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
 | `ruleset.branch.floor.approvals` | PASS | 1 approval(s), code owner review, last push approval |
-| `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml and the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml) have code owners |
+| `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml and the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml, app.yml, guard.yml, owners.yml, updates.yml, estate.yml, stack-manifest.yml, baselines/checkov.baseline.json, baselines/semgrep.baseline.json) have code owners |
 | `ruleset.branch.code_scanning` | SKIPPED | not required: Code Security is not available (private repo without tier = "ghas"); a required CodeQL result would never arrive and would block every merge |
 | `ruleset.tag.exists` | PASS | id 102 |
+| `ruleset.tag.target` | PASS | target=tag |
 | `ruleset.tag.enforcement` | PASS | enforcement=active |
 | `ruleset.tag.conditions` | PASS | include=['refs/tags/v*'] exclude=[] |
 | `ruleset.tag.bypass` | PASS | no bypass actors |
 | `ruleset.tag.update` | PASS | matches |
 | `ruleset.tag.deletion` | PASS | matches |
 | `ruleset.tag.non_fast_forward` | PASS | matches |
-| `ruleset.tag.floor` | PASS | active on every v* tag, no exclude, no bypass, update, deletion and force push blocked |
+| `ruleset.tag.floor` | PASS | tag ruleset active on every v* tag, no exclude, no bypass, update, deletion and force push blocked |
+| `ruleset.tag_creation.exists` | PASS | id 103 |
+| `ruleset.tag_creation.target` | PASS | target=tag |
+| `ruleset.tag_creation.enforcement` | PASS | enforcement=active |
+| `ruleset.tag_creation.conditions` | PASS | include=['refs/tags/v*'] exclude=[] |
+| `ruleset.tag_creation.bypass` | PASS | bypass [('RepositoryRole', 5, 'always')] |
+| `ruleset.tag_creation.creation` | PASS | matches |
 | `env.dev.exists` | PASS | present |
 | `env.dev.deployment_branches` | PASS | branch:main |
 | `env.prod.exists` | PASS | present |
 | `env.prod.deployment_branches` | PASS | branch:main, tag:v* |
-| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
+| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | PASS | branch:main |
 | `env.harness-main.floor` | PASS | deploys from [('main', 'branch')] |
@@ -89,7 +99,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=PASS PASSED=56 TOTAL=56 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=3 exit=0
+STATUS=PASS PASSED=64 TOTAL=64 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
 
 ## Run 2: drift
 
@@ -128,6 +138,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `security.code_scanning` | SKIPPED | tier=free: Code Security (CodeQL code scanning) is a paid add-on for private repos. Semgrep CE in CI covers static analysis until it is bought. |
 | `security.private_vulnerability_reporting` | SKIPPED | not applicable: private vulnerability reporting is offered for public repos only. On a private repo, outside reporters cannot see it anyway. # VERIFY |
 | `ruleset.branch.exists` | PASS | id 101 |
+| `ruleset.branch.target` | PASS | target=branch |
 | `ruleset.branch.enforcement` | PASS | enforcement=active |
 | `ruleset.branch.conditions` | PASS | include=['~DEFAULT_BRANCH'] exclude=[] |
 | `ruleset.branch.bypass` | PASS | no bypass actors |
@@ -136,11 +147,12 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.non_fast_forward` | PASS | matches |
 | `ruleset.branch.deletion` | PASS | matches |
 | `ruleset.branch.required_linear_history` | PASS | matches |
-| `ruleset.branch.floor` | PASS | active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
+| `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
 | `ruleset.branch.floor.approvals` | PASS | 1 approval(s), code owner review, last push approval |
 | `codeowners.floor` | FAIL | .github/CODEOWNERS: GitHub reports 1 error(s) and ignores those owners (line 3: Unknown owner '/.github/ @example-owner/former-team') |
 | `ruleset.branch.code_scanning` | SKIPPED | not required: Code Security is not available (private repo without tier = "ghas"); a required CodeQL result would never arrive and would block every merge |
 | `ruleset.tag.exists` | PASS | id 102 |
+| `ruleset.tag.target` | PASS | target=tag |
 | `ruleset.tag.enforcement` | PASS | enforcement=active |
 | `ruleset.tag.conditions` | PASS | include=['refs/tags/v*'] exclude=[] |
 | `ruleset.tag.bypass` | FAIL | bypass [('RepositoryRole', 5, 'always')] (want none) |
@@ -148,13 +160,20 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.tag.deletion` | PASS | matches |
 | `ruleset.tag.non_fast_forward` | PASS | matches |
 | `ruleset.tag.floor` | FAIL | 1 bypass actor(s): they can move or delete a release tag |
+| `ruleset.tag_creation.exists` | PASS | id 103 |
+| `ruleset.tag_creation.target` | FAIL | target=branch (want tag) |
+| `ruleset.tag_creation.enforcement` | PASS | enforcement=active |
+| `ruleset.tag_creation.conditions` | PASS | include=['refs/tags/v*'] exclude=[] |
+| `ruleset.tag_creation.bypass` | PASS | bypass [('RepositoryRole', 5, 'always')] |
+| `ruleset.tag_creation.creation` | PASS | matches |
 | `env.dev.exists` | PASS | present |
 | `env.dev.deployment_branches` | PASS | branch:main |
 | `env.prod.exists` | PASS | present |
 | `env.prod.deployment_branches` | PASS | branch:main, tag:v* |
-| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
+| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | FAIL | policy=None (want custom branch and tag policies) |
 | `env.harness-main.floor` | FAIL | policy=None (want the default branch only) |
@@ -167,7 +186,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=FAIL PASSED=49 TOTAL=56 FAIL=7 ERROR=0 SKIPPED=6 NOT_CONFIGURED=3 exit=1
+STATUS=FAIL PASSED=56 TOTAL=64 FAIL=8 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
 
 ## Run 3: a token without admin rights
 
@@ -211,9 +230,10 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `env.dev.deployment_branches` | PASS | branch:main |
 | `env.prod.exists` | PASS | present |
 | `env.prod.deployment_branches` | PASS | branch:main, tag:v* |
-| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
-| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow's green-verdict rule (PLAN D-2). |
+| `env.prod.reviewers` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | PASS | branch:main |
 | `env.harness-main.floor` | PASS | deploys from [('main', 'branch')] |
@@ -226,4 +246,4 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=ERROR PASSED=28 TOTAL=38 FAIL=0 ERROR=10 SKIPPED=5 NOT_CONFIGURED=3 exit=2
+STATUS=ERROR PASSED=28 TOTAL=38 FAIL=0 ERROR=10 SKIPPED=5 NOT_CONFIGURED=4 exit=2

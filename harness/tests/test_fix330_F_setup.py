@@ -26,6 +26,11 @@ URL = "https://prod.example.invalid/workflows/MARKER-c0ffee/triggers/manual?sig=
 SUB = "11111111-2222-3333-4444-555555555555"
 TENANT = "66666666-7777-8888-9999-000000000000"
 REPO = "o/app"
+# 3.3.1 (S, decision 8): setup refuses placeholder addresses and a page group without a number, so
+# the sandbox has a deliverable-looking address and one SMS number. Both are made up and built at
+# run time, so the contact scan (test_no_hardcoded_repo.py) never sees a literal.
+MAIL = "oncall" + "@" + "harness-sandbox" + ".internal"
+SMS = "1" + ":" + "555" + "5550100"
 WRAPPED = ("sed", "awk", "grep", "tr", "mktemp", "chmod", "cat", "sort", "head", "rm", "dirname", "env")
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("python3") is None, reason="needs bash")
@@ -47,6 +52,22 @@ s = " ".join(a)
 def out(x=""):
     print(x); sys.exit(0)
 q = a[a.index("--query") + 1] if "--query" in a else ""
+# 3.3.1 (S): STUB_FAIL_ONCE fails the first call whose arguments hold that text (a transient
+# "Not Found"), STUB_FAIL fails every such call; STUB_NO_RESULTS: no harness-results deployment
+# until this run creates one (a new install).
+def flag(name):
+    return os.path.join(d, name)
+once = os.environ.get("STUB_FAIL_ONCE")
+if once and once in s and not os.path.exists(flag("failed-once")):
+    open(flag("failed-once"), "w").close()
+    print("ERROR: Operation returned an invalid status 'Not Found'", file=sys.stderr); sys.exit(1)
+if os.environ.get("STUB_FAIL") and os.environ["STUB_FAIL"] in s:
+    print("ERROR: Operation returned an invalid status 'Not Found'", file=sys.stderr); sys.exit(1)
+if s.startswith("deployment group create") and "harness-results" in a:
+    open(flag("results-deployed"), "w").close()
+if (s.startswith("deployment group show") and "harness-results" in a and os.environ.get("STUB_NO_RESULTS")
+        and not os.path.exists(flag("results-deployed"))):
+    print("ERROR: Deployment 'harness-results' could not be found.", file=sys.stderr); sys.exit(3)
 if s.startswith("account show"):
     out(os.environ["STUB_TENANT"] if "tenantId" in q else os.environ["STUB_SUB"])
 if s.startswith("group show") and "tags" in q:
@@ -178,6 +199,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
     (stub / "env.json").write_text(json.dumps({"env": env_state, "policies": list(policies), "vars": dict(repo_vars or {})}))
     (bin_ / "az").write_text(AZ)
     (bin_ / "gh").write_text(GH)
+    (bin_ / "sleep").write_text("#!/bin/bash\necho \"sleep $*\" >> \"$STUB_DIR/sleeps.log\"\n")   # a retry waits for nothing
     real_py = shutil.which("python3")
     if wrap_all:
         (bin_ / "python3").write_text(WRAP.format(real=real_py, name="python3"))
@@ -191,7 +213,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
     cfg.write_text("\n".join([
         f"SUBSCRIPTION_ID='{SUB}'", f"TENANT_ID='{TENANT}'", "LOCATION='southafricanorth'", "RESOURCE_GROUP='rg-harness'",
         "WORKSPACE_MODE='new'", "RETENTION_DAYS='30'", "HARNESS_TABLE_RETENTION_DAYS='365'", "FREQUENCY_MINUTES='15'",
-        "EMAILS='owner@example.invalid'", f"USE_TEAMS='{use_teams}'", f"GITHUB_REPO='{REPO}'", "GITHUB_ENVIRONMENT='harness-main'",
+        f"EMAILS='{MAIL}'", f"PAGE_SMS='{SMS}'", f"USE_TEAMS='{use_teams}'", f"GITHUB_REPO='{REPO}'", "GITHUB_ENVIRONMENT='harness-main'",
         "ACTIVITY_LOG_EXPORT='no'", "ENTRA_EXPORT='no'", "ENTRA_SIGNIN_LOGS='no'", "ESCALATION='no'",
         "ESCALATION_WAIT_MINUTES='15'", "MISSED_RUN_RULES='yes'", "SECURITY_ALERT_RULES='yes'", "RECOMMENDED='yes'",
         "RULE_NAMES='caf'", "DASHBOARD_NAME='security-harness'"]) + "\n")

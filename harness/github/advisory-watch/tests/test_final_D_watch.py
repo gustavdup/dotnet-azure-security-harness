@@ -40,7 +40,7 @@ def test_decision_date_as_a_yaml_timestamp_is_its_day(tmp_path):
     """F4-9: `date: 2026-12-01 10:00:00` is a YAML timestamp; it used to raise TypeError (exit 1)."""
     f = tmp_path / "advisory-decisions.yml"
     f.write_text("decisions:\n  - advisory_id: CVE-2026-1\n    component_id: fortigate-vpn\n    decision: not_affected\n"
-                 "    owner: someone\n    date: 2026-12-01 10:00:00\n", encoding="utf-8")
+                 "    owner: someone\n    approved_by: someone-else\n    date: 2026-12-01 10:00:00\n    expires: 2027-06-01\n", encoding="utf-8")
     got = load_decisions(f, date(2026, 12, 14))
     assert got[("CVE-2026-1", "fortigate-vpn")]["date"] == "2026-12-01"
     f.write_text(f.read_text().replace("2026-12-01 10:00:00", "2027-01-01 10:00:00"), encoding="utf-8")

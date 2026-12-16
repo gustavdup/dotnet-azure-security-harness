@@ -1,7 +1,7 @@
 # Dependabot for a product repo that uses the central harness. Follows .harness/updates.yml
 # (WF-02 checks they agree). The github-actions job bumps the harness release SHA in the callers.
-# App entries (nuget, npm): version updates off (open-pull-requests-limit: 0; 3 when turned on in
-# updates.yml). Security updates still come: npm split into production and development groups,
+# App entries (nuget, npm): version updates on, weekly (open-pull-requests-limit: 3; 0 when turned
+# off in updates.yml). Security updates come either way: npm split into production and development groups,
 # NuGet one group. When version updates are on, NuGet groups ABP, Microsoft and test tools, the
 # rest as minor-patch, and majors arrive one pull request each. The dependabot-auto-merge workflow
 # labels each grouped pull request security-update or routine-update from its group name.
@@ -15,10 +15,10 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: Africa/Johannesburg
+      timezone: UTC
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates); 3 when on
+    open-pull-requests-limit: 3   # app version updates on (updates.yml app_version_updates: weekly); 0 when off
     groups:
       nuget-security:
         applies-to: security-updates
@@ -64,10 +64,10 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: Africa/Johannesburg
+      timezone: UTC
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates); 3 when on
+    open-pull-requests-limit: 3   # app version updates on (updates.yml app_version_updates: weekly); 0 when off
     groups:
       # Security updates in two pull requests, production and development dependencies, so a
       # broken dev tool (a build or test package) does not hold back a production fix.
@@ -91,7 +91,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: Africa/Johannesburg
+      timezone: UTC
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
