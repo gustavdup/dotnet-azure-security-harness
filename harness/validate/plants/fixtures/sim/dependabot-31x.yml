@@ -1,0 +1,50 @@
+# Dependabot for a product repo that uses the central harness. Follows .harness/updates.yml
+# (WF-01 checks they agree). The github-actions job bumps the harness release SHA in the callers.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0   # app version updates off (updates.yml app_version_updates)
+    groups:
+      nuget-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      nuget-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      nuget-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+    labels: [dependencies, nuget]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Africa/Johannesburg
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      github-actions-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      github-actions-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+    labels: [dependencies, github-actions]
