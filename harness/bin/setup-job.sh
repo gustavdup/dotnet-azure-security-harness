@@ -24,20 +24,52 @@ for d in harness-out harness-state; do
 done
 python -P -m pip install --disable-pip-version-check --no-deps --require-hashes -r "$HARNESS_HOME/requirements.txt"
 mkdir -p "$GITHUB_WORKSPACE/harness-out/results" "$GITHUB_WORKSPACE/harness-out/archive"
-{
-  echo "PYTHONPATH=$HARNESS_HOME/lib"
-  echo "HARNESS_REPO_ROOT=$GITHUB_WORKSPACE"
-  echo "HARNESS_RESULTS_DIR=$GITHUB_WORKSPACE/harness-out/results"
-} >> "$GITHUB_ENV"
 export PYTHONPATH="$HARNESS_HOME/lib" HARNESS_REPO_ROOT="$GITHUB_WORKSPACE"
 echo "Harness $(cat "$HARNESS_HOME/VERSION") from ${HARNESS_SOURCE_LABEL:-$HARNESS_HOME}; settings ${HARNESS_SETTINGS_DIR:-harness/config}"
+
+# Lines from the helpers go to $GITHUB_ENV only in the shape this script expects (3.3.0 final fix
+# R1-B2): the app values come from the repo's app.yml, so a value with a line break could add a
+# line of its own (PYTHONPATH, BASH_ENV). Every line must be NAME=value for an expected name, each
+# name once, with no control character, no U+0085 and no U+2028/U+2029 (checked on the bytes, so the
+# runner's locale does not matter).
+lines_ok() {  # lines_ok "<text>" "<name regex>" <expected count or 0 for any>
+  local text="$1" names="$2" want="$3" n
+  if printf '%s' "$text" | LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]'; then return 1; fi
+  if printf '%s' "$text" | LC_ALL=C grep -q -e $'\xc2[\x80-\x9f]' -e $'\xe2\x80[\xa8\xa9]'; then return 1; fi
+  n=$(printf '%s\n' "$text" | LC_ALL=C grep -c '' || true)
+  if [ "$want" != 0 ] && [ "$n" != "$want" ]; then return 1; fi
+  if printf '%s\n' "$text" | LC_ALL=C grep -vqE "^($names)=" ; then return 1; fi
+  if [ "$(printf '%s\n' "$text" | cut -d= -f1 | LC_ALL=C sort | uniq -d)" != "" ]; then return 1; fi
+  return 0
+}
+
 # One env var per scanner image (GITLEAKS_IMAGE, SEMGREP_IMAGE, ...). Fails on a pin without a digest.
 pins=$(python -P -m harnesslib image-pins) || exit 3
-echo "$pins"
-echo "$pins" >> "$GITHUB_ENV"
+if ! lines_ok "$pins" '[A-Z][A-Z0-9_]*_IMAGE' 0; then
+  echo "::error title=harness::image-pins printed a line that is not NAME_IMAGE=value; nothing is written"; exit 3
+fi
+app=""
 if [ "${1:-}" != "--no-app" ]; then
   # APP_ROOT, APP_SOLUTION (relative to APP_ROOT), APP_GLOBAL_JSON, APP_INFRA_DIR from app.yml.
   app=$(python -P -m harnesslib app-env) || exit 3
-  echo "$app"
-  echo "$app" >> "$GITHUB_ENV"
+  if ! lines_ok "$app" 'APP_ROOT|APP_SOLUTION|APP_GLOBAL_JSON|APP_INFRA_DIR' 4; then
+    echo "::error title=harness::app-env did not print exactly APP_ROOT, APP_SOLUTION, APP_GLOBAL_JSON and APP_INFRA_DIR, one line each with no control character (.harness/app.yml); nothing is written"
+    exit 3
+  fi
 fi
+echo "$pins"
+[ -z "$app" ] || echo "$app"
+# The harness's own variables last, so no earlier line in $GITHUB_ENV can override them: the job's
+# later steps take Python, the harness tree and the settings folder from these.
+{
+  echo "$pins"
+  [ -z "$app" ] || echo "$app"
+  echo "PYTHONSAFEPATH=1"
+  echo "PYTHONNOUSERSITE=1"
+  echo "PYTHONPATH=$HARNESS_HOME/lib"
+  echo "HARNESS_HOME=$HARNESS_HOME"
+  [ -z "${HARNESS_SETTINGS_DIR+x}" ] || echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS_DIR"
+  [ -z "${HARNESS_CENTRAL+x}" ] || echo "HARNESS_CENTRAL=$HARNESS_CENTRAL"
+  echo "HARNESS_REPO_ROOT=$GITHUB_WORKSPACE"
+  echo "HARNESS_RESULTS_DIR=$GITHUB_WORKSPACE/harness-out/results"
+} >> "$GITHUB_ENV"

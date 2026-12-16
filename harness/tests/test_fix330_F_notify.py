@@ -124,7 +124,13 @@ def _digest_step(tmp_path, digest, plant):
     import subprocess
     step = next(s for s in _notify_job() if s.get("name") == "Run archive matches the verdict job's digest")
     ws = tmp_path / "ws"
-    (ws / "harness-out").mkdir(parents=True)
+    ws.mkdir(parents=True)
+    # The workspace as the real job has it: the harness step ran setup-job.sh, whose mkdir line
+    # creates harness-out/results and harness-out/archive empty (3.3.0 final fix R3-4).
+    mkdir = next(ln for ln in (ROOT / "harness" / "bin" / "setup-job.sh").read_text().splitlines()
+                 if ln.startswith("mkdir -p ") and "harness-out" in ln)
+    subprocess.run(["bash", "-e", "-c", mkdir], check=True, env={**os.environ, "GITHUB_WORKSPACE": str(ws)})
+    assert (ws / "harness-out" / "archive").is_dir() and (ws / "harness-out" / "results").is_dir()
     for rel, text in plant.items():
         p = ws / "harness-out" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
