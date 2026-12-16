@@ -64,8 +64,9 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   pushes a tag. A private repo without attestations sets `attestation: unavailable` with a reason
   in `harness/config/release.yml` (NOT_CONFIGURED, never PASS). See harness README "Releasing the
   harness" and "Verifying a harness release".
-- **Tag ruleset.** repo-baseline manages a `v*` tag ruleset: tags cannot be moved or deleted, and
-  with `tag_ruleset.admin_bypass` only the repository admin can create one.
+- **Tag ruleset.** repo-baseline manages a `v*` tag ruleset: tags cannot be moved or deleted;
+  `restrict_creation` limits who can create one, and `tag_ruleset.admin_bypass` makes the
+  repository admin the only bypass actor (this repo sets both).
 - **repo-baseline floor.** A baseline below the floor is refused: "Final verdict" required from
   GitHub Actions (15368), at least one approval, code owner review, approval of the last push,
   stale approvals dismissed, force push and deletion blocked, tags protected, a read-only Actions
@@ -240,8 +241,8 @@ Upgrade every part together, in one window: see "Upgrading from 3.2.x" at the en
   stops; never touches a diagnostic setting it did not create (`--adopt` no longer records one);
   teardown with `--yes` needs `--confirm-group` and deletes by exact name or tag only. Inline
   Python runs with `-I`.
-- Three more hourly alert rules when the missed-run rules are on (`main-verdict-missing`, W-4b,
-  W-4c): about USD 1.50 a month. The 5-minute overlap can send a rare duplicate alert.
+- Three more hourly alert rules, about USD 1.50 a month: `main-verdict-missing` (with the
+  missed-run rules on), and W-4b and W-4c (with the Entra and Activity Log rules on). The 5-minute overlap can send a rare duplicate alert.
 - The runs collector exits 2 (ERROR, `api_budget`) on a very busy repo instead of a silent gap.
 
 **Advisory watch and nightly**

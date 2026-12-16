@@ -4,7 +4,7 @@ These need a licence, a decision, someone else's access, or the team's real valu
 are done, the related checks show **NOT_CONFIGURED** (never a pass) or run with test values.
 Build work is in [TODO.md](TODO.md); live proof still missing is in [TO-TEST.md](TO-TEST.md).
 
-Updated for 3.2.0 (December 2026).
+Updated for 3.3.0 (December 2026).
 
 ## GitHub
 
@@ -33,7 +33,6 @@ Updated for 3.2.0 (December 2026).
 |---|---|---|---|
 | **`setup.sh` with the team's values** (resource group, contacts, repo) | Creates the results table, alert rules, paging, escalation and the dashboards | Azure admin | Run `harness/azure/setup.sh` (it asks for each value) |
 | **Activity Log and Entra exports for the app install** | An install with the exports off cannot fire its identity alert rules (from 3.2.0 those rules are not deployed at all when the exports are off) | Azure admin | Re-run `setup.sh` with the exports on, once no other install's export would be moved |
-| **Earlier test installs** | A test install with a paging rule switched off (W-4) should be either switched back on or deleted, so it neither pages by mistake nor hides a gap | Azure admin | Re-enable the rule, or tear the test install down by its tag |
 | **OIDC federated credential for the real repo** | Lets the workflows write results to Azure without a stored secret. The subject uses the repo's immutable ids | Azure admin | `setup.sh` creates it; check the subject in SETUP-GUIDE 2.7 |
 | **Monitoring Contributor for on-call people** | Needed to acknowledge an alert and stop escalation | Azure admin | Role assignment on the subscription |
 | **Results retention** | 3.2.0 keeps harness results 365 days by default; longer costs more | Azure admin | Set it in `setup.env`, re-run `setup.sh` |
