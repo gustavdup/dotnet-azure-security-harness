@@ -47,7 +47,7 @@ public class UnauthenticatedRejectionTests : IClassFixture<WebApplicationFactory
         }
         Assert.True(open.Count == 0,
             "These endpoints answer without a login. Add .RequireAuthorization() (or [Authorize]), " +
-            "or add the endpoint name to Security/anonymous-allowlist.txt with a reason: " + string.Join("; ", open));
+            "or add the endpoint name to Security/anonymous-allowlist.txt with a reason and an active PR-05 suppression: " + string.Join("; ", open));
     }
 
     [Fact]
