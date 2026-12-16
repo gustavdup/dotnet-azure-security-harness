@@ -7,7 +7,10 @@
 #   optional: true                                 may report NOT_CONFIGURED (estate modules; PR-07 and
 #                                                  PR-07-BASICAUTH only for app.yml infra_dir: none, which
 #                                                  the iac job refuses when the repo holds any .bicep file;
-#                                                  PR-06 only when the solution has no unit test project)
+#                                                  PR-06 only when the solution has no unit test project and
+#                                                  none disappeared since the base commit). Checkov scans
+#                                                  infra_dir only: a .bicep file outside it is a PR-07
+#                                                  finding (bicep_outside_infra_dir), never silently unscanned.
 #   page_on_fail: true                             a FAIL is sent with page=true (paging list, PLAN 13.3)
 #   job: <job id>                                  pr-gate: the job whose results artifact (harness-results-<job>) alone
 #                                                  may carry this check's result; from any other artifact it blocks (HX-RESULTS)

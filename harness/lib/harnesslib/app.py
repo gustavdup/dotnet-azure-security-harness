@@ -28,7 +28,17 @@ DEFAULTS = {
     "security_test_projects": ["*.SecurityTests", "*.ProductionExposureTests"],
     "anonymous_allowlist_file": "",
     "require_unit_tests": False,  # true: a solution with no unit test project fails PR-06 (else NOT_CONFIGURED)
+    # Projects (repo-relative .csproj/.vbproj/.fsproj paths) that are deliberately not in the solution, so
+    # not restored, audited, analysed or tested by the gate (3.3.1, F-NEW-3). Any other project outside
+    # the solution fails PR-01 project_outside_solution.
+    "projects_not_built": [],
 }
+
+# The keys that decide what the gate scans (3.3.1, owner decision 2). On a pull request they are read
+# from the base commit, so a pull request cannot narrow the scan it is judged by; a change to them
+# takes effect from the next pull request after it merges. The other keys come from the pull request.
+SCOPE_KEYS = ("root", "solution", "infra_dir", "test_globs", "security_test_projects", "require_unit_tests",
+              "projects_not_built")
 
 
 @dataclass(frozen=True)
@@ -42,6 +52,7 @@ class App:
     security_test_projects: list = field(default_factory=list)
     anonymous_allowlist_file: str = ""                         # repo-relative or ""
     require_unit_tests: bool = False                           # no unit test project: PR-06 FAIL, not NOT_CONFIGURED
+    projects_not_built: list = field(default_factory=list)     # repo-relative project paths outside the solution on purpose
 
     def rel(self, p: str) -> str:
         """A path relative to the app root -> repo-relative."""
@@ -71,7 +82,8 @@ def _join(root: str, p: str) -> str:
     return str(PurePosixPath(root) / p) if root != "." else str(PurePosixPath(p))
 
 
-def load(repo: Path, config_dir: Path | None = None) -> App:
+def config_file(repo: Path, config_dir: Path | None = None) -> Path:
+    """The app.yml load() reads (it may not exist: then every key has its default)."""
     repo = Path(repo)
     if config_dir is None:
         from . import paths
@@ -82,14 +94,54 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
             config_dir = repo / ".harness"
         else:
             config_dir = repo / "harness" / "config"
-    f = config_dir / "app.yml"
+    return config_dir / "app.yml"
+
+
+def check_raw(raw, where: str = APP_YML) -> dict:
+    """app.yml as read (a mapping), refused when it holds a key the harness does not know."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise PolicyError(f"{where}: top level must be a mapping")
+    unknown = set(raw) - set(DEFAULTS) - {"version"}
+    if unknown:
+        raise PolicyError(f"{where}: unknown keys {sorted(unknown)}")
+    return raw
+
+
+def read_raw(f: Path) -> dict:
+    return check_raw(load_yaml(f) or {}) if Path(f).exists() else {}
+
+
+def with_base_scope(head_raw: dict, base_raw: dict) -> dict:
+    """The pull request's app.yml with the scope keys (SCOPE_KEYS) taken from the base commit's."""
+    out = {k: v for k, v in head_raw.items() if k not in SCOPE_KEYS}
+    out.update({k: v for k, v in base_raw.items() if k in SCOPE_KEYS})
+    return out
+
+
+def scope_changes(head_raw: dict, base_raw: dict) -> list[str]:
+    """The scope keys whose value (default filled in) differs between the base commit and the pull request."""
+    def val(raw, k):
+        v = raw.get(k)
+        return DEFAULTS[k] if v is None else v
+    return [f"{k}: {val(base_raw, k)!r} -> {val(head_raw, k)!r}" for k in SCOPE_KEYS if val(base_raw, k) != val(head_raw, k)]
+
+
+def load(repo: Path, config_dir: Path | None = None, base_raw: dict | None = None) -> App:
+    """app.yml. base_raw (a pull request: the base commit's app.yml, {} when it had none): the scope
+    keys come from it, checked against this checkout's files."""
+    repo = Path(repo)
+    raw = read_raw(config_file(repo, config_dir))
+    if base_raw is not None:
+        raw = with_base_scope(raw, check_raw(base_raw, f"{APP_YML} on the base commit"))
+    return from_raw(repo, raw)
+
+
+def from_raw(repo: Path, raw: dict) -> App:
+    repo = Path(repo)
     data = dict(DEFAULTS)
-    if f.exists():
-        raw = load_yaml(f) or {}
-        unknown = set(raw) - set(DEFAULTS) - {"version"}
-        if unknown:
-            raise PolicyError(f"{APP_YML}: unknown keys {sorted(unknown)}")
-        data.update({k: v for k, v in raw.items() if v is not None and k != "version"})
+    data.update({k: v for k, v in check_raw(raw).items() if v is not None and k != "version"})
     root = _clean("root", data["root"])
     if not (repo / root).is_dir():
         raise PolicyError(f"{APP_YML}: root {root!r} is not a folder in the repo")
@@ -113,6 +165,10 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
         raise PolicyError(f"{APP_YML}: test_globs and security_test_projects must be non-empty lists")
     if not isinstance(data["require_unit_tests"], bool):
         raise PolicyError(f"{APP_YML}: require_unit_tests must be true or false")
+    nb = data["projects_not_built"]
+    if not isinstance(nb, list) or not all(isinstance(x, str) and x.strip() for x in nb):
+        raise PolicyError(f"{APP_YML}: projects_not_built must be a list of project paths")
+    not_built = sorted({_clean("projects_not_built", x) for x in nb})
     return App(root=root, solution=sln,
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),
@@ -121,7 +177,7 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
                else _join(root, _clean("infra_dir", data["infra_dir"])),
                test_globs=[str(g) for g in globs], security_test_projects=[str(p) for p in pats],
                anonymous_allowlist_file=_join(root, allow) if allow else "",
-               require_unit_tests=data["require_unit_tests"])
+               require_unit_tests=data["require_unit_tests"], projects_not_built=not_built)
 
 
 def env_lines(app: App) -> list[str]:

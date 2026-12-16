@@ -7,7 +7,8 @@ root: .                          # ["."] the folder holding the solution, for ex
 # solution: App.sln             # [the only *.sln or *.slnx in root] restore, build, and where test projects are listed
 global_json: global.json         # [global.json] the .NET SDK pin (PR-09, EST-02, HX-VERSIONS)
 # nuget_config: NuGet.Config     # [none] checked to exist; dotnet finds it from root up
-infra_dir: infra                 # [infra] Checkov (PR-07) and the basic-auth guard (PR-07-BASICAUTH) scan it.
+infra_dir: infra                 # [infra] Checkov (PR-07) scans it. A .bicep file outside it is listed under
+#                                  PR-07 as bicep_outside_infra_dir (the basic-auth guard reads those too).
 #                                  none: no infrastructure code in this repo; both checks show as not
 #                                  configured with that reason (refused while any .bicep file exists)
 
@@ -28,6 +29,17 @@ security_test_projects:
 # PR-06 as NOT_CONFIGURED, reason no_unit_test_projects, listed under "Not running in this repo".
 # true: that fails PR-06 instead (no_unit_tests_found). [false]
 # require_unit_tests: true
+
+# Projects (.csproj, .vbproj, .fsproj; repo paths) that are deliberately not in the solution. Every other
+# tracked project outside the solution (and the projects it references) is listed under PR-01 as
+# project_outside_solution: restore, NuGet Audit, the analysers and the tests never see it. [none]
+# projects_not_built:
+#   - tools/Uploader/Uploader.csproj
+
+# On a pull request, root, solution, infra_dir, test_globs, security_test_projects, require_unit_tests and
+# projects_not_built are read from the base commit: a change to them applies from the next pull request
+# after it merges (the pull request that makes it gets a warning naming the change). So rename or move
+# the solution, the infra folder or a test project in two steps: change this file first, then the files.
 
 # ABP-04 (PR-05): methods that may be called anonymously. Reuses the login allowlist (UnauthenticatedRejectionTests) from the app's
 # security tests when it exists (format: Namespace.Class.Method # reason). [none]

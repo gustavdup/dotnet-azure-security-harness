@@ -147,14 +147,32 @@ def build_errors(text: str, limit: int = MAX_BUILD_ERRORS) -> list[dict]:
     return out
 
 
+# NuGet severity -> the suppressions.yml word, and their order (3.3.1, F-NEW-4).
+_NUGET_TO_POLICY = {"critical": "critical", "high": "high", "moderate": "medium", "low": "low"}
+_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+_CODE_TO_POLICY = {"NU1904": "critical", "NU1903": "high", "NU1902": "medium", "NU1901": "low"}
+
+
+def understated(claimed: str, code: str) -> bool:
+    """True when a suppression's severity is lower than the advisory's own (NuGet code)."""
+    actual = _CODE_TO_POLICY.get(code)
+    c = _NUGET_TO_POLICY.get(str(claimed or "").lower(), str(claimed or "").lower())
+    return bool(actual) and c in _RANK and _RANK[c] < _RANK[actual]
+
+
 def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dict | None = None,
-                     suppressed_urls: set | frozenset = frozenset()) -> dict[str, Outcome]:
+                     suppressed_urls: set | frozenset | dict = frozenset()) -> dict[str, Outcome]:
     """PR-01 (build + NuGet High/Critical), PR-01-MED (Moderate) and PR-01-CA (security analysers).
 
     vulnerable: the parsed `dotnet list package --vulnerable` report. Its advisories count too,
     except those with an active suppression (suppressed_urls: nuget_advisory_url values), so an
-    advisory hidden from the restore log by a project setting still fails PR-01."""
+    advisory hidden from the restore log by a project setting still fails PR-01.
+
+    suppressed_urls may map each url to (severity, suppression id): an entry whose severity is lower
+    than the advisory's own is not applied (3.3.1, F-NEW-4), so `severity: low` on a Critical advisory
+    cannot buy 180 days instead of 7; the detail names the entry."""
     advisories: dict[tuple, str] = {}
+    understated_notes: list[str] = []
     projects: dict[tuple, list] = {}
     error_codes = set()
     for m in _NU.finditer(text):
@@ -179,6 +197,12 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
         for key, code in found.items():
             if key[2] not in suppressed_urls:
                 advisories.setdefault(key, code)
+                continue
+            claim = suppressed_urls.get(key[2]) if isinstance(suppressed_urls, dict) else None
+            if claim and understated(claim[0], code):
+                advisories.setdefault(key, code)
+                understated_notes.append(f"suppression {claim[1]} says severity {claim[0]} but {key[0]} {key[1]} "
+                                         f"{key[2].rsplit('/', 1)[-1]} is {_NU_SEVERITY.get(code, code)}: not applied")
     high = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c in ("NU1903", "NU1904")})
     med = sorted({f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}" for k, c in advisories.items() if c == "NU1902"})
     by_item = {f"{k[0]} {k[1]} {k[2].rsplit('/', 1)[-1]}": (k, c) for k, c in advisories.items()}
@@ -196,11 +220,12 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
                         "package": pkg, "version": ver, "advisory": url, "severity": _NU_SEVERITY.get(code, ""), "via": via})
         return out
     out: dict[str, Outcome] = {}
+    note = ("; " + _short(sorted(set(understated_notes)), 3)) if understated_notes else ""
 
     if error_codes:
         out["PR-01"] = Outcome("ERROR", "nuget_audit_source_" + "_".join(sorted(error_codes)), detail="NuGet Audit could not read its vulnerability source")
     elif high:
-        out["PR-01"] = Outcome("FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=len(high), detail=_short(high),
+        out["PR-01"] = Outcome("FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=len(high), detail=_short(high) + note,
                                findings=pkg_findings(high))
     elif exit_code != 0 or (_BUILD_FAILED.search(text) and "0 Error(s)" not in text):
         out["PR-01"] = Outcome("FAIL", "build_failed", 0, 1, detail="dotnet build failed; see the job log")
@@ -210,7 +235,7 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     if error_codes:
         out["PR-01-MED"] = Outcome("ERROR", "nuget_audit_source_unavailable")
     elif med:
-        out["PR-01-MED"] = Outcome("FAIL", "nuget_audit_moderate", 0, 1, new_findings=len(med), detail=_short(med),
+        out["PR-01-MED"] = Outcome("FAIL", "nuget_audit_moderate", 0, 1, new_findings=len(med), detail=_short(med) + note,
                                    findings=pkg_findings(med))
     else:
         out["PR-01-MED"] = Outcome("PASS", "ok", 1, 1)
@@ -300,14 +325,23 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
     failed: list[str] = []
     skipped: list[str] = []
     findings: list[dict] = []
-    seen_text: list[str] = []
+    # Results per project, by exact name (3.3.1, G6): the TRX file's stem (the workflow names it after
+    # the project), a folder of the test assembly's path (the project folder) or the assembly's own name.
+    # A substring match let one project stand in for another (App.Tests for App.Tests.Integration).
+    per_project: dict[str, int] = {}
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError) as exc:
             return Outcome("ERROR", "trx_unreadable", detail=f"{p.name}: {exc}")
-        seen_text.append(p.name.lower())
-        seen_text += [str(u.get("storage", "")).lower() for u in root.iterfind(".//t:TestDefinitions/t:UnitTest", _TRX_NS)]
+        names = {p.stem.lower()}
+        for u in root.iterfind(".//t:TestDefinitions/t:UnitTest", _TRX_NS):
+            storage = str(u.get("storage") or "").replace("\\", "/").lower()
+            # The test assembly's path: its folders (the project folder) and its file name.
+            names |= {seg for seg in storage.split("/") if seg} | ({Path(storage).stem} if storage else set())
+        n_results = sum(1 for _ in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS))
+        for n in names:
+            per_project[n] = per_project.get(n, 0) + n_results
         for r in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS):
             total += 1
             outcome = r.get("outcome", "")
@@ -328,8 +362,10 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
                 findings.append({"file": None, "line": None, "test": _class_and_method(name),
                                  "message": f"test not run ({outcome or 'unknown'}), skip is not pass: {_class_and_method(name)}"})
     if expected_projects:
-        text = " ".join(seen_text)
-        missing = [e for e in expected_projects if e.lower() not in text]
+        def results_for(e: str) -> int:
+            e = e.lower()   # the project name, or with a target framework suffix (App.Tests_net8.0)
+            return sum(n for k, n in per_project.items() if k == e or re.fullmatch(re.escape(e) + r"_net\d[\w.]*", k))
+        missing = [e for e in expected_projects if not results_for(e)]
         if missing:
             return Outcome("FAIL", "test_project_missing", passed, max(total, 1), detail="no results for " + ", ".join(missing))
     if total == 0:
@@ -405,10 +441,13 @@ def test_projects(sln_text: str, read_text, patterns) -> tuple[list[str], list[s
     rx = _SLNX_PROJECT if sln_text.lstrip("\ufeff \r\n\t").startswith("<") else _SLN_PROJECT
     for m in rx.finditer(sln_text):
         path = m.group("path").replace("\\", "/")
-        if not _TEST_SDK.search(read_text(path) or ""):
-            continue
         name = Path(path).stem
-        (security if any(fnmatch.fnmatchcase(name.lower(), p) for p in pats) else unit).append(path)
+        is_security = any(fnmatch.fnmatchcase(name.lower(), p) for p in pats)
+        # A project named as a security test project is one, even when its Test SDK reference comes
+        # from a shared props file (3.3.1, G6): it runs, and no results for it fail PR-06-SEC.
+        if not is_security and not _TEST_SDK.search(read_text(path) or ""):
+            continue
+        (security if is_security else unit).append(path)
     return sorted(security), sorted(unit)
 
 
@@ -1003,8 +1042,18 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
 def checkov_baseline_keys(path: Path) -> set:
     """(file, resource, check_id) triples from a checkov --create-baseline file."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return checkov_baseline_keys_text(Path(path).read_text(encoding="utf-8"))
+    except OSError:
+        return set()
+
+
+def checkov_baseline_keys_text(text: str | None) -> set:
+    """checkov_baseline_keys() from the file's text (a pull request reads it from the base commit)."""
+    try:
+        data = json.loads(text or "")
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(data, dict):
         return set()
     return {(str(f.get("file", "")).lstrip("/"), fd.get("resource", ""), cid)
             for f in data.get("failed_checks") or [] for fd in f.get("findings") or [] for cid in fd.get("check_ids") or []}
@@ -1016,3 +1065,178 @@ def checkov_baseline_count(path: Path) -> int:
     except (OSError, json.JSONDecodeError):
         return 0
     return sum(len(fd.get("check_ids") or []) for f in data.get("failed_checks") or [] for fd in f.get("findings") or [])
+
+
+# --------------------------------------------------------------------------- what the scan covers (3.3.1)
+
+PROJECT_EXT = (".csproj", ".vbproj", ".fsproj")
+_SLN_ANY = re.compile(r'^Project\("\{[^}]+\}"\)\s*=\s*"[^"]*",\s*"(?P<path>[^"]+\.(?:cs|vb|fs)proj)"', re.M | re.I)
+_SLNX_ANY = re.compile(r'<Project\b[^>]*?\bPath\s*=\s*"(?P<path>[^"]+\.(?:cs|vb|fs)proj)"', re.I)
+_PROJECT_REF = re.compile(r'<ProjectReference\b[^>]*?\bInclude\s*=\s*"(?P<path>[^"]+)"', re.I)
+
+
+def norm_path(p: str) -> str:
+    """A repo-relative path with forward slashes, `.` and `..` resolved (never above the repo)."""
+    parts: list[str] = []
+    for seg in str(p).replace("\\", "/").split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return "/".join(parts)
+
+
+def _dir(p: str) -> str:
+    return p.rsplit("/", 1)[0] if "/" in p else ""
+
+
+def solution_closure(sln_path: str, read_text) -> set[str]:
+    """The projects restore and build reach from the solution: its entries (.sln or .slnx; C#, VB and
+    F#) and their ProjectReference closure. Repo-relative, lower case (for comparing)."""
+    text = read_text(sln_path) or ""
+    rx = _SLNX_ANY if text.lstrip("﻿ \r\n\t").startswith("<") else _SLN_ANY
+    todo = [norm_path(f"{_dir(sln_path)}/{m.group('path')}") for m in rx.finditer(text)]
+    seen: set[str] = set()
+    while todo:
+        p = todo.pop()
+        if p.lower() in seen:
+            continue
+        seen.add(p.lower())
+        for m in _PROJECT_REF.finditer(read_text(p) or ""):
+            ref = m.group("path")
+            if "$(" in ref or not ref.lower().endswith(PROJECT_EXT):
+                continue   # an MSBuild property the audit cannot read: that project shows as outside
+            todo.append(norm_path(f"{_dir(p)}/{ref}"))
+    return seen
+
+
+def projects_outside_solution(tracked: list[str], sln_path: str, read_text, not_built=(), skip_prefixes=()) -> list[str]:
+    """Tracked project files that restore, NuGet Audit, the analysers and the tests never see: not in
+    the solution's closure, not listed in app.yml projects_not_built (F-NEW-3)."""
+    built = solution_closure(sln_path, read_text)
+    allowed = {norm_path(x).lower() for x in not_built}
+    return sorted(f for f in tracked if f.lower().endswith(PROJECT_EXT) and f.lower() not in built
+                  and f.lower() not in allowed and not any(f.startswith(sp) for sp in skip_prefixes))
+
+
+def bicep_outside(tracked: list[str], infra_dir: str, skip_prefixes=()) -> list[str]:
+    """Tracked .bicep files outside app.yml infra_dir: Checkov never scans them (G3)."""
+    base = norm_path(infra_dir)
+    inside = (lambda f: True) if base in ("", ".") else (lambda f: f == base or f.startswith(base + "/"))
+    return sorted(f for f in tracked if f.lower().endswith(".bicep") and not inside(f)
+                  and not any(f.startswith(sp) for sp in skip_prefixes))
+
+
+def with_scope_backlog(o: Outcome, items: list[str], reason: str, what: str) -> Outcome:
+    """Add files the scan does not cover to a check's outcome as BACKLOG findings (owner decision 4):
+    they warn while the gate's rollout mode lets backlog wait (block-new before backlog_blocks_from)
+    and block after it, or at once under `block`. A new finding still blocks; an ERROR stays ERROR."""
+    if not items:
+        return o
+    if o.status == "FAIL" and not o.new_findings and not o.backlog_findings:
+        # A FAIL with no counts (a failed restore) blocks under block-new; strays added as backlog
+        # must not turn it into a backlog-only warning: it counts as one new finding.
+        o = Outcome(o.status, o.reason, o.passed, o.total, 1, 0, o.detail, list(o.findings))
+    text = f"{what}: {_short(items)}"
+    found = [{"file": f, "line": None, "rule": reason, "message": f"{what}: {f}"} for f in items]
+    if o.status == "PASS":
+        return Outcome("FAIL", reason, 0, 1, backlog_findings=len(items), detail=text + (f"; {o.detail}" if o.detail else ""),
+                       findings=found)
+    return Outcome(o.status, o.reason, o.passed, o.total, o.new_findings, o.backlog_findings + len(items),
+                   text + (f"; {o.detail}" if o.detail else ""), list(o.findings) + found)
+
+
+# Test methods, read from the source (G6, F-NEW-5): the attribute, then the method's name.
+_TEST_ATTR = re.compile(r"\[\s*(?:[\w.]+\.)?(?:Fact|Theory|SkippableFact|SkippableTheory|Test|TestCase|TestMethod|DataTestMethod)"
+                        r"(?:Attribute)?\b")
+_TYPE_DECL = re.compile(r"\b(?:class|record|struct)\s+(?P<name>[A-Za-z_]\w*)")
+_METHOD = re.compile(r"(?:\s*\[[^\]]*\])*\s*(?:(?:public|private|protected|internal|static|async|virtual|override|sealed|unsafe|new)\s+)*"
+                     r"[\w<>\[\],.?]+(?:\s*<[^>()]*>)?\s+(?P<name>[A-Za-z_]\w*)\s*(?:<[^>()]*>)?\s*\(")
+_COMMENTS = re.compile(r'//[^\r\n]*|/\*.*?\*/|"(?:[^"\\\r\n]|\\.)*"', re.S)
+
+
+def _without_comments(text: str) -> str:
+    # Strings are kept (a URL holds //); comments become a space.
+    return _COMMENTS.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", text)
+
+
+def _attr_end(text: str, i: int) -> int:
+    depth = 0
+    for j in range(i, min(len(text), i + 2000)):
+        c = text[j]
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return -1
+
+
+_STRING = re.compile(r'@"(?:[^"]|"")*"|"(?:[^"\\\r\n]|\\.)*"|\'(?:[^\'\\\r\n]|\\.)\'', re.S)
+
+
+def _type_spans(t: str) -> list[tuple[int, int, str]]:
+    """(body start, body end, name) of each class, record or struct, by brace depth (strings blanked,
+    so a "{0}" in a string does not count)."""
+    flat = _STRING.sub(lambda m: " " * len(m.group(0)), t)
+    spans = []
+    for m in _TYPE_DECL.finditer(flat):
+        i = flat.find("{", m.end())
+        semi = flat.find(";", m.end())
+        if i < 0 or (0 <= semi < i):
+            continue      # `record R(int X);` has no body
+        depth = 0
+        for j in range(i, len(flat)):
+            if flat[j] == "{":
+                depth += 1
+            elif flat[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    spans.append((i, j, m.group("name")))
+                    break
+    return spans
+
+
+def test_names(text: str) -> set[str]:
+    """Class.Method for every test method ([Fact], [Theory] and the like) in one C# file. The class is
+    the innermost type whose body holds the method."""
+    t = _without_comments(text)
+    spans = _type_spans(t)
+    out = set()
+    for m in _TEST_ATTR.finditer(t):
+        end = _attr_end(t, m.start())
+        if end < 0:
+            continue
+        mm = _METHOD.match(t[end:end + 600])
+        if not mm:
+            continue
+        inner = [sp for sp in spans if sp[0] < m.start() < sp[1]]
+        cls = max(inner)[2] if inner else "?"
+        out.add(f"{cls}.{mm.group('name')}")
+    return out
+
+
+def trx_method_names(paths: list[Path]) -> set[str]:
+    """The test method names a run reported (TestDefinitions/UnitTest/TestMethod @name, else the last
+    part of testName without theory arguments). Unreadable files give nothing (parse_trx reports them)."""
+    out: set[str] = set()
+    for p in paths:
+        try:
+            root = ET.parse(p).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        for m in root.iterfind(".//t:TestDefinitions/t:UnitTest/t:TestMethod", _TRX_NS):
+            if m.get("name"):
+                out.add(m.get("name"))
+        for r in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS):
+            out.add(r.get("testName", "").partition("(")[0].rsplit(".", 1)[-1])
+    return out
+
+
+def removed_tests(base: set[str], head: set[str], allowed: set[str] | frozenset = frozenset()) -> list[str]:
+    """Tests (Class.Method) on the base commit that the pull request no longer has, less the allowed ones."""
+    return sorted(t for t in base - head if t not in allowed)

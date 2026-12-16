@@ -201,6 +201,18 @@ def exceptions(active) -> list[CaException]:
     return out
 
 
+def _in_repo(f: str, root: str) -> str | None:
+    """A build log path as repo-relative, or None when it is outside the repo. Deterministic builds
+    write /_/<repo path>; a relative path is relative to the repo."""
+    if root and f.startswith(root):
+        return f[len(root):]
+    if f.startswith("/_/"):
+        return f[3:]
+    if f.startswith("/") or re.match(r"^[A-Za-z]:/", f):
+        return None if root else f
+    return f
+
+
 def apply_suppressions(text: str, excepted: list[CaException], repo: str = "") -> tuple[str, list[str]]:
     """The build log without the analyser warnings an active suppression covers, and what was dropped."""
     if not excepted:
@@ -211,8 +223,10 @@ def apply_suppressions(text: str, excepted: list[CaException], repo: str = "") -
         m = _DIAG.match(line.rstrip("\r\n"))
         if m:
             f = m.group("file").strip().replace("\\", "/")
-            rel = f[len(root):] if root and f.startswith(root) else f
-            hit = next((e for e in excepted if e.covers(m.group("code"), rel)), None)
+            rel = _in_repo(f, root)
+            # A file outside the repo (the harness canaries, a package's source) is never excepted:
+            # a suppression path is repo-relative (3.3.1, G5).
+            hit = next((e for e in excepted if e.covers(m.group("code"), rel)), None) if rel is not None else None
             if hit:
                 dropped.append(f"{m.group('code')} {rel}:{m.group('line')} ({hit.sid})")
                 continue
