@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import aggregate as A
 from . import app as appcfg
-from . import dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
+from . import analysers, dotnet_currency, estate, guards, notify, paths, policy, report, result, scanners, tokens, updates, verdict_missing, versions
 
 # Three roots (paths.py): the harness code (HOME), the product repo (REPO) and its settings.
 REPO = paths.repo()
@@ -217,8 +217,12 @@ def cmd_finish(a):
 
 def cmd_nuget_props(a):
     sup = policy.load_suppressions(S("suppressions.yml"), _today())
-    Path(a.out).write_text(scanners.nuget_props(sup.active), encoding="utf-8")
-    print(f"wrote {a.out} with {sum(1 for s in sup.active if s.nuget_advisory_url)} active NuGet suppressions")
+    # The PR-01-CA canaries go next to the props file (the runner's temp folder, outside the checkout).
+    canaries = analysers.install_canaries(HOME, Path(a.out).resolve().parent / "harness-analyser-canary")
+    props = analysers.with_canary(scanners.nuget_props(sup.active), analysers.canary_props(canaries))
+    Path(a.out).write_text(props, encoding="utf-8")
+    print(f"wrote {a.out} with {sum(1 for s in sup.active if s.nuget_advisory_url)} active NuGet suppressions "
+          f"and the PR-01-CA analyser canaries")
     return 0
 
 
@@ -248,8 +252,23 @@ def cmd_parse_dotnet(a):
             vulnerable = json.loads(Path(a.vulnerable).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             missing = f"dotnet list package --vulnerable gave no report: {str(exc)[:150]}"
-    urls = {s.nuget_advisory_url for s in policy.load_suppressions(S("suppressions.yml"), _today()).active if s.nuget_advisory_url}
+    active = policy.load_suppressions(S("suppressions.yml"), _today()).active
+    urls = {s.nuget_advisory_url for s in active if s.nuget_advisory_url}
+    missing_canary, projects = None, []
+    if a.phase == "build" and text:
+        # PR-01-CA (3.3.0): suppressions.yml exceptions, then the canary proof that the security
+        # analysers ran in every C# project of the solution (harnesslib analysers).
+        text, excepted = analysers.apply_suppressions(text, analysers.exceptions(active), str(REPO))
+        for e in excepted:
+            print(f"PR-01-CA excepted by suppressions.yml: {e}")
+        text, hits = analysers.split_canaries(text, str(REPO))
+        app = _app()
+        projects = analysers.solution_projects((REPO / app.solution).read_text(encoding="utf-8", errors="replace"),
+                                               str(Path(app.solution).parent))
+        missing_canary = analysers.missing_canaries(hits, projects)
     outs = scanners.parse_dotnet_log(text, a.exit_code, guard["ca_security_rule_pattern"], vulnerable, urls)
+    if missing_canary is not None and "PR-01-CA" in outs:
+        outs["PR-01-CA"] = analysers.check_canaries(outs["PR-01-CA"], missing_canary, projects)
     if a.phase:
         # The build job records in stages, each sealed before the next app code runs:
         # restore -> PR-01, PR-01-MED; build -> PR-01-CA (scanners.split_dotnet_phase).
@@ -409,18 +428,33 @@ def cmd_keyfiles(a):
     return _finish("PR-04-KEYS", o)
 
 
-def cmd_parse_semgrep(a):
-    guard = _guard()
-    allow = set(guard.get("harness_anonymous_allowlist") or [])
+def _anonymous_allowlists() -> dict[str, str]:
+    """Product-side login allowlists, name -> text: app.yml anonymous_allowlist_file and the product
+    guard.yml harness_anonymous_allowlist. Each line needs an active PR-05 suppression (HX-SUPPRESS)."""
+    out = {}
     rel = _app().anonymous_allowlist_file
-    f = REPO / rel if rel else None
-    if f and f.is_file():
-        allow |= scanners.load_allowlist(f.read_text(encoding="utf-8"))
+    if rel and (REPO / rel).is_file():
+        out[rel] = (REPO / rel).read_text(encoding="utf-8", errors="replace")
+    own = SETTINGS / "guard.yml"
+    if own.exists() and own.resolve() != (CENTRAL / "guard.yml").resolve():
+        listed = (policy.load_yaml(own) or {}).get("harness_anonymous_allowlist") or []
+        if listed:
+            out[f"{own.name} harness_anonymous_allowlist"] = "\n".join(str(x) for x in listed)
+    return out
+
+
+def cmd_parse_semgrep(a):
+    # PR-05 (3.3.0): a method may be called without a login only through an active PR-05 suppression
+    # (owner, reason, expiry) or the harness's own guard.yml list. The login allowlist file mirrors
+    # them for the security tests; HX-SUPPRESS fails any line of it no suppression backs.
+    central = policy.load_yaml(CENTRAL / "guard.yml") or {}
+    today = _today()
+    active = policy.load_suppressions(S("suppressions.yml"), today).active
+    allow = set(central.get("harness_anonymous_allowlist") or []) | set(analysers.anonymous_allowed(active))
     baseline = set()
     if a.baseline and Path(a.baseline).exists():
         baseline = set(json.loads(Path(a.baseline).read_text(encoding="utf-8")).get("fingerprints") or [])
-    today = _today()
-    suppressed = policy.fingerprint_suppressions(policy.load_suppressions(S("suppressions.yml"), today).active)
+    suppressed = policy.fingerprint_suppressions(active)
     outs = scanners.parse_semgrep(Path(a.report), a.diff_aware, baseline, allow, locked=_locked_rules(), today=today,
                                   suppressed=suppressed, read_source=scanners.read_repo_file(REPO))
     for cid, o in outs.items():
@@ -612,15 +646,29 @@ def cmd_suppression_audit(a):
     """HX-SUPPRESS: scanner ignore files and other ways around a check outside suppressions.yml."""
     def run():
         files = _tracked_files()
-        urls = {s.nuget_advisory_url for s in policy.load_suppressions(S("suppressions.yml"), _today()).active if s.nuget_advisory_url}
-        msbuild = {}
+        active = policy.load_suppressions(S("suppressions.yml"), _today()).active
+        urls = {s.nuget_advisory_url for s in active if s.nuget_advisory_url}
+        msbuild, analyser_files = {}, {}
         for f in files:
-            if f.lower().endswith(guards.MSBUILD_FILES):
-                try:
-                    msbuild[f] = (REPO / f).read_text(encoding="utf-8", errors="replace")[:500000]
-                except OSError:
-                    continue
-        return guards.suppression_audit(files, guards.nuget_audit_problems(msbuild, urls))
+            low = f.lower()
+            if not (low.endswith(guards.MSBUILD_FILES) or analysers.wanted(f)):
+                continue
+            try:
+                text = (REPO / f).read_text(encoding="utf-8", errors="replace")[:500000]
+            except OSError:
+                continue
+            if low.endswith(guards.MSBUILD_FILES):
+                msbuild[f] = text
+            if analysers.wanted(f):
+                analyser_files[f] = text
+        problems = guards.nuget_audit_problems(msbuild, urls)
+        # PR-01-CA (3.3.0): security analyser rules silenced outside suppressions.yml.
+        problems += analysers.silencing_problems(analyser_files, _guard()["ca_security_rule_pattern"], analysers.exceptions(active))
+        # PR-05 (3.3.0): login allowlist lines without an active PR-05 suppression (owner, reason, expiry).
+        allowed = analysers.anonymous_allowed(active)
+        for name, text in _anonymous_allowlists().items():
+            problems += analysers.allowlist_problems(name, text, allowed)
+        return guards.suppression_audit(files, problems)
     return _with_start("HX-SUPPRESS", run)
 
 
