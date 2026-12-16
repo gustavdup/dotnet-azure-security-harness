@@ -309,15 +309,23 @@ def _rules():
 # 3.3.0 (fix M15): the one rule a collector row fires. It fires on a pr-gate push run's workflow_run
 # row and is kept quiet only by check rows, which no collector sends.
 FIRED_BY_COLLECTOR = "harness-gate-result-missing"
+# 3.3.1 (AZ-2): the collector health rule reads the collectors' own markers (inbox_snapshot) and no
+# other collector row; it notifies, never pages, and a marker keeps only that rule quiet.
+COLLECTOR_HEALTH = "harness-collector-missed"
 
 
 def test_no_alert_rule_can_fire_on_collector_rows():
     """Each rule either keeps one RecordType that no collector sends, or needs a due date, which no
     collector row carries (SEND_COLUMNS). harness-verdict-failed-main in particular reads check rows."""
     rules = _rules()
-    assert len(rules) == 8 and "harness-verdict-failed-main" in rules
+    assert len(rules) == 9 and "harness-verdict-failed-main" in rules
+    health = rules[COLLECTOR_HEALTH]
+    assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
+    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    block = text[text.index(f"legacy: '{COLLECTOR_HEALTH}'"):]
+    assert "actionGroup: notifyActionGroupId" in block[:block.index("\n  }")]
     for name, q in rules.items():
-        if name == FIRED_BY_COLLECTOR:
+        if name in (FIRED_BY_COLLECTOR, COLLECTOR_HEALTH):
             continue
         types = set(re.findall(r'RecordType == "(\w+)"', q))
         if types:
