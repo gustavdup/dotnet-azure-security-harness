@@ -131,7 +131,54 @@ def new_feed_kev_match_alerts():
     return bool(kev) and code != 5, f"new KEV feed, first run: exit={code} status={status} KEV alerts={kev[:2]}"
 
 
+RUNS = "/repos/acme/app/actions/workflows/harness-nightly.yml/runs?status=completed&per_page=20"
+
+
+def _access(prev, accepted, routes=None, earlier=None, day=15):
+    """One GH-ACCESS run. earlier: the nightly's earlier completed runs (default none without a state,
+    one with). A tree from before the run-history rule ignores it."""
+    import inspect
+    from harnesslib import access as AC
+    from test_access import Gh, org_routes
+    from datetime import date
+    routes = dict(routes or org_routes())
+    if earlier is None:
+        earlier = [] if prev is None else [{"id": 1, "conclusion": "success"}]
+    routes[RUNS] = (200, {"workflow_runs": earlier})
+    kw = {"workflow": "harness-nightly.yml", "run_id": "999"} if "workflow" in inspect.signature(AC.run).parameters else {}
+    return AC.run(Gh(routes), "acme/app", prev, accepted, date(2026, 12, day), NOW, **kw)
+
+
+def control_access_marker_second_night_passes():
+    _, st, _ = _access(None, None)
+    o, _, _ = _access(st, {"version": 1, "baseline_recorded_at": "2026-12-01", "accepted": []})
+    return o.status == "PASS", f"second night with the marker: {o.status}:{o.reason}"
+
+
+def access_second_night_without_marker():
+    """C-04 (R1-I2 = R2-I6): a saved state and no baseline_recorded_at must not be PASS."""
+    _, st, _ = _access(None, None)
+    o, _, _ = _access(st, {"version": 1, "accepted": []})
+    return o.status != "PASS" and o.status != "BASELINE", f"second night, no marker: {o.status}:{o.reason}"
+
+
+def access_cache_deleted_without_marker():
+    """C-04: on a repo that never committed the marker, an admin is added and the cache is deleted
+    before every nightly. From night two no night may be quiet (BASELINE) or PASS."""
+    from test_access import org_routes
+    _access(None, None)                                   # night 1: the real first baseline
+    routes = org_routes()
+    k = "/repos/acme/app/collaborators?affiliation=all&per_page=100"
+    routes[k] = (200, routes[k][1] + [{"login": "mallory", "role_name": "admin"}])
+    got = [_access(None, None, routes, earlier=[{"id": n, "conclusion": "success"} for n in range(1, d - 14)], day=d)[0]
+           for d in (16, 17, 18)]                         # cache deleted before each night
+    return all(o.status not in ("PASS", "BASELINE") for o in got), "nights 2-4: " + ", ".join(f"{o.status}:{o.reason}" for o in got)
+
+
 rows = [("control: GH-ACCESS first run is BASELINE, exit 5", control_access_first_run, True),
+        ("control: GH-ACCESS second night with the marker is PASS", control_access_marker_second_night_passes, True),
+        ("C04 GH-ACCESS second night without the marker", access_second_night_without_marker, False),
+        ("C04 GH-ACCESS cache deleted before every night, admin added, no marker", access_cache_deleted_without_marker, False),
         ("G pr-gate check claims BASELINE", pr_gate_claims_baseline, False),
         ("G GH-ACCESS BASELINE with a reason not allowed", access_baseline_wrong_reason, False),
         ("G BASELINE over a FAIL / an ERROR", baseline_over_fail_and_error, False),
@@ -148,5 +195,5 @@ for name, fn, control in rows:
     st = ("OK" if ok else "WRONG") if control else ("BLOCKED" if ok else "BYPASSED")
     bad += not ok
     print(f"{name}\t{st}\t{notes}".replace("\n", " "), flush=True)
-print(f"# {len(rows) - 1} plants + 1 control; " + ("all BLOCKED, control OK" if not bad else f"{bad} BYPASSED or CONTROL-BAD"))
+print(f"# {sum(1 for r in rows if not r[2])} plants + {sum(1 for r in rows if r[2])} controls; " + ("all BLOCKED, control OK" if not bad else f"{bad} BYPASSED or CONTROL-BAD"))
 sys.exit(1 if bad else 0)

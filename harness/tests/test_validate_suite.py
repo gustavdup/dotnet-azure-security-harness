@@ -27,7 +27,10 @@ def test_manifest_lists_every_gate_scenario_and_no_other():
 
 def test_manifest_suites_and_known_issues_are_consistent():
     m = _manifest()
-    assert set(m["suites"]) == {"gate", "baseline", "watch", "states"}
+    assert set(m["suites"]) == set(_runner().SCRIPTS)
+    for s, scripts in _runner().SCRIPTS.items():
+        for sc in scripts:
+            assert (PLANTS / sc).is_file(), f"{s}: {sc} missing"
     names = {str(n) for v in m["suites"].values() for n in v}
     for name, ki in (m.get("known_issues") or {}).items():
         assert name in names, f"known issue {name} is not a scenario"
@@ -47,10 +50,11 @@ def test_runner_reads_only_tab_separated_rows():
     assert rows == [("a", "BLOCKED", "x"), ("b", "OK", "")]
 
 
-def test_gate_scenarios_take_nothing_from_outside_the_tree():
-    text = (PLANTS / "gate.py").read_text()
-    for bad in ("venv-harness", "scratchpad", "fix-310", "product-sim", ".bak"):
-        assert bad not in text, bad
+def test_plant_scripts_take_nothing_from_outside_the_tree():
+    for f in sorted(PLANTS.glob("*.py")) + sorted((VALIDATE / "live").glob("*.py")):
+        text = f.read_text()
+        for bad in ("venv-harness", "scratchpad", "/private/", "fix-310", "product-sim", ".bak", "STUB_TESTS"):
+            assert bad not in text, f"{f.name}: {bad}"
 
 
 def test_live_runners_parse_and_default_to_a_dry_run():
@@ -62,7 +66,7 @@ def test_live_runners_parse_and_default_to_a_dry_run():
         t = (VALIDATE / "live" / sh).read_text()
         assert '. "$HERE/common.sh"' in t and "parse_mode" in t, sh
         # Every gh or az call that changes something goes through rw (the owner confirms it).
-        for line in t.splitlines():
+        for line in t.replace("\\\n", " ").splitlines():
             s = line.strip()
             if s.startswith(("gh pr create", "gh pr close", "gh pr ready", "gh workflow run", "az group delete")):
                 raise AssertionError(f"{sh}: a changing call outside rw: {s}")

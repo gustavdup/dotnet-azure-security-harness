@@ -113,6 +113,13 @@ if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): panel_queries.py --wo
 fi
 manual "A5: open the three dashboards in Grafana with every filter on All, check the header links open the other dashboards, and compare row counts with one filter set (TO-TEST 8, 23)"
 
+section "A7 planted rows through the alert rules (datatable, nothing written)"
+if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): rules_kql.py --tree $ROOT --workspace-id <id> --subscription $SUB"; else
+  python3 "$HERE/rules_kql.py" --tree "$ROOT" --workspace-id "$WSID" --subscription "$SUB" > "$LOG.rules"; code=$?
+  log "rules: $(cut -f1,2 "$LOG.rules" | tr '\t\n' ': ')"
+  [ "$code" = 0 ] && result PASS "A7 every planted rule row BLOCKED, controls OK" || result FAIL "A7 see $LOG.rules"
+fi
+
 section "A6 fire drills on a throwaway install"
 if [ -z "$DRILL" ]; then
   log "A6 skipped: no --drill-config (a setup.env for a NEW resource group with e-mail contacts only)"

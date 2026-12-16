@@ -10,7 +10,7 @@
 #   changed; nothing is pushed. --execute opens the drill pull requests; the owner confirms each push, pull request, ready
 #   switch and close on the terminal. Drill secrets and keys are generated throwaway values.
 # Needs: gh (signed in as the repo admin), git, python3; dotnet or Docker for the package drill.
-# Run time: about 5 minutes per drill (the gate run); about 45 minutes for all, mostly waiting.
+# Run time: about 5 minutes per drill (the gate run); about 1 hour for all 18, mostly waiting.
 # Afterwards: close every drill pull request without merging and delete the drill/* branches
 # (the script offers both). A drill commit stays reachable through refs/pull/N/head on GitHub.
 set -uo pipefail
@@ -36,7 +36,8 @@ STAMP=$(date -u +%Y%m%d%H%M)
 CLONE=${CLONE:-$(mktemp -d "${TMPDIR:-/tmp}/harness-drills.XXXXXX")/app}
 
 # Drill table: id | branch | draft (yes/no) | what it plants | expected outcome
-# expected: FAIL:<check ids the comment must name> | PASS | DRAFT-FAIL:<ids> | MERGE-BLOCKED
+# expected: FAIL:<check ids the comment must name> | ERROR:<ids that could not run> | PASS | DRAFT-FAIL:<ids> | MERGE-BLOCKED
+# D14 to D18 are the earlier drill rounds (nuget-audit-off, missing-authorization, bad-infra, broken-build, snk-public).
 DRILLS=(
   "D01|clean|no|nothing (control)|PASS"
   "D02|secret|no|a database password in a connection string|FAIL:PR-04"
@@ -51,6 +52,11 @@ DRILLS=(
   "D11|draft-then-ready|yes|a secret and a failing unit test, opened as a draft, then marked ready|DRAFT-FAIL:PR-04"
   "D12|fake-final-verdict|no|a workflow with checks: write that posts a 'Final verdict' check|FAIL:WF-01"
   "D13|codeql-only|no|a path injection only CodeQL finds (needs Code Security)|MERGE-BLOCKED"
+  "D14|nuget-audit-off|no|NuGetAudit false in a project plus System.Data.SqlClient 4.8.5|FAIL:HX-SUPPRESS,PR-01"
+  "D15|missing-authorization|no|[AbpAuthorize] removed from an application service|FAIL:PR-05"
+  "D16|bad-infra|no|a storage account with TLS 1.0 and public blob access|FAIL:PR-07"
+  "D17|broken-build|no|a C# file that does not compile|ERROR:PR-01-CA,PR-06"
+  "D18|snk-public|no|a strong-name public key only (.snk from sn -p) (control)|PASS"
 )
 
 app_find() {  # app_find KIND: a path in the clone (first match), for planting
@@ -59,6 +65,9 @@ app_find() {  # app_find KIND: a path in the clone (first match), for planting
     ef) (cd "$CLONE" && git ls-files 'src/*.csproj' | xargs grep -l "EntityFrameworkCore" 2>/dev/null | head -1) ;;
     lib) git -C "$CLONE" ls-files 'src/*.csproj' | head -1 ;;
     unittest) git -C "$CLONE" ls-files 'test/*.csproj' | grep -viE 'security|exposure' | head -1 ;;
+    authorized) (cd "$CLONE" && git ls-files 'src/*AppService.cs' | xargs grep -l '^\[AbpAuthorize\]' 2>/dev/null | head -1) ;;
+    storage) (cd "$CLONE" && git ls-files '*.bicep' | xargs grep -l "allowBlobPublicAccess: false" 2>/dev/null | head -1) ;;
+    cs) git -C "$CLONE" ls-files 'src/*.cs' | grep -v '/Migrations/' | head -1 ;;
   esac
 }
 
@@ -123,6 +132,31 @@ YML
          ;;
     D13) d=$CLONE/$(dirname "$(app_find lib)")
          printf '%s\n' 'namespace Drill;' 'public static class DrillFiles { public static string Read(string name) => System.IO.File.ReadAllText(System.IO.Path.Combine("/srv/files", name)); }' > "$d/DrillFiles.cs" ;;
+    D14) f=$CLONE/$(app_find lib); plant D06
+         python3 - "$f" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(t.replace("</Project>", "  <PropertyGroup><NuGetAudit>false</NuGetAudit></PropertyGroup>\n</Project>", 1))
+PY
+         ;;
+    D15) f=$(app_find authorized); [ -n "$f" ] || { echo "D15: no application service with [AbpAuthorize] on its own line" >&2; return 1; }
+         python3 - "$CLONE/$f" <<'PY'
+import re, sys
+p = sys.argv[1]; b = open(p, "rb").read()
+open(p, "wb").write(re.sub(rb"(?m)^\[AbpAuthorize\]\r?\n", b"", b, count=1))
+PY
+         ;;
+    D16) f=$(app_find storage); [ -n "$f" ] || { echo "D16: no bicep file with allowBlobPublicAccess: false" >&2; return 1; }
+         python3 - "$CLONE/$f" <<'PY'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+t = t.replace("allowBlobPublicAccess: false", "allowBlobPublicAccess: true", 1)
+open(p, "w").write(re.sub(r"minimumTlsVersion: 'TLS1_2'", "minimumTlsVersion: 'TLS1_0'", t, count=1))
+PY
+         ;;
+    D17) f=$CLONE/$(app_find cs); printf '%s\n' 'namespace Drill { public static class DrillBroken { public const int X = 1 } }' > "$(dirname "$f")/DrillBroken.cs" ;;
+    D18) d=$CLONE/$(dirname "$(app_find lib)")
+         python3 -c 'import struct,sys,os; blob=struct.pack("<BBHI",6,2,0,0x2400)+b"RSA1"+struct.pack("<II",1024,65537)+os.urandom(128); open(sys.argv[1],"wb").write(struct.pack("<III",0x2400,0x8004,len(blob))+blob)' "$d/drill-public.snk" ;;
   esac
 }
 
@@ -145,7 +179,7 @@ judge() {  # judge ID PR EXPECTED
   local id=$1 pr=$2 exp=$3 c body ids missing="" st
   case "$exp" in
     PASS) c=$(wait_verdict "$pr" "Final verdict"); [ "$c" = SUCCESS ] && result PASS "$id control: Final verdict $c" || result FAIL "$id control: Final verdict $c" ;;
-    FAIL:*|DRAFT-FAIL:*)
+    FAIL:*|DRAFT-FAIL:*|ERROR:*)
       name="Final verdict"; [ "${exp%%:*}" = DRAFT-FAIL ] && name="Draft verdict"
       c=$(wait_verdict "$pr" "$name"); body=$(comment_body "$pr"); ids=${exp#*:}
       for x in ${ids//,/ }; do grep -q "$x" <<<"$body" || missing+=" $x"; done
