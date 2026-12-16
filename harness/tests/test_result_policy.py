@@ -177,7 +177,7 @@ def test_suppression_needs_created_and_severity_so_the_caps_always_apply(tmp_pat
 
 
 def test_suppressions_for_checks_the_harness_never_applies_are_refused(tmp_path):
-    for check in ("PR-02", "PR-05", "PR-06", "WF-01", "HX-SUPPRESS"):
+    for check in ("PR-02", "PR-06", "WF-01", "HX-SUPPRESS", "PR-04-KEYS"):
         out = P.load_suppressions(_sup(tmp_path, ENTRY.format(exp="2027-01-13").replace("check: PR-01", f"check: {check}")),
                                   date(2027, 1, 1))
         assert out.errors and "does not apply suppressions" in out.errors[0] and not out.active, check
