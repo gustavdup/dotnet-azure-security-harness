@@ -2,7 +2,7 @@
 
 **Shipped as one release, v3.3.0** (see [CHANGELOG.md](../CHANGELOG.md)). The part first planned as 3.3.1 (the three dashboards, their collectors and the GitHub 2FA and access drift check, section at the end) ships in 3.3.0 too, together with the fixes from a full review of the harness. This page is kept as the plan of record.
 
-3.3 finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are in [ROADMAP-3.4.md](ROADMAP-3.4.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); open work and deferred ideas in [TODO.md](TODO.md).
+3.3 finishes what 3.2 started, removes transitional code, makes the existing results easy to read, and proves the whole harness on a fresh install with Azure on. New features are listed in [TODO.md](TODO.md); ongoing self-improvement work in [SELF-IMPROVEMENT.md](SELF-IMPROVEMENT.md); open work and deferred ideas in [TODO.md](TODO.md).
 
 3.2.1 (draft mode: draft pull requests run only the quick checks, the full gate runs when the pull request is ready for review) ships before 3.3. Starting point for 3.3: the test app pinned to 3.2.1 on GitHub, still sending Azure schema 1 rows to the test install's resource group. That install is upgraded once, at the release candidate commit before the 3.3.0 tag (owner decision of 16 December, replacing "after the tag"; see the last section); until then the 3.3 Azure checks run in the fresh-install resource group.
 
@@ -59,7 +59,7 @@ Check in a real alert e-mail and in the portal that each rule's display name and
 
 ## D. Docs for the team
 
-Not shipped in 3.3.0 (moved to [TODO.md](TODO.md), section 2): the first two items below. The lists pass did ship.
+Not shipped in 3.3.0 (moved to [TODO.md](TODO.md)): the first two items below. The lists pass did ship.
 
 - **One-page quick start for developers:** what the gate does, drafts versus ready for review, what to do when blocked, who to ask.
 - **SETUP-GUIDE trimmed** (about 1,300 lines): install path first, reference material after; BUILD-NOTES pruned to what is still true.
