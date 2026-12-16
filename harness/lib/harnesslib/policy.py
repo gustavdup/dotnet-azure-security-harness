@@ -40,6 +40,14 @@ from pathlib import Path
 import yaml
 
 MAX_LIFE_DAYS = {"critical": 7, "high": 30, "medium": 90, "low": 180}
+# Checks whose exceptions may last longer than their severity allows (3.3.0 owner decision): a PR-05
+# entry is one method that may be called without a login, a design decision reviewed once a year.
+MAX_LIFE_DAYS_BY_CHECK = {"PR-05": 365}
+
+
+def max_life_days(check: str, severity: str) -> int | None:
+    """The longest an exception may last, created to expires (None: no limit for this severity)."""
+    return MAX_LIFE_DAYS_BY_CHECK.get(check, MAX_LIFE_DAYS.get(severity))
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WARN = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
 SECRET_CHECKS = {"PR-04"}  # secrets are never excepted (harness/README.md#suppressions)
@@ -59,8 +67,6 @@ PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-0
 MAX_WARN_DAYS = 90
 # Baselines new in 3.2.0 whose expiry may be at most MAX_WARN_DAYS ahead (older ones keep 3.1.x rules).
 CAPPED_BASELINES = frozenset({"workflows"})
-# Kept for callers of 3.1.x: the checks that always block.
-FORCE_BLOCK = LOCKED
 SEVERITIES = ("critical", "high", "medium", "low")
 # Checks whose suppressions the harness applies, and how. Any other check is refused: an entry
 # that is accepted but never applied would only look like an exception.
@@ -197,10 +203,9 @@ class Rollout:
     gates: dict[str, Gate]
     default: Gate
 
-    def gate(self, check_id: str, today: date | None = None) -> Gate:
+    def gate(self, check_id: str) -> Gate:
         """The mode the gate runs with. load_rollout() has already refused anything the lock table
-        does not allow (validate()), so this only fills in the defaults. `today` is unused and kept
-        for callers."""
+        does not allow (validate()), so this only fills in the defaults."""
         own = self.gates.get(check_id)
         if own is None and check_id == "WF-02":
             # New in 3.2.0: block-new when not listed, so its dated baseline works without a rollout
@@ -227,11 +232,6 @@ class Rollout:
                 problems.append(why)
         if problems:
             raise RolloutError(problems)
-
-    def notes(self, check_ids, today: date | None = None) -> list[str]:
-        """Kept for callers of 3.2.x: no value is forced any more (a refused value is a configuration
-        error), so there is never a note."""
-        return []
 
     def today(self, now: datetime | None = None) -> date:
         return today_local(self.offset_hours, now)
@@ -420,11 +420,10 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             # A text compare: role names ("[Dev lead]", "[Security owner]") count as different even
             # when owners.yml maps both to the same person (harness/README.md#suppressions).
             out.errors.append(f"{where}: approver must not be the owner")
-        if s.severity in MAX_LIFE_DAYS and (s.expires - s.created).days > MAX_LIFE_DAYS[s.severity]:
-            out.errors.append(
-                f"{where}: a {s.severity} exception may last at most {MAX_LIFE_DAYS[s.severity]} days "
-                f"({s.created} to {s.expires})"
-            )
+        life = max_life_days(s.check, s.severity)
+        if life is not None and (s.expires - s.created).days > life:
+            what = f"a {s.check}" if s.check in MAX_LIFE_DAYS_BY_CHECK else f"a {s.severity}"
+            out.errors.append(f"{where}: {what} exception may last at most {life} days ({s.created} to {s.expires})")
         if s.expires < today:
             out.errors.append(f"{where} ({s.check} {s.finding}) expired on {s.expires}; owner {s.owner}")
             continue

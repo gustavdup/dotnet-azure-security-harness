@@ -41,7 +41,9 @@ from advisory_watch.sinks.teams import ALLOWED_HOST_SUFFIXES, build_card  # noqa
 
 from . import paths  # noqa: E402
 from . import policy as P  # noqa: E402
-from .result import ERROR_TEXT, Result  # noqa: E402
+from .result import BASELINE_TEXT, ERROR_TEXT, Result  # noqa: E402
+
+SHOWN = {"ERROR": ERROR_TEXT, "BASELINE": BASELINE_TEXT}
 
 STREAM = "Custom-HarnessResults_CL"
 INGEST_API_VERSION = "2023-01-01"
@@ -122,6 +124,8 @@ def load_routes(path: Path) -> Routes:
 def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
     """page | teams | summary. Paging is only honoured for allow-listed checks and sources,
     and the payload validator already refuses page=true unless FAIL and high confidence."""
+    if p["status"] == "BASELINE":
+        return "summary"  # a first-run record (3.3.0, review A1): the dashboard and archive, never a channel
     if p["page"] and p["check_id"] in routes.page_allowed_checks and p["source"] in routes.page_allowed_sources:
         # The harness repo's own runs never page (3.2.0): its watch reads the same feeds as the
         # product repos, so a KEV match there would page twice. It still reaches Teams.
@@ -165,6 +169,8 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
     status = r.status if r.status in ("PASS", "FAIL", "ERROR") else "ERROR"
     if outcome == "PASS":
         status = "PASS"
+    elif outcome == "BASELINE":
+        status = "BASELINE"   # only the aggregator's BASELINE outcome (an allowed first-run record)
     base = check_def.severity if check_def else "high"
     if severity in _SEV_RANK and _SEV_RANK[severity] > _SEV_RANK.get(base, 0):
         base = severity  # raised only: a low finding never moves a FAIL off its usual route
@@ -176,7 +182,7 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
         summary += f" Owner: {check_def.owner}. Card: {check_def.card or '-'}."
     return AWP.make(
         check_id=r.check_id, source=r.check_id, severity=sev, status=status, confidence="high",
-        title=f"{r.check_id} {ERROR_TEXT if status == 'ERROR' else status}: {name}"[:250], summary=summary[:1500], component_id=None,
+        title=f"{r.check_id} {SHOWN.get(status, status)}: {name}"[:250], summary=summary[:1500], component_id=None,
         advisory_id=None, url=None, run_url=run_url, dedup_key=f"{workflow}:{r.check_id}",
         page=page, timestamp=utcnow(),
     )
@@ -408,7 +414,11 @@ def notify(
         key = p["dedup_key"]
         route = route_for(p, routes, workflow, event)
         opened = state.data["open"].get(key)
-        if p["status"] == "PASS":
+        if p["status"] == "BASELINE":
+            # A first-run record neither opens nor resolves an alert: an open FAIL or ERROR of the
+            # same check stays open (a baseline never hides one), and nothing goes to a channel.
+            alert_state = ""
+        elif p["status"] == "PASS":
             if opened:
                 alert_state = "Resolved"
                 route = "teams" if route == "summary" else route
@@ -421,7 +431,7 @@ def notify(
                 route = "summary"  # already open with the same finding: do not repeat in Teams
             state.data["open"][key] = {"since": (opened or {}).get("since", p["timestamp"]), "fingerprint": p["summary"],
                                        "check_id": p["check_id"], "severity": p["severity"]}
-        env_row = {**envelope_base, "RecordType": "alert" if p["status"] != "PASS" or alert_state else "result",
+        env_row = {**envelope_base, "RecordType": "alert" if p["status"] not in ("PASS", "BASELINE") or alert_state else "result",
                    "state": alert_state, "route": route, **p}
         run.envelopes.append(env_row)
         print(f"[{route.upper()}] {p['status']} {p['severity']} {p['check_id']}: {p['title']}" + (f" ({alert_state})" if alert_state else ""), file=out)

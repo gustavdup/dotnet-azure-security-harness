@@ -77,7 +77,7 @@ DEFAULT_PROTECTS = {"HX-POLICY": "Expired or invalid suppressions, baselines and
                     "HX-RESULTS": "Scan results lost or changed between the scan jobs and the verdict"}
 # Harness internals (checks.yml `internal`; this set when it is absent): collapsed unless one fails.
 DEFAULT_INTERNAL = frozenset({"HX-SELFTEST", "HX-ACTIONLINT", "AW-HEARTBEAT", "HX-VERSIONS"})
-# Checks whose mode cannot be changed (policy.FORCE_BLOCK and the aggregator's own checks).
+# Checks whose mode cannot be changed (policy.LOCKED and the aggregator's own checks).
 ALWAYS_BLOCKS = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-POLICY", "HX-RESULTS"})
 WARN_LABEL = "harness: warnings"
 WARN_LABEL_COLOR = "fbca04"  # yellow, as repo-baseline's baseline.toml
@@ -262,29 +262,6 @@ def _where(f: dict) -> str:
     return code(f"{f['file']}:{f['line']}" if f.get("line") else f["file"])
 
 
-_LEGACY_PKG = re.compile(r"^vulnerable package (?P<package>\S+) (?P<version>\S+) (?P<id>GHSA(?:-[0-9a-z]{4}){3})")
-_LEGACY_SECRET = re.compile(r"^secret \((?P<rule>[^)]+)\)")
-_LEGACY_RULE = re.compile(r"^(?P<rule>(?:CA\d{4}|CKV2?_[A-Z0-9_]+|HX_[A-Z0-9_]+|[a-z][a-z0-9.-]+[a-z0-9]))(?::|$)")
-_LEGACY_TEST = re.compile(r"^test (?:failed|not run \([^)]*\), skip is not pass): (?P<test>.+)$")
-
-
-def normalise(f: dict) -> dict:
-    """Fill rule-less findings written by an older harness (package, test name) from the message."""
-    f = dict(f)
-    msg = str(f.get("message") or "")
-    m = _LEGACY_PKG.match(msg)
-    if m and not f.get("package"):
-        f.update(package=m.group("package"), version=m.group("version"),
-                 advisory=f"https://github.com/advisories/{m.group('id')}")
-    m = _LEGACY_TEST.match(msg)
-    if m and not f.get("test"):
-        f["test"] = m.group("test")
-    m = _LEGACY_SECRET.match(msg) or _LEGACY_RULE.match(msg.removeprefix("(backlog) "))
-    if m and not f.get("rule") and not f.get("test"):
-        f["rule"] = m.group("rule")
-    return f
-
-
 def _finding_what(check: str, f: dict, hint: Hint, job_link: str, dependabot: bool = False, prev_assertion: str = "") -> str:
     if hint.what and hint.level == "rule":
         return _fmt(hint.what, f, job_link)
@@ -398,7 +375,7 @@ def fixed_versions(api, verdict: dict | None) -> dict:
     for r in (verdict or {}).get("rows") or []:
         if isinstance(r, dict) and r.get("check_id") in PACKAGE_CHECKS:
             for f in r.get("findings") or []:
-                m = GHSA.search(str(normalise(dict(f)).get("advisory") or "")) if isinstance(f, dict) else None
+                m = GHSA.search(str(f.get("advisory") or "")) if isinstance(f, dict) else None
                 if m and m.group(0) not in ids:
                     ids.append(m.group(0))
     out: dict = {}
@@ -472,7 +449,7 @@ def _row_lines(r: dict, hints: Hints, ctx: Context) -> list[str]:
         fix = _fmt(h.fix, {}, job_link) if h.fix else f"Open the {job_link} log."
         return [f"| {_check_label(r, ctx)} | {what} | | {fix} |"]
     last_fix, last_assertion = None, ""
-    for i, f in enumerate(normalise(x) for x in findings[:MAX_PER_CHECK]):
+    for i, f in enumerate(dict(x) for x in findings[:MAX_PER_CHECK]):
         h = hints.find(check, reason, rule=str(f.get("rule") or ""), test=str(f.get("test") or ""), dependabot=ctx.dependabot)
         fix = _fmt(h.fix, f, job_link) if h.fix else (TEST_FALLBACK if check in TEST_CHECKS else f"Open the {job_link} log.")
         if check in PACKAGE_CHECKS and f.get("package"):
@@ -610,7 +587,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
             what = _fmt(h.what, {}, job_link) if h.what and h.level == "reason" else esc(r.get("reason", "") or "infra", 120)
             fix = _fmt(h.fix, {}, job_link) if h.fix and h.level == "reason" else f"Open the {job_link} log and re-run the job."
             lines.append(f"- {_check_label(r, ctx)}: could not run: {what} {fix}")
-            found = [normalise(x) for x in r.get("findings") or [] if isinstance(x, dict)]
+            found = [dict(x) for x in r.get("findings") or [] if isinstance(x, dict)]
             if found:
                 # For a failed build: the first compile errors, so nobody has to dig in the log.
                 lines += [f"  - {_where(x) or 'no file'}: {esc(x.get('message', ''), 200)}" for x in found[:5]]
@@ -697,7 +674,7 @@ def fingerprints(verdict: dict | None) -> tuple[list[str], list[str]]:
         ran.append(cid)
         if r.get("outcome") == "PASS":
             continue
-        found = [normalise(f) for f in r.get("findings") or [] if isinstance(f, dict)]
+        found = [dict(f) for f in r.get("findings") or [] if isinstance(f, dict)]
         base = ([_fp(cid, f.get("rule"), f.get("test"), f.get("package"), (GHSA.search(str(f.get("advisory") or "")) or [""])[0],
                      f.get("file"), "" if f.get("rule") or f.get("test") or f.get("package") else f.get("message")) for f in found]
                 or ["~" + _fp(cid, "check", r.get("reason"))[1:]])

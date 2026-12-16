@@ -404,8 +404,8 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
 
 
 # The workflow guard's rule ids, with a phrase of their text: the list of known rules (fix-hints.yml
-# `rules:` has one fix per id). The rule of a finding is set where the problem is found (Problem);
-# wf_rule() maps text to an id for older callers only and never decides WF-01 vs WF-02.
+# `rules:` has one fix per id). The rule of a finding is set where the problem is found (Problem),
+# never from its text.
 WF_RULES = (
     ("wf-verdict-continue-on-error", "verdict must not set continue-on-error"),
     ("wf-verdict-template", "differs from the template job"),
@@ -433,13 +433,6 @@ WF_RULES = (
     ("wf-persist-credentials", "without persist-credentials: false"),
     ("wf-yaml", "not valid YAML"),
 )
-
-
-def wf_rule(message: str) -> str:
-    for rule, text in WF_RULES:
-        if text in message:
-            return rule
-    return ""
 
 
 # WF-02, workflow hygiene: rules whose problem weakens one workflow but not the gate itself. Every

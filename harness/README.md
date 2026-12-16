@@ -202,7 +202,8 @@ of every check that did not pass (for example each failed security test under PR
 | **PASS** | The check ran and found nothing it blocks on. | Nothing. |
 | **BLOCK** (bold FAIL) | The check found something, and its gate is in blocking mode. | Fix it, or add a suppression (section 3). The response card for the check is in section 7. |
 | WARN | The check found something, but its gate is still in warn mode. The table shows the date it starts blocking. | Fix it before that date. |
-| **ERROR** | The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
+| **ERROR** | ERROR: could not run, not a pass. The check could not finish: a tool crashed, a feed was down, a token lacked permission. It is never treated as a pass. | Re-run the job. If it repeats, see `harness/docs/SETUP-GUIDE.md` section 7. |
+| BASELINE | A first run recorded what exists today and compared nothing (GH-ACCESS `baseline_recorded`, a new advisory feed's `baseline_absorbed`). Shown as "baseline recorded"; no Teams post, the nightly or watch stays green (verdict exit 5), never a pass. Any FAIL or ERROR of the same run is shown instead, and any other check reporting BASELINE blocks. A lost state is never a baseline: it is ERROR. | Review what was recorded (the row's detail and the run archive), then for GH-ACCESS commit `baseline_recorded_at` as the detail says. |
 | NOT_CONFIGURED | An optional estate module is switched off. It is left out of the overall status and listed by name. | Nothing, unless you meant to switch it on. |
 
 The pull request's own copy of `harness/config/` and `.github/` decides how it is checked. So a
@@ -249,7 +250,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
      owner: "[Dev lead]"
      approved_by: "[Security owner]"   # must not be the owner
      created: 2027-01-04               # required
-     expires: 2027-02-03               # at most 7 days for critical, 30 high, 90 medium, 180 low
+     expires: 2027-02-03               # at most 7 days for critical, 30 high, 90 medium, 180 low (PR-05: 365)
    ```
 
 3. Open a pull request. CODEOWNERS asks the security owner to review it.
@@ -267,7 +268,7 @@ Use this when a finding cannot be fixed yet. Secrets (PR-04) can never be suppre
    | PR-07 | Checkov id (`CKV_AZURE_35`), or `CKV_AZURE_35:<resource>` for one resource | the failed check, or a `checkov:skip` comment for it, no longer counts |
    | EST-07 | GHSA id | the open Dependabot alert no longer counts |
    | PR-01-CA | an analyser rule (`CA3001`), or `CA3001:src/App/Orders.cs` for one file | the analyser warning no longer counts, and HX-SUPPRESS accepts a `#pragma warning disable`, `[SuppressMessage]`, `NoWarn` or config severity for that rule (in that file) |
-   | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry |
+   | PR-05 | one method, `Namespace.Class.Method` | the method may be called without a login (PR-05 no longer reports it); each line of the login allowlist file (`anonymous_allowlist_file`) needs such an entry. May last up to 365 days, whatever its severity |
    | PR-02-HX | the finding's fingerprint (24 hex characters; `python -m harnesslib locked-findings <semgrep json>` prints ready entries) | that one Semgrep finding no longer counts, until the code on its line changes. Needs `approved_by` and `compensating_control`, severity `high` (30 days) or `critical` (7 days) |
 
    An entry for any other check fails HX-POLICY: an exception that is accepted but never applied
@@ -669,7 +670,8 @@ workflow, or put existing findings in older workflows in the dated baseline (sec
 **access-change** (GH-ACCESS, nightly, 3.3.0). Who and what can get into the repo changed since the
 last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
 webhooks (URL host only), GitHub Apps on the organisation, and self-hosted runners. The first run
-records a baseline (`baseline_recorded`, shown as ERROR, never a pass). After that, access that was
+records a baseline (BASELINE `baseline_recorded`, shown as "baseline recorded": no Teams post, the
+nightly stays green, never a pass, and any FAIL or ERROR of the same run is shown instead). After that, access that was
 not in the baseline is a finding every night until it is removed or accepted. High findings block the
 nightly: admin, maintain or write access, a write deploy key, a webhook, an app or a runner. Read or
 triage access and read-only keys only warn (GH-ACCESS is `block-new` unless rollout.yml lists it).

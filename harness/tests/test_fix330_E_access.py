@@ -56,7 +56,7 @@ def test_malformed_state_with_marker_is_state_lost():
 
 def test_no_marker_keeps_first_run_baseline_and_says_to_commit_the_marker():
     o, _, _ = go(Gh(org_routes()), prev=None, accepted=_acc(marker=None))
-    assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded")
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded")
     assert f"baseline_recorded_at: {TODAY.isoformat()}" in o.detail
 
 
@@ -122,7 +122,7 @@ def test_cli_cache_cleared_with_marker_reaches_the_nightly_verdict_as_block(tmp_
 
     reg = P.load_registry(root / "config" / "checks.yml")
     c = next(x for wf in reg.workflows.values() for x in wf if x.id == CHECK_ID)
-    gate = P.load_rollout(root / "config" / "rollout.yml").gate(CHECK_ID, TODAY)
+    gate = P.load_rollout(root / "config" / "rollout.yml").gate(CHECK_ID)
     assert A._classify(r, c, gate, TODAY, {})[0] == "BLOCK"
     lost_quiet = RS.Result(check_id=CHECK_ID, status="NOT_RUN", reason="state_lost")
     assert A._classify(lost_quiet, c, gate, TODAY, {}) == ("ERROR", "state_lost")

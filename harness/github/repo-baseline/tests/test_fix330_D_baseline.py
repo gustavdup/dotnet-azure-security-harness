@@ -440,3 +440,17 @@ class InitFloorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DependabotSectionRefusedTests(unittest.TestCase):
+    """3.3.0 fix G (L2): a [dependabot] section (removed in 3.2.0) is refused, never silently ignored."""
+
+    def test_dependabot_section_is_refused(self):
+        import tempfile
+        from repobaseline import config as C
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "baseline.toml"
+            p.write_text("[dependabot]\nschedule_interval = \"weekly\"\n")
+            with self.assertRaises(C.ConfigError) as cm:
+                C.load_config(p)
+            self.assertIn("[dependabot] section was removed", str(cm.exception))

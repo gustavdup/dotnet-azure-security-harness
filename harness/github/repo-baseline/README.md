@@ -39,8 +39,12 @@ Actions with OIDC.
   commit status named "Final verdict" that the ruleset counts (tested live), and a pull request can
   switch its gate off; both need a change under `/.github/`. `generate` always lists `/.github/` in
   CODEOWNERS, and `verify` reads the default branch's CODEOWNERS (`.github/`, root or `docs/`;
-  the last matching line wins) and FAILs `codeowners.floor` unless `/.github/` and the baseline
-  config have an owner that is not a CHANGE-ME placeholder. The token needs Contents: read.
+  the last matching line wins) and FAILs `codeowners.floor` unless `/.github/`, the baseline
+  config and each settings file that grants an exception or routes alerts (`rollout.yml`,
+  `suppressions.yml`, `alert-routes.yml`, `accepted-access.yml`, `advisory-decisions.yml`, each
+  checked on its own) have an owner that is not a CHANGE-ME placeholder. The settings folder is
+  `settings_path_in_repo` in baseline.toml (empty: the folder holding the baseline config, `.harness`
+  in a product repo); `generate` lists it in CODEOWNERS. The token needs Contents: read.
 - **The floor also covers** the Actions settings (read-only default token that cannot approve pull
   requests, `allowed_actions` selected or local_only, no fork pull request runs, approval for fork
   runs), Dependabot alerts and security updates, secret scanning and push protection (where the

@@ -35,6 +35,10 @@ default_branch_fallback = "main"
 # Path of this file inside the target repo, for CODEOWNERS.
 config_path_in_repo = "harness/github/repo-baseline/baseline.toml"
 
+# The harness settings folder (rollout, suppressions, alert routes, accepted access, advisory
+# decisions), for codeowners.floor. Empty: the folder holding config_path_in_repo.
+settings_path_in_repo = "harness/config"
+
 # CHECK_ID written to the harness result file by verify.
 check_id = "GH-BASELINE"
 
@@ -258,9 +262,8 @@ paths = [
   "/.harness/",
 ]
 
-# [dependabot] (3.1.x) is gone: it disagreed with updates.yml. .github/dependabot.yml comes from
-# harness/templates/dependabot/dependabot.yml and follows <settings>/updates.yml (WF-01 checks).
-# An old [dependabot] section in a copy of this file is ignored.
+# .github/dependabot.yml comes from harness/templates/dependabot/dependabot.yml and follows
+# <settings>/updates.yml (WF-01 checks). A [dependabot] section here is refused (removed in 3.2.0).
 
 [labels]
 # Every label .github/dependabot.yml uses is required automatically (plan creates the missing

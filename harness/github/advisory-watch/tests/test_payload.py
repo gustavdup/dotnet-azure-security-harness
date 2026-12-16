@@ -55,7 +55,7 @@ def test_json_schema_file_agrees_with_validator():
     schema = json.loads((ROOT / "alert-payload.schema.json").read_text())
     assert set(schema["required"]) == set(P.FIELDS) == set(schema["properties"])
     assert schema["properties"]["severity"]["enum"] == ["critical", "high", "medium", "low", "info"]
-    assert schema["properties"]["status"]["enum"] == ["PASS", "FAIL", "ERROR"]
+    assert schema["properties"]["status"]["enum"] == ["PASS", "FAIL", "ERROR", "BASELINE"]
     assert schema["properties"]["schema_version"]["const"] == P.SCHEMA_VERSION
     assert schema["additionalProperties"] is False
 

@@ -50,6 +50,9 @@ DEFAULTS: dict = {
     "expected_visibility": "private",
     "default_branch_fallback": "main",
     "config_path_in_repo": "tools/repo-baseline/baseline.toml",
+    # The harness settings folder in the target repo (codeowners.floor checks its exception and
+    # routing files). Empty: the folder holding config_path_in_repo (.harness in a product repo).
+    "settings_path_in_repo": "",
     "check_id": "GH-BASELINE",
     "repo": {
         "allow_auto_merge": False,
@@ -142,7 +145,6 @@ DEFAULTS: dict = {
     # Who can sign in: verify checks that an organisation owner requires two-factor authentication.
     # A personal-account repo has no such setting; the row is NOT_CONFIGURED there, never PASS.
     "access": {"require_two_factor": True},
-    # [dependabot] (3.1.x) is no longer read: `generate` copies harness/templates/dependabot.
 }
 
 ENV_DEFAULTS: dict = {
@@ -233,6 +235,15 @@ def find_up(rel: str, start: Path) -> Path | None:
     return None
 
 
+def settings_dir_in_repo(cfg: dict) -> str:
+    """The harness settings folder in the target repo, without slashes ("" for the repo root)."""
+    own = str(cfg.get("settings_path_in_repo") or "").strip().strip("/")
+    if own:
+        return own
+    cfg_path = str(cfg.get("config_path_in_repo") or "").strip().lstrip("/")
+    return cfg_path.rsplit("/", 1)[0] if "/" in cfg_path else ""
+
+
 def load_config(path: str | Path) -> dict:
     p = Path(path)
     try:
@@ -242,6 +253,10 @@ def load_config(path: str | Path) -> dict:
         raise ConfigError(f"config file not found: {p}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"config file is not valid TOML: {p}: {exc}") from exc
+    if "dependabot" in raw:
+        # Removed in 3.2.0; refused from 3.3.0 (no section is silently ignored).
+        raise ConfigError(f"{p}: the [dependabot] section was removed in 3.2.0. Delete it: .github/dependabot.yml "
+                          "comes from harness/templates/dependabot/dependabot.yml and follows <settings>/updates.yml")
     rel = ((raw.get("labels") or {}).get("dependabot_file") or DEFAULTS["labels"]["dependabot_file"])
     # The repo the config belongs to first (.harness/baseline.toml -> that repo's .github/), so a
     # run from the harness checkout does not read the harness repo's own dependabot.yml.

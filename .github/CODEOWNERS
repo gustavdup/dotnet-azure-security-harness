@@ -14,6 +14,7 @@
 /harness/config/accepted-access.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/**/*.baseline.json      @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /harness/config/alert-routes.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
+/harness/config/advisory-decisions.yml  @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 # Infrastructure as code
 /.harness/                        @CHANGE-ME-org/harness-owners @CHANGE-ME-org/security-owners
 /fixture-app/infra/               @CHANGE-ME-org/harness-owners

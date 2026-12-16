@@ -88,15 +88,19 @@ def test_schema_1_state_is_reseeded(tmp_path, components, rules):
 
 
 def test_new_feed_baseline_is_named_and_not_a_pass(tmp_path, components, rules):
+    """3.3.0 fix G (review A1): a new feed's first run is BASELINE: quiet (a status record, no Teams
+    post, exit 0), never PASS, and the absorbed list is still named."""
     feeds = default_feeds()
     feeds["nvd"]["enabled"] = False
     go(tmp_path, components, rules, feeds=feeds)
     rf = tmp_path / "r.env"
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True, result_file=rf)
     assert summary["feeds"]["nvd"]["baseline_seeded"] > 0
-    assert code == EXIT_ERROR and "REASON=baseline_absorbed" in rf.read_text()
-    posts = [a for a in sink.alerts() if a["source"] == "state"]
-    assert len(posts) == 1 and posts[0]["title"] == "Advisory watch baseline for a new feed"
+    text = rf.read_text()
+    assert code == EXIT_OK and "STATUS=BASELINE" in text and "REASON=baseline_absorbed" in text and summary["overall"] == "BASELINE"
+    assert [a for a in sink.alerts() if a["source"] == "state"] == []
+    posts = [a for a in sink.statuses() if a["source"] == "state"]
+    assert len(posts) == 1 and posts[0]["title"] == "Advisory watch baseline for a new feed" and posts[0]["status"] == "BASELINE"
     assert any(x.startswith("nvd ") for x in summary["baseline_absorbed"])
 
 

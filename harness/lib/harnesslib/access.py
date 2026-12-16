@@ -15,8 +15,9 @@ of permission is a new key, so read -> admin shows as a new admin entry.
 
 Decision (harness/README.md, "GH-ACCESS"):
 
-- The first run that can read a category records its baseline: NOT_RUN baseline_recorded (shown
-  as ERROR, never a pass). The detail lists the unaccepted high entries it absorbed. The owner
+- The first run that can read a category records its baseline: BASELINE baseline_recorded (3.3.0,
+  review A1: quiet, shown as "baseline recorded", no Teams post, never a pass; any FAIL or ERROR of the
+  same run wins over it). The detail lists the unaccepted high entries it absorbed. The owner
   removes what is not expected, accepts every expected high entry, then commits
   `baseline_recorded_at: YYYY-MM-DD` to accepted-access.yml.
 - With that marker present, a category with no saved state (the cache was cleared or evicted, the
@@ -582,7 +583,7 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     if baseline_kinds:
         findings = [{"file": None, "line": None, "rule": a.split(" ")[0], "severity": "high",
                      "message": f"absorbed into the baseline, not accepted: {a}"} for a in absorbed]
-        return Outcome("NOT_RUN", "baseline_recorded", detail=tail_s, findings=findings), new_state, report
+        return Outcome("BASELINE", "baseline_recorded", detail=tail_s, findings=findings), new_state, report
     if total == 0:
         return Outcome("ERROR", "nothing_read", detail=tail_s or "no category could be read"), new_state, report
     return (Outcome("PASS", "ok" if not not_conf else "ok_" + "_".join(sorted(k.split(":")[0] for k in not_conf)) + "_not_configured",

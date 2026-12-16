@@ -69,7 +69,7 @@ def go(gh, prev=None, accepted=None, repo="acme/app", today=TODAY):
 
 def baseline(routes, repo="acme/app"):
     o, st, rep = go(Gh(routes), repo=repo)
-    assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded")
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded")
     return st
 
 
@@ -78,7 +78,7 @@ def baseline(routes, repo="acme/app"):
 
 def test_recorded_personal_repo_first_run_records_baseline_not_pass():
     o, st, rep = go(recorded("admin"), repo=REPO)
-    assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded")
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded")
     assert "app: personal account" in o.detail  # apps NOT_CONFIGURED with the reason
     assert set(st["categories"]) == {"collaborator", "invitation", "deploy_key", "webhook", "runner"}
     owner = [e for e in rep["entries"] if e["kind"] == "collaborator"]
@@ -238,7 +238,7 @@ def test_corrupt_or_foreign_state_records_baseline_never_pass():
     ]
     for bad in bad_states:
         o, st, _ = go(Gh(org_routes()), prev=bad)
-        assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded"), bad
+        assert (o.status, o.reason) == ("BASELINE", "baseline_recorded"), bad
         assert "not in the expected shape" in o.detail
         assert st["categories"].keys() == good["categories"].keys()
 
@@ -274,7 +274,7 @@ def test_category_first_readable_later_is_its_baseline_not_pass():
     o, st, _ = go(Gh(routes))
     assert o.status == "ERROR" and "webhook" not in st["categories"]
     o, _, _ = go(Gh(org_routes()), prev=st)
-    assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded") and "baseline recorded for webhook" in o.detail
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded") and "baseline recorded for webhook" in o.detail
 
 
 def test_truncated_category_is_never_pass_and_drops_nothing():
@@ -403,7 +403,7 @@ def _rollout(tmp_path, gates, default="block"):
 
 
 def test_gate_unlisted_is_block_new_high_blocks_warn_warns(tmp_path):
-    g = _rollout(tmp_path, {}).gate("GH-ACCESS", TODAY)
+    g = _rollout(tmp_path, {}).gate("GH-ACCESS")
     assert g.kind == "block-new"
     assert g.decide("FAIL", 1, 0, TODAY) == "block"     # a new admin, write key, webhook, app or runner
     assert g.decide("FAIL", 0, 3, TODAY) == "warn"      # read collaborators only
@@ -414,10 +414,10 @@ def test_gate_rollout_entry_still_applies_with_the_usual_limits(tmp_path):
     """A rollout.yml entry overrides the default; the lock table's limits apply to it like any check:
     a value it does not allow is refused (configuration error), never quietly accepted."""
     from harnesslib import policy as P
-    assert _rollout(tmp_path, {"GH-ACCESS": "block"}).gate("GH-ACCESS", TODAY).decide("FAIL", 0, 1, TODAY) == "block"
+    assert _rollout(tmp_path, {"GH-ACCESS": "block"}).gate("GH-ACCESS").decide("FAIL", 0, 1, TODAY) == "block"
     from datetime import timedelta
     soon = (date.today() + timedelta(days=30)).isoformat()
-    g = _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"}).gate("GH-ACCESS", TODAY)
+    g = _rollout(tmp_path, {"GH-ACCESS": f"warn-until:{soon}"}).gate("GH-ACCESS")
     assert g.kind == "warn-until"
     with pytest.raises(P.PolicyError):
         _rollout(tmp_path, {"GH-ACCESS": "warn-until:2099-01-01"})           # beyond the warn cap
@@ -443,7 +443,7 @@ def test_cli_writes_result_state_and_archive(tmp_path, monkeypatch):
     state, arch = tmp_path / "state" / "GH-ACCESS.json", tmp_path / "archive" / "access.json"
     assert AC.main(["--state", str(state), "--archive-out", str(arch)]) == 0
     r = RS.read(RS.path_for(tmp_path / "results", "GH-ACCESS"))
-    assert (r.status, r.reason) == ("NOT_RUN", "baseline_recorded")
+    assert (r.status, r.reason) == ("BASELINE", "baseline_recorded")
     assert AC.valid_state(json.loads(state.read_text())) is not None
     assert json.loads(arch.read_text())["baseline_recorded"]
     assert AC.main(["--state", str(state), "--archive-out", str(arch)]) == 0

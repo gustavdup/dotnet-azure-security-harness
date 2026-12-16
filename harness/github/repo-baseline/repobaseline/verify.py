@@ -658,6 +658,9 @@ CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # A file under /.github/ that every gate change touches: a workflow (the caller, the gate itself, or a
 # new workflow that posts its own "Final verdict").
 CODEOWNERS_PROBE_WORKFLOW = ".github/workflows/any-workflow.yml"
+# The settings files that grant exceptions or decide who hears about what (3.3.0 fix G, A2 follow-up):
+# each must have a real owner, checked one by one because a later CODEOWNERS line wins.
+SETTINGS_FILES = ("rollout.yml", "suppressions.yml", "alert-routes.yml", "accepted-access.yml", "advisory-decisions.yml")
 
 
 def _codeowners_regex(pattern: str):
@@ -744,13 +747,16 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict) -> R
         return gap("no CODEOWNERS on the default branch (.github/, root or docs/): code owner review binds "
                    "to nothing, so a change to the workflows needs no code owner")
     cfg_path = str(cfg.get("config_path_in_repo") or "").lstrip("/")
-    probes = [CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])
+    sdir = C.settings_dir_in_repo(cfg)
+    probes = ([CODEOWNERS_PROBE_WORKFLOW, ".github/CODEOWNERS"] + ([cfg_path] if cfg_path else [])
+              + [f"{sdir}/{n}" if sdir else n for n in SETTINGS_FILES])
     # An owner still named CHANGE-ME is nobody.
     missing = [p for p in probes if not [o for o in codeowners_owner(text, p) if C.PLACEHOLDER not in o]]
     if missing:
         return gap(f"{where}: no code owner for {', '.join(missing)} (add /.github/ and the settings folder "
                    "with an owner team; repo-baseline init writes that block)")
-    return Row(rid, PASS, f"{where}: /.github/ and {cfg_path or 'the settings'} have code owners")
+    return Row(rid, PASS, f"{where}: /.github/, {cfg_path or 'the baseline config'} and the settings files in "
+                          f"{sdir or 'the repo root'} ({', '.join(SETTINGS_FILES)}) have code owners")
 
 
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:

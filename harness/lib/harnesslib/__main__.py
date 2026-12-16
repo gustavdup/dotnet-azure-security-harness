@@ -994,6 +994,8 @@ def _verdict_payloads(verdict: dict, workflow: str) -> list[dict]:
         status = row.get("status", "")
         if row["outcome"] == "BLOCK" and status not in ("FAIL", "ERROR"):
             status = "FAIL"
+        elif row["outcome"] == "BASELINE":
+            status = "BASELINE"   # the aggregator allowed it (result.BASELINE_ALLOWED); quiet, never a pass
         elif status not in ("PASS", "FAIL", "ERROR"):
             status = "ERROR"
         r = result.Result(check_id=row["check_id"], status=status, reason=row.get("reason", ""), detail=row.get("detail", ""),

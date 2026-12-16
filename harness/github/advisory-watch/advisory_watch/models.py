@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
-STATUSES = ("PASS", "FAIL", "ERROR")
+STATUSES = ("PASS", "FAIL", "ERROR", "BASELINE")
 CONFIDENCES = ("high", "low")
 
 _SEVERITY_ALIASES = {

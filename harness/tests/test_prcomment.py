@@ -103,13 +103,6 @@ def test_a_human_pull_request_gets_the_upgrade_wording(tmp_path, config_dir):
     assert "Upgrade Foo to the fixed version" in body and "This update" not in body
 
 
-def test_older_findings_without_rule_keys_still_render(tmp_path):
-    v = json.loads((Path(__file__).parent / "fixtures" / "verdict-dependabot-1.0.0.json").read_text())
-    body = P.render(v, _hints(), _ctx(dependabot=True))
-    assert "This update brings in a package with a known High or Critical vulnerability: Microsoft.Bcl.Cryptography version 11.0.0" in body
-    assert "could not run: The build or tests did not produce results" in body
-
-
 def test_the_teams_own_security_test_shows_name_assertion_and_line(tmp_path, config_dir):
     """A test the team wrote (no hint): name, the assertion message as the fix instruction, file:line, fallback fix."""
     msg = ("invoiceMethods should be empty but had 1 item and was [&quot;InvoiceAppService.Export&quot;]. "

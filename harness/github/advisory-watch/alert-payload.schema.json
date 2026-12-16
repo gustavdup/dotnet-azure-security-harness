@@ -15,7 +15,7 @@
     "check_id": {"type": "string", "minLength": 1},
     "source": {"type": "string", "description": "The feed or sub-check that produced the record"},
     "severity": {"enum": ["critical", "high", "medium", "low", "info"]},
-    "status": {"enum": ["PASS", "FAIL", "ERROR"]},
+    "status": {"enum": ["PASS", "FAIL", "ERROR", "BASELINE"]},
     "confidence": {"enum": ["high", "low"]},
     "title": {"type": "string", "minLength": 1},
     "summary": {"type": "string"},

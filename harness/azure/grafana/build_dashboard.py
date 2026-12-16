@@ -166,17 +166,22 @@ STATUS_COLOURS = {
     # delivery and escalation outcomes
     "sent": "green", "failed": "red", "pending": "orange", "skipped": "text", "cancelled": "text",
     # pull request gate runs, Dependabot pull requests and Actions runs (3.3.0)
-    "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "OLD_CALLER": "text", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
+    "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
     "SKIPPED": "text", "NOT_RUN": "text", "OVERDUE": "red", "APPROVED": "green", "CHANGES_REQUESTED": "red",
     "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
     # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
     # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
     "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow",
+    # 3.3.0 (review A1): a first-run record, quiet; never green, never a pass
+    "BASELINE": "blue",
 }
-# Every stored word is shown as it is (3.3.0: ERROR is stored and shown; there is no display map).
+# Every stored word is shown as it is (3.3.0: ERROR is stored and shown). BASELINE alone has a
+# text: "baseline recorded" (a first run recorded what exists; not a pass).
+BASELINE_SHOWN = "baseline recorded"
 STATUS_MAPPINGS = [{"type": "value", "options": {
-    k: {"color": c, "index": i} for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
+    k: {"color": c, "index": i, **({"text": BASELINE_SHOWN} if k == "BASELINE" else {})}
+    for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
 LONG_TEXT = "/^(Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
@@ -294,7 +299,7 @@ def stat(title: str, kql: str, grid: dict, description: str, link_title: str, wa
 
 
 # Series of a chart of check results: the stored outcome and its colour.
-OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("WARN", "yellow"),
+OUTCOME_SERIES = [("PASS", "green"), ("FAIL", "red"), ("BLOCK", "red"), ("ERROR", "orange"), ("BASELINE", "blue"), ("WARN", "yellow"),
                   ("NOT_CONFIGURED", "text")]
 
 
@@ -518,15 +523,13 @@ RUNS = f"""{T}
 | summarize arg_max(TimeGenerated, *) by repo, run_id, attempt"""
 
 # Gate: the archive's overall (untrusted: the run built the pull request's code) must agree with
-# the "Final verdict" job's conclusion and the mode from the Actions API; if not, ERROR. OLD_CALLER:
-# a caller from before 3.3.0 (outer job "verdict"), grey, never a pass and not a failure.
+# the "Final verdict" job's conclusion and the mode from the Actions API; if not, ERROR.
 PR_RUNS = f"""{T}
 {F_TIME}
 | where RecordType == "pr_run"
 {F_REPO}
 | summarize arg_max(TimeGenerated, *) by repo, run_id, attempt
 | extend Gate = case(
-    overall == "OLD_CALLER", "OLD_CALLER",
     overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR",
     overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR",
     overall == "PASS" and warnings > 0, "PASS with warnings", overall == "PASS", "PASS", overall == "FAIL", "BLOCKED",
@@ -729,7 +732,7 @@ prs
 | project PR = pr_number, Title = alert_title, Group = update_group, Fixes = Advisories, ["Age (days)"] = age_days,
     ["Verdict on head"] = conclusion, Review = pr_state, Repository = repo, link_pr = url""", pos(12, 29, 12, 8),
           "From the nightly collector (security_pr rows). Verdict on head: the required \"Final verdict\" check on "
-          "the pull request's newest commit (DRAFT for a draft run, OLD_CALLER for a caller from before 3.3.0). "
+          "the pull request's newest commit (DRAFT for a draft run). "
           "Click PR or Title for the pull request.", dashboard_time=False,
           links={"PR": ("link_pr", "Pull request"), "Title": ("link_pr", "Pull request")}),
     table("Open access findings (GH-ACCESS)", f"""{ACCESS}
@@ -962,8 +965,7 @@ HEALTH = [
 # ---------------------------------------------------------------------------------------------- Activity
 
 # Series names and colours of the gate outcome chart.
-GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue"),
-               ("OLD_CALLER", "text")]
+GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue")]
 
 ACTIVITY_TILES = [
     stat("Pull request gate runs", f"""{PR_RUNS}
@@ -972,7 +974,7 @@ ACTIVITY_TILES = [
          pos(0, 0, 4, 4), "pr-gate runs on pull requests in the time range. Click: those runs.", "Workflow runs",
          warn_at=1_000_000, colour="blue"),
     stat("Blocked runs %", f"""{PR_RUNS}
-| where event == "pull_request" and Gate !in ("DRAFT", "OLD_CALLER")
+| where event == "pull_request" and Gate != "DRAFT"
 | summarize Value = round(100.0 * countif(Gate == "BLOCKED") / count(), 0), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=is%3Afailure"))""",
          pos(4, 0, 4, 4), "Share of full pull request gate runs that blocked. Click: failed runs.", "Failed runs",
          warn_at=30, colour="orange", unit="percent"),
@@ -1244,6 +1246,7 @@ GLOSSARY = """\
 | --- | --- |
 | **PASS** | The check ran and found nothing that blocks. |
 | **FAIL** / **BLOCK** | The check found a problem. In the PR gate, BLOCK stops the merge. |
+| **BASELINE** (baseline recorded) | A first run recorded what exists and compared nothing (GH-ACCESS, a new advisory feed). Quiet: no Teams post, never a pass; any FAIL or ERROR of the same run is shown instead. |
 | **ERROR** | The check could not run (permission, outage, timeout, no results). Never a pass: fix the setup, not the code. |
 | **WARN** | A gate in warn mode: it reports but does not block yet. It blocks from its date ("Flips on"). |
 | **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
@@ -1257,7 +1260,6 @@ GLOSSARY = """\
 | **Verdict on head / Review** | A pull request's required "Final verdict" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |
 | **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |
 | **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no "Final verdict" or "Draft verdict" job: shown as ERROR, never as a pass. |
-| **OLD_CALLER** | A gate run from a caller older than 3.3.0 (its outer job is still named `verdict`): grey, never a pass, not counted as a failure. Bump the caller. |
 | **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |
 | **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
 
@@ -1303,7 +1305,8 @@ VARIABLES = [
      "query": {"refId": "A", "datasource": DS, "queryType": "Azure Workspaces", "subscription": "$sub"}},
     la_var("repository", "Repository", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(repo) | distinct repo | order by repo asc"),
     la_var("workflow", "Workflow", f"{T} | where TimeGenerated > ago(30d) | where isnotempty(workflow) | distinct workflow | order by workflow asc"),
-    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "ERROR", "NOT_CONFIGURED"], None, multi=True),
+    custom_var("status", "Status", ["PASS", "WARN", "BLOCK", "FAIL", "ERROR", "BASELINE", "NOT_CONFIGURED"], None, multi=True,
+               labels={"BASELINE": BASELINE_SHOWN}),
     custom_var("state", "State", ["Open", "Acknowledged", "Resolved", "All"], "Open"),
     custom_var("show", "Show", ["Needs attention", "All"], "Needs attention"),
 ]

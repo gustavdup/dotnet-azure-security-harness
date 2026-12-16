@@ -33,7 +33,7 @@ E = html.escape
 WATCH_LIMIT_HOURS = 10  # the advisory watch runs every 4 hours (cron 17 */4 * * *)
 COLOUR = {"PASS": "ok", "WARN": "warn", "BLOCK": "err", "FAIL": "err", "ERROR": "err", "NOT_CONFIGURED": "unknown",
           "NOT_RUN": "unknown", "SKIPPED": "err", "MISSING": "err", "CONFIG_ERROR": "err", "BEHIND": "info",
-          "NOT_TRACKED": "unknown"}
+          "NOT_TRACKED": "unknown", "BASELINE": "info"}
 
 
 def _ts(s: str) -> datetime | None:
@@ -89,7 +89,7 @@ def tile_latest(history: list[dict], results: dict) -> str:
 
 def tile_over_time(history: list[dict], now: datetime) -> str:
     days = [(now - timedelta(days=i)).date() for i in range(29, -1, -1)]
-    worst_rank = {"PASS": 0, "NOT_CONFIGURED": 0, "WARN": 1, "ERROR": 2, "FAIL": 3, "CONFIG_ERROR": 3}
+    worst_rank = {"PASS": 0, "NOT_CONFIGURED": 0, "BASELINE": 1, "WARN": 1, "ERROR": 2, "FAIL": 3, "CONFIG_ERROR": 3}
     by: dict[str, dict] = defaultdict(dict)
     for rec in history:
         d = _ts(rec["timestamp"]).date()
@@ -273,7 +273,7 @@ table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--li
 .num{text-align:right}.pill{display:inline-block;padding:0 6px;border-radius:8px;color:#fff;font-weight:600;font-size:11px}
 .pill.ok{background:var(--ok)}.pill.err{background:var(--err)}.pill.warn{background:var(--warn);color:#000}.pill.unknown{background:var(--unknown)}
 .heat td.cell{width:14px;height:14px;padding:0;border:1px solid var(--page)}.cell.ok{background:var(--ok)}.cell.err{background:var(--err)}
-.cell.warn{background:var(--warn)}.cell.unknown{background:var(--unknown)}.cell.none{background:var(--none)}.day{font-weight:400;font-size:10px;padding:0 1px}
+.cell.warn{background:var(--warn)}.cell.unknown{background:var(--unknown)}.cell.info{background:var(--accent)}.cell.none{background:var(--none)}.day{font-weight:400;font-size:10px;padding:0 1px}
 .sev-critical,.sev-high{color:var(--err);font-weight:600}.sev-medium{color:var(--warn)}.params{margin:4px 0}
 footer{padding:8px 16px;opacity:.7;font-size:12px}h3{font-size:13px;margin:12px 0 4px}
 .pill.info{background:var(--accent)}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-bottom:8px}

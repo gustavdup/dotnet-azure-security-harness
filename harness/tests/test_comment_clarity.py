@@ -144,9 +144,6 @@ def test_dependency_review_names_package_advisory_and_manifest():
 
 
 def test_wf01_problems_get_their_own_fix():
-    assert G.wf_rule(".github/workflows/pr-gate.yml:verdict: verdict must not set continue-on-error") == "wf-verdict-continue-on-error"
-    assert G.wf_rule(".github/workflows/codeql.yml: uses pull_request_target") == "wf-pull-request-target"
-    assert G.wf_rule("x.yml:h: calls the harness at main, a branch or tag; pin") == "wf-harness-ref"
     o = G.workflow_hardening({"codeql.yml": "on: pull_request_target\npermissions: {}\njobs: {}\n"})
     assert o.findings[0]["rule"] == "wf-pull-request-target"
     hints = _hints()
