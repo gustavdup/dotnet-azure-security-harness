@@ -116,7 +116,8 @@ class EnvironmentAdminBypassTests(unittest.TestCase):
     def test_harness_own_release_environment_sends_false(self):
         own = C.load_config(TOOL.parents[2] / ".harness" / "baseline.toml")
         c = ctx(visibility="public", plan=own["plan"], tier=own["tier"])
-        body = P.environment_payload(own["environments"]["harness-release"], c, {"gustavdup": 1})
+        rel = own["environments"]["harness-release"]
+        body = P.environment_payload(rel, c, {u: 1 for u in rel["required_reviewers"]})
         self.assertIs(body["can_admins_bypass"], False)
 
     def _prod(self, routes):
