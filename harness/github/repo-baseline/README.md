@@ -116,7 +116,8 @@ default `.harness`):
 | `.harness/rollout.yml`, `.harness/alert-routes.yml` | the role placeholders replaced, when the files exist |
 
 In the block the security owner alone owns the files that decide what the gate accepts (`rollout.yml`,
-`suppressions.yml`, `alert-routes.yml`, `owners.yml`, `baseline.toml`, `baselines/`), so their review is
+`suppressions.yml`, `alert-routes.yml`, `owners.yml`, `baseline.toml`, `baselines/`, and the
+`anonymous_allowlist_file` that `app.yml` names, since PR-05 drops every method listed there), so their review is
 required; make the security owner a team of two or more, or they cannot merge their own change to
 them. `init` warns when owner lines follow the block (later lines win in CODEOWNERS).
 
