@@ -80,7 +80,7 @@ def results(work: Path) -> dict[str, str]:
 def job_rows(log: str) -> dict[str, str]:
     """'PR-04: BLOCK (...)' lines from the job-status steps."""
     out = {}
-    for m in re.finditer(r"^([A-Z]{2,3}-[\w-]+): (PASS|WARN|BLOCK|INFRA|ERROR|NOT_CONFIGURED) \(", log, re.M):
+    for m in re.finditer(r"^([A-Z]{2,3}-[\w-]+): (PASS|WARN|BLOCK|ERROR|NOT_CONFIGURED) \(", log, re.M):
         out[m.group(1)] = m.group(2)
     return out
 
@@ -928,8 +928,8 @@ def plant_allowlist(backed: bool):
 
 
 # Once the build passes the analyser switches as global properties (bucket A), a switched-off
-# project analyses again and PR-01-CA reports the planted MD5 finding (FAIL) instead of INFRA.
-CA_ERROR = "RESULT:PR-01-CA:ERROR:analysers_did_not_run"   # 3.3.0 fix G: INFRA renamed ERROR
+# project analyses again and PR-01-CA reports the planted MD5 finding (FAIL) instead of ERROR.
+CA_ERROR = "RESULT:PR-01-CA:ERROR:analysers_did_not_run"
 CA_FOUND = "RESULT:PR-01-CA:FAIL:security_analyser_warnings"
 
 
@@ -1282,7 +1282,7 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
             ok = rows.get(w[1:]) == "NOT_CONFIGURED"
             notes.append(f"{w[1:]}={rows.get(w[1:])} {res.get(w[1:], '')}")
         else:
-            ok = rows.get(w) in ("BLOCK", "INFRA", "ERROR")
+            ok = rows.get(w) in ("BLOCK", "ERROR")
             notes.append(f"{w}={rows.get(w)} {res.get(w, '')}")
         blocked.append(ok)
     if not keep:
