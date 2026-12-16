@@ -105,8 +105,8 @@ For each advisory and each component:
      and overlap: **high** confidence.
    - If they are known and do not overlap: **no match**, and no keyword fallback.
    - If either is unknown: confidence comes from `unknown_version_confidence`
-     in `alert-routes.yml` `advisory_watch` (default **high**). This is deliberate. The FortiOS
-     version is unknown today, and with `low` a KEV entry for FortiOS could
+     in `alert-routes.yml` `advisory_watch` (default **high**). This is deliberate. If the FortiGate
+     component is in the manifest, its FortiOS version is unknown today, and with `low` a KEV entry for FortiOS could
      never page.
 2. **Keyword match** on title and summary, word-bounded: always **low**.
 
@@ -325,8 +325,9 @@ On day one every feed holds years of history. So:
    makes it a manual baseline (ERROR `baseline_run`). Either way it reads every
    feed and absorbs every current non-KEV match without an alert (named in one
    Teams post and in the run summary). **KEV and paging matches are never
-   absorbed:** they alert, and page, on this run too (CISA KEV alone has 21
-   FortiOS entries that page). Expect those pages and check each against the
+   absorbed:** they alert, and page, on this run too (if you uncommented the
+   FortiGate component in the manifest, CISA KEV alone has 21 FortiOS entries that page; a repo
+   that does not run it gets none). Expect those pages and check each against the
    KEV due date; EST-01 counts a KEV match as recorded only once it was
    alerted. Fortinet advisories over the per-run CSAF budget are read on the
    next run, not marked baselined unread, so a FortiOS item cannot slip past.

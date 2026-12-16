@@ -322,6 +322,25 @@ pull request), then these.
 
 ### Other changes
 
+- **Scanner images come from a ghcr.io copy, so Docker Hub rate limits no longer turn the gate red.**
+  Every Docker Hub scanner image the harness pins (gitleaks, semgrep, checkov, actionlint, syft) is
+  copied by digest to the harness repo's package space (`ghcr.io/<owner>/<repo>/scanners/<tool>:<tag>`)
+  by the new workflow `mirror-scanners.yml` (on `main` when `harness/images` changes, weekly on
+  Mondays, and by hand). The copy has the same digest as the pin, and the workflow fails otherwise.
+  The first run failed on an empty skopeo auth file; the auth file is now seeded with `{}`.
+- Each harness job pulls only the scanner images it runs, from that copy, with three tries. If the
+  copy is missing or refused, it pulls the Docker Hub reference with the same digest (never a tag)
+  and logs a warning that says which source it used.
+- The release build stops when a pinned scanner image has no ghcr.io copy with the pinned digest
+  ("Scanner mirror" step). Syft for the release SBOM is pulled from the copy too. `azure-cli`
+  (mcr.microsoft.com) is not copied: Microsoft's registry has no such limit. A new job that runs
+  `setup-job.sh` must be added to `versions.JOB_IMAGES`. Owner check: the five `scanners/<tool>` packages are public while the harness repo is public; when it goes private, give each product repo Actions access ([TO-CONFIGURE.md](docs/TO-CONFIGURE.md)).
+- **Docs match the code.** A review of the docs against the code fixed the app version update
+  default (weekly), the alert rule counts and cost table, the PR-06 and PR-06-SEC test attribute
+  wording, the "fake Final verdict" wording in the repo-baseline README, the stale release examples
+  (now v3.3.1), the TESTING release checklist (R0 with `--suite-summary`, R7), and the file tables.
+  A `CLAUDE.md` at the repo root now describes the layout, the tests, the release flow and the house
+  rules for anyone (or any assistant) working in this repo.
 - **Dashboards.** The "Open alerts" and "Harness alerts" tables no longer link a Source column the
   query does not return; a test checks that every linked column and its link column are in the
   query's output, and `panel_queries.py` checks it against a live workspace (status LINKS). Azure

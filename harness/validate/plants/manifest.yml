@@ -348,5 +348,6 @@ known_issues:
     allow: "UNEXPECTED (failed closed)"
     why: >-
       wfrun.py downloads one folder per artifact, so the flat single-artifact layout this scenario
-      needs is never produced; the gate still fails closed. Closes with the flat download mode in
-      wfrun.py (TODO.md section 2, item 6).
+      needs is never produced; the gate still fails closed. A test-setup-only limit, listed in
+      TODO.md section 4 (Done), "Reproducer tools in the repo"; it closes with a flat download
+      mode in wfrun.py.

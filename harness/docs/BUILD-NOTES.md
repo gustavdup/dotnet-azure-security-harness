@@ -372,7 +372,7 @@ than true).
 
 **Harness updates vs app updates (owner decision).** Harness jobs (github-actions, pip x2,
 docker-scanners) are always on. App jobs (nuget, npm) are `kind: app` in updates.yml.
-- `app_version_updates` (`off`, `weekly` or `monthly`) is `off` by default. The dependabot.yml
+- `app_version_updates` (`off`, `weekly` or `monthly`) was `off` by default when this was built (since 3.3.1 it is `weekly`; this section is history). The dependabot.yml
   entry then has `open-pull-requests-limit: 0`. GitHub documents this: "you can set
   `open-pull-requests-limit` to `0` in order to prevent version updates for a given
   `package-ecosystem`"
