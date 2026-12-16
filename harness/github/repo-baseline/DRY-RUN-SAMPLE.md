@@ -509,36 +509,36 @@ identity id-harness-github and these credentials with the same names):
 Subject prefix: repo:example-owner/example-repo (classic form, not read from GitHub)
 
 - environment `dev`
-  - name:     github-example-owner-example-repo-dev
+  - name:     github-example-owner-example-repo-dev-ab64a89e
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:dev
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-dev --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-dev-ab64a89e --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:dev' --audiences api://AzureADTokenExchange
     ```
 - environment `prod`
-  - name:     github-example-owner-example-repo-prod
+  - name:     github-example-owner-example-repo-prod-19f1078b
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:prod
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-prod --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-prod-19f1078b --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:prod' --audiences api://AzureADTokenExchange
     ```
 - environment `harness-main`
-  - name:     github-example-owner-example-repo-harness-main
+  - name:     github-example-owner-example-repo-harness-main-c903da4a
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:harness-main
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-harness-main --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-harness-main-c903da4a --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:harness-main' --audiences api://AzureADTokenExchange
     ```
 
@@ -1108,36 +1108,36 @@ identity id-harness-github and these credentials with the same names):
 Subject prefix: repo:example-owner/example-repo (classic form, not read from GitHub)
 
 - environment `dev`
-  - name:     github-example-owner-example-repo-dev
+  - name:     github-example-owner-example-repo-dev-ab64a89e
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:dev
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-dev --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-dev-ab64a89e --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:dev' --audiences api://AzureADTokenExchange
     ```
 - environment `prod`
-  - name:     github-example-owner-example-repo-prod
+  - name:     github-example-owner-example-repo-prod-19f1078b
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:prod
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-prod --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-prod-19f1078b --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:prod' --audiences api://AzureADTokenExchange
     ```
 - environment `harness-main`
-  - name:     github-example-owner-example-repo-harness-main
+  - name:     github-example-owner-example-repo-harness-main-c903da4a
   - issuer:   https://token.actions.githubusercontent.com
   - subject:  repo:example-owner/example-repo:environment:harness-main
   - audience: api://AzureADTokenExchange
   - Azure CLI (<rg> and <identity> as in harness/azure/setup.env: RESOURCE_GROUP, IDENTITY_NAME):
     ```
     az identity federated-credential create --resource-group <rg> --identity-name <identity> \
-      --name github-example-owner-example-repo-harness-main --issuer https://token.actions.githubusercontent.com \
+      --name github-example-owner-example-repo-harness-main-c903da4a --issuer https://token.actions.githubusercontent.com \
       --subject 'repo:example-owner/example-repo:environment:harness-main' --audiences api://AzureADTokenExchange
     ```
 
