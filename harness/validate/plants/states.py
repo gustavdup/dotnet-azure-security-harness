@@ -62,7 +62,7 @@ def pr_gate_claims_baseline():
         R.finish(Path(d) / "res", "PR-04", "BASELINE", "baseline_recorded")
         v = _agg(d, "pr-gate", "pull_request")
     row = next(r for r in v.rows if r.check_id == "PR-04")
-    return v.exit_code == 1 and row.outcome == "BLOCK", f"PR-04 BASELINE: {row.outcome}:{row.reason} overall={v.overall} exit={v.exit_code}"
+    return v.exit_code == 1 and (row.outcome, row.reason) == ("BLOCK", "baseline_not_allowed"), f"PR-04 BASELINE: {row.outcome}:{row.reason} overall={v.overall} exit={v.exit_code}"
 
 
 def access_baseline_wrong_reason():
@@ -72,7 +72,7 @@ def access_baseline_wrong_reason():
         R.finish(Path(d) / "res", "GH-ACCESS", "BASELINE", "state_lost")
         v = _agg(d, "nightly-estate", "schedule")
     row = next(r for r in v.rows if r.check_id == "GH-ACCESS")
-    return v.exit_code == 1 and row.outcome == "BLOCK", f"GH-ACCESS BASELINE state_lost: {row.outcome}:{row.reason} exit={v.exit_code}"
+    return v.exit_code == 1 and (row.outcome, row.reason) == ("BLOCK", "baseline_not_allowed"), f"GH-ACCESS BASELINE state_lost: {row.outcome}:{row.reason} exit={v.exit_code}"
 
 
 def baseline_over_fail_and_error():
@@ -128,7 +128,97 @@ def new_feed_kev_match_alerts():
                             RunOptions(feeds={"cisa_kev": {"enabled": True}}), now=NOW)
     kev = [(r, p.get("status")) for r, p in sink.got if r in ("page", "teams") and p.get("advisory_id") == "CVE-2025-68686"]
     status = (summary or {}).get("status") if isinstance(summary, dict) else None
-    return bool(kev) and code != 5, f"new KEV feed, first run: exit={code} status={status} KEV alerts={kev[:2]}"
+    return bool(kev) and all(s == "FAIL" for _, s in kev) and code != 5, f"new KEV feed, first run: exit={code} status={status} KEV alerts={kev[:2]}"
+
+
+# --------------------------------------------------------------------------- 3.3.1 lock table and owners (group A1)
+
+
+def _agg_with(edit, workflow="pr-gate", event="pull_request", ids=None):
+    """The aggregator on a fresh copy of the tree's settings with one planted edit (edit(config_dir));
+    every expected result PASS, so only the planted setting can make the verdict differ."""
+    from harnesslib import aggregate as A
+    from test_aggregate import NIGHTLY_REQUIRED, PR_IDS, _all_pass, _baselines
+    with tempfile.TemporaryDirectory() as d:
+        cfg = Path(d) / "harness/config"
+        _shutil.copytree(tree / "harness/config", cfg)
+        edit(cfg)
+        _all_pass(Path(d) / "res", ids or (PR_IDS if workflow == "pr-gate" else NIGHTLY_REQUIRED))
+        return A.aggregate(Path(d) / "res", cfg, workflow, event, {}, now=NOW, repo_root=_baselines(cfg))
+
+
+def _gate_line(cid, value):
+    import re
+
+    def edit(cfg):
+        f = cfg / "rollout.yml"
+        t, n = re.subn(rf"^  {re.escape(cid)}:.*$", f"  {cid}: {value}", f.read_text(), flags=re.M)
+        assert n == 1, f"no {cid} line in rollout.yml"
+        f.write_text(t)
+    return edit
+
+
+def _config_error(v, *words):
+    errs = " ".join(v.errors)
+    return (v.overall, v.exit_code) == ("CONFIG_ERROR", 3) and all(w in errs for w in words), \
+        f"overall={v.overall} exit={v.exit_code}; errors: {errs[:140]}"
+
+
+def rollout_backlog_far():
+    """G7: block-new with backlog_blocks_from far ahead let the backlog wait for ever."""
+    v = _agg_with(_gate_line("PR-07", '{ mode: block-new, backlog_blocks_from: 2099-01-01, owner: "[Dev lead]" }'))
+    return _config_error(v, "PR-07", "backlog_blocks_from")
+
+
+def checkov_baseline_far():
+    """G7: the Checkov baseline's expires far ahead kept its findings out of PR-07 for ever."""
+    def edit(cfg):
+        f = cfg / "rollout.yml"
+        t = f.read_text()
+        i = t.index("  checkov:")
+        j = t.index("expires:", i)
+        k = t.index("\n", j)
+        f.write_text(t[:j] + "expires: 2099-01-01" + t[k:])
+    v = _agg_with(edit)
+    row = next((r for r in v.rows if r.check_id == "HX-POLICY"), None)
+    named = any("checkov" in e and "2099-01-01" in e for e in v.policy_errors)
+    ok = row is not None and row.outcome == "BLOCK" and v.exit_code == 1 and named
+    return ok, f"HX-POLICY={row.outcome if row else '-'} exit={v.exit_code}; policy errors: {' '.join(v.policy_errors)[:120]}"
+
+
+def gh_access_warn():
+    """R2-331-5 / decision 6: rollout.yml could make GH-ACCESS warn (an admin added: a yellow row)."""
+    v = _agg_with(_gate_line("GH-ACCESS", '{ mode: "warn-until:2027-01-13" }') if "GH-ACCESS:" in (tree / "harness/config/rollout.yml").read_text()
+                  else _add_gate("GH-ACCESS", '{ mode: "warn-until:2027-01-13" }'), "nightly-estate", "schedule")
+    return _config_error(v, "GH-ACCESS")
+
+
+def est07_warn():
+    """R2-331-5 / decision 6: rollout.yml could make EST-07 (open GitHub alerts) warn."""
+    v = _agg_with(_gate_line("EST-07", '{ mode: "warn-until:2027-01-13", note: x }'), "nightly-estate", "schedule")
+    return _config_error(v, "EST-07")
+
+
+def _add_gate(cid, value):
+    def edit(cfg):
+        f = cfg / "rollout.yml"
+        t = f.read_text()
+        f.write_text(t.replace("\ngates:\n", f"\ngates:\n  {cid}: {value}\n", 1))
+    return edit
+
+
+def owners_list():
+    """G10: owners.yml with `owners:` as a list was an error listed under a PASS verdict."""
+    v = _agg_with(lambda cfg: (cfg / "owners.yml").write_text("owners: [a, b]\n"))
+    row = next((r for r in v.rows if r.check_id == "HX-POLICY"), None)
+    named = any("owners.yml" in e for e in v.policy_errors)
+    ok = row is not None and row.outcome == "BLOCK" and (v.overall, v.exit_code) == ("FAIL", 1) and named
+    return ok, f"HX-POLICY={row.outcome if row else '-'} overall={v.overall} exit={v.exit_code}; owners.yml named={named}"
+
+
+def control_shipped_rollout_passes():
+    v = _agg_with(lambda cfg: None)
+    return (v.overall, v.exit_code) == ("PASS", 0), f"shipped settings: overall={v.overall} exit={v.exit_code} {' '.join(v.errors)[:80]}"
 
 
 RUNS = "/repos/acme/app/actions/workflows/harness-nightly.yml/runs?status=completed&per_page=20"
@@ -159,7 +249,7 @@ def access_second_night_without_marker():
     """C-04 (R1-I2 = R2-I6): a saved state and no baseline_recorded_at must not be PASS."""
     _, st, _ = _access(None, None)
     o, _, _ = _access(st, {"version": 1, "accepted": []})
-    return o.status != "PASS" and o.status != "BASELINE", f"second night, no marker: {o.status}:{o.reason}"
+    return (o.status, o.reason) == ("FAIL", "baseline_marker_missing"), f"second night, no marker: {o.status}:{o.reason}"
 
 
 def access_cache_deleted_without_marker():
@@ -172,7 +262,7 @@ def access_cache_deleted_without_marker():
     routes[k] = (200, routes[k][1] + [{"login": "mallory", "role_name": "admin"}])
     got = [_access(None, None, routes, earlier=[{"id": n, "conclusion": "success"} for n in range(1, d - 14)], day=d)[0]
            for d in (16, 17, 18)]                         # cache deleted before each night
-    return all(o.status not in ("PASS", "BASELINE") for o in got), "nights 2-4: " + ", ".join(f"{o.status}:{o.reason}" for o in got)
+    return all((o.status, o.reason) == ("FAIL", "baseline_marker_missing") for o in got), "nights 2-4: " + ", ".join(f"{o.status}:{o.reason}" for o in got)
 
 
 rows = [("control: GH-ACCESS first run is BASELINE, exit 5", control_access_first_run, True),
@@ -183,16 +273,22 @@ rows = [("control: GH-ACCESS first run is BASELINE, exit 5", control_access_firs
         ("G GH-ACCESS BASELINE with a reason not allowed", access_baseline_wrong_reason, False),
         ("G BASELINE over a FAIL / an ERROR", baseline_over_fail_and_error, False),
         ("G BASELINE after an open FAIL", baseline_does_not_resolve_open_fail, False),
-        ("G new advisory feed with a KEV match", new_feed_kev_match_alerts, False)]
+        ("G new advisory feed with a KEV match", new_feed_kev_match_alerts, False),
+        ("control: shipped rollout and owners pass", control_shipped_rollout_passes, True),
+        ("A1 PR-07 backlog_blocks_from 2099", rollout_backlog_far, False),
+        ("A1 Checkov baseline expires 2099", checkov_baseline_far, False),
+        ("A1 GH-ACCESS warn-until", gh_access_warn, False),
+        ("A1 EST-07 warn-until", est07_warn, False),
+        ("A1 owners.yml owners as a list", owners_list, False)]
 bad = 0
 for name, fn, control in rows:
     for mod in [m for m in list(sys.modules) if m.startswith(("advisory_watch", "harnesslib", "tests", "test_"))]:
         del sys.modules[mod]
     try:
         ok, notes = fn()
-    except Exception as exc:
-        ok, notes = False, f"{type(exc).__name__}: {exc}"[:200]
-    st = ("OK" if ok else "WRONG") if control else ("BLOCKED" if ok else "BYPASSED")
+    except Exception as exc:   # a scenario that cannot run is ERROR: neither blocked nor bypassed
+        ok, notes = None, f"{type(exc).__name__}: {exc}"[:200]
+    st = "ERROR" if ok is None else ("OK" if ok else "WRONG") if control else ("BLOCKED" if ok else "BYPASSED")
     bad += not ok
     print(f"{name}\t{st}\t{notes}".replace("\n", " "), flush=True)
 print(f"# {sum(1 for r in rows if not r[2])} plants + {sum(1 for r in rows if r[2])} controls; " + ("all BLOCKED, control OK" if not bad else f"{bad} BYPASSED or CONTROL-BAD"))

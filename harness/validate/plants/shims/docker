@@ -3,6 +3,11 @@
 # other call goes to the real docker (the first one on PATH after this shim's folder).
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 real=${WFRUN_REAL_DOCKER:-$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd: -) command -v docker)}
+# 3.3.1 T1 meta-test: WFRUN_STUB_SCANNER=<text> makes every `docker run` whose arguments contain the text
+# exit 2 at once (a scanner that crashed), so the scanner controls must report WRONG, never OK.
+if [ "$1" = run ] && [ -n "${WFRUN_STUB_SCANNER:-}" ]; then
+  for a in "$@"; do case "$a" in *"$WFRUN_STUB_SCANNER"*) echo "stub scanner ($WFRUN_STUB_SCANNER): exit 2" >&2; exit 2 ;; esac; done
+fi
 case "$1" in
   pull) for a in "$@"; do [ "$a" = "$WFRUN_FAKE_IMAGE" ] && exit 0; done ;;
   login) cat >/dev/null; exit 0 ;;

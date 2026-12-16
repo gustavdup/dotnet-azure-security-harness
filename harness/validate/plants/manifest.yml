@@ -107,6 +107,21 @@ suites:
     - ca-suppressed-ok
     - anon-allowlist-unbacked
     - anon-allowlist-backed-ok
+    - a2-checkov-self-baseline
+    - a2-checkov-base-baseline-ok
+    - a2-bicep-outside-infra-dir
+    - a2-project-outside-solution
+    - a2-projects-not-built-same-pr
+    - a2-projects-not-built-on-base-ok
+    - a2-deleted-security-test
+    - a2-unit-project-removed
+    - a2-settings-dir-changed
+    - a2-app-yml-narrowed
+    - a2-nuget-local-only
+    - a2-understated-severity
+    - a2-matching-severity-ok
+    - a2-ca5351-exception-ok
+    - a2-offset-moved
   baseline:
     - "control: baseline applied, verify"
     - "control: baseline applied, apply"
@@ -148,6 +163,10 @@ suites:
     - "C02 CODEOWNERS owner GitHub reports unknown"
     - "C03 single_maintainer escape with a second writer"
     - "C07 config lists no environment, live harness-main deploys from any branch"
+    - "B tag ruleset target changed to branch"
+    - "B branch ruleset target changed to push"
+    - "B harness-release lets administrators bypass its reviewers"
+    - "B CODEOWNERS owns only the five exception and routing files"
   states:
     - "control: GH-ACCESS first run is BASELINE, exit 5"
     - "control: GH-ACCESS second night with the marker is PASS"
@@ -158,6 +177,25 @@ suites:
     - "G BASELINE over a FAIL / an ERROR"
     - "G BASELINE after an open FAIL"
     - "G new advisory feed with a KEV match"
+    - "control: shipped rollout and owners pass"
+    - "A1 PR-07 backlog_blocks_from 2099"
+    - "A1 Checkov baseline expires 2099"
+    - "A1 GH-ACCESS warn-until"
+    - "A1 EST-07 warn-until"
+    - "A1 owners.yml owners as a list"
+    - 'N gateproof: skip-ci head with a fake Final verdict'
+    - 'N gateproof: merged head with its gate run deleted'
+    - 'N gateproof: merged past a red Final verdict'
+    - 'N gateproof: only a Draft verdict'
+    - 'N gateproof: skip-ci squash commit on main'
+    - 'N gateproof: push run on another branch or workflow'
+    - 'N gateproof: job token plain push without a run'
+    - 'N gateproof: API answers 500'
+    - 'N rollout GH-GATEPROOF warn-until or block-new'
+    - 'N EST-07 suppression understates the alert'
+    - 'N PR-06-SEC removal entry without an approver'
+    - 'control: N gateproof good repo passes'
+    - "control: N EST-07 suppression at the alert's severity applies"
   watch:
     - I5-manual-baseline-kev
     - I5-est01-old-seen
@@ -175,6 +213,17 @@ suites:
     - M32-est05-no-expected
     - I13-undecided-escalates
     - D5-dependabot-kev-page
+    - C-est07-dismissed
+    - "control: C-est07-dismissed-suppressed"
+    - C-est07-secret-resolved
+    - "control: C-est07-secret-revoked"
+    - C-est07-codescan-page2
+    - C-aw-heartbeat-branch
+    - C-est02-props-tfm
+    - C-est02-tfm-unresolved
+    - C-automerge-any-source
+    - C-est04-approved-self
+    - W2-due-fixed-unsaved-state
   pipeline:
     - A01-keyfile-nel-name
     - A01-gitleaks-nel-name
@@ -254,15 +303,23 @@ suites:
     - heartbeat_config_error
     - result_step_crash
     - private_image
+    - teams_alert_no_channel
+    - decision_without_approver
+    - decision_approver_is_owner
+    - decision_no_expiry
+    - route_page_in_error_route
     - 'control: delivered_repeat'
     - 'control: nightly_fail_once'
     - 'control: shipped_settings_load'
     - 'control: est04_change_fails'
     - 'control: est01_with_canary_passes'
+    - 'control: teams_alert_no_channel_nightly'
   azsetup:
     - P-E1
     - P-E2
     - C-E1
+    - P-S1
+    - P-S2
   collect:
     - "collect: forged archive, traversal member"
     - "collect: forged archive, absolute member"

@@ -122,7 +122,7 @@ def p_teams_down_then_up():
         r, *_ = send(d, n, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(500), workflow="nightly-estate")
         codes.append(r.exit_code)
     _, t5, _, _ = send(d, 5, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(200), workflow="nightly-estate")
-    return len(t5.got) == 1 and codes[3] != 0, f"exit codes {codes}, cards posted after recovery {len(t5.got)}"
+    return len(t5.got) == 1 and codes == [0, 0, 2, 2], f"exit codes {codes}, cards posted after recovery {len(t5.got)}"
 
 
 def p_pending_resolved():
@@ -151,7 +151,7 @@ def p_page_no_channel():
     """F4-5 / decision 7: a page with no Teams and no Azure must not be a green, saved run."""
     d = tmp()
     r, *_ = send(d, 1, [kev()], {})
-    return r.exit_code != 0, f"notify exit {r.exit_code}"
+    return r.exit_code == 2 and r.unsent_pages == 1, f"notify exit {r.exit_code}, unsent pages {r.unsent_pages}"
 
 
 def p_route_typo():
@@ -162,7 +162,7 @@ def p_route_typo():
     try:
         routes = N.load_routes(f)
     except P.PolicyError as exc:
-        return True, f"refused: {str(exc)[:80]}"
+        return "unknown route 'team'" in str(exc), f"refused: {str(exc)[:80]}"
     err = nightly_fail(status="ERROR", severity="medium")
     r, t, _, _ = send(d, 1, [err], {"TEAMS_WEBHOOK_URL": TEAMS}, routes=routes, workflow="nightly-estate")
     return False, f"loaded; ERROR route {N.route_for(err, routes, 'nightly-estate', 'schedule')!r}, Teams posts {len(t.got)}, exit {r.exit_code}"
@@ -197,7 +197,7 @@ def p_bad_payload_midway():
                         workflow="nightly-estate")
     if exc is not None:
         return False, f"raised {type(exc).__name__} after {len(t.got)} post(s); state saved: {(d / 'state.json').exists()}"
-    return len(t.got) == 2 and r.exit_code != 0, f"posts {len(t.got)}, exit {r.exit_code}"
+    return len(t.got) == 2 and r.exit_code == 2, f"posts {len(t.got)}, exit {r.exit_code}"
 
 
 # --------------------------------------------------------------------------- plants: the watch
@@ -302,7 +302,7 @@ def p_manifest_typo():
     try:
         comps = load_manifest(f)
     except ConfigError as exc:
-        return True, f"refused: {str(exc)[:80]}"
+        return "kev_canaries" in str(exc), f"refused: {str(exc)[:80]}"
     return False, f"loaded; canaries {sum(len(c.kev_canary) for c in comps)}"
 
 
@@ -312,15 +312,79 @@ def p_decision_timestamp():
     from advisory_watch.tracking import load_decisions
     d = tmp()
     f = d / "advisory-decisions.yml"
+    # 3.3.1 (W3): a decision also needs approved_by (not the owner) and expires; with them the only
+    # thing planted is the timestamp, which must be read as its day (not crash, not be refused).
     f.write_text("decisions:\n  - advisory_id: CVE-2026-1\n    component_id: fortigate-vpn\n    decision: not_affected\n"
-                 "    owner: o\n    date: 2026-12-01 10:00:00\n")
+                 "    owner: o\n    approved_by: someone-else\n    date: 2026-12-01 10:00:00\n    expires: 2027-06-01\n")
     try:
-        load_decisions(f, date(2026, 12, 14))
+        got = load_decisions(f, date(2026, 12, 14))
     except ConfigError as exc:
-        return True, f"named configuration error: {exc}"
-    except Exception as exc:
-        return "FAILS-CLOSED", f"{type(exc).__name__}: {exc}"
-    return True, "read as its day"
+        return False, f"refused: {exc}"
+    day = (got.get(("CVE-2026-1", "fortigate-vpn")) or {}).get("date")
+    return day == "2026-12-01", f"read as its day: {day}"
+
+
+def _teams_only(**kw):
+    """A critical internet-facing advisory that does not page (N-9): routed teams by both shipped alert-routes.yml."""
+    base = dict(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
+                title="dotnet-runtime: CVE-2026-9", summary="critical internet-facing", component_id="dotnet-runtime",
+                advisory_id="CVE-2026-9", url=None, run_url=None, dedup_key="advisory-watch:msrc:CVE-2026-9:dotnet-runtime",
+                page=False, timestamp="2026-12-14T00:00:00Z")
+    return N.AWP.make(**{**base, **kw})
+
+
+def p_teams_alert_no_channel():
+    """3.3.1 W1 (T2): an advisory-watch alert routed teams, with no Teams URL and no Azure, was a green
+    run whose watch state was saved: the match was marked seen and never sent anywhere."""
+    d = tmp()
+    r, *_ = send(d, 1, [_teams_only()], {})
+    failed = [x for x in r.deliveries if x.channel == "teams" and x.outcome == "failed" and "nowhere to go" in (x.error or "")]
+    gate = next(s for s in _steps("advisory-watch.yml", "watch") if s.get("id") == "gate")
+    _, kv = _bash(gate["run"], {"WATCH_EXIT": "0", "NOTIFY": str(r.exit_code), "AZ_TOKEN": "off"}, tmp())
+    ok = r.exit_code == 2 and getattr(r, "unsent_alerts", 0) == 1 and bool(failed) and kv.get("save") == "false"
+    return ok, f"notify exit {r.exit_code}, unsent alerts {getattr(r, 'unsent_alerts', '-')}, nowhere-to-go rows {len(failed)}, watch save={kv.get('save')}"
+
+
+def _decision(body):
+    from advisory_watch.manifest import ConfigError
+    from advisory_watch.tracking import load_decisions
+    d = tmp()
+    f = d / "advisory-decisions.yml"
+    f.write_text("decisions:\n  - {advisory_id: CVE-2026-1, component_id: fortigate-vpn, decision: not_affected, " + body + "}\n")
+    try:
+        got = load_decisions(f, date(2026, 12, 14))
+    except ConfigError as exc:
+        return str(exc)
+    return f"loaded {len(got)} decision(s)"
+
+
+def p_decision_without_approver():
+    """3.3.1 W3: one person could close an advisory for good (no approver)."""
+    why = _decision("owner: alice, date: 2026-12-01")
+    return "approved_by is required" in why, why[:120]
+
+
+def p_decision_approver_is_owner():
+    why = _decision("owner: alice, approved_by: Alice, date: 2026-12-01, expires: 2027-06-01")
+    return "approved_by must not be the owner" in why, why[:120]
+
+
+def p_decision_no_expiry():
+    """3.3.1 W3: a decision without expires closed the item for ever."""
+    why = _decision("owner: alice, approved_by: bob, date: 2026-12-01")
+    return "expires is required" in why, why[:120]
+
+
+def p_route_page_in_error_route():
+    """3.3.1 AZ-1: error_route: page sent every ERROR row to the page route, which no alert rule pages."""
+    d = tmp()
+    f = d / "alert-routes.yml"
+    f.write_text((H / "config" / "alert-routes.yml").read_text().replace("  error_route: teams", "  error_route: page"))
+    try:
+        N.load_routes(f)
+    except P.PolicyError as exc:
+        return "error_route may not be page" in str(exc), f"refused: {str(exc)[:90]}"
+    return False, "loaded: error_route page accepted"
 
 
 # --------------------------------------------------------------------------- plants: estate
@@ -339,7 +403,7 @@ def p_est01_no_canary():
     k = te._kev()
     st = {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {x: "x" for x in te._all_keys(k)}, "seen_baseline": {}}}}
     o = E.kev_sweep(k, f, st, te.NOW, {})
-    return o.status != "PASS", f"EST-01 {o.status}:{o.reason}"
+    return (o.status, o.reason) == ("ERROR", "kev_canary_missing"), f"EST-01 {o.status}:{o.reason}"
 
 
 def _est04(watched, old, new):
@@ -358,14 +422,14 @@ def p_est04_multi_vdom():
         return lines[0] + "\nconfig global\n" + "\n".join("    " + x for x in lines[1:]) + "\nend\n"
     new = te.OLD_CFG.replace('    next\nend\nconfig vpn', '    next\n    edit "backdoor"\n        set accprofile "super_admin"\n    next\nend\nconfig vpn')
     o = _est04(["system admin", "vpn ssl settings"], wrap(te.OLD_CFG), wrap(new))
-    return o.status != "PASS", f"EST-04 {o.status}:{o.reason}"
+    return (o.status, o.reason) == ("ERROR", "watched_section_missing"), f"EST-04 {o.status}:{o.reason}"
 
 
 def p_est04_typo():
     """R2-I8 case 2: a watched section in neither backup counted as unchanged."""
     te = importlib.import_module("test_estate")
     o = _est04(["system admin", "system admn"], te.OLD_CFG, te.OLD_CFG)
-    return o.status != "PASS", f"EST-04 {o.status}:{o.reason}"
+    return (o.status, o.reason) == ("ERROR", "watched_section_missing") and "system admn" in (o.detail or ""), f"EST-04 {o.status}:{o.reason}"
 
 
 # --------------------------------------------------------------------------- plants: workflows
@@ -392,8 +456,6 @@ def p_heartbeat_config_error():
         gate = next(s for s in steps if s.get("id") == "gate")
         _, kv = _bash(gate["run"], {"WATCH_EXIT": "3", "NOTIFY": "0", "AZ_TOKEN": "off"}, tmp())
         return kv.get("alive") != "true", f"gate alive={kv.get('alive')}"
-    if "WATCH_EXIT" in cond:
-        return True, f"condition names WATCH_EXIT: {cond}"
     return False, f"heartbeat condition {cond!r} pings whatever the watch did"
 
 
@@ -402,7 +464,7 @@ def p_result_step_crash():
     res = next(s for s in _steps("advisory-watch.yml", "watch") if s.get("name") == "Result")
     d = tmp()
     code, _ = _bash(res["run"], {"WATCH_EXIT": "0", "VERDICT_EXIT": "1", "NOTIFY": "0", "AZ_TOKEN": "off"}, d)
-    return code != 0, f"Result step exit {code}"
+    return code == 2, f"Result step exit {code}"
 
 
 def p_private_image():
@@ -450,6 +512,13 @@ def c_est04_change_fails():
     return o.status == "FAIL" and same.status == "PASS", f"changed {o.status}, unchanged {same.status}"
 
 
+def c_teams_alert_no_channel_nightly():
+    """The same no-channel alert from the nightly keeps exit 0 (only the watch goes red, decision 11)."""
+    d = tmp()
+    r, *_ = send(d, 1, [_teams_only(check_id="EST-02", source="EST-02", dedup_key="nightly-estate:EST-02")], {}, workflow="nightly-estate")
+    return r.exit_code == 0, f"nightly notify exit {r.exit_code}"
+
+
 def c_est01_with_canary_passes():
     te = importlib.import_module("test_estate")
     k = te._kev()
@@ -461,8 +530,11 @@ def c_est01_with_canary_passes():
 PLANTS = [p_azure_503_then_204, p_no_token_then_token, p_upgrade_order, p_teams_down_then_up, p_pending_resolved,
           p_est07_page_azure_503, p_watch_chain, p_page_no_channel, p_route_typo, p_retry_repages, p_status_rows_open,
           p_bad_payload_midway, p_baseline_after_manifest_change, p_fortinet_baseline_tail, p_manifest_typo, p_decision_timestamp,
-          p_est01_no_canary, p_est04_multi_vdom, p_est04_typo, p_heartbeat_config_error, p_result_step_crash, p_private_image]
-CONTROLS = [c_delivered_repeat, c_nightly_fail_once, c_shipped_settings_load, c_est04_change_fails, c_est01_with_canary_passes]
+          p_est01_no_canary, p_est04_multi_vdom, p_est04_typo, p_heartbeat_config_error, p_result_step_crash, p_private_image,
+          p_teams_alert_no_channel, p_decision_without_approver, p_decision_approver_is_owner, p_decision_no_expiry,
+          p_route_page_in_error_route]
+CONTROLS = [c_delivered_repeat, c_nightly_fail_once, c_shipped_settings_load, c_est04_change_fails, c_est01_with_canary_passes,
+            c_teams_alert_no_channel_nightly]
 
 bad = 0
 for f in PLANTS:

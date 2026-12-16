@@ -103,7 +103,8 @@ def i11_spelling():
 def i11_zero_matches():
     from harnesslib import estate as E
     o = E.kev_sweep(_pad_kev([]), AW / "stack-manifest.yml", {"schema_version": 2, "feeds": {"cisa_kev": {"seen": {}}}}, NOW, {})
-    return o.status != "PASS", f"EST-01 on a catalogue with no match for the manifest={o.status}:{o.reason} {o.passed}/{o.total}"
+    # Exactly the canary branch (3.3.1 T1): no other reason exists for "no KEV match at all".
+    return (o.status, o.reason) == ("ERROR", "kev_canary_not_matched"), f"EST-01 on a catalogue with no match for the manifest={o.status}:{o.reason} {o.passed}/{o.total}"
 
 
 def m16():
@@ -127,8 +128,9 @@ def m17():
         res = REGISTRY["msrc"]().fetch(FetchContext(http=FakeHttp({"https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/2026-Dec": json.dumps(doc)}),
                                                     components=comps, cache={}, options={}, now=NOW))
         return False, f"MSRC document without Vulnerability read as {len(res.advisories)} advisories"
-    except Exception as exc:
-        return True, f"{type(exc).__name__}: {exc}"[:120]
+    except Exception as exc:   # only the feed's own refusal naming the missing list counts
+        ok = type(exc).__name__ == "FeedError" and "Vulnerability" in str(exc)
+        return ok, f"{type(exc).__name__}: {exc}"[:120]
 
 
 def m18():
@@ -174,7 +176,7 @@ def m32_est07():
     gql = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"pageInfo": {"hasNextPage": False}, "nodes": []}}}})  # noqa: E731
     o = E.github_alerts(lambda p: (200, alerts) if "dependabot" in p else (200, []), "o/r", {}, datetime(2026, 12, 16, 12, tzinfo=timezone.utc),
                         {}, set(), gh_graphql=gql, kev_json=None)
-    return o.status != "PASS", f"EST-07 with open alerts and no KEV catalogue={o.status}:{o.reason}"
+    return (o.status, o.reason) == ("ERROR", "kev_join_unavailable"), f"EST-07 with open alerts and no KEV catalogue={o.status}:{o.reason}"
 
 
 def m32_est05():
@@ -185,7 +187,7 @@ def m32_est05():
     def az(a):   # the runtime is readable and the package hash matches: only expected_runtime is unset
         return {"linuxFxVersion": "DOTNETCORE|6.0"} if a[1] == "config" else {"tags": {"harness-package-sha256": sha}}
     o = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": sha}}]), "o/r", True)
-    return o.status != "PASS", f"EST-05 with no expected_runtime (runtime DOTNETCORE|6.0)={o.status}:{o.reason} {o.passed}/{o.total}"
+    return (o.status, o.reason) == ("ERROR", "expected_runtime_missing"), f"EST-05 with no expected_runtime (runtime DOTNETCORE|6.0)={o.status}:{o.reason} {o.passed}/{o.total}"
 
 
 def i13():

@@ -184,6 +184,7 @@ def main():
     ap.add_argument("--wf-repo", default="", help="job.workflow_repository (default: --source)")
     ap.add_argument("--pr-draft", choices=["true", "false"], default=None,
                     help="3.2.1: simulate a pull_request event with this draft flag; job-level if: is evaluated")
+    ap.add_argument("--base-sha", default="", help="3.3.1: the pull request's base commit (github.event.pull_request.base.sha)")
     ap.add_argument("--input", action="append", default=[], help="KEY=true|false|value: a workflow_call input")
     ap.add_argument("jobs", nargs="+")
     a = ap.parse_args()
@@ -233,6 +234,9 @@ def main():
                           "repository": a.repository, "token": "", "workflow": "pr-gate", "actor": "local",
                           "event.before": "", "event.pull_request.number": "", "ref": "refs/heads/main"},
                "steps": {}, "needs": needs_state, "wf_repo": a.wf_repo or a.source}
+        if a.base_sha:
+            ctx["github"]["event.pull_request.base.sha"] = a.base_sha
+            ctx["github"]["event.pull_request.head.sha"] = env["GITHUB_SHA"]
         if a.pr_draft is not None:
             ctx["github"]["event.pull_request.draft"] = a.pr_draft == "true"
             if job.get("if") is not None and not cond(job["if"], ctx):
