@@ -10,7 +10,7 @@ The harness keeps itself current and notices when it breaks. It does not yet imp
 |---|---|---|---|
 | Its own tools | Dependabot on the harness repo (daily), scanner images pinned by digest per release, HX-VERSIONS nightly | yes | yes, by PR |
 | New advisories | Advisory watch every 4 hours in product repos, EST-07 deadlines, overdue alerts | yes | no (a person fixes the app) |
-| Settings drift | GH-BASELINE nightly (49 checks on settings and rulesets) | yes | no (a person reruns `repo-baseline plan --apply`) |
+| Settings drift | GH-BASELINE nightly (about 70 rows on settings and rulesets) | yes | no (a person reruns `repo-baseline plan --apply`) |
 | Still running | Heartbeats and missed-run alert rules in Azure | yes | no |
 | Still correct | HX-SELFTEST on every harness PR, bypass reproducers on each release | yes, at release time | no |
 | Exceptions | Suppressions expire, warn windows capped at 90 days, "blocks soon" notices | yes | no |
@@ -47,8 +47,8 @@ A nightly check that inventories the repo and reports anything new that the harn
 |---|---|---|
 | New ecosystem | No gate or Dependabot entry | `package.json` with an SPA, `Dockerfile`, `requirements.txt` |
 | New project type | Type-specific rules missing | Azure Functions, Blazor, worker service |
-| Infra outside `infra_dir` | Checkov scans that folder only | `.bicep`, `.tf`, ARM JSON elsewhere |
-| Solution or project not in `app.yml` | Not built or analysed | second `.sln`/`.slnx`, stray `.csproj` |
+| Infra outside `infra_dir` | Checkov scans that folder only. Bicep elsewhere is covered since 3.3.1 (PR-07 `bicep_outside_infra_dir`, in pull requests) | `.tf`, ARM JSON elsewhere |
+| Solution or project not in `app.yml` | Not built or analysed. A .NET project outside the solution is covered since 3.3.1 (PR-01 `project_outside_solution`, in pull requests) | second `.sln`/`.slnx` |
 | Test projects not matched | PR-06 / PR-06-SEC skip them | outside `test_globs`, not `*.SecurityTests` |
 | New public endpoints | No security test covers them | controllers or app service methods outside the login allowlist (UnauthenticatedRejectionTests) |
 | New config or secret-bearing files | Possibly unscanned paths | `appsettings.*.json`, `local.settings.json`, `.env` |

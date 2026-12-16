@@ -14,7 +14,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
 | `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, which never pages; and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness example `harness/github/advisory-watch/stack-manifest.yml` is used only in the harness repo) | No |
-| `nightly-estate` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
+| `nightly-estate` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Labels every Dependabot pull request (security-update or routine-update). Merges nothing while every update job's `auto_merge` is `off` (the default); otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > Full security scan (run by hand) > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
@@ -237,7 +237,9 @@ Rules the verdict always applies:
 - A check that reports PASS with no tests run, or with skipped tests, fails the verdict.
 - PR-06-SEC fails when no test project matches the security test patterns (`no_security_tests_found`).
 - PR-06 is NOT_CONFIGURED (`no_unit_test_projects`, under "Not running in this repo") when the
-  solution has no test project besides the security tests. With `require_unit_tests: true` in
+  solution has no test project besides the security tests and the base commit had none either. A
+  unit test project that the pull request removes fails PR-06 (`unit_test_project_removed`)
+  instead (3.3.1). With `require_unit_tests: true` in
   `.harness/app.yml` it fails instead (`no_unit_tests_found`); set it in a repo that has unit tests.
 - A failed build is PR-01-CA ERROR (`build_failed`); it blocks whatever PR-01-CA's rollout mode.
 - An expired suppression or baseline fails the verdict (row `HX-POLICY`).
@@ -373,7 +375,7 @@ are free there. `verify` (GH-BASELINE) fails when a variable disagrees.
 - `block`: a finding blocks.
 - `block-new`: a new finding blocks; findings in the dated baseline warn until
   `backlog_blocks_from`, then block too.
-- `warn-until:YYYY-MM-DD`: warns before the date, blocks from 00:00 local time on the date (`timezone_offset_hours`).
+- `warn-until:YYYY-MM-DD`: warns before the date, blocks from 00:00 on the date, at UTC plus `timezone_offset_hours` in `rollout.yml` (default 0, so UTC).
 - `warn`: always warns, never blocks. Needs a `note` saying why. Not allowed for PR-04 or PR-04-KEYS (secrets must be able to block). Every run, the PR comment and the dashboard list it as "always warns", so it stays visible.
 
 **The lock table** (3.2.0, `harnesslib/policy.py`) limits what each gate may be set to:
@@ -886,7 +888,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `.harness/suppressions.yml` | Time-limited exceptions |
 | `.harness/alert-routes.yml` | Wake-up and not wake-up lists, GitHub routes |
 | `.harness/estate.yml` | Nightly settings and optional modules |
-| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), login allowlist path. Defaults to the repo root |
+| `.harness/app.yml` | Where the app lives: root folder, solution, `global.json`, infra folder (or `none`), test project globs and security test patterns (PR-06-SEC), `require_unit_tests` (PR-06), `projects_not_built` (deliberate projects outside the solution), login allowlist path. The scope keys are read from the base commit: a change applies from the next pull request. Defaults to the repo root |
 | `.harness/guard.yml` | Allowlists only: extra anonymous methods, allowed key files. The key file types and the analyser rule pattern stay in `harness/config/guard.yml` |
 | `.harness/updates.yml` | Per update job: auto-merge (off by default); Semgrep rule source |
 | `.harness/stack-manifest.yml` | What the team runs, for the advisory watch and EST-01 (products, versions, `kev_canary`, `match.kev_product_patterns`). Required in a product repo: without it HX-POLICY blocks every pull request |
@@ -904,8 +906,9 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (the three dashboards) |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate's checks locally with Docker, with the gate's flags (PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result) |
+| `harness/validate/` (the rest) | `release-suite.sh` (all offline tiers on one commit), `docs_check.py` (links, anchors, dashes, denied names), `plants/` (planted scenarios for every security fix) and `live/` (drills and runners against test installs). How to use them: [harness/docs/TESTING.md](docs/TESTING.md) |
 | `harness/tests/` | Unit tests (`pytest`) |
-| `harness/docs/` | `SETUP-GUIDE.md`, `CHECKS.md`, `BUILD-NOTES.md`, the lists (`TODO.md`, `TO-TEST.md`, `TO-CONFIGURE.md`) and the roadmaps |
+| `harness/docs/` | `SETUP-GUIDE.md`, `CHECKS.md`, `TESTING.md` (the test tiers and the release checklist), `SELF-IMPROVEMENT.md`, `BUILD-NOTES.md` (history), the lists (`TODO.md`, `TO-TEST.md`, `TO-CONFIGURE.md`) and the roadmaps |
 
 Run the unit tests locally (the `selftest` job in `pr-gate` runs the same three suites on every
 pull request and push in this repo as check HX-SELFTEST, so a broken harness blocks the verdict;
@@ -923,7 +926,7 @@ pip install --require-hashes -r harness/requirements.txt -r harness/requirements
 
 ## 10. Versions and updates
 
-**The harness version.** `harness/VERSION` holds one semver value (for example 3.3.0). Every job
+**The harness version.** `harness/VERSION` holds one semver value (for example 3.3.1). Every job
 summary, `verdict.json`, history record and dashboard shows it. When you change the harness,
 raise the version and add an entry to `harness/CHANGELOG.md`: patch for a fix, minor for a new
 check or option, major when a team must change something to keep the harness working. The team
@@ -1043,6 +1046,22 @@ reason and shown as NOT_TRACKED.
 `CHECKOV_IMAGE` and the rest from those files, and stops the job if a pin has no digest. To bump an
 image by hand, change that one line. No workflow pins an image itself.
 
+<a id="scanner-mirror"></a>
+**Scanner image copies (ghcr.io).** Anonymous Docker Hub pulls on shared GitHub runners hit Docker
+Hub's rate limit, so the harness repo keeps a copy of each Docker Hub scanner image (gitleaks,
+semgrep, checkov, actionlint, syft), with the same digest, at
+`ghcr.io/<owner>/<repo>/scanners/<tool>:<tag>`. The workflow `mirror-scanners.yml` makes the copies:
+on `main` when `harness/images` changes, every Monday, and by hand (Actions, "Mirror scanner images
+to ghcr.io", Run workflow). Each harness job pulls the images it runs from the copy (three tries).
+If the copy is missing or not readable, it pulls the Docker Hub reference with the same digest
+(never a tag) and writes a warning that says which source it used. A Dependabot bump of a pin uses
+Docker Hub on its own pull request until it is merged and the mirror run has copied the new digest.
+`azure-cli` (mcr.microsoft.com) is not copied: Microsoft's registry has no such limit. The release
+build checks that every pin has its copy with the pinned digest and stops otherwise ("Scanner
+mirror" step); run `mirror-scanners.yml` on `main` and run build again. A new job that runs
+`setup-job.sh` must be added to `versions.JOB_IMAGES`, or a test fails. The five packages are public
+while this repo is public; when it goes private, give each product repo Actions access to them, see [TO-CONFIGURE.md](docs/TO-CONFIGURE.md).
+
 **HX-VERSIONS (nightly).** Rollout mode `block-new`:
 
 | Finding | Result |
@@ -1145,7 +1164,7 @@ job id `verdict` or the name "Final verdict" (or the old name `verdict`), the ca
 name expression that could render as either is refused. That job must match the template's `verdict` job (needs
 the harness call, `if: always()`, reads its `verdict` output, no `continue-on-error`). HX-VERSIONS
 compares the pinned release with the latest release. Every dashboard row carries the harness
-version and source, for example `3.3.0 (OWNER/dotnet-security-harness)`; anything else (for
+version and source, for example `3.3.1 (OWNER/dotnet-security-harness)`; anything else (for
 example `workspace`) is not the central harness.
 
 **Required check name.** Called through a caller job, the harness's own verdict job shows as
@@ -1265,6 +1284,12 @@ a review from the dev lead or the security owner for:
   `Directory.Packages.props`, `global.json` and `NuGet.Config` (three casings, `NuGet.Config`,
   `NuGet.config` and `nuget.config`, because CODEOWNERS is case-sensitive);
 - every `*.props` and `*.targets` file (`**/*.props`, `**/*.targets`);
+- the solution files (`*.sln` and `*.slnx`) and the security test projects (the folder and the
+  `.csproj` of each `security_test_projects` pattern; the security owner alone), because adding or
+  swapping them changes what the gate builds and runs (3.3.1);
+- the solution files (`*.sln` and `*.slnx`) and the security test projects (the folder and the
+  `.csproj` of each `security_test_projects` pattern; the security owner alone), because adding or
+  swapping them changes what the gate builds and runs (3.3.1);
 - the settings folder (`.harness/`), with the security owner on rollout, suppressions, alert
   routes, owners, baseline and baselines.
 
@@ -1313,18 +1338,18 @@ GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr -
 ### Installing in a product repo
 
 The full walk-through, with checks after each step, is part 1 of `harness/docs/SETUP-GUIDE.md`.
-The examples use release v3.3.0, the harness at `OWNER/dotnet-security-harness` and the product
+The examples use release v3.3.1, the harness at `OWNER/dotnet-security-harness` and the product
 repo `OWNER/APP`, cloned side by side.
 
 1. Pick a release and clone the harness at its tag:
    ```sh
-   gh release view v3.3.0 -R OWNER/dotnet-security-harness        # the image digest is in the notes
-   git -c advice.detachedHead=false clone --branch v3.3.0 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.3.1 -R OWNER/dotnet-security-harness        # the image digest is in the notes
+   git -c advice.detachedHead=false clone --branch v3.3.1 https://github.com/OWNER/dotnet-security-harness
    git -C dotnet-security-harness rev-parse HEAD                    # the commit SHA to pin
    ```
 2. Copy `harness/templates/caller/*.yml` to the product repo's `.github/workflows/`. In each file
    replace `OWNER` and `CHANGE-ME-40-char-commit-sha` with that SHA, and set the comment to the
-   tag, for example `@<40-char sha> # v3.3.0`. Dependabot then bumps both. Keep the
+   tag, for example `@<40-char sha> # v3.3.1`. Dependabot then bumps both. Keep the
    `packages: read` grant of each template: the jobs pull the harness image with it.
    The callers trigger on `branches: [main]` (marked `# your default branch`). If the default
    branch is not `main`, those lines must name it, or the gate never runs: `repo-baseline init`
@@ -1409,6 +1434,11 @@ product repo, gated by its own "Final verdict".
 <a id="releasing-the-harness"></a>
 ### Releasing the harness
 
+Before step 1 is released, the offline suite must pass on the release commit: T1, full T2 and T7
+(with the names file), `harness/validate/release-suite.sh --jobs 3`, then the live tiers; the order
+and the pass rules are in [harness/docs/TESTING.md](docs/TESTING.md), "Release checklist".
+`release.sh` R0 checks the suite's `summary.txt`.
+
 A release has four steps. The `release` workflow does steps 2 and 4 from `main`, in the
 `harness-release` environment: each run waits until a reviewer of that environment approves it.
 Step 3 is done by hand, and only the repo admin can do it. Two tag rulesets cover `v*` tags: one
@@ -1421,16 +1451,16 @@ automation pushes `v*` tags with a token sets `restrict_creation = false` in `.h
 An environment with required reviewers (`harness-release`, `prod`) is applied with
 `can_admins_bypass: false`, so a repo admin cannot deploy or release past the reviewers; `verify`
 FAILs `env.<name>.admin_bypass` while the live value is true (GitHub's default).
-The example releases 3.3.0.
+The example releases 3.3.1.
 
-1. Merge the change through a pull request, with `harness/VERSION` (`3.3.0`) and a
+1. Merge the change through a pull request, with `harness/VERSION` (`3.3.1`) and a
    `harness/CHANGELOG.md` entry. Call that merge commit on `main` X.
-2. **Build.** Run the `release` workflow on `main` with version `3.3.0` and step `build`, and
+2. **Build.** Run the `release` workflow on `main` with version `3.3.1` and step `build`, and
    approve the run. Before it builds, `harnesslib.releasecheck preflight` checks that:
    - X is on `main` and was merged there through a pull request whose "Final verdict" passed;
-   - `harness/VERSION` and the CHANGELOG say 3.3.0;
-   - no tag `v3.3.0` exists (read through the API with the job token, so a private repo works),
-     and no image `ghcr.io/OWNER/dotnet-security-harness:3.3.0` exists;
+   - `harness/VERSION` and the CHANGELOG say 3.3.1;
+   - no tag `v3.3.1` exists (read through the API with the job token, so a private repo works),
+     and no image `ghcr.io/OWNER/dotnet-security-harness:3.3.1` exists;
    - `harness/config/release.yml` can work on this repo: `attestation: required` on a private repo
      stops here, before anything is built ([Attestation and the repo's plan](#release-attestation)).
 
@@ -1438,9 +1468,9 @@ The example releases 3.3.0.
    under the staging tag `:rc-<commit>` only. It writes a CycloneDX SBOM of the image, attests the
    build provenance and the SBOM for the image digest (GitHub artifact attestations; skipped with
    `attestation: unavailable`), pulls the image by digest and checks it (and verifies the
-   attestations), and uploads the artifact `release-image-3.3.0` (the image reference and the
-   SBOM). Only the job's last step adds the `:3.3.0` tag to that digest. A failure before that step
-   leaves only `rc-<commit>`: fix the cause and run build again. Once `:3.3.0` exists the version is
+   attestations), and uploads the artifact `release-image-3.3.1` (the image reference and the
+   SBOM). Only the job's last step adds the `:3.3.1` tag to that digest. A failure before that step
+   leaves only `rc-<commit>`: fix the cause and run build again. Once `:3.3.1` exists the version is
    used: a failure after it means releasing the next patch version. The run summary prints the
    command for step 3.
 3. **Tag (repo admin, by hand).** Paste the command from the build run's summary. It is one chain
@@ -1452,23 +1482,23 @@ The example releases 3.3.0.
    ```sh
    git fetch origin && git switch --detach X \
      && test -z "$(git status --porcelain)" \
-     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-security-harness:3.3.0@sha256:<digest from step 2> \
-     && git add .github/workflows && git commit -m "Release v3.3.0: pin the harness image" \
-     && test -z "$(git status --porcelain)" && git tag -a v3.3.0 -m v3.3.0 \
-     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/dotnet-security-harness \
-     && git push origin v3.3.0     # the tag only: no release/* branch on GitHub
+     && harness/bin/pin-image.sh ghcr.io/OWNER/dotnet-security-harness:3.3.1@sha256:<digest from step 2> \
+     && git add .github/workflows && git commit -m "Release v3.3.1: pin the harness image" \
+     && test -z "$(git status --porcelain)" && git tag -a v3.3.1 -m v3.3.1 \
+     && GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v3.3.1 --repo OWNER/dotnet-security-harness \
+     && git push origin v3.3.1     # the tag only: no release/* branch on GitHub
    git switch main
    ```
 
-   If it stopped, nothing was pushed: remove a local tag with `git tag -d v3.3.0`, fix the cause
+   If it stopped, nothing was pushed: remove a local tag with `git tag -d v3.3.1`, fix the cause
    and run it again. A workflow's own `GITHUB_TOKEN` cannot change workflow files, so a person
    makes this commit. The commit never reaches `main`, because `main` keeps an empty pin: the
    harness repo's own gate runs the harness from its checkout.
-4. **Publish.** Run the `release` workflow on `main` again with version `3.3.0` and step
+4. **Publish.** Run the `release` workflow on `main` again with version `3.3.1` and step
    `publish`, and approve it. It runs the checks in [Verifying a harness release](#verifying-a-harness-release)
    on the tag. It creates the GitHub release only when every check passes, with the image
-   reference in the notes and two assets: the SBOM (`harness-3.3.0.sbom.cdx.json`) and the image
-   reference (`harness-3.3.0.ref.txt`, which `verify` reads once the run artifact has expired). If
+   reference in the notes and two assets: the SBOM (`harness-3.3.1.sbom.cdx.json`) and the image
+   reference (`harness-3.3.1.ref.txt`, which `verify` reads once the run artifact has expired). If
    a check fails, no release is made. The tag cannot be moved or deleted (ruleset), so tell the
    product repos not to take it, fix the cause and release the next patch version.
 
@@ -1507,7 +1537,7 @@ Dependabot pull request that moves a product repo to it. Run this from a clone o
 ```sh
 git fetch origin --tags
 python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r harness/requirements.txt
-PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/dotnet-security-harness
+PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.3.1 --repo OWNER/dotnet-security-harness
 ```
 
 It prints one row per check. It exits 0 only when no row is FAIL or ERROR (ERROR means the check
@@ -1526,7 +1556,7 @@ could not run):
 To check only the attestation of the image digest a product repo runs:
 
 ```sh
-gh attestation verify oci://ghcr.io/OWNER/dotnet-security-harness:3.3.0@sha256:<digest> \
+gh attestation verify oci://ghcr.io/OWNER/dotnet-security-harness:3.3.1@sha256:<digest> \
   --repo OWNER/dotnet-security-harness \
   --signer-workflow OWNER/dotnet-security-harness/.github/workflows/release.yml \
   --source-ref refs/heads/main --deny-self-hosted-runners

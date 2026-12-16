@@ -43,7 +43,9 @@ Actions with OIDC.
   FAILs.
 - **Code owners for `/.github/`** (3.3.0 fix A2). A workflow job's own token can post a check run or
   commit status named "Final verdict" that the ruleset counts (tested live), and a pull request can
-  switch its gate off; both need a change under `/.github/`. `generate` always lists `/.github/` in
+  switch its gate off. Only switching the gate off needs a change under `/.github/`: a workflow on
+  another branch can post the fake without touching it (3.3.1; the nightly GH-GATEPROOF finds such
+  merges, see `harness/README.md#required-check-trust`). `generate` always lists `/.github/` in
   CODEOWNERS, and `verify` reads the default branch's CODEOWNERS (`.github/`, root or `docs/`;
   the last matching line wins) and FAILs `codeowners.floor` unless `/.github/`, the baseline
   config and each settings file that grants an exception or routes alerts (`rollout.yml`,

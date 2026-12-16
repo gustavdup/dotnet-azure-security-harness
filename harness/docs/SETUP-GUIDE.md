@@ -119,24 +119,30 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 
 A product repo does not copy the harness code. It keeps six short caller workflows, a settings
 folder `.harness/` and its own security tests; the harness runs from a released, versioned image
-(`harness/README.md#central-harness`). The examples below use release `v3.3.0`, the harness repo
+(`harness/README.md#central-harness`). The examples below use release `v3.3.1`, the harness repo
 `OWNER/dotnet-security-harness` and the product repo `OWNER/APP`, cloned side by side. Replace
 them with yours.
 
 ### 1.1 Copy the callers and settings in
 
+(Harness repo owner, once, after the 3.3.1 merge: check that "Mirror scanner images to ghcr.io" ran
+green on `main` (the merge starts it; if it did not run, Actions, Run workflow). The five
+`scanners/<tool>` packages are public while the harness repo is public. When it goes private, give
+each product repo read access to them under "Manage Actions access", as for the harness image. See
+`harness/README.md#scanner-mirror`.)
+
 **Where:** your machine. **Who:** any developer, reviewed by the dev lead.
 
 1. Clone the harness at the release tag, and the app repo on a new branch:
    ```sh
-   gh release view v3.3.0 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
-   git -c advice.detachedHead=false clone --branch v3.3.0 https://github.com/OWNER/dotnet-security-harness
+   gh release view v3.3.1 -R OWNER/dotnet-security-harness     # the release notes carry the image digest
+   git -c advice.detachedHead=false clone --branch v3.3.1 https://github.com/OWNER/dotnet-security-harness
    git clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup
    SHA=$(git -C dotnet-security-harness rev-parse HEAD)         # the release commit to pin
    ```
    Pin the release's commit SHA, never a branch or a tag name: WF-01 fails a call to a branch, a
    tag or any other source, and a harness commit without a pinned image refuses to run.
-   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.3.0 ... is
+   The release tags are annotated, so some Git versions print `warning: refs/tags/v3.3.1 ... is
    not a commit!` or a "detached HEAD" note while cloning. Both are harmless: the clone is at the
    release commit, and `rev-parse HEAD` above prints that commit's SHA.
 2. Copy the caller workflows into `.github/workflows/` and pin them. Replace `OWNER` with the
@@ -147,11 +153,11 @@ them with yours.
    mkdir -p APP/.github/workflows
    for f in "$T"/caller/*.yml; do
      sed -e "s|OWNER/dotnet-security-harness|$HARNESS_OWNER/dotnet-security-harness|" \
-         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.3.0|" \
+         -e "s|CHANGE-ME-40-char-commit-sha|$SHA|" -e "s|# vX.Y.Z|# v3.3.1|" \
          "$f" > "APP/.github/workflows/$(basename "$f")"
    done
    ```
-   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.3.0`.
+   Each `uses:` line now reads `OWNER/dotnet-security-harness/.github/workflows/<name>.yml@<40-char sha> # v3.3.1`.
    Keep each caller's `packages: read` grant: the jobs pull the harness image with it.
    Keep the comment: Dependabot bumps the SHA and the comment together. Keep the caller's
    `verdict` job in `pr-gate.yml` as it is (it reports the required "Final verdict"): WF-01
@@ -169,7 +175,9 @@ them with yours.
    ```
    Do not copy `harness/config/checks.yml` or `fix-hints.yml`: they come with the release, and a
    copy in `.harness/` is ignored.
-4. Edit `.harness/app.yml`. If the solution, `global.json` and `infra/` are at the repo root, the
+4. Edit `.harness/app.yml`. (On a pull request the gate reads these scope keys from the base commit,
+   so a first install reads the pull request's own file, but a later change applies from the next
+   pull request; see `harness/README.md`, "What the gate scans comes from the base commit".) If the solution, `global.json` and `infra/` are at the repo root, the
    defaults fit. Otherwise set `root` (and any other path) to the right folder, and the NuGet
    folder (`directory` in `.github/dependabot.yml`, `directories` in `.harness/updates.yml`) to
    the same folder. The solution may be a `.sln` or a `.slnx`; with more than one in `root`, set
@@ -189,7 +197,7 @@ them with yours.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
-`codeql.yml`, `dependabot-auto-merge.yml` and `full-scan.yml`, each with the 40-character SHA and `# v3.3.0`;
+`codeql.yml`, `dependabot-auto-merge.yml` and `full-scan.yml`, each with the 40-character SHA and `# v3.3.1`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
 **No infrastructure code (no `infra/` folder).** Set `infra_dir: none` in `.harness/app.yml`.
@@ -395,7 +403,9 @@ to 1.6 do not need the ruleset.
    folder to set; a repo with no `package.json` needs no change), and GitHub Actions, which bumps
    the harness release SHA and its `# vX.Y.Z` comment in the callers. Each has a matching entry in
    `.harness/updates.yml`; WF-02 fails when the two disagree. App version updates (NuGet, npm)
-   are off by default; app security updates arrive at once, grouped. See
+   are on by default (weekly, up to 3 pull requests per ecosystem; set `app_version_updates: off`
+   in `updates.yml` and `open-pull-requests-limit: 0` in the `dependabot.yml` entry to turn them
+   off); app security updates arrive at once, grouped. See
    `harness/README.md#versions-and-updates`, "Who updates what". The harness's own components
    (its Python packages, scanner images and actions) are updated in the harness repo and reach
    you with a release.
@@ -746,8 +756,8 @@ harness rules (W-1, W-2, N-4, N-8) use AuditLogs only.
 
 | Item | Cost |
 | --- | --- |
-| Alert rules, every 15 minutes (12 rules) | about USD 6 a month (USD 0.50 per rule) |
-| Alert rules, every 5 minutes | about USD 16.50 a month (10 rules at USD 1.50, the four hourly missed-run rules at USD 0.50, collector missed included) |
+| Alert rules, every 15 minutes (17 rules) | about USD 8.50 a month (USD 0.50 per rule) |
+| Alert rules, every 5 minutes | about USD 19.50 a month (11 rules at USD 1.50, and 6 hourly rules at USD 0.50: the four missed-run rules, collector missed included, and the two overdue rules) |
 | Escalation rule (optional) | one more rule at the same frequency, plus a metric alert on the escalation Logic App's failed runs (`RunsFailed`, about USD 0.10 a month) |
 | Teams Logic App failed runs (3.3.1) | one metric alert (`RunsFailed`, about USD 0.10 a month) to the page group, severity 1: a Teams flow that is turned off no longer drops every Teams alert silently |
 | Source-silent rules (3.3.0, W-4b and W-4c) | 2 hourly rules, USD 0.50 each: no AuditLogs, or no Activity Log, for 48 hours (parameters `auditLogsSilentHours`, `activityLogSilentHours`, 24 to 48) |
@@ -1140,7 +1150,7 @@ Contributor on the subscription; it is done once per subscription.
 
 This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
-dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` (module `harness/azure/grafana/dashboard.bicep`), and five alert rules on the harness rows: W-6 KEV page and verdict failed on
+dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` (module `harness/azure/grafana/dashboard.bicep`), and six alert rules on the harness rows (plus three security rules, below): W-6 KEV page and verdict failed on
 main (every `evaluationFrequencyMinutes`), and, per repo (3.3.0), advisory watch missed (no completed run
 in 10 hours, 30 for a repo in `dailyWatchRepos`) and nightly missed (no completed run in 26 hours; a run that ends in ERROR every time counts as late, 3.3.1), and, from 3.3.1, collector missed (hourly, notify, per repo: a nightly collector, Dependabot pull requests or Actions runs, with no PASS or WARN marker for 26 hours, or an ERROR marker), and, from 3.3.0, a push to main with no gate result (the
 nightly collector saw a pr-gate push run that sent no check row: its verdict and notify jobs both
@@ -1472,7 +1482,7 @@ Expected result per plant (each one alone on top of the default branch):
 | Failing security test | Break what one of your security tests checks, for example make an endpoint it covers anonymous | PR-06-SEC |
 | Insecure Bicep (only with `infra_dir`) | A storage account with `minimumTlsVersion: 'TLS1_0'` and `allowBlobPublicAccess: true` | PR-07 (CKV_AZURE_44, HX_AZURE_1) |
 | Old SDK pin | Lower the `sdk.version` in `global.json` to an old patch, for example `8.0.100` | PR-09 (blocks because the pull request changes `global.json`) |
-| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.3.0` | WF-01 (a tag is not a commit SHA) |
+| Harness pin moved | Change the `uses:` ref in `.github/workflows/pr-gate.yml` from the SHA to the tag, `@v3.3.1` | WF-01 (a tag is not a commit SHA) |
 | Second `verdict` job | Add another job named `Final verdict` (or `verdict`) to any workflow | WF-01 |
 
 A plant whose gate is in warn mode in `.harness/rollout.yml` shows as WARN, not BLOCK; that is

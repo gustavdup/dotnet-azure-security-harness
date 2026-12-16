@@ -24,7 +24,7 @@ PR-06-SEC path is tested end to end. The tenant isolation test needs a multi-ten
 - Put them in a test project whose `.csproj` name matches `security_test_projects` in
   `.harness/app.yml` (defaults `*.SecurityTests` and `*.ProductionExposureTests`). `test_globs`
   says where test projects are; the project must be in the solution named there.
-- Every xUnit test in those projects counts; there is nothing to register.
+- Every test method in those projects counts (xUnit, NUnit and MSTest attributes); there is nothing to register.
 - A failed test fails PR-06-SEC and so the "Final verdict".
 - A skipped or not-run test is a **FAIL**, never a pass.
 - A crash or a build error of the test project is **ERROR**, never a pass.
