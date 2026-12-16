@@ -10,5 +10,5 @@
 #     date: 2026-12-14               # not in the future
 #     note: optional, why
 #
-# A malformed file stops the advisory watch with a configuration error (INFRA).
+# A malformed file stops the advisory watch with a configuration error (ERROR).
 decisions: []

@@ -16,8 +16,8 @@ HX-VERSIONS (nightly-estate, rollout mode block-new):
     (default from the schedule: daily 7, weekly 14, monthly 35 days);
     a reader token that expires within `token_warn_days`;
     an update job whose newest Dependabot security update run failed (EST-07 fails on the alerts);
-- INFRA: a lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be
-  read, or a reader token secret GitHub rejects (with what to do). INFRA is never PASS. A component with no lookup source (`latest_from: none`) is shown as
+- ERROR: a lookup failed (GitHub, PyPI, .NET metadata), a Dependabot run title could not be
+  read, or a reader token secret GitHub rejects (with what to do). ERROR is never PASS. A component with no lookup source (`latest_from: none`) is shown as
   NOT_TRACKED with its reason and is left out of PASSED/TOTAL.
 
 Every external call goes through an injected function, so the logic is tested offline.
@@ -343,7 +343,7 @@ def pypi_releases(http_json, package: str) -> list[Release]:
     try:
         data = http_json(f"https://pypi.org/pypi/{urllib.parse.quote(package)}/json")
         rels = data["releases"]
-    except Exception as exc:  # network or format: INFRA for this package
+    except Exception as exc:  # network or format: ERROR for this package
         raise LookupFailed(f"PyPI {package}: {type(exc).__name__}: {exc}"[:200]) from exc
     out = []
     for ver, files in (rels or {}).items():
@@ -545,15 +545,15 @@ def token_rows(probe, tokens: dict[str, str], now: datetime, warn_days: int) -> 
         try:
             code, headers = probe(tok)
         except Exception:  # never the exception text: it can hold the header, so the token
-            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None,
+            rows.append({"name": name, "state": "ERROR", "expires": "", "days_left": None,
                          "note": T.unusable_message(name)})
             continue
         if code == 401:
-            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None,
+            rows.append({"name": name, "state": "ERROR", "expires": "", "days_left": None,
                          "note": T.rejected_message(name)})
             continue
         if code != 200:
-            rows.append({"name": name, "state": "INFRA", "expires": "", "days_left": None, "note": f"HTTP {code}"})
+            rows.append({"name": name, "state": "ERROR", "expires": "", "days_left": None, "note": f"HTTP {code}"})
             continue
         raw = (headers or {}).get("github-authentication-token-expiration", "")
         if not raw:
@@ -562,7 +562,7 @@ def token_rows(probe, tokens: dict[str, str], now: datetime, warn_days: int) -> 
             continue
         exp = parse_expiry(raw)
         if exp is None:
-            rows.append({"name": name, "state": "INFRA", "expires": raw, "days_left": None, "note": "expiry header unreadable"})
+            rows.append({"name": name, "state": "ERROR", "expires": raw, "days_left": None, "note": "expiry header unreadable"})
             continue
         days = (exp - now).total_seconds() / 86400
         rows.append({"name": name, "state": "WARN" if days <= warn_days else "PASS", "expires": exp.strftime("%Y-%m-%d"),
@@ -623,20 +623,20 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
            "updated_by": c.updated_by, "pending_pr": "", "state": "PASS", "note": "", "security": "", "file": pin.file,
            "release_url": release_url(c, pin)}
     if pin.problem:
-        # A listed component that nothing uses is stale inventory: warn. Anything else unreadable: INFRA.
-        row.update(state="WARN" if pin.pinned == "not used" else "INFRA", note=pin.problem)
+        # A listed component that nothing uses is stale inventory: warn. Anything else unreadable: ERROR.
+        row.update(state="WARN" if pin.pinned == "not used" else "ERROR", note=pin.problem)
         return row
     if c.latest_from in (None, "none"):
         row.update(state="NOT_TRACKED", latest="-", note=c.reason)
         return row
     pv = vtuple(pin.version)
     if not pv:
-        row.update(state="INFRA", note=f"pinned version {pin.version or pin.pinned!r} cannot be compared")
+        row.update(state="ERROR", note=f"pinned version {pin.version or pin.pinned!r} cannot be compared")
         return row
     try:
         rels = _releases(c, pin, lk)
     except LookupFailed as exc:
-        row.update(state="INFRA", note=str(exc))
+        row.update(state="ERROR", note=str(exc))
         return row
     latest = max(rels, key=lambda r: _pad(r.vt))
     newer_rels = [r for r in rels if newer(r.vt, pv)]
@@ -665,7 +665,7 @@ def _component_row(c: Component, pin: Pin, lk: Lookups, now: datetime, cfg: dict
         try:
             advs = advisories_for(lk.gh_get, c.advisories["ecosystem"], pkg, pin.version.lstrip("vV"))
         except LookupFailed as exc:
-            row.update(state="INFRA", note=str(exc))
+            row.update(state="ERROR", note=str(exc))
             return row
         row["security"] = "checked (GitHub advisories)"
         for a in advs:
@@ -749,10 +749,10 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             if not ok:
                 row.update(state="NOT_TRACKED", note=f"no {j.ecosystem} manifest in this repo (nothing to update)")
         elif runs is None:
-            row.update(state="INFRA", note=runs_error)
+            row.update(state="ERROR", note=runs_error)
         elif not ok:
             if unparsed and not mine:
-                row.update(state="INFRA", note=f"{unparsed} Dependabot run title(s) could not be read; cannot tell if this job ran")
+                row.update(state="ERROR", note=f"{unparsed} Dependabot run title(s) could not be read; cannot tell if this job ran")
             else:
                 row.update(state="FAIL", note=f"no successful run in {limit} days" + (f" ({len(mine)} run(s), none succeeded)" if mine else ""))
         sec = sorted((r for r in mine if security_run_deps(r.get("display_title") or r.get("name") or "") is not None),
@@ -768,7 +768,7 @@ def _job_rows(cfg_updates: U.UpdatesConfig, runs: list[dict] | None, runs_error:
             what = f"#{oldest.get('number')}" + (f" ({pr_group(oldest)})" if pr_group(oldest) else "") if oldest else ""
             row.update(state="WARN", note=f"update pull request {what} open {max(ages)} days (limit {pr_warn})".replace("  ", " "))
         if prs is None and row["state"] == "PASS":
-            row.update(state="INFRA", note=prs_error)
+            row.update(state="ERROR", note=prs_error)
         rows.append(row)
     return rows
 
@@ -920,7 +920,7 @@ def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
         if problem == "missing":
             rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', but {source} has no tag {tag}"})
         elif problem:
-            rows.append({**base, "state": "INFRA", "note": f"could not read tag {tag} of {source}: {problem}"})
+            rows.append({**base, "state": "ERROR", "note": f"could not read tag {tag} of {source}: {problem}"})
         elif commit != sha:
             rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', which is not the "
                                                           f"{tag} release commit ({commit[:12]}): pin the release commit"})
@@ -945,7 +945,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
         upd = U.load_updates(updates_path or repo / "harness" / "config" / "updates.yml")
         entries = U.dependabot_entries(repo / ".github" / "dependabot.yml")
     except PolicyError as exc:
-        return Outcome("INFRA", "configuration_error", detail=str(exc)[:300]), rep
+        return Outcome("ERROR", "configuration_error", detail=str(exc)[:300]), rep
     rep.inventory = (([] if harness_source else coverage(repo, comps)) + U.config_drift(upd, entries) + U.schedule_drift(upd, repo / ".github" / "dependabot.yml")
                      + U.manifest_coverage(repo, repo / ".github" / "dependabot.yml"))
     job_ids = {j.id for j in upd.jobs}
@@ -992,7 +992,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
     rows = rep.components + rep.jobs + rep.tokens + rep.callers
     fails = [r for r in rows if r["state"] == "FAIL"]
     warns = [r for r in rows if r["state"] == "WARN"]
-    infra = [r for r in rows if r["state"] == "INFRA"]
+    infra = [r for r in rows if r["state"] == "ERROR"]
     counted = [r for r in rows if r["state"] != "NOT_TRACKED"]
     total = len(counted) + 1  # + the inventory check
     passed = sum(1 for r in counted if r["state"] in ("PASS", "BEHIND")) + (0 if rep.inventory else 1)
@@ -1008,7 +1008,7 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
 
     def label(r):
         return f"{r.get('name') or r.get('id')}: {r.get('note') or r['state']}"
-    infra_note = f" (also INFRA: {'; '.join(label(r) for r in infra[:4])})" if infra else ""
+    error_note = f" (also ERROR: {'; '.join(label(r) for r in infra[:4])})" if infra else ""
     if new:
         reasons = []
         if any(r in rep.jobs for r in fails):
@@ -1017,11 +1017,11 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
             reasons.append("security_fix_waiting")
         if rep.inventory:
             reasons.append("inventory_drift")
-        detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + infra_note
+        detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + error_note
         o = Outcome("FAIL", "+".join(reasons) or "versions_need_action", passed, total, new_findings=new,
                     backlog_findings=len(warns), detail=detail)
     elif infra:
-        o = Outcome("INFRA", "lookup_failed", passed, total, backlog_findings=len(warns),
+        o = Outcome("ERROR", "lookup_failed", passed, total, backlog_findings=len(warns),
                     detail="; ".join(label(r) for r in infra[:6]))
     elif warns:
         o = Outcome("FAIL", "behind_or_waiting", passed, total, backlog_findings=len(warns),

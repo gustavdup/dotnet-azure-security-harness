@@ -231,7 +231,7 @@ class VerifyFloorTests(unittest.TestCase):
 
         def hidden(r):
             r["repos/o/r"].data.pop("delete_branch_on_merge")
-        self.assertEqual(status(self.run_rows(vcfg(), hidden), "repo.delete_branch_on_merge"), V.INFRA)
+        self.assertEqual(status(self.run_rows(vcfg(), hidden), "repo.delete_branch_on_merge"), V.ERROR)
         cfg = vcfg()
         routes = compliant_routes(cfg)
         routes["repos/o/r"].data.pop("delete_branch_on_merge")
@@ -395,13 +395,13 @@ class ApplyRefusalTests(unittest.TestCase):
 
 
 class VerifyConfigBelowFloorTests(unittest.TestCase):
-    """A committed baseline below the floor makes GH-BASELINE FAIL, not INFRA check_started."""
+    """A committed baseline below the floor makes GH-BASELINE FAIL, not ERROR check_started."""
 
     def run_verify_cli(self, text):
         with tempfile.TemporaryDirectory() as t:
             conf, res = Path(t) / "b.toml", Path(t) / "GH-BASELINE.result"
             conf.write_text(text)
-            res.write_text("CHECK_ID=GH-BASELINE\nSTATUS=INFRA\nREASON=check_started\n")
+            res.write_text("CHECK_ID=GH-BASELINE\nSTATUS=ERROR\nREASON=check_started\n")
             with mock.patch.object(cli, "GhRunner", LiveGh), redirect_stdout(io.StringIO()), \
                     redirect_stderr(io.StringIO()):
                 code = cli.main(["--config", str(conf), "verify", "--repo", "o/r", "--result-file", str(res)])
@@ -414,10 +414,10 @@ class VerifyConfigBelowFloorTests(unittest.TestCase):
         self.assertIn("REASON=config_below_floor", body)
         self.assertIn("15368", body)
 
-    def test_other_config_errors_stay_infra(self):
+    def test_other_config_errors_stay_error(self):
         code, body = self.run_verify_cli(CLEAN.replace('tier = "ghas"', 'tier = "gold"'))
         self.assertEqual(code, 3)
-        self.assertIn("STATUS=INFRA", body)
+        self.assertIn("STATUS=ERROR", body)
 
 
 class InitFloorTests(unittest.TestCase):

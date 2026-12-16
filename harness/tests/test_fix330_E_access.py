@@ -73,7 +73,7 @@ def test_with_marker_a_newly_readable_category_is_compared_with_accepted_access_
 @pytest.mark.parametrize("bad", ["2026-13-01", "yesterday", "2027-01-01"])
 def test_bad_or_future_marker_is_configuration_error(bad):
     o, _, _ = go(Gh(org_routes()), prev=None, accepted=_acc(marker=bad))
-    assert (o.status, o.reason) == ("INFRA", "configuration_error")
+    assert (o.status, o.reason) == ("ERROR", "configuration_error")
 
 
 def test_marker_as_yaml_date():
@@ -96,7 +96,7 @@ def test_marker_category_unreadable_on_the_lost_night_then_new_webhook_is_a_find
 
 def test_cli_cache_cleared_with_marker_reaches_the_nightly_verdict_as_block(tmp_path, monkeypatch):
     """End to end through the command line and the aggregator: a cleared cache with the marker is
-    a blocking row of the nightly (FAIL state_lost); with nothing unaccepted it is INFRA, never a pass."""
+    a blocking row of the nightly (FAIL state_lost); with nothing unaccepted it is ERROR, never a pass."""
     import yaml
 
     from harnesslib import __main__ as M
@@ -125,4 +125,4 @@ def test_cli_cache_cleared_with_marker_reaches_the_nightly_verdict_as_block(tmp_
     gate = P.load_rollout(root / "config" / "rollout.yml").gate(CHECK_ID, TODAY)
     assert A._classify(r, c, gate, TODAY, {})[0] == "BLOCK"
     lost_quiet = RS.Result(check_id=CHECK_ID, status="NOT_RUN", reason="state_lost")
-    assert A._classify(lost_quiet, c, gate, TODAY, {}) == ("INFRA", "state_lost")
+    assert A._classify(lost_quiet, c, gate, TODAY, {}) == ("ERROR", "state_lost")

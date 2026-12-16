@@ -6,7 +6,7 @@ first good run) holds back the flood but never the knowledge (3.3.0 review I5):
 - a KEV match or a match that pages is never absorbed: it alerts as on any run;
 - every other new match is absorbed into the state's seen_baseline (never "seen", which holds
   alerted matches only, so EST-01 does not count it as recorded) and named in one Teams post;
-- the run is never a pass: INFRA with reason state_reset, baseline_run or baseline_absorbed.
+- the run is never a pass: ERROR with reason state_reset, baseline_run or baseline_absorbed.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from .sinks import Sink, SinkError
 from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
 
-EXIT_OK, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+EXIT_OK, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 LEVEL_RANK = {"low": 0, "high": 1, "page": 2}   # an alerted match is re-sent when its level rises
 CVE_INDEX_MAX = 5000                            # CVEs remembered per component for the KEV join
 NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; the summary JSON lists all
@@ -55,7 +55,7 @@ def _log(msg: str) -> None:
 
 
 def write_result_file(path: Path | None, **kv) -> None:
-    """Result-file contract (harness/lib/harnesslib/result.py). INFRA is written before any work."""
+    """Result-file contract (harness/lib/harnesslib/result.py). ERROR is written before any work."""
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,7 +144,7 @@ def run(
     opts: RunOptions,
     now: datetime | None = None,
 ) -> tuple[int, dict]:
-    write_result_file(opts.result_file, check_id=opts.check_id, status="INFRA", reason="check_started", passed=0, total=0, new_findings=0)
+    write_result_file(opts.result_file, check_id=opts.check_id, status="ERROR", reason="check_started", passed=0, total=0, new_findings=0)
     now = now or datetime.now(timezone.utc)
     run_url = P.run_url_from_env()
     check = opts.check_id
@@ -166,7 +166,7 @@ def run(
     alerts: list[tuple[dict, str, str]] = []  # (payload, route, feed_id)
     statuses: list[dict] = []
     summary: dict = {"check_id": check, "baseline": opts.baseline or auto_baseline_all, "feeds": {}, "alerts": 0, "pages": 0}
-    any_infra = False
+    any_error = False
 
     absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
@@ -238,7 +238,7 @@ def run(
         adapter = cls()
         fs = state.feed(feed_id)
         # A feed counts as unseeded until it has had one successful run. A feed
-        # that was INFRA during a baseline must not flood on its first good run.
+        # that was ERROR during a baseline must not flood on its first good run.
         is_new_feed = not fs.get("last_success")
         feed_baseline = opts.baseline or auto_baseline_all or (opts.baseline_if_missing and is_new_feed)
 
@@ -255,20 +255,20 @@ def run(
                            now=now, full_history=full_history)
         try:
             result = adapter.fetch(ctx)
-        except Exception as exc:  # fail closed: any error is INFRA for this feed only
-            any_infra = True
-            n = state.record_infra(feed_id)
+        except Exception as exc:  # fail closed: any error is ERROR for this feed only
+            any_error = True
+            n = state.record_error(feed_id)
             reason = f"{type(exc).__name__}: {exc}"[:500]
-            summary["feeds"][feed_id] = {"status": "INFRA", "reason": reason, "consecutive_infra": n}
-            statuses.append(_status_payload(check, feed_id, "INFRA", "medium", f"{feed_id} feed could not be read", reason, run_url))
-            if n == rules.infra_escalate_after:
+            summary["feeds"][feed_id] = {"status": "ERROR", "reason": reason, "consecutive_errors": n}
+            statuses.append(_status_payload(check, feed_id, "ERROR", "medium", f"{feed_id} feed could not be read", reason, run_url))
+            if n == rules.error_escalate_after:
                 alerts.append(
                     (
                         _status_payload(
-                            check, feed_id, "INFRA", rules.infra_escalation_severity,
-                            f"{feed_id} feed has been INFRA for {n} runs in a row",
+                            check, feed_id, "ERROR", rules.error_escalation_severity,
+                            f"{feed_id} feed has been ERROR for {n} runs in a row",
                             f"Latest reason: {reason}. New advisories from this feed are not being seen.",
-                            run_url, f"infra-streak-{fs.get('last_success', 'never')}",
+                            run_url, f"error-streak-{fs.get('last_success', 'never')}",
                         ),
                         "teams",
                         feed_id,
@@ -345,7 +345,7 @@ def run(
                 info["status"] = "FAIL"
 
     # A baseline run names what it absorbed, and a lost state also says what it could not compare.
-    infra_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "INFRA")
+    error_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "ERROR")
     summary["baseline_absorbed"] = list(absorbed)
     if state_reset_reason or absorbed or opts.baseline:
         shown: list[str] = []
@@ -361,8 +361,8 @@ def run(
             title = "Advisory watch state was missing and has been re-seeded"
             lead = (f"{state_reset_reason}. Nothing could be compared with earlier runs, so advisories published "
                     "since the state was lost may already be in the list below.")
-            if infra_feeds:
-                lead += f" Not compared at all (feed could not be read): {', '.join(infra_feeds)}."
+            if error_feeds:
+                lead += f" Not compared at all (feed could not be read): {', '.join(error_feeds)}."
         elif opts.baseline:
             title = "Advisory watch baseline run (manual)"
             lead = "A baseline run was started by hand."
@@ -375,7 +375,7 @@ def run(
             0,
             (
                 _status_payload(
-                    check, "state", "INFRA", rules.infra_escalation_severity, title,
+                    check, "state", "ERROR", rules.error_escalation_severity, title,
                     f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
                     "baseline_absorbed).",
                     run_url, "state-reset" if state_reset_reason else "baseline",
@@ -404,7 +404,7 @@ def run(
                 summary["alerts"] += 1
                 summary["pages"] += int(p["page"])
             elif outcome == "deferred":
-                deferred += 1  # left unseen, sent on a later run; not INFRA
+                deferred += 1  # left unseen, sent on a later run; not ERROR
     for p in statuses:
         _deliver(sinks, p, "status")
     # I13: every tracked item goes to the notify step each run, Open until a decision exists, then
@@ -442,12 +442,12 @@ def run(
     # A baseline of any kind is never a pass (it absorbed, or was asked to absorb, without alerting).
     baseline_reason = ("state_reset" if state_reset_reason else "baseline_run" if opts.baseline
                        else "baseline_absorbed" if absorbed else None)
-    if any_infra or delivery_failed or baseline_reason or total == 0:
-        code, overall = EXIT_INFRA, "INFRA"
+    if any_error or delivery_failed or baseline_reason or total == 0:
+        code, overall = EXIT_ERROR, "ERROR"
     else:
         code, overall = EXIT_OK, ("FAIL" if summary["alerts"] else "PASS")
     summary["overall"] = overall
-    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_infra" if any_infra
+    reason = "ok" if code == EXIT_OK else ("delivery_failed" if delivery_failed else "feed_error" if any_error
                                            else baseline_reason or "no_feeds")
     write_result_file(opts.result_file, check_id=check, status=overall, reason=reason, passed=passed, total=total, new_findings=summary["alerts"])
     return code, summary

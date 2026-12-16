@@ -7,7 +7,7 @@ the allowlist; the token and API key headers are rebuilt per hop, so they only
 ever go to their own host. A body larger than max_bytes (counted after
 decompression) or a fetch that takes longer than deadline_seconds in all is
 refused. Network errors are retried with backoff (fetches only, never a FAIL).
-Anything still failing raises FeedError, which the runner reports as INFRA for
+Anything still failing raises FeedError, which the runner reports as ERROR for
 that feed. An off-list host, a non-https hop, too many redirects or an oversize
 body is never retried and is named in the error.
 """
@@ -39,7 +39,7 @@ _CHUNK = 64 * 1024
 
 
 class FeedError(Exception):
-    """A feed could not be reached or parsed. Always reported as INFRA."""
+    """A feed could not be reached or parsed. Always reported as ERROR."""
 
 
 class FeedRefused(FeedError):

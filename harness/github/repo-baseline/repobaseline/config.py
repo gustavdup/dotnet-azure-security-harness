@@ -98,7 +98,7 @@ DEFAULTS: dict = {
         "single_maintainer": False,
         "single_maintainer_reason": "",
         # Rulesets need a paid plan on a private repo. Without them verify reports the ruleset rows
-        # INFRA ("no required check can exist"); a non-empty reason here accepts that risk and makes
+        # ERROR ("no required check can exist"); a non-empty reason here accepts that risk and makes
         # them NOT_CONFIGURED (never PASS).
         "rulesets_unavailable_reason": "",
     },

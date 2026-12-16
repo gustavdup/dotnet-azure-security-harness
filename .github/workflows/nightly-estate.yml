@@ -22,13 +22,13 @@
 # Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot
 # alerts the job asks for `vulnerability-alerts: read` (it works on the public sample repo; VERIFY
 # on a private repo; the repo must have Dependabot alerts on). Without a token that can read them,
-# EST-07 and GH-BASELINE report INFRA, which is expected and is shown as such, never as PASS.
+# EST-07 and GH-BASELINE report ERROR, which is expected and is shown as such, never as PASS.
 # ONE reader token is enough: a fine-grained personal access token (or a GitHub App) on this repo
 # with read-only Administration, Variables, Secret scanning alerts, Dependabot alerts and Code
 # scanning alerts, stored as BASELINE_TOKEN (or ESTATE_READER_TOKEN). Each reader takes the first
 # that is set (harnesslib/tokens.py): EST-07 ESTATE_READER_TOKEN, BASELINE_TOKEN, job token;
 # GH-BASELINE BASELINE_TOKEN, ESTATE_READER_TOKEN, job token. Surrounding whitespace in a secret
-# (a pasted newline) is removed; a secret GitHub still rejects is INFRA with what to do.
+# (a pasted newline) is removed; a secret GitHub still rejects is ERROR with what to do.
 # HX-VERSIONS warns 14 days before either secret expires.
 name: Nightly security check (main, settings, updates)
 # The run title in the Actions list: the event that started the run.
@@ -83,7 +83,7 @@ concurrency:
 jobs:
   estate:
     needs: [rescan]
-    if: always()                 # the estate checks run whatever the rescan did; a missing EST-06 is INFRA
+    if: always()                 # the estate checks run whatever the rescan did; a missing EST-06 is ERROR
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: harness-main
@@ -213,7 +213,7 @@ jobs:
         run: python -m harnesslib currency --check EST-02
       - name: EST-06 result from the rescan job
         if: always()
-        continue-on-error: true          # no artifact: the next step records EST-06 INFRA
+        continue-on-error: true          # no artifact: the next step records EST-06 ERROR
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-est06-${{ github.run_id }}-${{ github.run_attempt }}
@@ -229,7 +229,7 @@ jobs:
           if [ -n "$DIGEST" ] && [ "$got" = "$DIGEST" ] && [ "$(ls "$RUNNER_TEMP/est06")" = "EST-06.result" ]; then
             cp "$RUNNER_TEMP/est06/EST-06.result" "$HARNESS_RESULTS_DIR/EST-06.result"
           else
-            python -m harnesslib finish EST-06 INFRA rescan_result_missing --total 1 \
+            python -m harnesslib finish EST-06 ERROR rescan_result_missing --total 1 \
               --detail "the rescan job ($RESCAN) left no result matching its digest"
           fi
       - name: EST-07 GitHub security alerts
@@ -246,7 +246,7 @@ jobs:
         env:
           # Repo admin settings need BASELINE_TOKEN (fine-grained, Administration: read), else
           # ESTATE_READER_TOKEN when it is the one reader token. With the job token some rows are
-          # INFRA by design ("could not read", never "fine").
+          # ERROR by design ("could not read", never "fine").
           BASELINE_TOKEN: ${{ secrets.BASELINE_TOKEN }}
           ESTATE_READER_TOKEN: ${{ secrets.ESTATE_READER_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
@@ -254,7 +254,7 @@ jobs:
           # The tier comes from baseline.toml, not from the HARNESS_* variables: verify checks
           # those variables against the tier, so reading the tier from them would hide drift.
           python -m harnesslib start GH-BASELINE
-          # token-check records INFRA with a plain message (and skips verify) when the secret is
+          # token-check records ERROR with a plain message (and skips verify) when the secret is
           # rejected. gh gets the same token with whitespace removed: a pasted newline made gh fail
           # with "invalid header field value".
           if python -m harnesslib token-check --check GH-BASELINE; then
@@ -288,7 +288,7 @@ jobs:
       # runs write their own scope, which this run never restores. The check treats the restored
       # file as untrusted: a missing or malformed one records a new baseline, never a pass.
       # Reads with ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token (which cannot read
-      # deploy keys, webhooks or runners: INFRA naming the permission, never PASS).
+      # deploy keys, webhooks or runners: ERROR naming the permission, never PASS).
       - name: Restore GH-ACCESS state
         if: always()
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -454,7 +454,7 @@ jobs:
   #                              GitHub; it sends only collector RecordTypes and their columns.
   # None checks out or runs the repo's code. contents: read is only for the harness repo itself,
   # whose harness/ folder is checked out when there is no pinned image (sparse, harness/ only).
-  # A collector that cannot read GitHub records INFRA and fails its job; never a quiet pass.
+  # A collector that cannot read GitHub records ERROR and fails its job; never a quiet pass.
   collect-prs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

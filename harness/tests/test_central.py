@@ -326,4 +326,4 @@ def test_hx_versions_warns_when_the_harness_pin_is_not_a_release_commit(tmp_path
     assert "without a '# vX.Y.Z' comment" in rows[".github/workflows/codeql.yml"]["note"]
     assert calls.count(f"/repos/{src}/git/ref/tags/v3.2.0") == 1             # one lookup per tag
     err = V.caller_pin_rows(V.Lookups(lambda p: (500, None), None, None), tmp_path, src)
-    assert any(r["state"] == "INFRA" for r in err)
+    assert any(r["state"] == "ERROR" for r in err)

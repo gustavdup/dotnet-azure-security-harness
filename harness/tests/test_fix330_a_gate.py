@@ -283,15 +283,15 @@ def _semgrep(tmp_path, **extra):
     ([], [{"path": "src/Gen.cs", "reason": "minified"}]),
     ([], [{"path": "src/Gen.cs", "reason": "analysis_failed_parser_or_internal_error"}]),
 ])
-def test_semgrep_not_scanned_is_infra(tmp_path, errors, skipped):
+def test_semgrep_not_scanned_is_error(tmp_path, errors, skipped):
     paths = {"scanned": ["src/a.cs"], "skipped": skipped}
     out = _semgrep(tmp_path, errors=errors, paths=paths)
     for c in ("PR-02", "PR-02-HX", "PR-05"):
-        assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
+        assert out[c].status == "ERROR" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
 
 
-def test_semgrep_partial_parse_and_chosen_skips_are_not_infra(tmp_path):
-    # 3.3.0 fix A2: a note only with a small unparsed span; a C# file an ignore pattern left out is INFRA
+def test_semgrep_partial_parse_and_chosen_skips_are_not_error(tmp_path):
+    # 3.3.0 fix A2: a note only with a small unparsed span; a C# file an ignore pattern left out is ERROR
     # (test_fix330_a2_gaps.py).
     sp = {"start": {"line": 1, "col": 1}, "end": {"line": 1, "col": 29}}
     (tmp_path / "src").mkdir(exist_ok=True)
@@ -317,12 +317,12 @@ def test_semgrep_file_not_scanned_has_a_fix_hint():
 
 # ---------------------------------------------------------------- M32: zero-byte Gitleaks report, basic-auth parse misses
 
-def test_empty_gitleaks_report_is_infra(tmp_path):
+def test_empty_gitleaks_report_is_error(tmp_path):
     from harnesslib import scanners as S
     (tmp_path / "git.json").write_text("[]")
     (tmp_path / "dir.json").write_text("")
     o = S.parse_gitleaks({"git": tmp_path / "git.json", "dir": tmp_path / "dir.json"})
-    assert o.status == "INFRA" and o.reason == "gitleaks_report_unreadable_dir"
+    assert o.status == "ERROR" and o.reason == "gitleaks_report_unreadable_dir"
 
 
 def test_full_scan_empty_gitleaks_report_is_an_error(tmp_path):
@@ -339,14 +339,14 @@ def test_full_scan_empty_gitleaks_report_is_an_error(tmp_path):
 ])
 def test_basic_auth_guard_does_not_pass_sites_it_cannot_read(bicep):
     o = G.bicep_basic_auth({"infra/main.bicep": bicep})
-    assert o.status == "INFRA" and o.reason == "sites_not_understood", o
+    assert o.status == "ERROR" and o.reason == "sites_not_understood", o
 
 
 def test_basic_auth_guard_still_passes_a_plain_site_with_both_policies():
     text = (ROOT / "harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep").read_text()
     site = "resource app 'Microsoft.Web/sites@2023-12-01' = {\n  name: 'x'\n}\n"
     o = G.bicep_basic_auth({"infra/main.bicep": site + text.replace("parent: webApp", "parent: app")})
-    assert o.status in ("PASS", "FAIL")       # never INFRA for a plain declaration
+    assert o.status in ("PASS", "FAIL")       # never ERROR for a plain declaration
     assert o.reason != "sites_not_understood"
 
 
@@ -363,7 +363,7 @@ def test_full_scan_report_never_shows_a_check_that_did_not_run_as_clean(tmp_path
     R.finish(res, "PR-02", "NOT_RUN", "draft")
     rows, st = FS.collect_findings(res, tmp_path / "f", tmp_path / "raw", FS.Hints(HARNESS / "config/fix-hints.yml"), {}, {})
     assert st["PR-07"]["status"] == "NOT_CONFIGURED"
-    assert st["PR-06-SEC"]["status"] == "INFRA" and st["PR-02"]["status"] == "INFRA"
+    assert st["PR-06-SEC"]["status"] == "ERROR" and st["PR-02"]["status"] == "ERROR"
 
 
 def test_full_scan_secrets_without_a_value_are_separate_groups():
@@ -393,7 +393,7 @@ def test_nightly_takes_est06_only_with_the_rescan_digest():
     assert wf["jobs"]["rescan"]["permissions"] == {"contents": "read"}
     assert "rescan" in wf["jobs"]["estate"]["needs"] and wf["jobs"]["estate"]["if"] == "always()"
     take = next(s for s in wf["jobs"]["estate"]["steps"] if str(s.get("name", "")).startswith("EST-06 (taken only"))
-    assert "needs.rescan.outputs.results-digest" in str(take["env"]) and "INFRA rescan_result_missing" in take["run"]
+    assert "needs.rescan.outputs.results-digest" in str(take["env"]) and "ERROR rescan_result_missing" in take["run"]
 
 
 # ---------------------------------------------------------------- M34: the comment and notify jobs check the archive

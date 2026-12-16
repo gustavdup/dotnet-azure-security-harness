@@ -68,16 +68,16 @@ Step-by-step setup for the team is in `harness/docs/SETUP-GUIDE.md`. Day-to-day 
 | Bicep build and lint (Docker `mcr.microsoft.com/azure-cli`, `az bicep build` / `lint`) on all 5 files in `harness/azure/alerts/` and `harness/azure/results/main.bicep` | All build; no lint warnings |
 | Full local PR gate (`run-local.sh`, Docker images by digest) on a copy of `main` 0bca552 plus the overlay, event push | Verdict exit 0 (PASS). PR-01, PR-01-MED, PR-02, PR-04, PR-04-KEYS, PR-05, PR-06 (18/18), PR-07, PR-09, WF-01, HX-POLICY PASS. WARN: PR-01-CA (21 template analyser warnings, warn until 11 Jan 2027), PR-07-BASICAUTH (warn until 28 Dec 2026). |
 | Same on a copy of `planted` c3899ad, PR range `origin/main..HEAD` | Verdict exit 1. Every plant caught: PR-04 (P01, P02, P03 password, P04, P10), PR-04-KEYS (P03 `.pfx`), PR-01 (P05), PR-02 (P08 `csharp-sqli`), PR-05 (P06), PR-06 12 failures (T01 P06, T02 P07, T03a/b/c P01/P02/P10, T04 P12 and P02), PR-07 (P09: CKV_AZURE_44, HX_AZURE_1), PR-09 (P11). |
-| Aggregator and report dry run on sample nightly results | NOT_CONFIGURED for EST-04/EST-05 left out of the status and listed; INFRA for EST-07 (no token) and a missing AW-HEARTBEAT; FAIL for EST-06; overall FAIL |
-| Notify dry run (no webhook, no Azure) | Payloads validated against schema 1.0; non-PASS payloads are `RecordType=alert`; the watch path writes `RecordType=check` rows from its verdict without posting verdict cards; delivery records `skipped` with the reason; no network call |
+| Aggregator and report dry run on sample nightly results | NOT_CONFIGURED for EST-04/EST-05 left out of the status and listed; ERROR for EST-07 (no token) and a missing AW-HEARTBEAT; FAIL for EST-06; overall FAIL |
+| Notify dry run (no webhook, no Azure) | Payloads validated against schema 2.0; non-PASS payloads are `RecordType=alert`; the watch path writes `RecordType=check` rows from its verdict without posting verdict cards; delivery records `skipped` with the reason; no network call |
 | Dashboard dry run | All seven tiles rendered; CSP `default-src 'none'`; no external URLs in the file |
-| Feed outage drill (KEV URL broken) | Vendored tool reported INFRA `feed_infra`, never PASS |
+| Feed outage drill (KEV URL broken) | Vendored tool reported ERROR `feed_error`, never PASS |
 
 Bugs found and fixed during validation: Semgrep CE JSON has no metavariables, so the ABP
 allowlist now reads class and method from the rule message; TRX files are named after the host,
 so projects are matched on the test DLL path; Checkov 3.4.15 writes an empty report when
 `--baseline` is given and nothing fails, so the baseline is now applied by the parser; Checkov
-`--quiet` hid passed checks; notify could turn an INFRA row into PASS when the results directory
+`--quiet` hid passed checks; notify could turn an ERROR row into PASS when the results directory
 was absent (now built from the verdict row; regression test added); a test fixture string looked
 like a private key to Gitleaks; the advisory watch wrote no `check` rows (the Azure "watch missed" rule would have fired forever); cache entries with different path lists could not be restored across workflows.
 
@@ -226,7 +226,7 @@ Branch `versioning`. What was added:
   `harness/github/advisory-watch` and npm for `/src/HarnessSample.Web.Mvc` added;
   `cooldown: default-days: 7` on every entry.
 - repo-baseline manages the harness tier variables (`[harness_variables]`, default "auto"):
-  `plan` prints the calls, `--apply` sets them, `verify` fails on drift and is INFRA when it
+  `plan` prints the calls, `--apply` sets them, `verify` fails on drift and is ERROR when it
   cannot read them. "auto" is on with `tier = "ghas"` and on any public repo (secret scanning,
   push protection, CodeQL and dependency review are free there). The nightly no longer passes
   `--tier` from `HARNESS_CODE_SECURITY` to verify: that would hide the drift it now checks.
@@ -251,7 +251,7 @@ Deviations, with reasons:
 2. **`semgrep_rules: vendored` is not implemented.** Vendoring needs a registry export and a
    monthly workflow that opens pull requests (contents and pull-requests write). Choosing it
    stops the Semgrep job with a configuration error (`harnesslib semgrep-rules`), so PR-02 and
-   PR-05 report INFRA, never PASS.
+   PR-05 report ERROR, never PASS.
 3. **The nightly checks out the ref it runs on**, not always `main`. A scheduled run is `main`
    anyway. A manual run on a branch now tests that branch's harness. The workflow file already
    came from that ref, so the old `ref: main` gave no protection.
@@ -290,9 +290,9 @@ Validation (this build), pull request #9:
   only on this branch. Dependabot runs them once `dependabot.yml` is on `main`. The other three
   jobs PASS; 25 components tracked, Semgrep 1.188.0 BEHIND (1.189.0 is 4 days old), 5 shown as
   NOT_TRACKED with their reason, no security fix waiting, no inventory drift, no token rows (no
-  reader token is set). EST-07 PASS 1/1 with the job token only (it was INFRA, HTTP 403, on
+  reader token is set). EST-07 PASS 1/1 with the job token only (it was ERROR, HTTP 403, on
   `main` in run 49323413425): `vulnerability-alerts: read` works here. GH-BASELINE FAIL as on
-  `main` (visibility public and other known drift), plus a new INFRA row `repo.allow_auto_merge`
+  `main` (visibility public and other known drift), plus a new ERROR row `repo.allow_auto_merge`
   (the job token cannot see merge settings; `BASELINE_TOKEN` can).
 
 VERIFY (new):
@@ -302,7 +302,7 @@ VERIFY (new):
 22. Dependabot's docker updater refreshes the digest in `FROM image:tag@sha256:...` when it
     bumps the tag (third-party sources say yes; check the first docker pull request).
 23. The Dependabot run title format (`<ecosystem> in <dirs> - Update #<n>`, with ` for <deps>`
-    on security updates) is undocumented. An unreadable title gives INFRA, not PASS.
+    on security updates) is undocumented. An unreadable title gives ERROR, not PASS.
 24. `github-authentication-token-expiration` is sent for fine-grained tokens with an expiry;
     tested here only with fakes (no reader token is set on the sample repo).
 25. `dependabot-auto-merge` has not run with a job switched on (all off by design).
@@ -404,7 +404,7 @@ docker-scanners) are always on. App jobs (nuget, npm) are `kind: app` in updates
   covered by any job and are not checked. This is a gap to decide on separately.
 
 **Reader tokens.** EST-07 read `ESTATE_READER_TOKEN || github.token` only, so a `BASELINE_TOKEN`
-on its own did not help EST-07 (secret scanning alerts were INFRA, HTTP 403, with the job token).
+on its own did not help EST-07 (secret scanning alerts were ERROR, HTTP 403, with the job token).
 Now one token serves both (`harnesslib/tokens.py`): EST-07 uses `ESTATE_READER_TOKEN`, then
 `BASELINE_TOKEN`, then the job token; GH-BASELINE uses `BASELINE_TOKEN` first, then
 `ESTATE_READER_TOKEN`, then the job token (its own token first; with one token the order does not
@@ -413,9 +413,9 @@ Dependabot alerts and Code scanning alerts is enough. A secret pasted with a tra
 `net/http: invalid header field value for "Authorization"` from `gh` (inside repo-baseline) and
 `BASELINE_TOKEN: ValueError` in HX-VERSIONS. Now: surrounding whitespace is removed before use (in
 Python, and in the GH-BASELINE shell step before `gh` sees it); `harnesslib token-check` probes the
-GH-BASELINE token first and records INFRA "BASELINE_TOKEN is set but GitHub rejects it: copy it
+GH-BASELINE token first and records ERROR "BASELINE_TOKEN is set but GitHub rejects it: copy it
 again and re-run `gh secret set BASELINE_TOKEN`" instead of running verify. A rejected secret in
-HX-VERSIONS is INFRA with the same message (it was FAIL with a bare exception name for a
+HX-VERSIONS is ERROR with the same message (it was FAIL with a bare exception name for a
 malformed one). The exception text is never shown: it can hold the header, so the token.
 
 VERIFY (new):

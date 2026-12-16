@@ -27,7 +27,7 @@ def parse_args(argv=None):
     ap.add_argument(
         "--baseline-if-missing",
         action="store_true",
-        help="if the state file (or a feed's state) is missing, seed it without alerting and raise one INFRA alert. Use in CI.",
+        help="if the state file (or a feed's state) is missing, seed it without alerting and raise one ERROR alert. Use in CI.",
     )
     ap.add_argument("--sink", action="append", help="override configured sinks, e.g. --sink stdout (repeatable)")
     ap.add_argument("--feed", action="append", help="run only these feeds (repeatable)")

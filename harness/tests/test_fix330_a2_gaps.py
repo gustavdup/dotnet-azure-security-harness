@@ -2,7 +2,7 @@
 
 - Semgrep's default ignore list (test/, tests/, build/, vendor/, ...) left C# files out and the
   harness read that as a choice: the harness now writes its own root .semgrepignore before every scan
-  (no default list), and a C# file an ignore pattern still leaves out is not scanned (INFRA).
+  (no default list), and a C# file an ignore pattern still leaves out is not scanned (ERROR).
 - A partly parsed C# file was always a note: now only when every unparsed span is small.
 - harness/validate/run-local.sh ran Python with the repo as working directory and the repo's own
   harness/lib, rules and scanner configs.
@@ -60,7 +60,7 @@ def test_cs_left_out_by_an_ignore_pattern_is_not_scanned(tmp_path, path):
     # Real Semgrep 1.188.0 output shape for the default list (no root .semgrepignore).
     out = parse(tmp_path, skipped=[{"path": path, "reason": "semgrepignore_patterns_match"}], scanned=[])
     for c in ("PR-02", "PR-02-HX", "PR-05"):
-        assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
+        assert out[c].status == "ERROR" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
         assert path in out[c].detail
 
 
@@ -130,7 +130,7 @@ def test_one_character_raw_string_span_is_not_scanned(tmp_path):
                 skipped=[{"path": "src/Repo.cs", "reason": "analysis_failed_parser_or_internal_error"}],
                 sources={"src/Repo.cs": RAW_DOLLAR})
     for c in ("PR-02", "PR-02-HX", "PR-05"):
-        assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
+        assert out[c].status == "ERROR" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
 
 
 @pytest.mark.parametrize("spans", [
@@ -147,7 +147,7 @@ def test_large_or_unknown_spans_are_not_scanned(tmp_path, spans):
     out = parse(tmp_path, errors=[e], skipped=[{"path": "src/Repo.cs", "reason": "analysis_failed_parser_or_internal_error"}],
                 sources={"src/Repo.cs": "x" * 200 + "\n" + "y" * 200 + "\n" + "z\n"})
     for c in ("PR-02", "PR-02-HX", "PR-05"):
-        assert out[c].status == "INFRA" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
+        assert out[c].status == "ERROR" and out[c].reason == "semgrep_file_not_scanned", (c, out[c])
         assert "src/Repo.cs" in out[c].detail
 
 
@@ -155,18 +155,18 @@ def test_large_or_unknown_spans_are_not_scanned(tmp_path, spans):
 def test_small_span_holding_a_string_or_concatenation_is_not_scanned(tmp_path, text):
     out = parse(tmp_path, errors=[partial("src/A.cs", span(1, 1, 1, 1 + len(text)))],
                 sources={"src/A.cs": text + "\n"})
-    assert out["PR-02-HX"].status == "INFRA", (text, out["PR-02-HX"])
+    assert out["PR-02-HX"].status == "ERROR", (text, out["PR-02-HX"])
 
 
 def test_unreadable_source_is_not_scanned(tmp_path):
     out = parse(tmp_path, errors=[partial("src/Gone.cs", span(1, 1, 1, 5))])
-    assert out["PR-02"].status == "INFRA"
+    assert out["PR-02"].status == "ERROR"
 
 
 def test_partial_parse_error_level_is_not_scanned(tmp_path):
     e = partial("src/A.cs", span(1, 1, 1, 2))
     e["level"] = "error"
-    assert parse(tmp_path, errors=[e])["PR-02"].status == "INFRA"
+    assert parse(tmp_path, errors=[e])["PR-02"].status == "ERROR"
 
 
 # --------------------------------------------------------------------------- AnalysisLevel

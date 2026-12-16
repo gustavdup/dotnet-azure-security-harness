@@ -10,12 +10,12 @@ Rules (harness/README.md#reading-the-results):
 - NOT_RUN with REASON=not_configured (NOT_CONFIGURED) is allowed only for checks marked
   `optional` (the estate modules). It is left out of the overall status and listed by name.
   On a non-optional check it is a blocking failure: skip is not pass.
-- Any other NOT_RUN (for example baseline_created) is treated like INFRA: not a pass.
+- Any other NOT_RUN (for example baseline_created) is treated like ERROR: not a pass.
 - A FAIL is turned into block or warn by the rollout mode of its gate.
 - The harness's own policy (suppressions, dated baselines, skip allowlist) is evaluated here as
   check HX-POLICY, mode block: an expired or invalid exception fails the gate.
 
-Exit codes: 0 pass, 1 a blocking FAIL, 2 INFRA and no blocking FAIL, 3 configuration error.
+Exit codes: 0 pass, 1 a blocking FAIL, 2 ERROR and no blocking FAIL, 3 configuration error.
 
 `job_status()` applies the same rules to the checks of one scan job, so the job itself turns red
 when one of its checks would block the verdict (or could not finish). It calls `aggregate()` and
@@ -32,7 +32,7 @@ from . import harness_version
 from . import policy as P
 from .result import FINDINGS_ARTIFACT, RESULTS_ARTIFACT, TAMPERED, UNVERIFIED, Result, owned_layout, read_dir, read_findings, read_owned
 
-EXIT_PASS, EXIT_FAIL, EXIT_INFRA, EXIT_CONFIG = 0, 1, 2, 3
+EXIT_PASS, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
 # 3.2.1 draft mode: a draft pull request runs the quick checks only, and its verdict is never a
 # pass (it must not satisfy the required check). Its own exit code, never 0.
 EXIT_DRAFT = 4
@@ -57,7 +57,7 @@ class Row:
     owner: str
     card: str
     status: str  # raw status from the file, or MISSING
-    outcome: str  # PASS | WARN | BLOCK | INFRA | NOT_CONFIGURED | NOT_RUN (draft)
+    outcome: str  # PASS | WARN | BLOCK | ERROR | NOT_CONFIGURED | NOT_RUN (draft)
     reason: str
     mode: str
     passed: int = 0
@@ -78,7 +78,7 @@ class Verdict:
     event: str
     today: str
     exit_code: int
-    overall: str  # PASS | FAIL | INFRA | CONFIG_ERROR | DRAFT
+    overall: str  # PASS | FAIL | ERROR | CONFIG_ERROR | DRAFT
     rows: list[Row] = field(default_factory=list)
     not_configured: list[str] = field(default_factory=list)
     unexpected: list[str] = field(default_factory=list)
@@ -111,10 +111,10 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
         if r.total <= 0 or r.passed != r.total:
             return "BLOCK", f"invalid_pass_{r.passed}_of_{r.total}"
         if r.label == "PROBE":
-            return "INFRA", "probe_run"
+            return "ERROR", "probe_run"
         return "PASS", r.reason or "ok"
-    if s == "INFRA":
-        return "INFRA", r.reason or "infra"
+    if s == "ERROR":
+        return "ERROR", r.reason or "infra"
     if s == "SKIPPED":
         exp = skip_allow.get(c.id)
         if exp and exp >= today:
@@ -123,7 +123,7 @@ def _classify(r: Result | None, c: P.CheckDef, gate: P.Gate, today: date, skip_a
     if s == "NOT_RUN":
         if r.not_configured:
             return ("NOT_CONFIGURED", r.reason) if c.optional else ("BLOCK", "not_configured_on_required_check")
-        return "INFRA", r.reason or "not_run"
+        return "ERROR", r.reason or "not_run"
     # FAIL
     return ("BLOCK" if gate.decide("FAIL", r.new_findings, r.backlog_findings, today) == "block" else "WARN"), r.reason
 
@@ -275,10 +275,10 @@ def aggregate(
     elif draft:
         # Quick checks found nothing that blocks, but a draft verdict is never a pass.
         v.exit_code, v.overall = EXIT_DRAFT, "DRAFT"
-    elif "INFRA" in outcomes:
-        v.exit_code, v.overall = EXIT_INFRA, "INFRA"
+    elif "ERROR" in outcomes:
+        v.exit_code, v.overall = EXIT_ERROR, "ERROR"
     elif not any(o in ("PASS", "WARN") for o in outcomes):
-        v.exit_code, v.overall = EXIT_INFRA, "INFRA"  # nothing enabled actually ran
+        v.exit_code, v.overall = EXIT_ERROR, "ERROR"  # nothing enabled actually ran
     else:
         v.exit_code, v.overall = EXIT_PASS, "PASS"
     try:
@@ -387,7 +387,7 @@ def upcoming_text(u: dict) -> str:
 
 @dataclass
 class JobStatus:
-    exit_code: int  # 0 green (PASS, WARN, NOT_CONFIGURED), 1 a check would block, 2 INFRA, 3 configuration error
+    exit_code: int  # 0 green (PASS, WARN, NOT_CONFIGURED), 1 a check would block, 2 ERROR, 3 configuration error
     rows: list[Row] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -430,6 +430,6 @@ def job_status(
         js.exit_code = EXIT_CONFIG
     elif "BLOCK" in outcomes:
         js.exit_code = EXIT_FAIL
-    elif "INFRA" in outcomes:
-        js.exit_code = EXIT_INFRA
+    elif "ERROR" in outcomes:
+        js.exit_code = EXIT_ERROR
     return js

@@ -31,7 +31,7 @@ from harnesslib.result import read_dir  # noqa: E402
 
 E = html.escape
 WATCH_LIMIT_HOURS = 10  # the advisory watch runs every 4 hours (cron 17 */4 * * *)
-COLOUR = {"PASS": "ok", "WARN": "warn", "BLOCK": "err", "FAIL": "err", "INFRA": "err", "NOT_CONFIGURED": "unknown",
+COLOUR = {"PASS": "ok", "WARN": "warn", "BLOCK": "err", "FAIL": "err", "ERROR": "err", "NOT_CONFIGURED": "unknown",
           "NOT_RUN": "unknown", "SKIPPED": "err", "MISSING": "err", "CONFIG_ERROR": "err", "BEHIND": "info",
           "NOT_TRACKED": "unknown"}
 
@@ -89,7 +89,7 @@ def tile_latest(history: list[dict], results: dict) -> str:
 
 def tile_over_time(history: list[dict], now: datetime) -> str:
     days = [(now - timedelta(days=i)).date() for i in range(29, -1, -1)]
-    worst_rank = {"PASS": 0, "NOT_CONFIGURED": 0, "WARN": 1, "INFRA": 2, "FAIL": 3, "CONFIG_ERROR": 3}
+    worst_rank = {"PASS": 0, "NOT_CONFIGURED": 0, "WARN": 1, "ERROR": 2, "FAIL": 3, "CONFIG_ERROR": 3}
     by: dict[str, dict] = defaultdict(dict)
     for rec in history:
         d = _ts(rec["timestamp"]).date()

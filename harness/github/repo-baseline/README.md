@@ -48,7 +48,7 @@ Actions with OIDC.
   `verify` checks the live `harness-main` environment whatever the config lists
   (`env.harness-main.floor`), and fails when `AZURE_CLIENT_ID` is set but the environment does not
   exist (the first workflow that names it would create it with no branch limit). When the plan
-  cannot have rulesets (a private repo on the free plan), the ruleset rows are INFRA ("no required
+  cannot have rulesets (a private repo on the free plan), the ruleset rows are ERROR ("no required
   check can exist"), or NOT_CONFIGURED with `branch_ruleset.rulesets_unavailable_reason` set.
 - **The only escape is for a single-maintainer repo** (a test repo; GitHub never lets an author
   approve their own pull request): `single_maintainer = true` with a non-empty
@@ -187,12 +187,12 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
 
 ### verify and the harness result format
 
-`verify` makes one row per setting: `PASS`, `FAIL`, `INFRA`, `SKIPPED` or `NOT_CONFIGURED`.
+`verify` makes one row per setting: `PASS`, `FAIL`, `ERROR`, `SKIPPED` or `NOT_CONFIGURED`.
 
-- **INFRA** means "could not read it", never "fine". A 401 or 403 is INFRA. A 404 is
+- **ERROR** means "could not read it", never "fine". A 401 or 403 is ERROR. A 404 is
   FAIL only when the token is repo admin, because GitHub also answers 404 for
   settings it hides from non-admins. A missing `security_and_analysis` block (only
-  shown to admins) is INFRA.
+  shown to admins) is ERROR.
 - **SKIPPED** rows are features the config says do not apply (tier or plan, below), or that
   the config turns off.
   They are listed with the reason and left out of `TOTAL`. These are
@@ -205,7 +205,7 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
   user's two-factor status. The row says so and is never a pass. It is left out of `TOTAL` and
   named in the result file's `REASON` (`not_configured=N`). On an organisation repo the row
   is PASS when the organisation requires two-factor authentication and FAIL when it does not. It is
-  INFRA when the token cannot read the setting, because only organisation owners see it (an owner's
+  ERROR when the token cannot read the setting, because only organisation owners see it (an owner's
   token, or the fine-grained organisation permission "Administration: read"). Turn the row
   off with `[access] require_two_factor = false`. Who has access to the repo is the nightly
   GH-ACCESS check (harness/README.md). Also NOT_CONFIGURED: `ruleset.branch.floor.approvals`
@@ -221,12 +221,12 @@ If a step fails, `--apply` stops. Steps before it stay applied; fix the cause an
 - A `403` that says the feature needs a plan upgrade ("Upgrade to GitHub Pro") is
   **FAIL**, with a hint to check `plan` in the config: the state is known and the
   baseline cannot hold.
-- The result file follows the harness result-file contract (harness/lib/harnesslib/result.py). `STATUS=INFRA REASON=check_started` is
+- The result file follows the harness result-file contract (harness/lib/harnesslib/result.py). `STATUS=ERROR REASON=check_started` is
   written before the first API call and overwritten only at the end. `PASS` is
   refused unless `PASSED == TOTAL` and `TOTAL > 0`. `NEW_FINDINGS` is the FAIL count.
   `RUN_ID` and `COMMIT` come from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and
   `GITHUB_SHA` when set.
-- Exit codes: `0` pass, `1` any FAIL, `2` INFRA and no FAIL, `3` configuration error.
+- Exit codes: `0` pass, `1` any FAIL, `2` ERROR and no FAIL, `3` configuration error.
 
 The nightly estate check (EST-07) can call
 `./repo-baseline verify --repo <repo> --result-file <results dir>/GH-BASELINE.result`.
@@ -385,7 +385,7 @@ From `grep -rn "# VERIFY"` across the tool, plus the README:
 6. A `403` from code scanning default setup, as admin, means Code Security is off
    (`verify.py`).
 7. The `estate-reader` GitHub App token reports `permissions.admin`. If it does not,
-   disabled settings show INFRA instead of FAIL and drift goes amber, not red
+   disabled settings show ERROR instead of FAIL and drift goes amber, not red
    (`verify.py` `classify()`). Test with the real App token before relying on the
    nightly run.
 8. Org-level OIDC subject template handling; verify reads only the repo template
@@ -422,9 +422,9 @@ Actions, Issues, Contents (the CODEOWNERS file, `codeowners.floor`), Code scanni
 scanning alerts, Dependabot alerts (and Webhooks for
 the nightly GH-ACCESS check, which uses the same token). On an organisation repo the
 `access.two_factor_required` row also needs an organisation owner's token or the organisation
-permission Administration: read; without it the row is INFRA.
+permission Administration: read; without it the row is ERROR.
 
-A 401 or 403 caused by the token ("Resource not accessible by personal access token") is INFRA,
+A 401 or 403 caused by the token ("Resource not accessible by personal access token") is ERROR,
 never FAIL, and the row names the permission the endpoint needs (`verify.PERMISSIONS`). FAIL comes
 only from an answer that says the feature is off: a 404 as admin, a plan that lacks the feature
 ("upgrade to GitHub ..."), or the code scanning API saying code scanning is not enabled. # VERIFY

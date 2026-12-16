@@ -2,7 +2,7 @@
 
 Every check writes one small KEY=VALUE file. It is the only thing the aggregator trusts.
 
-- `start()` writes STATUS=INFRA REASON=check_started before any work.
+- `start()` writes STATUS=ERROR REASON=check_started before any work.
 - `finish()` overwrites it once at the end. PASS is refused unless PASSED == TOTAL and TOTAL > 0.
 - A run labelled PROBE (a test-only override) can never be PASS.
 - NOT_CONFIGURED is not a status. A disabled or unconfigured optional check writes
@@ -23,7 +23,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-STATUSES = ("PASS", "FAIL", "INFRA", "NOT_RUN", "SKIPPED")
+STATUSES = ("PASS", "FAIL", "ERROR", "NOT_RUN", "SKIPPED")
+# What every report, comment, card and dashboard shows for ERROR (3.3.0: one word, stored and shown).
+ERROR_TEXT = "ERROR: could not run, not a pass"
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).
@@ -43,7 +45,7 @@ class ContractError(ValueError):
 @dataclass
 class Result:
     check_id: str
-    status: str = "INFRA"
+    status: str = "ERROR"
     reason: str = "check_started"
     passed: int = 0
     total: int = 0
@@ -103,7 +105,7 @@ def write(path: Path, r: Result) -> Path:
 
 
 def start(results_dir: Path, check_id: str) -> Path:
-    """Write INFRA check_started. Call before any work."""
+    """Write ERROR check_started. Call before any work."""
     r = Result(check_id=_check_id(check_id), run_id=env_run_id(), commit=env_commit(), label=env_label())
     return write(path_for(results_dir, check_id), r)
 
@@ -131,7 +133,7 @@ def finish(
         elif passed != total:
             status, reason = "FAIL", f"pass_refused_{passed}_of_{total}"
         elif label == "PROBE":
-            status, reason = "INFRA", "probe_run_never_passes"
+            status, reason = "ERROR", "probe_run_never_passes"
     r = Result(
         check_id=_check_id(check_id), status=status, reason=reason or "", passed=passed, total=total,
         new_findings=int(new_findings), backlog_findings=int(backlog_findings), run_id=env_run_id(),

@@ -140,7 +140,7 @@ def _scan_dirs(tmp_path: Path, infra: str = ""):
     for c in ("PR-01-MED", "PR-01-CA", "PR-04-KEYS", "PR-05", "WF-01", "HX-SUPPRESS", "PR-09", "PR-07-BASICAUTH"):
         result.finish(res, c, "PASS", "ok", 1, 1)
     if infra:
-        result.finish(res, "PR-07", "INFRA", infra, 0, 1, detail="checkov canary failed")
+        result.finish(res, "PR-07", "ERROR", infra, 0, 1, detail="checkov canary failed")
     else:
         result.not_configured(res, "PR-07", "infra_dir: none")
     raw.mkdir()
@@ -206,10 +206,10 @@ def test_csv_has_one_row_per_secret_and_finding(tmp_path):
 
 def test_a_scan_that_could_not_run_is_named_and_fails_the_report_job(tmp_path, monkeypatch):
     rows, statuses, summary, report = _report(tmp_path, _groups(), infra="checkov_canary_failed")
-    assert statuses["PR-07"]["status"] == "INFRA"
+    assert statuses["PR-07"]["status"] == "ERROR"
     assert "1 scan could not run (PR-07)" in summary.splitlines()[2]
     assert "### Not checked" in summary and "**PR-07** could not run" in summary
-    # The command: exit 1 on INFRA, 0 otherwise (findings never fail it).
+    # The command: exit 1 on ERROR, 0 otherwise (findings never fail it).
     res, fnd, raw = tmp_path / "results", tmp_path / "findings", tmp_path / "raw"
     s = tmp_path / "secrets.json"
     s.write_text(json.dumps(_groups()))
@@ -228,7 +228,7 @@ def test_a_scan_that_could_not_run_is_named_and_fails_the_report_job(tmp_path, m
 def test_missing_job_results_count_as_not_run(tmp_path):
     hints = F.Hints(ROOT / "harness" / "config" / "fix-hints.yml")
     rows, statuses = F.collect_findings(tmp_path / "none", tmp_path / "none", tmp_path / "none", hints, {}, {})
-    assert rows == [] and all(s["status"] == "INFRA" for s in statuses.values())
+    assert rows == [] and all(s["status"] == "ERROR" for s in statuses.values())
     assert F.headline({"groups": []}, [], list(statuses)).startswith(f"No secrets in history; no code findings; {len(F.EXPECTED)} scans could not run")
 
 

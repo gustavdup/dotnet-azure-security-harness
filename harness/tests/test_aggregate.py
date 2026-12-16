@@ -58,11 +58,11 @@ def test_harness_repo_run_without_the_selftest_job_blocks(tmp_path, config_dir):
     assert v.exit_code == 0, [r for r in v.rows if r.outcome != "PASS"]
 
 
-def test_infra_left_by_crashed_job_is_exit_2(tmp_path, config_dir):
+def test_error_left_by_crashed_job_is_exit_2(tmp_path, config_dir):
     _all_pass(tmp_path / "res", PR_IDS)
     R.start(tmp_path / "res", "PR-02")  # job died after writing check_started
     v = run(tmp_path, config_dir)
-    assert (v.overall, v.exit_code) == ("INFRA", 2)
+    assert (v.overall, v.exit_code) == ("ERROR", 2)
 
 
 def test_skipped_without_allowlist_blocks(tmp_path, config_dir):
@@ -127,17 +127,17 @@ def test_tier_switch_changes_expected_set(tmp_path, config_dir):
     assert run(tmp_path, config_dir, event="push", tiers={"code_security": True}).exit_code == 0
 
 
-def test_not_configured_vs_infra_in_nightly(tmp_path, config_dir):
+def test_not_configured_vs_error_in_nightly(tmp_path, config_dir):
     _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
     R.not_configured(tmp_path / "res", "EST-04")
     R.not_configured(tmp_path / "res", "EST-05")
     v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
     assert (v.overall, v.exit_code) == ("PASS", 0)
     assert any(n.startswith("EST-04") for n in v.not_configured) and any(n.startswith("EST-05") for n in v.not_configured)
-    # enabled without working credentials -> INFRA, fail closed
-    R.finish(tmp_path / "res", "EST-05", "INFRA", "credentials_missing")
+    # enabled without working credentials -> ERROR, fail closed
+    R.finish(tmp_path / "res", "EST-05", "ERROR", "credentials_missing")
     v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
-    assert (v.overall, v.exit_code) == ("INFRA", 2)
+    assert (v.overall, v.exit_code) == ("ERROR", 2)
 
 
 def test_not_configured_on_required_check_blocks(tmp_path, config_dir):

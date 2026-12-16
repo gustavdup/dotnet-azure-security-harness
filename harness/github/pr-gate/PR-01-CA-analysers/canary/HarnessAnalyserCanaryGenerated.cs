@@ -2,7 +2,7 @@
 // Harness analyser canary for generated code (PR-01-CA). Marked generated twice (this header and
 // [GeneratedCode]) on purpose: TripleDES is CA5350, a warning only in AnalysisModeSecurity All. A
 // project whose build reports the other canary but not this one skips generated code, so a file
-// marked generated could hide a finding: INFRA analysers_did_not_run.
+// marked generated could hide a finding: ERROR analysers_did_not_run.
 namespace HarnessAnalyserCanary
 {
     [System.CodeDom.Compiler.GeneratedCode("harness-analyser-canary", "1")]

@@ -11,7 +11,7 @@ class SinkError(Exception):
 
 
 class SinkDeferred(SinkError):
-    """Not delivered this run because of a per-run cap. Retried next run; not INFRA."""
+    """Not delivered this run because of a per-run cap. Retried next run; not ERROR."""
 
 
 class Sink(ABC):

@@ -36,7 +36,7 @@ class FeedAdapter(ABC):
     """One public vulnerability feed.
 
     fetch() must either return a FeedResult or raise. Any exception, not only
-    FeedError, is reported as INFRA for this feed and never as PASS. Adapters
+    FeedError, is reported as ERROR for this feed and never as PASS. Adapters
     must check the shape of what they parse and raise FeedError when it is not
     what they expect, rather than return an empty list.
     """

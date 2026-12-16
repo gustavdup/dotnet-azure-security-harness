@@ -993,13 +993,13 @@ stage_e2() {
 # install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
 # only from the deployed template's output, after harness-results deployed successfully, so a repo
 # never sends 3.2.0 rows to a 3.1.x table.
-SCHEMA_TARGET=2
+SCHEMA_TARGET=3
 deployed_schema() {  # schemaVersion output of harness-results; 1 for a template from before 3.2.0
   local v; v="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
   case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
 }
-set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is 2 or more
-  if [ "${SCHEMA_LEVEL:-1}" -ge 2 ]; then
+set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (3.3.0: 3) or more
+  if [ "${SCHEMA_LEVEL:-1}" -ge "$SCHEMA_TARGET" ]; then
     if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
     else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
   else
@@ -1047,7 +1047,7 @@ add_repo() {
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
  E2 GitHub $REPO: variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
     AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
-    HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge 2 ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
+    HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge "$SCHEMA_TARGET" ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
  Side effect: rule W-4 (page) reports the new federated credential once (a new credential on the
  GitHub identity is one way to write rows as the harness). Tell the on-call person first.

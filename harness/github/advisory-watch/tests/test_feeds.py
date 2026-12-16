@@ -54,7 +54,7 @@ def test_fortinet_baseline_reads_csaf_within_budget_and_skips_the_rest_until_rev
     assert {a.advisory_id for a in r2.advisories} == {a.advisory_id for a in r.advisories}
 
 
-def test_fortinet_csaf_failure_is_infra_and_not_cached(components):
+def test_fortinet_csaf_failure_is_error_and_not_cached(components):
     url = "https://filestore.fortinet.com/fortiguard/psirt/csaf_denial-of-service-in-the-sslvpn_fg-ir-26-288.json"
     cache = {}
     with pytest.raises(FeedError, match="FG-IR-26-288"):
@@ -97,7 +97,7 @@ def test_github_advisories(http, components):
     assert any(a.severity == "critical" for a in r.advisories)
 
 
-def test_github_advisories_page_cap_is_infra(components):
+def test_github_advisories_page_cap_is_error(components):
     class Paging(FakeHttp):
         def get(self, url, params=None, headers=None):
             resp = super().get("https://api.github.com/advisories")

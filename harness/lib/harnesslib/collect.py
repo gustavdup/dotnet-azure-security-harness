@@ -34,7 +34,7 @@ can fire on them (main-verdict-missing, 3.3.0: a pr-gate push run's workflow_run
 row of that run; it notifies, never pages).
 The sender enforces both: a row of another type, or a column not listed for its type, is dropped.
 
-Every collector writes one inbox_snapshot marker row (outcome PASS or INFRA), so "no rows" on the
+Every collector writes one inbox_snapshot marker row (outcome PASS or ERROR), so "no rows" on the
 dashboard is never the same as "did not run". A collector that could not read GitHub exits 2.
 
 API volume (the job token has about 1,000 calls an hour per repository, shared with the estate
@@ -44,7 +44,7 @@ with one listing of the repository's artifacts, bound to their run by the artifa
 workflow_run id. Runs of the last RECENT_HOURS are read first, gate runs (verdict job and
 archive) before the other runs' jobs (estimated minutes). Running out is never a silent gap: GitHub answering "rate limited"
 (429, or 403 with no calls left), or the budget ending before every open Dependabot pull request
-or every run of the last RECENT_HOURS was read, writes the marker as INFRA with reason
+or every run of the last RECENT_HOURS was read, writes the marker as ERROR with reason
 "api_rate_limited: ..." or "api_budget: ..." and exits 2. Runs older than RECENT_HOURS that the
 budget leaves out were read the night before (the window overlaps); a note says how many.
 
@@ -111,8 +111,8 @@ BUDGET_REASON, RATE_REASON = "api_budget", "api_rate_limited"
 PR_GATE = "pr-gate"
 ARCHIVE_MEMBER = "archive/verdict.json"
 
-OVERALLS = frozenset({"PASS", "FAIL", "INFRA", "CONFIG_ERROR", "DRAFT"})
-OUTCOMES = frozenset({"PASS", "WARN", "BLOCK", "INFRA", "NOT_CONFIGURED", "NOT_RUN"})
+OVERALLS = frozenset({"PASS", "FAIL", "ERROR", "CONFIG_ERROR", "DRAFT"})
+OUTCOMES = frozenset({"PASS", "WARN", "BLOCK", "ERROR", "NOT_CONFIGURED", "NOT_RUN"})
 CHECK_ID = re.compile(r"^[A-Z][A-Z0-9]{0,15}(-[A-Z0-9]{1,20}){0,4}$")
 REASON = re.compile(r"^[a-z0-9_]{1,60}$")
 VERSION = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}([-+][0-9A-Za-z.-]{1,40})?$")
@@ -124,7 +124,7 @@ _PACKAGE = re.compile(r"(?:^|[\s:])(?:[Bb]ump|[Uu]pdate)\s+(\S{1,200})\s+from\s"
 
 
 class CollectError(Exception):
-    """GitHub could not be read: the collector reports INFRA and exits 2."""
+    """GitHub could not be read: the collector reports ERROR and exits 2."""
 
 
 class ApiBudget(Exception):
@@ -369,7 +369,7 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
     try:
         reviews = _review_decisions(api, repo) if open_prs else {}
     except ApiBudget:
-        reviews = {}       # the stop is latched on the Api: the marker says INFRA (_collect)
+        reviews = {}       # the stop is latched on the Api: the marker says ERROR (_collect)
     # The collector's own run: the dashboard shows the rows of the newest complete snapshot.
     run_id = os.environ.get("GITHUB_RUN_ID", "local")
     rows = []
@@ -388,7 +388,7 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
             try:
                 verdict = _verdict_on_head(api, repo, sha) if sha and i < MAX_HEAD_LOOKUPS else "UNKNOWN"
             except ApiBudget:
-                verdict = "UNKNOWN"   # latched on the Api: the marker says INFRA (_collect)
+                verdict = "UNKNOWN"   # latched on the Api: the marker says ERROR (_collect)
         else:
             end = merged or closed_at
             age = max(0, (end - opened).days) if (end and opened) else None
@@ -404,7 +404,7 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
 
 
 def prs_checked(api, repo: str, now: datetime) -> tuple[list[dict], list[str], str | None]:
-    """security_pr_rows plus the problem that makes the marker INFRA: every open Dependabot pull
+    """security_pr_rows plus the problem that makes the marker ERROR: every open Dependabot pull
     request matters every night (no overlap to fall back on), so any stop is one."""
     rows = security_pr_rows(api, repo, now)
     stop = getattr(api, "stopped", None)
@@ -562,13 +562,13 @@ def run_rows(api, repo: str, now: datetime) -> tuple[list[dict], list[str]]:
     """workflow_run rows, and pr_run and pr_check rows for pr-gate runs; plus notes. The last
     RECENT_HOURS first, gate runs before the others (newest first). When the call budget ends (ApiBudget), the runs not
     read yet get no row: their row from the previous night stands. Whether that is a gap (a problem
-    that makes the marker INFRA) is decided by run_rows_checked."""
+    that makes the marker ERROR) is decided by run_rows_checked."""
     rows, notes, _ = run_rows_checked(api, repo, now)
     return rows, notes
 
 
 def run_rows_checked(api, repo: str, now: datetime) -> tuple[list[dict], list[str], str | None]:
-    """run_rows plus the problem that makes the marker INFRA (None: complete enough)."""
+    """run_rows plus the problem that makes the marker ERROR (None: complete enough)."""
     since_dt = now - timedelta(days=WINDOW_DAYS)
     since = since_dt.strftime("%Y-%m-%d")
     runs = list(pages(api, f"/repos/{repo}/actions/runs?status=completed&created=%3E%3D{since}&per_page=100",
@@ -685,11 +685,13 @@ def read_rows(paths: list[Path]) -> list[dict]:
 def send(rows: list[dict], env: dict, poster=None) -> tuple[int, str]:
     """(exit code, message). 0 sent or Azure not set up for this repo; 2 a batch failed."""
     from . import notify
-    if notify.schema_level(env) < 2:
-        return 0, "collector rows not sent: HARNESS_AZURE_SCHEMA is below 2 (run harness/azure/setup.sh)"
     ok, why = notify.azure_configured(env, env.get("GITHUB_EVENT_NAME", ""))
     if not ok:
         return 0, f"collector rows not sent: Azure Monitor {why}"
+    if notify.schema_level(env) < notify.MIN_SCHEMA:
+        # An older workspace's rules and dashboards read other words (before 3.3.0): never
+        # send to it quietly. A failure until setup.sh has redeployed and set the variable.
+        return 2, f"collector rows not sent: {notify.schema_too_old(env)}"
     from .notify import AzureMonitorSink, http_post_json
     sent, failed = 0, []
     for chunk in batches(rows):
@@ -719,26 +721,26 @@ def _write(out: Path, rows: list[dict]) -> None:
 def _collect(name: str, fn, repo: str, out: Path) -> int:
     """fn returns (rows, notes) or (rows, notes, problem). A problem (the call budget or the rate
     limit ran out before the collection was complete) keeps the rows read so far and makes the
-    marker INFRA with that reason: never a quiet gap."""
+    marker ERROR with that reason: never a quiet gap."""
     try:
         got = fn()
         rows, notes, problem = (got[0], got[1], got[2] if len(got) > 2 else None)
     except ApiBudget as exc:
-        _write(out, [marker(name, repo, "INFRA", 0, str(exc))])
+        _write(out, [marker(name, repo, "ERROR", 0, str(exc))])
         print(f"::error title=collector {name}::{exc}")
         return 2
     except (CollectError, tokens.TokenRejected) as exc:
-        _write(out, [marker(name, repo, "INFRA", 0, str(exc))])
+        _write(out, [marker(name, repo, "ERROR", 0, str(exc))])
         print(f"::error title=collector {name}::{exc}")
         return 2
-    except Exception as exc:  # anything unexpected: INFRA, never a quiet pass
-        _write(out, [marker(name, repo, "INFRA", 0, f"{type(exc).__name__}: {exc}")])
+    except Exception as exc:  # anything unexpected: ERROR, never a quiet pass
+        _write(out, [marker(name, repo, "ERROR", 0, f"{type(exc).__name__}: {exc}")])
         print(f"::error title=collector {name}::{type(exc).__name__}: {exc}")
         return 2
     for n in notes:
         print(f"::notice::{n}")
     if problem:
-        _write(out, rows + [marker(name, repo, "INFRA", len(rows), "; ".join([problem] + notes))])
+        _write(out, rows + [marker(name, repo, "ERROR", len(rows), "; ".join([problem] + notes))])
         print(f"::error title=collector {name}::{problem}")
         return 2
     _write(out, rows + [marker(name, repo, "PASS", len(rows), "; ".join(notes))])
@@ -775,7 +777,7 @@ def main(argv=None) -> int:
         name, _, result = res.partition("=")
         source = {"prs": SECURITY_PR, "runs": WORKFLOW_RUN}.get(name)
         if source and source not in sources:
-            rows.append(clean_row(marker(source, repo, "INFRA", 0, f"collector job {name}: {result or 'no result'}, no rows")))
+            rows.append(clean_row(marker(source, repo, "ERROR", 0, f"collector job {name}: {result or 'no result'}, no rows")))
     code, msg = send(rows, dict(os.environ))
     print(msg if code == 0 else f"::error title=collector send::{msg}")
     return code

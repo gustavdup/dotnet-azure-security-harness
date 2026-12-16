@@ -77,7 +77,7 @@ if h checkov-canary --report "$OUT/tools/checkov-canary.json"; then
   docker run --rm -v "$REPO":/repo -v "$HARNESS_HOME":/harness:ro -w /repo "$CHECKOV_IMAGE" -d "$APP_INFRA_DIR" --framework bicep --external-checks-dir "$CUSTOM" \
     --compact --soft-fail -o json > "$OUT/tools/checkov.json" 2>/dev/null
 else
-  rm -f "$OUT/tools/checkov.json"   # PR-07 records INFRA (report unreadable), never PASS
+  rm -f "$OUT/tools/checkov.json"   # PR-07 records ERROR (report unreadable), never PASS
 fi
 h parse-checkov --report "$OUT/tools/checkov.json" --baseline "$(h path baseline:checkov)" --dir "$APP_INFRA_DIR"
 h bicep-guard

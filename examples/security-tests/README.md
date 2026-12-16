@@ -27,7 +27,7 @@ PR-06-SEC path is tested end to end. The tenant isolation test needs a multi-ten
 - Every xUnit test in those projects counts; there is nothing to register.
 - A failed test fails PR-06-SEC and so the "Final verdict".
 - A skipped or not-run test is a **FAIL**, never a pass.
-- A crash or a build error of the test project is **ERROR/INFRA**, never a pass.
+- A crash or a build error of the test project is **ERROR**, never a pass.
 - No matching project is a **FAIL** (`no_security_tests_found`).
 - Write the assertion message as the fix: the developer reads it in the pull request comment.
 

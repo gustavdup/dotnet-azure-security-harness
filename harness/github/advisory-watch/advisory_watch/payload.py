@@ -10,7 +10,7 @@ import re
 
 from .models import CONFIDENCES, SEVERITIES, STATUSES
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"  # 3.3.0: the status that could not run is ERROR (breaking)
 
 FIELDS = {
     "schema_version": str,

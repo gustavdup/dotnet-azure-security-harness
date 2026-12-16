@@ -1,4 +1,4 @@
-"""M17 (3.3.0 review): adapters never return fewer advisories than exist without INFRA."""
+"""M17 (3.3.0 review): adapters never return fewer advisories than exist without ERROR."""
 import json
 
 import pytest
@@ -18,33 +18,33 @@ def _dec():
     return json.loads((FIX / "msrc_cvrf_2026_dec.json").read_text())
 
 
-def test_msrc_document_without_vulnerability_key_is_infra(components):
+def test_msrc_document_without_vulnerability_key_is_error(components):
     doc = _dec()
     del doc["Vulnerability"]
     with pytest.raises(FeedError, match="Vulnerability is missing"):
         fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)
 
 
-def test_msrc_empty_old_document_is_infra(components):
+def test_msrc_empty_old_document_is_error(components):
     doc = _dec()
     doc["Vulnerability"] = []
     with pytest.raises(FeedError, match="no vulnerabilities"):
         fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)
 
 
-def test_msrc_unresolved_product_ids_are_infra(components):
+def test_msrc_unresolved_product_ids_are_error(components):
     doc = _dec()
     doc["ProductTree"] = {"FullProductName": []}
     with pytest.raises(FeedError, match="not in the ProductTree"):
         fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)
 
 
-def test_msrc_more_documents_than_max_is_infra(components):
+def test_msrc_more_documents_than_max_is_error(components):
     with pytest.raises(FeedError, match="max_documents"):
         fetch("msrc", FakeHttp(), components, options={"max_documents": 1})
 
 
-def test_nvd_without_total_results_is_infra(components):
+def test_nvd_without_total_results_is_error(components):
     body = json.loads((FIX / "nvd_fortios.json").read_text())
     body.pop("totalResults", None)
 

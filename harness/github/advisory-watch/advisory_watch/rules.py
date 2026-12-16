@@ -32,8 +32,8 @@ LEGACY_NAME = "paging-rules.yml"    # merged into alert-routes.yml in 3.3.0; ref
 class Rules:
     page_when: list[dict] = field(default_factory=list)
     unknown_version_confidence: str = "high"
-    infra_escalate_after: int = 2
-    infra_escalation_severity: str = "high"
+    error_escalate_after: int = 2
+    error_escalation_severity: str = "high"
     notify_when: list[dict] = field(default_factory=list)
 
 
@@ -77,13 +77,17 @@ def parse_rules(data: dict) -> Rules:
     uvc = data.get("unknown_version_confidence", "high")
     if uvc not in CONFIDENCES:
         raise ConfigError("unknown_version_confidence must be high or low")
-    infra = data.get("infra") or {}
-    after = infra.get("escalate_after_consecutive", 2)
+    if "infra" in data:
+        # 3.3.0: "could not run" is called ERROR everywhere, this section too.
+        raise ConfigError("advisory_watch.infra was renamed to advisory_watch.error in 3.3.0 (same keys); rename it "
+                          "(see harness/templates/settings/alert-routes.yml)")
+    err = data.get("error") or {}
+    after = err.get("escalate_after_consecutive", 2)
     if not isinstance(after, int) or after < 1:
-        raise ConfigError("infra.escalate_after_consecutive must be a positive integer")
-    esc_sev = infra.get("escalation_severity", "high")
+        raise ConfigError("error.escalate_after_consecutive must be a positive integer")
+    esc_sev = err.get("escalation_severity", "high")
     if esc_sev not in SEVERITIES:
-        raise ConfigError("infra.escalation_severity is not a valid severity")
+        raise ConfigError("error.escalation_severity is not a valid severity")
     return Rules(rules, uvc, after, esc_sev, notify)
 
 

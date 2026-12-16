@@ -50,7 +50,7 @@ def test_gh_get_refusal_is_plain(monkeypatch):
         raise AssertionError("expected TokenRejected")
 
 
-def test_with_start_turns_a_refusal_into_plain_infra(monkeypatch, tmp_path):
+def test_with_start_turns_a_refusal_into_plain_error(monkeypatch, tmp_path):
     from harnesslib import __main__ as M
     monkeypatch.setattr(M, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(M, "FINDINGS", tmp_path / "findings")
@@ -59,7 +59,7 @@ def test_with_start_turns_a_refusal_into_plain_infra(monkeypatch, tmp_path):
         raise T.TokenRejected(T.rejected_message("BASELINE_TOKEN"))
     M._with_start("EST-07", run)
     text = (tmp_path / "results" / "EST-07.result").read_text()
-    assert "INFRA" in text and "token_rejected" in text and "copy it again" in text and "TokenRejected" not in text
+    assert "ERROR" in text and "token_rejected" in text and "copy it again" in text and "TokenRejected" not in text
 
 
 def test_wf01_includes_dependabot_sync():

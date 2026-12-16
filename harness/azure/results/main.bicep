@@ -82,7 +82,7 @@ var tableName = 'HarnessResults_CL'
 var streamName = 'Custom-${tableName}'
 var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 
-// Columns: the alert payload schema 1.0 (harness/github/advisory-watch/alert-payload.schema.json), the
+// Columns: the alert payload schema 2.0 (harness/github/advisory-watch/alert-payload.schema.json), the
 // envelope (RecordType, state, route, workflow, run_id, repo, commit), delivery records and the
 // dashboard rows (check, warn_gate, suppression_expiring, version_component, update_job, token_expiry).
 // Reserved names: custom tables refuse 'title' and 'latest' ("invalid or reserved"), and the
@@ -104,7 +104,7 @@ var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 //                   of the due day, so due < TimeGenerated turns true the night EST-07 calls it
 //                   overdue; suppressed alerts are sent as Acknowledged)
 //   inbox_snapshot  one marker row per collector run (no rows is not the same as did not run):
-//                   source (the collector), outcome (PASS or INFRA), row_count, reason
+//                   source (the collector), outcome (PASS or ERROR), row_count, reason
 //   workflow_run    an Actions run: workflow_file, event, conclusion, attempt, duration_s,
 //                   billable_minutes (estimated), started_at, head_branch, pr_number
 //   pr_run          a pull request gate run: pr_number, overall, warnings, duration_s, event,
@@ -370,7 +370,7 @@ var rules = [
   {
     // A push to main whose gate run sent no result (3.3.0 fix M15): the nightly collector's
     // workflow_run row for a completed pr-gate push run, with no check row of that run. notify sends
-    // HX-RESULTS INFRA itself when the verdict archive is missing; this catches the run whose notify
+    // HX-RESULTS ERROR itself when the verdict archive is missing; this catches the run whose notify
     // job did not send at all (cancelled, runner lost, Azure refused). The only rule a collector row
     // can fire: it reads workflow_run rows to fire and check rows to stay quiet, so a collector row
     // can never keep it (or any other rule) quiet, and it goes to the notify group, never a page.
@@ -397,7 +397,7 @@ var rules = [
     display: 'Security harness: main branch verdict failed (deploys held)'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and (isempty(event) or event == "push") and overall in ("FAIL", "INFRA", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
+    query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and (isempty(event) or event == "push") and overall in ("FAIL", "ERROR", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
     window: 'PT2H'
     frequency: freq
     stateful: false
@@ -491,7 +491,7 @@ output dcrImmutableId string = dcr.properties.immutableId
 output dcrResourceId string = dcr.id
 
 @description('Schema level of HarnessResults_CL and the DCR stream. setup.sh copies it to the Actions variable HARNESS_AZURE_SCHEMA of each connected repo; rows of a newer schema are sent only when it is high enough.')
-output schemaVersion int = 2
+output schemaVersion int = 3
 output dashboardId string = dashboard.outputs.dashboardId
 output healthDashboardId string = dashboard.outputs.healthDashboardId
 output activityDashboardId string = dashboard.outputs.activityDashboardId

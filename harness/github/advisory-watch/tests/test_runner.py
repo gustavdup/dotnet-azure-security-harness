@@ -1,4 +1,4 @@
-"""End-to-end runs over fixtures: dedup, baseline, INFRA, escalation, paging, delivery."""
+"""End-to-end runs over fixtures: dedup, baseline, ERROR, escalation, paging, delivery."""
 import json
 from datetime import timedelta
 
@@ -7,7 +7,7 @@ import pytest
 from advisory_watch import payload as P
 from advisory_watch.http import FeedError
 from advisory_watch.manifest import load_yaml
-from advisory_watch.runner import EXIT_INFRA, EXIT_OK, RunOptions, run
+from advisory_watch.runner import EXIT_ERROR, EXIT_OK, RunOptions, run
 from advisory_watch.sinks.base import Sink, SinkError
 from advisory_watch.sinks.file import FileSink
 
@@ -71,9 +71,9 @@ def test_dedup_second_run_sends_nothing(tmp_path, components, rules):
 
 def test_baseline_seeds_without_alerting_then_only_new_items_alert(tmp_path, components, rules):
     # 3.3.0 (review I5): a baseline absorbs non-KEV matches only; KEV and paging matches alert,
-    # and a manual baseline run is INFRA (never a pass).
+    # and a manual baseline run is ERROR (never a pass).
     code, summary, sink = go(tmp_path, components, rules, baseline=True)
-    assert code == EXIT_INFRA
+    assert code == EXIT_ERROR
     match_alerts = [a for a in sink.alerts() if a["source"] != "state"]
     assert match_alerts and all(a["status"] == "FAIL" for a in match_alerts)
     assert any(a["advisory_id"] == "CVE-2025-68686" and a["page"] for a in match_alerts)
@@ -94,23 +94,23 @@ def test_baseline_seeds_without_alerting_then_only_new_items_alert(tmp_path, com
     assert sink3.alerts() == []
 
 
-def test_unreachable_feed_is_infra_and_others_still_run(tmp_path, components, rules):
+def test_unreachable_feed_is_error_and_others_still_run(tmp_path, components, rules):
     code, summary, sink = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("timed out")}))
-    assert code == EXIT_INFRA and summary["overall"] == "INFRA"
-    assert summary["feeds"]["cisa_kev"]["status"] == "INFRA"
+    assert code == EXIT_ERROR and summary["overall"] == "ERROR"
+    assert summary["feeds"]["cisa_kev"]["status"] == "ERROR"
     assert summary["feeds"]["github_advisories"]["status"] in ("PASS", "FAIL")
     kev_status = [s for s in sink.statuses() if s["source"] == "cisa_kev"]
-    assert [s["status"] for s in kev_status] == ["INFRA"]
+    assert [s["status"] for s in kev_status] == ["ERROR"]
     assert not any(a["source"] == "cisa_kev" for a in sink.alerts())
 
 
-def test_malformed_feed_is_infra_never_pass(tmp_path, components, rules):
+def test_malformed_feed_is_error_never_pass(tmp_path, components, rules):
     code, summary, sink = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: '{"vulnerabilities": "nope"}'}))
-    assert code == EXIT_INFRA and summary["feeds"]["cisa_kev"]["status"] == "INFRA"
+    assert code == EXIT_ERROR and summary["feeds"]["cisa_kev"]["status"] == "ERROR"
     assert not any(s["source"] == "cisa_kev" and s["status"] == "PASS" for s in sink.statuses())
 
 
-def test_infra_keeps_seen_set_untouched(tmp_path, components, rules):
+def test_error_keeps_seen_set_untouched(tmp_path, components, rules):
     go(tmp_path, components, rules, baseline=True)
     before = json.loads((tmp_path / "state.json").read_text())["feeds"]["cisa_kev"]["seen"]
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}))
@@ -118,22 +118,22 @@ def test_infra_keeps_seen_set_untouched(tmp_path, components, rules):
     assert before == after
 
 
-def test_two_consecutive_infra_escalates_once_and_success_resets(tmp_path, components, rules):
+def test_two_consecutive_error_escalates_once_and_success_resets(tmp_path, components, rules):
     bad = FakeHttp({KEV_URL: FeedError("down")})
     _, _, s1 = go(tmp_path, components, rules, http=bad, baseline=True)
     assert not [a for a in s1.alerts() if a["source"] == "cisa_kev"]
     _, s2sum, s2 = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}))
     esc = [a for a in s2.alerts() if a["source"] == "cisa_kev"]
-    assert len(esc) == 1 and esc[0]["status"] == "INFRA" and esc[0]["severity"] == "high" and not esc[0]["page"]
-    assert s2sum["feeds"]["cisa_kev"]["consecutive_infra"] == 2
+    assert len(esc) == 1 and esc[0]["status"] == "ERROR" and esc[0]["severity"] == "high" and not esc[0]["page"]
+    assert s2sum["feeds"]["cisa_kev"]["consecutive_errors"] == 2
     _, _, s3 = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}))
     assert not [a for a in s3.alerts() if a["source"] == "cisa_kev"], "no repeat every hour"
     go(tmp_path, components, rules)  # recovers
     state = json.loads((tmp_path / "state.json").read_text())
-    assert state["feeds"]["cisa_kev"]["consecutive_infra"] == 0
+    assert state["feeds"]["cisa_kev"]["consecutive_errors"] == 0
 
 
-def test_infra_not_consecutive_does_not_escalate(tmp_path, components, rules):
+def test_error_not_consecutive_does_not_escalate(tmp_path, components, rules):
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}), baseline=True)
     go(tmp_path, components, rules)
     _, _, sink = go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}))
@@ -153,17 +153,17 @@ def test_paging_routes(tmp_path, components, rules):
 
 def test_failed_delivery_is_retried_next_run(tmp_path, components, rules):
     code, summary, _ = go(tmp_path, components, rules, sink=Collect(fail=True))
-    assert code == EXIT_INFRA and summary["delivery_failed"] > 0
+    assert code == EXIT_ERROR and summary["delivery_failed"] > 0
     _, _, sink = go(tmp_path, components, rules)
     assert sink.alerts(), "undelivered alerts must come back"
 
 
-def test_missing_state_with_baseline_if_missing_seeds_and_raises_infra(tmp_path, components, rules):
+def test_missing_state_with_baseline_if_missing_seeds_and_raises_error(tmp_path, components, rules):
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
-    assert code == EXIT_INFRA and summary["state_reset"]
+    assert code == EXIT_ERROR and summary["state_reset"]
     alerts = sink.alerts()
     state_posts = [a for a in alerts if a["source"] == "state"]
-    assert len(state_posts) == 1 and state_posts[0]["status"] == "INFRA"
+    assert len(state_posts) == 1 and state_posts[0]["status"] == "ERROR"
     # Only KEV or paging matches alert on a re-seed; the rest are named in the state post.
     assert all(a["status"] == "FAIL" for a in alerts if a["source"] != "state")
     assert summary["baseline_absorbed"]
@@ -175,7 +175,7 @@ def test_missing_state_with_baseline_if_missing_seeds_and_raises_infra(tmp_path,
 def test_corrupt_state_is_moved_aside(tmp_path, components, rules):
     (tmp_path / "state.json").write_text("{not json")
     code, _, _ = go(tmp_path, components, rules, baseline_if_missing=True)
-    assert code == EXIT_INFRA
+    assert code == EXIT_ERROR
     assert list(tmp_path.glob("state.json.corrupt-*"))
 
 
@@ -201,7 +201,7 @@ def test_result_file_written(tmp_path, components, rules):
     rf = tmp_path / "result.env"
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}), result_file=rf)
     text = rf.read_text()
-    assert "STATUS=INFRA" in text and "REASON=feed_infra" in text and "CHECK_ID=advisory-watch" in text
+    assert "STATUS=ERROR" in text and "REASON=feed_error" in text and "CHECK_ID=advisory-watch" in text
 
 
 def test_file_sink_output_validates(tmp_path, components, rules):
@@ -213,7 +213,7 @@ def test_file_sink_output_validates(tmp_path, components, rules):
         P.validate(p)
 
 
-def test_feed_infra_during_baseline_does_not_flood_later(tmp_path, components, rules):
+def test_feed_error_during_baseline_does_not_flood_later(tmp_path, components, rules):
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("timed out")}), baseline=True)
     _, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
     # The KEV feed's first good run: every match is KEV, so none is absorbed (3.3.0 review I5).
@@ -224,7 +224,7 @@ def test_feed_infra_during_baseline_does_not_flood_later(tmp_path, components, r
     assert not [a for a in sink2.alerts() if a["source"] == "cisa_kev"], "alerted once, not again"
 
 
-def test_teams_cap_defers_without_infra(tmp_path, components, rules, monkeypatch):
+def test_teams_cap_defers_without_error(tmp_path, components, rules, monkeypatch):
     from advisory_watch.sinks.teams import TeamsSink
 
     monkeypatch.setenv("TEAMS_WEBHOOK_URL", "https://x.westeurope.logic.azure.com/workflows/t")

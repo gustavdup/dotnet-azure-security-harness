@@ -122,7 +122,7 @@ def bicep_basic_auth(files: dict[str, str]) -> Outcome:
     if unclear and not problems:
         # A web app this guard cannot read (a loop, a nested condition, a registry module) is not
         # "no web sites" (3.3.0 fix M32).
-        return Outcome("INFRA", "sites_not_understood", 0, total, detail="; ".join(unclear[:6]))
+        return Outcome("ERROR", "sites_not_understood", 0, total, detail="; ".join(unclear[:6]))
     if unclear:
         problems += [f"{u} (not understood: declare the site as a plain resource with its two policies)" for u in unclear]
     if problems:

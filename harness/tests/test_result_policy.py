@@ -10,10 +10,10 @@ from harnesslib import result as R
 # ---------------------------------------------------------------- result-file contract
 
 
-def test_start_writes_infra_check_started(tmp_path):
+def test_start_writes_error_check_started(tmp_path):
     p = R.start(tmp_path, "PR-06")
     r = R.read(p)
-    assert (r.status, r.reason, r.passed, r.total) == ("INFRA", "check_started", 0, 0)
+    assert (r.status, r.reason, r.passed, r.total) == ("ERROR", "check_started", 0, 0)
 
 
 def test_pass_refused_unless_passed_equals_total(tmp_path):
@@ -25,7 +25,7 @@ def test_pass_refused_unless_passed_equals_total(tmp_path):
 def test_probe_run_never_passes(tmp_path, monkeypatch):
     monkeypatch.setenv("HARNESS_PROBE", "true")
     r = R.finish(tmp_path, "X", "PASS", "ok", 1, 1)
-    assert (r.status, r.label) == ("INFRA", "PROBE")
+    assert (r.status, r.label) == ("ERROR", "PROBE")
 
 
 def test_not_configured_is_not_run(tmp_path):

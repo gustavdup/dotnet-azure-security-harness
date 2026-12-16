@@ -10,7 +10,7 @@
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
 #   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
-#                    EST-01 is INFRA when one does not match (a mis-spelt manifest), and when nothing
+#                    EST-01 is ERROR when one does not match (a mis-spelt manifest), and when nothing
 #                    at all matches, never a quiet PASS
 #   match:
 #     vendors           vendor names as feeds spell them (defaults to vendor)

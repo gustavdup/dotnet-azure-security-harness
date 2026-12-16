@@ -186,32 +186,32 @@ def test_clean_build_with_canaries_passes_and_canary_lines_are_not_findings():
     assert o.status == "PASS" and "Canary" not in text
 
 
-def test_no_findings_without_canaries_is_infra_not_pass():
+def test_no_findings_without_canaries_is_error_not_pass():
     o, _ = _ca("Build succeeded.\n    0 Warning(s)\n    0 Error(s)\n")
-    assert o.status == "INFRA" and o.reason == "analysers_did_not_run"
+    assert o.status == "ERROR" and o.reason == "analysers_did_not_run"
 
 
-def test_one_project_without_analysers_is_infra_naming_it():
+def test_one_project_without_analysers_is_error_naming_it():
     o, _ = _ca(_canary_lines("/w/repo/test/Tests/Tests.csproj") + "Build succeeded.\n")
-    assert o.status == "INFRA" and "src/App/App.csproj" in o.detail and "Tests.csproj" not in o.detail
+    assert o.status == "ERROR" and "src/App/App.csproj" in o.detail and "Tests.csproj" not in o.detail
 
 
-def test_generated_code_skipped_is_infra():
+def test_generated_code_skipped_is_error():
     o, _ = _ca(_canary_lines("/w/repo/src/App/App.csproj", gen=False) + _canary_lines("/w/repo/test/Tests/Tests.csproj"))
-    assert o.status == "INFRA" and "generated code" in o.detail
+    assert o.status == "ERROR" and "generated code" in o.detail
 
 
 def test_findings_kept_when_a_project_is_unanalysed():
     log = (_canary_lines("/w/repo/test/Tests/Tests.csproj")
            + "/w/repo/test/Tests/T.cs(3,5): warning CA5351: md5 [/w/repo/test/Tests/Tests.csproj]\n")
     o, _ = _ca(log)
-    assert o.status == "INFRA" and o.findings and o.findings[0]["rule"] == "CA5351"
+    assert o.status == "ERROR" and o.findings and o.findings[0]["rule"] == "CA5351"
 
 
 def test_a_product_file_named_like_the_canary_is_a_finding_not_a_canary():
     fake = "/w/repo/src/App/HarnessAnalyserCanary.cs(1,1): warning CA5351: md5 [/w/repo/src/App/App.csproj]\n"
     o, text = _ca(fake + _canary_lines("/w/repo/test/Tests/Tests.csproj"))
-    assert o.status == "INFRA" and "src/App/App.csproj" in o.detail
+    assert o.status == "ERROR" and "src/App/App.csproj" in o.detail
     assert "src/App/HarnessAnalyserCanary.cs" in text
 
 
@@ -219,11 +219,11 @@ def test_canary_wrong_rule_does_not_count():
     log = (f"{CANARY}(12,28): warning CA1822: static [/w/repo/src/App/App.csproj]\n"
            f"{GEN}(14,20): warning CA1822: static [/w/repo/src/App/App.csproj]\n" + _canary_lines("/w/repo/test/Tests/Tests.csproj"))
     o, _ = _ca(log)
-    assert o.status == "INFRA"
+    assert o.status == "ERROR"
 
 
-def test_failed_build_stays_infra_build_failed():
-    o = S.Outcome("INFRA", "build_failed")
+def test_failed_build_stays_error_build_failed():
+    o = S.Outcome("ERROR", "build_failed")
     assert AN.check_canaries(o, ["x"], ["x"]).reason == "build_failed"
 
 
@@ -296,7 +296,7 @@ def test_cli_parse_dotnet_build_needs_the_canary(tmp_path):
     log = tmp_path / "build.log"
     log.write_text("Build succeeded.\n    0 Warning(s)\n    0 Error(s)\n")
     out = _run(tmp_path, repo, "parse-dotnet", "--phase", "build", "--log", str(log), "--exit-code", "0")
-    assert "PR-01-CA: INFRA analysers_did_not_run" in out
+    assert "PR-01-CA: ERROR analysers_did_not_run" in out
     r = str(repo.resolve())
     log.write_text(_canary_lines(f"{r}/src/App/App.csproj") + _canary_lines(f"{r}/test/Tests/Tests.csproj")
                    + f"{r}/src/App/A.cs(3,5): warning CA5350: weak [{r}/src/App/App.csproj]\nBuild succeeded.\n")

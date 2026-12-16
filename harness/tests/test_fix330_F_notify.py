@@ -1,6 +1,6 @@
 """v3.3.0 fix bucket F, M15: a pr-gate run on main whose verdict job died before writing its run
 archive, or wrote one that cannot be read, still reaches a channel and the dashboard: notify sends
-one HX-RESULTS INFRA payload (Teams, by infra_route) and one check row with overall INFRA. Never a
+one HX-RESULTS ERROR payload (Teams, by error_route) and one check row with overall ERROR. Never a
 pass, never for another workflow or event."""
 import json
 from pathlib import Path
@@ -41,11 +41,11 @@ def _good_verdict(**over):
 
 
 def _assert_synthetic(payloads, checks, reason):
-    assert [(p["check_id"], p["status"], p["route"], p["state"]) for p in payloads] == [("HX-RESULTS", "INFRA", "teams", "Open")]
+    assert [(p["check_id"], p["status"], p["route"], p["state"]) for p in payloads] == [("HX-RESULTS", "ERROR", "teams", "Open")]
     assert len(checks) == 1
     c = checks[0]
     assert (c["check_id"], c["outcome"], c["overall"], c["reason"], c["workflow"], c["run_id"]) == (
-        "HX-RESULTS", "INFRA", "INFRA", reason, "pr-gate", "555")
+        "HX-RESULTS", "ERROR", "ERROR", reason, "pr-gate", "555")
 
 
 def test_no_archive_sends_verdict_missing(tmp_path):
@@ -84,7 +84,7 @@ def test_only_pr_gate_on_push(tmp_path, workflow, event):
 
 def test_synthetic_verdict_is_in_the_aggregator_format():
     v = VM.synthetic(VM.MISSING, "x")
-    assert v["overall"] == "INFRA" and v["exit_code"] != 0
+    assert v["overall"] == "ERROR" and v["exit_code"] != 0
     assert all(k in v["rows"][0] for k in VM.ROW_KEYS)
     assert VM.problem(None) == (VM.MISSING, VM.problem(None)[1])
 
@@ -140,7 +140,7 @@ def _digest_step(tmp_path, digest, plant):
 
 def test_a_forged_archive_is_refused_and_notify_sends_verdict_unreadable(tmp_path, monkeypatch):
     """Plant: a PASS verdict that is not the verdict job's archive. The step refuses it (exit 3),
-    flags the refusal, and notify then sends HX-RESULTS INFRA verdict_unreadable, never PASS."""
+    flags the refusal, and notify then sends HX-RESULTS ERROR verdict_unreadable, never PASS."""
     code, genv = _digest_step(tmp_path, "0" * 64, {"archive/verdict.json": _good_verdict()})
     assert code == 3 and genv.strip() == "HARNESS_ARCHIVE_REFUSED=yes"
     monkeypatch.setenv("HARNESS_ARCHIVE_REFUSED", "yes")

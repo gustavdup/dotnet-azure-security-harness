@@ -12,7 +12,7 @@ Three parts (3.3.0, review I15):
   project. Each fires one security rule that is a warning only in AnalysisModeSecurity All (the
   second file is marked generated, so a build whose analysers skip generated code is caught too).
   A project of the solution without both canary warnings in the build log did not run the security
-  analysers: PR-01-CA is INFRA analysers_did_not_run, never "no findings".
+  analysers: PR-01-CA is ERROR analysers_did_not_run, never "no findings".
 - apply_suppressions(): drops build log warnings that an active PR-01-CA suppression covers.
 """
 from __future__ import annotations
@@ -150,11 +150,11 @@ def missing_canaries(hits: dict[str, set[str]], projects: list[str]) -> list[str
 
 def check_canaries(outcome: Outcome, missing: list[str], projects: list[str]) -> Outcome:
     """PR-01-CA cannot pass (or report only some findings) when a project did not run the security
-    analysers. A failed build stays as it is (it is INFRA already)."""
-    if outcome.status == "INFRA":
+    analysers. A failed build stays as it is (it is ERROR already)."""
+    if outcome.status == "ERROR":
         return outcome
     if not projects:
-        return Outcome("INFRA", "analysers_did_not_run", detail="no C# project found in the solution, so no proof the analysers ran",
+        return Outcome("ERROR", "analysers_did_not_run", detail="no C# project found in the solution, so no proof the analysers ran",
                        findings=list(outcome.findings))
     if not missing:
         return outcome
@@ -164,7 +164,7 @@ def check_canaries(outcome: Outcome, missing: list[str], projects: list[str]) ->
               "(HX-SUPPRESS names them)")
     if outcome.status == "FAIL":
         detail += f"; findings from the rest: {outcome.detail}"
-    return Outcome("INFRA", "analysers_did_not_run", detail=detail, new_findings=outcome.new_findings,
+    return Outcome("ERROR", "analysers_did_not_run", detail=detail, new_findings=outcome.new_findings,
                    findings=list(outcome.findings))
 
 

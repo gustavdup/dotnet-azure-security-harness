@@ -1,6 +1,6 @@
 """v3.3.0 fix bucket F, M3: the collectors stay well under the job token's hourly limit on a busy
 repo, and running out (their own budget, the reserve kept for the estate job, or GitHub's rate
-limit) is an INFRA marker with a named reason, never a silent gap.
+limit) is an ERROR marker with a named reason, never a silent gap.
 
 The collectors run against a simulated api.github.com behind the real Api class (headers,
 pagination, HTTP errors), so the call counts are the ones GitHub would see."""
@@ -168,42 +168,42 @@ def test_busy_repo_pr_collector_stays_inside_its_budget(tmp_path):
     assert all(r["conclusion"] != "UNKNOWN" for r in rows if r["RecordType"] == "security_pr")
 
 
-def test_budget_ending_inside_the_last_day_is_infra_with_the_rows_read_so_far(tmp_path, monkeypatch):
+def test_budget_ending_inside_the_last_day_is_error_with_the_rows_read_so_far(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "RUNS_MAX_CALLS", 60)
     sim = SimGitHub(runs=400)
     code, rows, m = _collect(tmp_path, sim, "runs")
-    assert code == 2 and m["outcome"] == "INFRA" and m["reason"].startswith("api_budget:")
+    assert code == 2 and m["outcome"] == "ERROR" and m["reason"].startswith("api_budget:")
     assert "from the last 24 hours" in m["reason"]
     assert m["row_count"] == len(rows) - 1 > 0 and sim.calls <= 60
 
 
-def test_open_pull_requests_left_without_a_verdict_are_infra(tmp_path, monkeypatch):
+def test_open_pull_requests_left_without_a_verdict_are_error(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "PRS_MAX_CALLS", 20)
     code, rows, m = _collect(tmp_path, SimGitHub(open_prs=40), "prs")
-    assert code == 2 and m["outcome"] == "INFRA" and m["reason"].startswith("api_budget:")
+    assert code == 2 and m["outcome"] == "ERROR" and m["reason"].startswith("api_budget:")
     assert "open pull requests without their head verdict" in m["reason"]
 
 
 def test_reserve_for_the_estate_job_stops_the_collector(tmp_path):
     sim = SimGitHub(runs=400, remaining=C.RESERVE_CALLS + 30)
     code, rows, m = _collect(tmp_path, sim, "runs")
-    assert code == 2 and m["outcome"] == "INFRA" and "calls left this hour" in m["reason"]
+    assert code == 2 and m["outcome"] == "ERROR" and "calls left this hour" in m["reason"]
     assert sim.remaining >= C.RESERVE_CALLS - 1
 
 
-def test_rate_limited_answer_is_named_infra_and_never_swallowed(tmp_path):
+def test_rate_limited_answer_is_named_error_and_never_swallowed(tmp_path):
     """A 403 with no calls left on a jobs read was a silent MISSING; on a head lookup a silent UNKNOWN."""
     code, rows, m = _collect(tmp_path, SimGitHub(runs=50, rate_limited_after=30), "runs")
-    assert code == 2 and m["outcome"] == "INFRA" and m["reason"].startswith("api_rate_limited:")
+    assert code == 2 and m["outcome"] == "ERROR" and m["reason"].startswith("api_rate_limited:")
     sim = SimGitHub(open_prs=10, rate_limited_after=6)
     code, rows, m = _collect(tmp_path, sim, "prs")
-    assert code == 2 and m["outcome"] == "INFRA" and m["reason"].startswith("api_rate_limited:")
+    assert code == 2 and m["outcome"] == "ERROR" and m["reason"].startswith("api_rate_limited:")
     assert sim.calls == 7                                   # no call after the first refusal
 
 
-def test_first_page_rate_limited_writes_only_the_infra_marker(tmp_path):
+def test_first_page_rate_limited_writes_only_the_error_marker(tmp_path):
     code, rows, m = _collect(tmp_path, SimGitHub(rate_limited_after=0), "runs")
-    assert code == 2 and rows == [m] and m["outcome"] == "INFRA" and m["reason"].startswith("api_rate_limited:")
+    assert code == 2 and rows == [m] and m["outcome"] == "ERROR" and m["reason"].startswith("api_rate_limited:")
 
 
 def test_archives_come_from_one_listing_not_one_call_per_run(tmp_path):
@@ -232,5 +232,5 @@ def test_artifact_listing_failure_is_named_and_gate_runs_are_never_pass(tmp_path
                 raise urllib.error.HTTPError(req.full_url, 500, "boom", self._headers(), None)
             return super().open(req, timeout)
     code, rows, m = _collect(tmp_path, NoArtifacts(runs=8, gate_share=1.0), "runs")
-    assert code == 2 and m["outcome"] == "INFRA" and "archives not read" in m["reason"]
+    assert code == 2 and m["outcome"] == "ERROR" and "archives not read" in m["reason"]
     assert {r["overall"] for r in rows if r["RecordType"] == "pr_run"} == {"MISSING"}

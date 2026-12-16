@@ -8,8 +8,8 @@
 # interval match that. This repo (the cron below, 3.2.0): once a day at 05:17 UTC. Its manifest is
 # the example stack, it never pages (notify.route_for) and its own AW-HEARTBEAT allows 30 hours.
 #
-# State (dedup, INFRA streaks) lives in actions/cache, never in a branch (no contents: write).
-# --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one INFRA alert naming
+# State (dedup, ERROR streaks) lives in actions/cache, never in a branch (no contents: write).
+# --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one ERROR alert naming
 # what it absorbed; KEV and paging matches still alert (a baseline never absorbs them).
 name: New advisories watch (every 4 hours)
 # The run title in the Actions list: the event that started the run.
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is INFRA"
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is ERROR"
         type: boolean
         default: false
   # A product repo calls this from its own .github/workflows/advisory-watch.yml (harness/templates/caller/).
@@ -36,7 +36,7 @@ on:
         type: string
         default: .harness
       baseline:
-        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is INFRA"
+        description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is ERROR"
         type: boolean
         default: false
     secrets:
@@ -265,7 +265,7 @@ jobs:
           AZ_TOKEN: ${{ env.AZURE_ON == 'true' && steps.aztoken.outcome || 'off' }}
         run: |
           # The watch never blocks anything. New matches (verdict 1) were sent as alerts, so the job
-          # stays green. It is red only on INFRA (feed down, delivery failed, Azure login failed: the
+          # stays green. It is red only on ERROR (feed down, delivery failed, Azure login failed: the
           # watch state was then not saved) or a configuration error.
           if [ "${WATCH_EXIT:-2}" != "0" ] || [ "${VERDICT_EXIT:-2}" = "2" ] || [ "${VERDICT_EXIT:-2}" = "3" ] || [ "${NOTIFY:-2}" != "0" ] \
              || { [ "$AZ_TOKEN" != "off" ] && [ "$AZ_TOKEN" != "success" ]; }; then

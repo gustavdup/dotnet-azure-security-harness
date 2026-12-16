@@ -3,7 +3,7 @@ or paging match; what it does absorb is kept apart from alerted matches and name
 never a pass."""
 import json
 
-from advisory_watch.runner import EXIT_INFRA, EXIT_OK, RunOptions, run
+from advisory_watch.runner import EXIT_ERROR, EXIT_OK, RunOptions, run
 from advisory_watch.state import STATE_SCHEMA_VERSION
 
 from .conftest import NOW, FakeHttp
@@ -16,12 +16,12 @@ def _state(tmp_path):
     return json.loads((tmp_path / "state.json").read_text())
 
 
-def test_manual_baseline_alerts_kev_names_the_rest_and_is_infra(tmp_path, components, rules):
+def test_manual_baseline_alerts_kev_names_the_rest_and_is_error(tmp_path, components, rules):
     rf = tmp_path / "r.env"
     code, summary, sink = go(tmp_path, components, rules, baseline=True, result_file=rf)
-    assert code == EXIT_INFRA
+    assert code == EXIT_ERROR
     text = rf.read_text()
-    assert "STATUS=INFRA" in text and "REASON=baseline_run" in text
+    assert "STATUS=ERROR" in text and "REASON=baseline_run" in text
     kev = [a for a in sink.alerts() if a["advisory_id"] == "CVE-2025-68686" and a["component_id"] == "fortigate-vpn"]
     assert kev and kev[0]["page"] and kev[0]["status"] == "FAIL", "a KEV match is alerted (and pages) on a baseline run"
     st = _state(tmp_path)
@@ -35,7 +35,7 @@ def test_manual_baseline_alerts_kev_names_the_rest_and_is_infra(tmp_path, compon
         assert key in st["feeds"][feed]["seen_baseline"] and key not in st["feeds"][feed]["seen"]
     posts = [a for a in sink.alerts() if a["source"] == "state"]
     assert len(posts) == 1 and posts[0]["title"] == "Advisory watch baseline run (manual)"
-    assert absorbed[0] in posts[0]["summary"] and posts[0]["status"] == "INFRA"
+    assert absorbed[0] in posts[0]["summary"] and posts[0]["status"] == "ERROR"
 
 
 def test_absorbed_matches_do_not_alert_on_the_next_run(tmp_path, components, rules):
@@ -64,7 +64,7 @@ def test_lost_state_names_what_it_absorbed_and_what_it_could_not_compare(tmp_pat
     rf = tmp_path / "r.env"
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True, result_file=rf,
                              http=FakeHttp({msrc: FeedError("HTTP 503")}))
-    assert code == EXIT_INFRA
+    assert code == EXIT_ERROR
     posts = [a for a in sink.alerts() if a["source"] == "state"]
     assert len(posts) == 1 and posts[0]["title"] == "Advisory watch state was missing and has been re-seeded"
     body = posts[0]["summary"]
@@ -82,7 +82,7 @@ def test_schema_1_state_is_reseeded(tmp_path, components, rules):
         f["seen"].update(f.pop("seen_baseline", {}))
     (tmp_path / "state.json").write_text(json.dumps(st))
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True)
-    assert code == EXIT_INFRA and summary["state_reset"]
+    assert code == EXIT_ERROR and summary["state_reset"]
     assert any(a["advisory_id"] == "CVE-2025-68686" for a in sink.alerts())
     assert _state(tmp_path)["schema_version"] == STATE_SCHEMA_VERSION == 2
 
@@ -94,7 +94,7 @@ def test_new_feed_baseline_is_named_and_not_a_pass(tmp_path, components, rules):
     rf = tmp_path / "r.env"
     code, summary, sink = go(tmp_path, components, rules, baseline_if_missing=True, result_file=rf)
     assert summary["feeds"]["nvd"]["baseline_seeded"] > 0
-    assert code == EXIT_INFRA and "REASON=baseline_absorbed" in rf.read_text()
+    assert code == EXIT_ERROR and "REASON=baseline_absorbed" in rf.read_text()
     posts = [a for a in sink.alerts() if a["source"] == "state"]
     assert len(posts) == 1 and posts[0]["title"] == "Advisory watch baseline for a new feed"
     assert any(x.startswith("nvd ") for x in summary["baseline_absorbed"])

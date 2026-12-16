@@ -57,7 +57,7 @@ def _sections(body: str) -> tuple[str, str]:
 
 
 def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path, config_dir):
-    """PR #21 'Bump the microsoft group with 8 updates': PR-01, PR-03, PR-06 INFRA, PR-06-SEC, PR-07-BASICAUTH warn."""
+    """PR #21 'Bump the microsoft group with 8 updates': PR-01, PR-03, PR-06 ERROR, PR-06-SEC, PR-07-BASICAUTH warn."""
     log = ("/src/a.csproj : error NU1903: Package 'Microsoft.Bcl.Cryptography' 11.0.0 has a known high severity "
            "vulnerability, https://github.com/advisories/GHSA-jhxf-6qff-p2jg [/src/x.sln]\n")
     pr01 = S.parse_dotnet_log(log, 1, r"^CA\d+$")["PR-01"]
@@ -66,7 +66,7 @@ def test_dependabot_update_with_a_vulnerable_package_and_a_build_break(tmp_path,
            ("production_host_is_up", 'swagger_is_not_mapped_in_production(path: "/swagger")')]
     v = _verdict(tmp_path, config_dir, {
         "PR-01": (pr01.status, pr01.reason, 0, 1, 1), "PR-03": ("FAIL", "dependency_review_failed", 0, 1, 1),
-        "PR-06": ("INFRA", "no_trx_files", 0, 0, 0), "PR-06-SEC": ("FAIL", "tests_failed", 2, 13, 11),
+        "PR-06": ("ERROR", "no_trx_files", 0, 0, 0), "PR-06-SEC": ("FAIL", "tests_failed", 2, 13, 11),
         "PR-07-BASICAUTH": ("FAIL", "basic_auth_publishing_enabled", 0, 2, 2)},
         {"PR-01": pr01.findings, "PR-06-SEC": sec,
          "PR-07-BASICAUTH": [{"file": "infra/main.bicep", "line": 66, "message": "functionApp: no basicPublishingCredentialsPolicies 'scm' with allow: false"}]})

@@ -1,7 +1,7 @@
 """Turn scanner outputs into result files.
 
 Each function reads the tool's own report and returns the arguments for result.finish(). The
-workflow writes INFRA check_started before the tool runs, so a crash before this point stays INFRA.
+workflow writes ERROR check_started before the tool runs, so a crash before this point stays ERROR.
 """
 from __future__ import annotations
 
@@ -143,11 +143,11 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     advisory hidden from the restore log by a project setting still fails PR-01."""
     advisories: dict[tuple, str] = {}
     projects: dict[tuple, list] = {}
-    infra_codes = set()
+    error_codes = set()
     for m in _NU.finditer(text):
         code = m.group("code")
         if code in ("NU1900", "NU1905"):
-            infra_codes.add(code)
+            error_codes.add(code)
             continue
         p = _PKG.search(m.group("msg"))
         if p:
@@ -184,8 +184,8 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
         return out
     out: dict[str, Outcome] = {}
 
-    if infra_codes:
-        out["PR-01"] = Outcome("INFRA", "nuget_audit_source_" + "_".join(sorted(infra_codes)), detail="NuGet Audit could not read its vulnerability source")
+    if error_codes:
+        out["PR-01"] = Outcome("ERROR", "nuget_audit_source_" + "_".join(sorted(error_codes)), detail="NuGet Audit could not read its vulnerability source")
     elif high:
         out["PR-01"] = Outcome("FAIL", "nuget_audit_high_or_critical", 0, 1, new_findings=len(high), detail=_short(high),
                                findings=pkg_findings(high))
@@ -194,8 +194,8 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     else:
         out["PR-01"] = Outcome("PASS", "ok", 1, 1)
 
-    if infra_codes:
-        out["PR-01-MED"] = Outcome("INFRA", "nuget_audit_source_unavailable")
+    if error_codes:
+        out["PR-01-MED"] = Outcome("ERROR", "nuget_audit_source_unavailable")
     elif med:
         out["PR-01-MED"] = Outcome("FAIL", "nuget_audit_moderate", 0, 1, new_findings=len(med), detail=_short(med),
                                    findings=pkg_findings(med))
@@ -212,7 +212,7 @@ def parse_dotnet_log(text: str, exit_code: int, ca_pattern: str, vulnerable: dic
     ca_findings = [{"file": file, "line": line, "message": f"{code}: {msg}"[:300], "rule": code}
                    for (file, line, code), msg in sorted(ca_hits.items())]
     if out["PR-01"].reason == "build_failed" and not ca:
-        out["PR-01-CA"] = Outcome("INFRA", "build_failed_before_analysis")
+        out["PR-01-CA"] = Outcome("ERROR", "build_failed_before_analysis")
     elif ca:
         out["PR-01-CA"] = Outcome("FAIL", "security_analyser_warnings", 0, 1, new_findings=len(ca), detail=_short(ca),
                                   findings=ca_findings)
@@ -229,7 +229,7 @@ def split_dotnet_phase(outs: dict[str, Outcome], phase: str, exit_code: int) -> 
 
     restore: PR-01 and PR-01-MED (the restore log and the package listing). A restore that fails
     without a High or Critical advisory is PR-01 restore_failed.
-    build: PR-01-CA. A failed build is INFRA build_failed (it blocks whatever PR-01-CA's rollout
+    build: PR-01-CA. A failed build is ERROR build_failed (it blocks whatever PR-01-CA's rollout
     mode), with any analyser findings kept for the report."""
     if phase == "restore":
         pr01 = outs["PR-01"]
@@ -243,7 +243,7 @@ def split_dotnet_phase(outs: dict[str, Outcome], phase: str, exit_code: int) -> 
                  f"{Path(str(errors[0]['file']).replace(chr(92), '/')).name}:{errors[0]['line']}") if errors else "; see the job log"
         detail = "dotnet build failed" + first + (f" ({ca.detail})" if ca.status == "FAIL" else "")
         # The compile errors first (file and line for the comment), then any analyser findings.
-        ca = Outcome("INFRA", "build_failed", detail=detail, findings=list(ca.findings))
+        ca = Outcome("ERROR", "build_failed", detail=detail, findings=list(ca.findings))
     return {"PR-01-CA": ca}
 
 
@@ -282,7 +282,7 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
     first 300 characters, with secret-looking values masked (result.redact). Only the pull
     request comment shows it."""
     if not paths:
-        return Outcome("INFRA", "no_trx_files", detail="no test results were produced")
+        return Outcome("ERROR", "no_trx_files", detail="no test results were produced")
     total = passed = 0
     failed: list[str] = []
     skipped: list[str] = []
@@ -292,7 +292,7 @@ def parse_trx(paths: list[Path], expected_projects: list[str] | None = None, che
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError) as exc:
-            return Outcome("INFRA", "trx_unreadable", detail=f"{p.name}: {exc}")
+            return Outcome("ERROR", "trx_unreadable", detail=f"{p.name}: {exc}")
         seen_text.append(p.name.lower())
         seen_text += [str(u.get("storage", "")).lower() for u in root.iterfind(".//t:TestDefinitions/t:UnitTest", _TRX_NS)]
         for r in root.iterfind(".//t:Results/t:UnitTestResult", _TRX_NS):
@@ -346,7 +346,7 @@ def parse_junit(paths: list[Path], expected_suites: list[str] | None = None) -> 
         try:
             root = ET.parse(p).getroot()
         except (ET.ParseError, OSError) as exc:
-            return Outcome("INFRA", "junit_unreadable", detail=f"{p.name}: {exc}")
+            return Outcome("ERROR", "junit_unreadable", detail=f"{p.name}: {exc}")
         for tc in root.iter("testcase"):
             total += 1
             name = f"{p.stem}: {tc.get('classname', '?')}.{tc.get('name', '?')}"
@@ -450,7 +450,7 @@ def parse_dependency_review(outcome: str, vulnerable: str = "", licenses: str = 
 
 
 def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
-    """PR-04. reports: mode name -> JSON report path. A missing or unreadable report is INFRA."""
+    """PR-04. reports: mode name -> JSON report path. A missing or unreadable report is ERROR."""
     seen: dict[str, dict] = {}
     clean_modes = 0
     for mode, path in reports.items():
@@ -458,12 +458,12 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
             text = Path(path).read_text(encoding="utf-8")
             if not text.strip():
                 # Gitleaks writes [] when it finds nothing; an empty file means it did not finish (3.3.0 fix M32).
-                return Outcome("INFRA", f"gitleaks_report_unreadable_{mode}", detail="the report is empty")
+                return Outcome("ERROR", f"gitleaks_report_unreadable_{mode}", detail="the report is empty")
             data = json.loads(text)
         except (OSError, json.JSONDecodeError) as exc:
-            return Outcome("INFRA", f"gitleaks_report_unreadable_{mode}", detail=str(exc)[:200])
+            return Outcome("ERROR", f"gitleaks_report_unreadable_{mode}", detail=str(exc)[:200])
         if not isinstance(data, list):
-            return Outcome("INFRA", f"gitleaks_report_format_{mode}")
+            return Outcome("ERROR", f"gitleaks_report_format_{mode}")
         if not data:
             clean_modes += 1
         for f in data:
@@ -786,23 +786,23 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
         data = json.loads(Path(report).read_text(encoding="utf-8"))
         results = data["results"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        o = Outcome("INFRA", "semgrep_report_unreadable", detail=str(exc)[:200])
+        o = Outcome("ERROR", "semgrep_report_unreadable", detail=str(exc)[:200])
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     fatal = [e for e in data.get("errors") or [] if isinstance(e, dict) and str(e.get("level", "")).lower() == "error"
              and "rule" in str(e.get("type", "")).lower()]
     if fatal:
-        o = Outcome("INFRA", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
+        o = Outcome("ERROR", "semgrep_rule_error", detail=str(fatal[0].get("message"))[:200])
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     not_scanned, partial = semgrep_not_scanned(data, read_source)
     if not_scanned:
         # A file Semgrep left out (too big, timed out, out of memory, could not parse) is not a
         # clean file: the rules never saw it (3.3.0 fix I16).
-        o = Outcome("INFRA", "semgrep_file_not_scanned", detail="not scanned: " + _short(not_scanned))
+        o = Outcome("ERROR", "semgrep_file_not_scanned", detail="not scanned: " + _short(not_scanned))
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     scanned = (data.get("paths") or {}).get("scanned")
     if not diff_aware and isinstance(scanned, list) and not scanned:
         # A full scan that read no file is no pass (an ignore file or exclude took everything out).
-        o = Outcome("INFRA", "semgrep_nothing_scanned", detail="Semgrep scanned 0 files")
+        o = Outcome("ERROR", "semgrep_nothing_scanned", detail="Semgrep scanned 0 files")
         return {c: Outcome(o.status, o.reason, detail=o.detail) for c in SEMGREP_CHECKS}
     buckets = {c: {"new": [], "backlog": []} for c in SEMGREP_CHECKS}
     found: dict[str, list[dict]] = {c: [] for c in SEMGREP_CHECKS}
@@ -934,7 +934,7 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
     try:
         data = json.loads(Path(report).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return Outcome("INFRA", "checkov_report_unreadable", detail=str(exc)[:200])
+        return Outcome("ERROR", "checkov_report_unreadable", detail=str(exc)[:200])
     active = list(suppressions or [])
     runs = data if isinstance(data, list) else [data]
     failed, passed_n, parse_errors, backlog_hits = [], 0, 0, 0
@@ -975,9 +975,9 @@ def parse_checkov(report: Path, backlog_count: int = 0, baseline_keys: set | Non
     if baseline_keys is not None:
         backlog_count = backlog_hits
     if parse_errors:
-        return Outcome("INFRA", "checkov_parsing_errors", detail=f"{parse_errors} files could not be parsed")
+        return Outcome("ERROR", "checkov_parsing_errors", detail=f"{parse_errors} files could not be parsed")
     if not runs or (passed_n == 0 and not failed and not backlog_count and not suppressed):
-        return Outcome("INFRA", "checkov_nothing_scanned")
+        return Outcome("ERROR", "checkov_nothing_scanned")
     note = f"; suppressed: {_short(suppressed)}" if suppressed else ""
     if failed:
         return Outcome("FAIL", "new_findings", 0, 1, new_findings=len(failed), backlog_findings=backlog_count,

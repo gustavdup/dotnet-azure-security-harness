@@ -35,13 +35,13 @@ def test_alerted_matches_pass():
     assert o.status == "PASS" and "alerted by the watch" in o.detail
 
 
-def test_schema_1_state_is_infra_not_pass():
+def test_schema_1_state_is_error_not_pass():
     kev = _kev()
     o = E.kev_sweep(kev, MANIFEST, _st(seen={k: "x" for k in _all_keys(kev)}, version=1), NOW, {})
-    assert (o.status, o.reason) == ("INFRA", "advisory_watch_state_missing") and "schema 1" in o.detail
+    assert (o.status, o.reason) == ("ERROR", "advisory_watch_state_missing") and "schema 1" in o.detail
 
 
-def test_zero_matches_is_infra_not_pass(tmp_path):
+def test_zero_matches_is_error_not_pass(tmp_path):
     """M32/I11: a mis-spelt manifest matches nothing; EST-01 never passes 1/1 on zero matches."""
     import yaml
     m = yaml.safe_load(MANIFEST.read_text())
@@ -51,10 +51,10 @@ def test_zero_matches_is_infra_not_pass(tmp_path):
     p = tmp_path / "m.yml"
     p.write_text(yaml.safe_dump(m))
     o = E.kev_sweep(_kev(), p, _st(), NOW, {})
-    assert (o.status, o.reason) == ("INFRA", "kev_no_matches")
+    assert (o.status, o.reason) == ("ERROR", "kev_no_matches")
 
 
-def test_canary_not_matched_is_infra(tmp_path):
+def test_canary_not_matched_is_error(tmp_path):
     import yaml
     m = yaml.safe_load(MANIFEST.read_text())
     fg = next(c for c in m["components"] if c["id"] == "fortigate-vpn")
@@ -62,7 +62,7 @@ def test_canary_not_matched_is_infra(tmp_path):
     p = tmp_path / "m.yml"
     p.write_text(yaml.safe_dump(m))
     o = E.kev_sweep(_kev(), p, _st(seen={k: "x" for k in _all_keys(_kev())}), NOW, {})
-    assert (o.status, o.reason) == ("INFRA", "kev_canary_not_matched") and "CVE-2099-99999 fortigate-vpn" in o.detail
+    assert (o.status, o.reason) == ("ERROR", "kev_canary_not_matched") and "CVE-2099-99999 fortigate-vpn" in o.detail
 
 
 def test_cve_join_counts_as_a_match():
@@ -87,7 +87,7 @@ def _alerts_fixture():
     return _j.loads((_P(__file__).parent / "fixtures" / "est07-dependabot-alerts.json").read_text())
 
 
-def test_est07_kev_unreadable_with_open_alerts_is_infra():
+def test_est07_kev_unreadable_with_open_alerts_is_error():
     alerts = _alerts_fixture()
     get = lambda p: (200, alerts) if "dependabot" in p else (200, [])  # noqa: E731
     gql = lambda q, v: (200, {"data": {"repository": {"vulnerabilityAlerts": {"pageInfo": {"hasNextPage": False}, "nodes": []}}}})  # noqa: E731
@@ -95,8 +95,8 @@ def test_est07_kev_unreadable_with_open_alerts_is_infra():
     now = NOW + timedelta(days=1)
     for kev in (None, {"vulnerabilities": []}, {"vulnerabilities": "x"}):
         o = E.github_alerts(get, "o/r", {}, now, {}, set(), gh_graphql=gql, kev_json=kev)
-        assert o.status in ("INFRA", "FAIL") and o.status != "PASS", kev
-        if o.status == "INFRA":
+        assert o.status in ("ERROR", "FAIL") and o.status != "PASS", kev
+        if o.status == "ERROR":
             assert o.reason == "kev_join_unavailable"
 
 
@@ -105,10 +105,10 @@ def test_est07_kev_unreadable_without_open_alerts_still_passes():
     assert o.status == "PASS"
 
 
-def test_est05_missing_expected_runtime_is_infra():
+def test_est05_missing_expected_runtime_is_error():
     cfg = {"enabled": True, "apps": [{"name": "web", "resource_group": "rg"}]}
     o = E.deployed_runtime(cfg, lambda args: {}, lambda p: (200, []), "o/r", True)
-    assert (o.status, o.reason) == ("INFRA", "expected_runtime_missing") and "web" in o.detail
+    assert (o.status, o.reason) == ("ERROR", "expected_runtime_missing") and "web" in o.detail
 
 
 def test_fetch_kev_refuses_an_off_list_redirect():

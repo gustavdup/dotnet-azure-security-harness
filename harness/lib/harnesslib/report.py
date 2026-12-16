@@ -12,8 +12,9 @@ from pathlib import Path
 
 from . import harness_version, mdsafe
 from .aggregate import FLIP_NOTICE_DAYS, JobStatus, Row, Verdict, upcoming_text
+from .result import ERROR_TEXT
 
-ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "INFRA": "**INFRA**", "NOT_CONFIGURED": "NOT_CONFIGURED",
+ICON = {"PASS": "PASS", "WARN": "WARN", "BLOCK": "**FAIL**", "ERROR": "**ERROR**", "NOT_CONFIGURED": "NOT_CONFIGURED",
         "NOT_RUN": "not run: draft"}
 
 
@@ -54,7 +55,7 @@ def not_running_table(rows: list[dict]) -> list[str]:
 
 
 def markdown(v: Verdict, dashboard_note: str = "") -> str:
-    head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "INFRA": "INFRA: a check could not finish (not a pass)",
+    head = {"PASS": "PASS", "FAIL": "FAIL: blocking findings", "ERROR": ERROR_TEXT,
             "CONFIG_ERROR": "CONFIGURATION ERROR",
             "DRAFT": "Draft: quick checks passed"}[v.overall]
     lines = [f"## Harness verdict ({_cell(v.workflow)}): {head}", ""]
@@ -90,7 +91,7 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
         lines += not_running_table([asdict(r) for r in v.rows])
     if v.unexpected:
         lines += [f"Result files not expected by checks.yml (ignored): {', '.join(_cell(u) for u in v.unexpected)}", ""]
-    lines.append("A skip is not a pass. INFRA means the check could not finish; it is never treated as PASS. "
+    lines.append(f"A skip is not a pass. {ERROR_TEXT}: it is never treated as PASS. "
                  "See harness/README.md for how to read this report and the response cards.")
     if dashboard_note:
         lines += ["", dashboard_note]
@@ -110,7 +111,7 @@ def _findings_md(rows: list[Row]) -> list[str]:
     for r in rows:
         if not r.findings or r.outcome == "PASS":
             continue
-        word = {"BLOCK": "blocking", "WARN": "warn only", "INFRA": "could not finish"}.get(r.outcome, r.outcome)
+        word = {"BLOCK": "blocking", "WARN": "warn only", "ERROR": "could not run, not a pass"}.get(r.outcome, r.outcome)
         out += [f"**{_cell(r.check_id)} findings ({word}):**", ""]
         out += [f"- {_finding_text(f)}" for f in r.findings]
         if r.new_findings + r.backlog_findings > len(r.findings):
@@ -121,7 +122,7 @@ def _findings_md(rows: list[Row]) -> list[str]:
 
 # --------------------------------------------------------------------------- per-job status
 
-LEVEL = {"BLOCK": "error", "INFRA": "error", "WARN": "warning"}
+LEVEL = {"BLOCK": "error", "ERROR": "error", "WARN": "warning"}
 
 
 def _esc_data(s: str) -> str:
@@ -147,19 +148,19 @@ def annotation(level: str, message: str, title: str = "", file: str | None = Non
 def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 50) -> list[str]:
     """One summary annotation per check that is not green, then its findings, at most `cap` in all.
 
-    BLOCK and INFRA are errors, WARN is a warning. PASS and NOT_CONFIGURED write nothing."""
+    BLOCK and ERROR are errors, WARN is a warning. PASS and NOT_CONFIGURED write nothing."""
     out: list[str] = []
     for r in js.rows:
         level = LEVEL.get(r.outcome)
         if not level:
             continue
-        what = {"BLOCK": "blocks the verdict", "INFRA": "could not finish (not a pass)",
+        what = {"BLOCK": "blocks the verdict", "ERROR": "could not run, not a pass",
                 "WARN": f"warns only; {r.mode}" + (f", {r.days_left} days left" if r.days_left is not None else "")}[r.outcome]
         out.append(annotation(level, f"{r.check_id} {r.name}: {r.status} {r.reason}, {what}. {r.detail}".strip()[:900],
                               title=f"{r.check_id} {r.outcome}"))
     for r in js.rows:
         level = LEVEL.get(r.outcome)
-        if not level or r.outcome == "INFRA":
+        if not level or r.outcome == "ERROR":
             continue
         # One annotation per place: GitHub shows only 10 errors and 10 warnings per step, so
         # findings at the same file and line (six production exposure cases failing in one startup check) share one.
@@ -177,7 +178,7 @@ def job_annotations(js: JobStatus, findings: dict[str, list[dict]], cap: int = 5
 
 
 def job_markdown(js: JobStatus, job: str) -> str:
-    word = {0: "green", 1: "FAIL: a check would block the verdict", 2: "INFRA: a check could not finish", 3: "CONFIGURATION ERROR"}
+    word = {0: "green", 1: "FAIL: a check would block the verdict", 2: ERROR_TEXT, 3: "CONFIGURATION ERROR"}
     lines = [f"### {_cell(job)}: {word.get(js.exit_code, js.exit_code)}", ""]
     lines += [f"- {_cell(e)}" for e in js.errors]
     if js.rows:

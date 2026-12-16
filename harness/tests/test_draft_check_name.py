@@ -112,7 +112,7 @@ CLEAN_DRAFT = {"overall": "DRAFT", "rows": [{"check_id": "PR-04", "outcome": "PA
 
 def test_the_inner_verdict_never_says_pass_on_a_draft(tmp_path):
     verdicts = [CLEAN_DRAFT, None, {"overall": "PASS", "rows": []},
-                {"overall": "DRAFT", "rows": [{"check_id": "PR-02", "outcome": "INFRA"}]},
+                {"overall": "DRAFT", "rows": [{"check_id": "PR-02", "outcome": "ERROR"}]},
                 {"overall": "FAIL", "rows": [{"check_id": "PR-04", "outcome": "BLOCK"}]}]
     for v in verdicts:
         for code in ("0", "1", "2", "3", "4", "", "x"):
@@ -136,13 +136,13 @@ def test_draft_status_messages_are_plain_and_never_say_fail():
     assert (r, n) == ("draft-pass", 0)
     assert msg == ("Draft: quick checks passed. The full security checks run when you mark this pull request "
                    "ready for review (gh pr ready). Merging needs the full checks.")
-    two = {"overall": "FAIL", "rows": [{"outcome": "BLOCK"}, {"outcome": "INFRA"}, {"outcome": "PASS"}]}
+    two = {"overall": "FAIL", "rows": [{"outcome": "BLOCK"}, {"outcome": "ERROR"}, {"outcome": "PASS"}]}
     r, n, msg = D.status(two, 1)
     assert (r, n) == ("draft-fail", 2) and msg.startswith("Draft: 2 problems found, see below. The full security checks")
     r, n, msg = D.status({"overall": "FAIL", "rows": [{"outcome": "BLOCK"}]}, 1)
     assert msg.startswith("Draft: 1 problem found, see below.")
-    # INFRA in a quick check is not "passed", even though the aggregator's overall is DRAFT.
-    assert D.status({"overall": "DRAFT", "rows": [{"outcome": "INFRA"}]}, D.EXIT_DRAFT)[0] == "draft-fail"
+    # ERROR in a quick check is not "passed", even though the aggregator's overall is DRAFT.
+    assert D.status({"overall": "DRAFT", "rows": [{"outcome": "ERROR"}]}, D.EXIT_DRAFT)[0] == "draft-fail"
     assert D.status(None, D.EXIT_DRAFT)[0] == "draft-fail"
     assert D.status(CLEAN_DRAFT, 0)[0] == "draft-fail"
     for _, _, m in (D.status(CLEAN_DRAFT, 4), D.status(two, 1), D.status(None, 3)):

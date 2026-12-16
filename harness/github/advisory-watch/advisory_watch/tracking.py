@@ -92,7 +92,7 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
 
 def read_open_items(path: Path) -> list[dict]:
     """Rows from the open-items file the watch wrote to the run archive. Raises ValueError (the
-    caller makes it a named INFRA) on a file that is too large or not what the watch writes:
+    caller makes it a named ERROR) on a file that is too large or not what the watch writes:
     a bad file never yields a partial set of rows."""
     import json
     size = path.stat().st_size

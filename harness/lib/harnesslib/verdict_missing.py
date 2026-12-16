@@ -8,10 +8,10 @@ nothing was sent: "Main blocked" kept the previous run's PASS and the main-verdi
 nothing to match.
 
 synthetic_for() returns, for that case only, a verdict in the format the aggregator writes, with
-one HX-RESULTS row: outcome and status INFRA, reason verdict_missing (no file) or
+one HX-RESULTS row: outcome and status ERROR, reason verdict_missing (no file) or
 verdict_unreadable (the run archive does not match the verdict job's archive-digest, not JSON,
-another workflow's or run's verdict, rows not in the verdict format). cmd_notify sends it like a real verdict: one INFRA payload (Teams by infra_route) and one
-check row with overall INFRA, which "Main blocked" and the main-verdict rule read. It is never a
+another workflow's or run's verdict, rows not in the verdict format). cmd_notify sends it like a real verdict: one ERROR payload (Teams by error_route) and one
+check row with overall ERROR, which "Main blocked" and the main-verdict rule read. It is never a
 pass, and it is never made for another workflow or event: a synthetic nightly check row would keep
 the nightly missed-run rule quiet.
 
@@ -29,7 +29,7 @@ from . import harness_version, paths
 WORKFLOW, EVENT = "pr-gate", "push"
 CHECK_ID = "HX-RESULTS"
 MISSING, UNREADABLE = "verdict_missing", "verdict_unreadable"
-OVERALLS = ("PASS", "FAIL", "INFRA", "CONFIG_ERROR", "DRAFT")
+OVERALLS = ("PASS", "FAIL", "ERROR", "CONFIG_ERROR", "DRAFT")
 ROW_KEYS = ("check_id", "name", "outcome", "status", "reason", "mode", "owner", "new_findings", "backlog_findings")
 MAX_BYTES = 20_000_000
 # Set (to "yes") by the pr-gate notify job's digest step when the downloaded run archive does not
@@ -68,13 +68,13 @@ def problem(path: str | None) -> tuple[str, str] | None:
 
 
 def synthetic(reason: str, detail: str) -> dict:
-    """A verdict with one HX-RESULTS INFRA row, in the aggregator's format."""
+    """A verdict with one HX-RESULTS ERROR row, in the aggregator's format."""
     run_id = os.environ.get("GITHUB_RUN_ID", "local")
     return {
         "workflow": WORKFLOW, "event": EVENT, "run_id": run_id, "commit": os.environ.get("GITHUB_SHA", ""),
-        "generated_at": "", "overall": "INFRA", "exit_code": 2, "harness_version": harness_version(),
+        "generated_at": "", "overall": "ERROR", "exit_code": 2, "harness_version": harness_version(),
         "harness_source": paths.source() or "workspace",
-        "rows": [{"check_id": CHECK_ID, "name": "Result files readable and unchanged", "outcome": "INFRA", "status": "INFRA",
+        "rows": [{"check_id": CHECK_ID, "name": "Result files readable and unchanged", "outcome": "ERROR", "status": "ERROR",
                   "reason": reason, "detail": f"{detail}. \"Final verdict\" did not finish: treat main as blocked "
                                               "until a run on main passes (ERROR: could not run, not a pass).",
                   "mode": "gate", "owner": "harness", "new_findings": 0, "backlog_findings": 0, "passed": 0, "total": 0}],
@@ -91,5 +91,5 @@ def synthetic_for(path: str | None, workflow: str, event: str) -> dict | None:
     if found is None:
         return None
     reason, detail = found
-    print(f"::error title=verdict missing::{detail}; notify sends HX-RESULTS INFRA ({reason})")
+    print(f"::error title=verdict missing::{detail}; notify sends HX-RESULTS ERROR ({reason})")
     return synthetic(reason, detail)

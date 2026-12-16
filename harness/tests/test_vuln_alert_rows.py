@@ -108,11 +108,6 @@ def _run_notify(tmp_path, monkeypatch, schema):
     return [r for r in rows if r.get("RecordType") == "vuln_alert"]
 
 
-def test_schema_1_sends_no_vuln_alert_rows(tmp_path, monkeypatch):
-    assert _run_notify(tmp_path / "unset", monkeypatch, None) == []
-    assert _run_notify(tmp_path / "one", monkeypatch, "1") == []
-
-
 def test_schema_2_sends_one_row_per_alert(tmp_path, monkeypatch):
     rows = _run_notify(tmp_path, monkeypatch, "2")
     assert len(rows) == 11 and len({r["dedup_key"] for r in rows}) == 11 and all(r["repo"] == "o/r" for r in rows)

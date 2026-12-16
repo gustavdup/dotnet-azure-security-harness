@@ -83,12 +83,12 @@ class CodeownersFloorTests(unittest.TestCase):
         self.assertIn("no CODEOWNERS", r.detail)
         self.assertEqual(V.summarise(rows)["status"], V.FAIL)
 
-    def test_no_file_and_no_contents_access_is_infra(self):
+    def test_no_file_and_no_contents_access_is_error(self):
         def m(r):
             r.pop(CO)
             r.pop(f"{B}/contents/?ref=main")
         r = row(run(base_cfg(), m), "codeowners.floor")
-        self.assertEqual(r.status, V.INFRA)
+        self.assertEqual(r.status, V.ERROR)
         self.assertIn("Contents: read", r.detail)
 
     def test_root_location_is_read(self):
@@ -112,9 +112,9 @@ class CodeownersFloorTests(unittest.TestCase):
         self.assertEqual(r.status, V.FAIL)
         self.assertIn("tools/repo-baseline/baseline.toml", r.detail)
 
-    def test_unreadable_is_infra_never_pass(self):
+    def test_unreadable_is_error_never_pass(self):
         rows = run(base_cfg(), lambda r: r.__setitem__(CO, Response(403, {"message": "Resource not accessible by integration"})))
-        self.assertEqual(row(rows, "codeowners.floor").status, V.INFRA)
+        self.assertEqual(row(rows, "codeowners.floor").status, V.ERROR)
 
     def test_single_maintainer_is_not_configured_never_pass(self):
         cfg = base_cfg(branch_ruleset={"required_approvals": 0, "require_code_owner_review": False,

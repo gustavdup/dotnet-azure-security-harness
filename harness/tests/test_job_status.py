@@ -50,7 +50,7 @@ def test_warn_mode_stays_green_then_blocks_after_the_date(tmp_path, config_dir):
     assert js(tmp_path, config_dir, checks, now=LATER).exit_code == 1
 
 
-def test_infra_and_missing_turn_the_job_red(tmp_path, config_dir):
+def test_error_and_missing_turn_the_job_red(tmp_path, config_dir):
     R.start(tmp_path / "res", "PR-06-SEC")  # tool died after check_started
     assert js(tmp_path, config_dir, ["PR-06-SEC"]).exit_code == 2
     s = js(tmp_path, config_dir, ["PR-02", "PR-05"])  # nothing written at all
@@ -248,7 +248,7 @@ def test_security_project_without_results_is_not_a_pass(tmp_path, monkeypatch, c
     M.main(["test-projects", "--kind", "security"])
     assert capsys.readouterr().out.split() == ["test/App.SecurityTests/App.SecurityTests.csproj"]
     M.main(["parse-trx", "--check", "PR-06-SEC", "--glob", str(tmp_path / "none" / "*.trx"), "--projects", "security"])
-    assert R.read(tmp_path / "out" / "results" / "PR-06-SEC.result").status == "INFRA"
+    assert R.read(tmp_path / "out" / "results" / "PR-06-SEC.result").status == "ERROR"
     # Results for some other project only: the security project is missing, so FAIL.
     (tmp_path / "App.Tests.trx").write_text(TRX.format('<UnitTestResult testName="x" outcome="Passed" />'))
     M.main(["parse-trx", "--check", "PR-06-SEC", "--glob", str(tmp_path / "*.trx"), "--projects", "security"])

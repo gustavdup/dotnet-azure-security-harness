@@ -58,7 +58,7 @@ def test_state_panels_ignore_the_time_picker(key, title):
 def test_main_blocked_takes_the_latest_main_result_in_a_fixed_lookback():
     q = query(panel("action", "Main blocked"))
     assert f"| where TimeGenerated > ago({B.STATE_DAYS}d)\n| where RecordType == \"check\" and workflow == \"pr-gate\"" in q
-    assert "arg_max(TimeGenerated, overall" in q and 'overall in ("FAIL", "INFRA", "CONFIG_ERROR")' in q
+    assert "arg_max(TimeGenerated, overall" in q and 'overall in ("FAIL", "ERROR", "CONFIG_ERROR")' in q
     assert B.STATE_DAYS >= 30
 
 
@@ -84,8 +84,8 @@ def test_source_error_reads_the_newest_row_of_any_outcome_over_more_than_three_d
     30 days is not one this tile can speak for."""
     e = B.EST07_ERROR
     assert "ago(30d)" in e and 'check_id == "EST-07"' in e
-    assert 'arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome != "INFRA") by repo' in e
-    assert 'where not(outcome != "INFRA") or isnull(LastGood) or LastGood < ago(3d)' in e
+    assert 'arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, outcome != "ERROR") by repo' in e
+    assert 'where not(outcome != "ERROR") or isnull(LastGood) or LastGood < ago(3d)' in e
     p = B.PRS_ERROR
     assert 'source == "security_pr"' in p and 'not(outcome == "PASS")' in p      # the latest snapshot, not the latest PASS
 

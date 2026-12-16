@@ -94,9 +94,9 @@ def test_recorded_personal_repo_second_run_unchanged_passes_with_apps_named():
     assert st2["categories"] == st["categories"]
 
 
-def test_recorded_without_token_is_infra_never_pass():
+def test_recorded_without_token_is_error_never_pass():
     o, st, _ = go(recorded("anonymous"), repo=REPO)
-    assert (o.status, o.reason) == ("INFRA", "token_cannot_read")
+    assert (o.status, o.reason) == ("ERROR", "token_cannot_read")
     assert "Administration: read" in o.detail and "Webhooks: read" in o.detail
 
 
@@ -210,16 +210,16 @@ def test_expired_acceptance_brings_the_finding_back():
     ({"id": "A", "key": "deploy_key:9:write", "owner": "a", "approved_by": "b", "created": "2026-12-01", "expires": "2027-01-01"}, "missing reason"),
     ({"id": "A", "key": "deploy_key:9:write", "reason": "r", "owner": "a", "approved_by": "b", "created": "2026-12-01", "expires": "soon"}, "YYYY-MM-DD"),
 ])
-def test_invalid_accepted_entry_is_infra_never_pass(entry, msg):
+def test_invalid_accepted_entry_is_error_never_pass(entry, msg):
     st = baseline(org_routes())
     o, st2, _ = go(Gh(org_routes()), prev=st, accepted={"accepted": [entry]})
-    assert (o.status, o.reason) == ("INFRA", "configuration_error") and msg in o.detail
+    assert (o.status, o.reason) == ("ERROR", "configuration_error") and msg in o.detail
     assert st2["categories"] == st["categories"]
 
 
-def test_accepted_list_not_a_list_is_infra():
+def test_accepted_list_not_a_list_is_error():
     o, _, _ = go(Gh(org_routes()), accepted={"accepted": "all"})
-    assert o.status == "INFRA"
+    assert o.status == "ERROR"
 
 
 # --------------------------------------------------------------------------- state
@@ -259,7 +259,7 @@ def test_unreadable_category_keeps_previous_state_and_later_detects():
     routes = org_routes()
     routes["/repos/acme/app/hooks?per_page=100"] = (403, {"message": "Resource not accessible by personal access token"})
     o, st2, _ = go(Gh(routes), prev=st)
-    assert (o.status, o.reason) == ("INFRA", "token_cannot_read") and "Webhooks: read" in o.detail
+    assert (o.status, o.reason) == ("ERROR", "token_cannot_read") and "Webhooks: read" in o.detail
     assert st2["categories"]["webhook"] == st["categories"]["webhook"]
     routes = org_routes()
     routes["/repos/acme/app/hooks?per_page=100"] = (200, routes["/repos/acme/app/hooks?per_page=100"][1] + [
@@ -272,7 +272,7 @@ def test_category_first_readable_later_is_its_baseline_not_pass():
     routes = org_routes()
     routes["/repos/acme/app/hooks?per_page=100"] = (403, {"message": "Resource not accessible by integration"})
     o, st, _ = go(Gh(routes))
-    assert o.status == "INFRA" and "webhook" not in st["categories"]
+    assert o.status == "ERROR" and "webhook" not in st["categories"]
     o, _, _ = go(Gh(org_routes()), prev=st)
     assert (o.status, o.reason) == ("NOT_RUN", "baseline_recorded") and "baseline recorded for webhook" in o.detail
 
@@ -370,13 +370,13 @@ def test_reproducer_token_cannot_read_never_passes(denial, which):
         for acc in (None, everything):
             o, _, _ = go(Gh(routes), prev=prev, accepted=acc)
             assert o.status != "PASS", (which, denial, prev is None, acc is None, o)
-            assert o.status in ("INFRA", "NOT_RUN"), o
+            assert o.status in ("ERROR", "NOT_RUN"), o
 
 
 @pytest.mark.parametrize("denial", DENIALS, ids=lambda d: f"{d[0]}")
 def test_reproducer_repo_unreadable_never_passes_and_saves_nothing(denial):
     o, st, _ = go(Gh({"/repos/acme/app": denial}))
-    assert o.status == "INFRA"
+    assert o.status == "ERROR"
     assert st is None or st["categories"] == {}   # nothing read, so nothing can become a baseline
 
 

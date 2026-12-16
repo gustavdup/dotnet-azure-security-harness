@@ -205,14 +205,14 @@ def cmd_verify(args, cfg) -> int:
     owner, repo = C.parse_repo(args.repo)
     check_id = args.check_id or cfg["check_id"]
     result_file = Path(args.result_file) if args.result_file else DEFAULT_OUT / "results" / f"{check_id}.result"
-    # Fail closed: INFRA is on disk before any API call.
-    V.write_result(result_file, check_id, V.INFRA, "check_started")
+    # Fail closed: ERROR is on disk before any API call.
+    V.write_result(result_file, check_id, V.ERROR, "check_started")
     rows, ctx = V.run_verify(cfg, owner, repo, GhRunner(allow_writes=False))
     summary = V.summarise(rows)
     admin_note = ""
     if ctx is not None:
         admin_note = ("Token has admin on the repo." if ctx.admin else
-                      "Token does NOT have admin on the repo: admin-only settings report INFRA.")
+                      "Token does NOT have admin on the repo: admin-only settings report ERROR.")
     print(V.render_report(rows, summary, f"{owner}/{repo}", ctx, admin_note))
     V.write_result(result_file, check_id, summary["status"], summary["reason"],
                    summary["passed"], summary["total"], summary["fails"], detail=V.result_detail(rows))
@@ -351,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
             floor = [ln.strip()[2:] for ln in str(exc).splitlines() if ln.strip().startswith("- floor:")]
             if floor:
                 # A committed baseline below the floor is drift, not "could not read": the result
-                # is FAIL (never the INFRA check_started left on disk), and the exit stays non-zero.
+                # is FAIL (never the ERROR check_started left on disk), and the exit stays non-zero.
                 check_id = args.check_id or C.DEFAULTS["check_id"]
                 path = Path(args.result_file) if args.result_file else DEFAULT_OUT / "results" / f"{check_id}.result"
                 V.write_result(path, check_id, V.FAIL, "config_below_floor", 0, len(floor), len(floor),

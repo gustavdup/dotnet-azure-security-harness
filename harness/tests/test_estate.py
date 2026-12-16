@@ -48,9 +48,9 @@ def test_currency_eol_target_framework(fixtures):
     assert o.status == "FAIL" and "net9.0" in o.detail and (o.passed, o.total) == (3, 4)
 
 
-def test_currency_bad_metadata_is_infra(fixtures):
-    assert D.evaluate("10.0.405", {"nope": 1}, {}, TODAY).status == "INFRA"
-    assert D.evaluate("10.0.405", _load(fixtures, "releases-index.json"), {"releases": []}, TODAY).status == "INFRA"
+def test_currency_bad_metadata_is_error(fixtures):
+    assert D.evaluate("10.0.405", {"nope": 1}, {}, TODAY).status == "ERROR"
+    assert D.evaluate("10.0.405", _load(fixtures, "releases-index.json"), {"releases": []}, TODAY).status == "ERROR"
 
 
 def test_currency_run_reads_repo_and_refuses_other_hosts(tmp_path, fixtures):
@@ -63,7 +63,7 @@ def test_currency_run_reads_repo_and_refuses_other_hosts(tmp_path, fixtures):
 
     def down(url):
         raise OSError("network down")
-    assert D.run(tmp_path, down, TODAY).status == "INFRA"
+    assert D.run(tmp_path, down, TODAY).status == "ERROR"
     assert D.run(tmp_path / "nothing", get, TODAY).reason == "no_global_json"
 
 
@@ -107,14 +107,14 @@ def _all_keys(kev):
     return {f"advisory-watch:cisa_kev:{m.advisory.advisory_id}:{m.component.id}" for m in match_all(res.advisories, comps, "high")}
 
 
-def test_kev_sweep_infra_cases():
+def test_kev_sweep_error_cases():
     kev = _kev()
     assert E.kev_sweep(kev, MANIFEST, None, NOW, {}).reason == "advisory_watch_state_missing"
     assert E.kev_sweep({**kev, "dateReleased": "2026-11-01"}, MANIFEST, {"feeds": {}}, NOW, {}).reason == "kev_catalogue_stale"
     small = json.loads((AW_FIX / "cisa_kev.json").read_text())
     small["dateReleased"] = "2026-12-12"
     assert E.kev_sweep(small, MANIFEST, {"feeds": {}}, NOW, {}).reason == "kev_entry_count_dropped"
-    assert E.kev_sweep({"vulnerabilities": "x"}, MANIFEST, {"feeds": {}}, NOW, {}).status == "INFRA"
+    assert E.kev_sweep({"vulnerabilities": "x"}, MANIFEST, {"feeds": {}}, NOW, {}).status == "ERROR"
 
 
 # ---------------------------------------------------------------- EST-07, AW-HEARTBEAT
@@ -129,15 +129,15 @@ def test_github_alerts():
         return (200, alerts) if "dependabot" in path else (200, [{"number": 7, "secret_type": "x", "push_protection_bypassed": True}])
     o = E.github_alerts(get, "o/r", {"secret_protection": True}, NOW, {}, {"GHSA-sup"})
     assert o.status == "FAIL" and "#1 high P GHSA-a overdue" in o.detail and "#2" not in o.detail and "bypassed" in o.detail
-    assert E.github_alerts(lambda p: (403, None), "o/r", {}, NOW, {}, set()).status == "INFRA"
+    assert E.github_alerts(lambda p: (403, None), "o/r", {}, NOW, {}, set()).status == "ERROR"
     assert E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, {}, set()).status == "PASS"
 
 
 def test_github_alerts_before_first_codeql_analysis():
-    """Code scanning answers 404 until CodeQL has analysed the default branch: INFRA with that reason."""
+    """Code scanning answers 404 until CodeQL has analysed the default branch: ERROR with that reason."""
     get = lambda p: (404, None) if "code-scanning" in p else (200, [])  # noqa: E731
     o = E.github_alerts(get, "o/r", {"code_security": True}, NOW, {}, set())
-    assert (o.status, o.reason) == ("INFRA", "no_codeql_analysis_on_default_branch")
+    assert (o.status, o.reason) == ("ERROR", "no_codeql_analysis_on_default_branch")
     assert "no CodeQL analysis on the default branch yet" in o.detail
     other = lambda p: (500, None) if "code-scanning" in p else (200, [])  # noqa: E731
     assert E.github_alerts(other, "o/r", {"code_security": True}, NOW, {}, set()).reason == "github_api_error"
@@ -151,7 +151,7 @@ def test_watch_heartbeat_ten_hours(monkeypatch):
     assert E.watch_heartbeat(runs(9.5), "o/r", NOW, {}).status == "PASS"
     assert E.watch_heartbeat(runs(10.5), "o/r", NOW, {}).reason == "watch_missed_runs"
     assert E.watch_heartbeat(lambda p: (200, {"workflow_runs": []}), "o/r", NOW, {}).reason == "watch_never_succeeded"
-    assert E.watch_heartbeat(lambda p: (500, None), "o/r", NOW, {}).status == "INFRA"
+    assert E.watch_heartbeat(lambda p: (500, None), "o/r", NOW, {}).status == "ERROR"
 
 
 def test_watch_heartbeat_harness_repo_allows_a_daily_watch(monkeypatch):
@@ -167,7 +167,7 @@ def test_watch_heartbeat_harness_repo_allows_a_daily_watch(monkeypatch):
     assert E.watch_heartbeat(runs(25), "o/r", NOW, {}).reason == "watch_missed_runs"
 
 
-# ---------------------------------------------------------------- optional modules: NOT_CONFIGURED vs INFRA
+# ---------------------------------------------------------------- optional modules: NOT_CONFIGURED vs ERROR
 
 
 def test_deployed_runtime_states():
@@ -186,7 +186,7 @@ def test_deployed_runtime_states():
 
     def az_down(args):
         raise RuntimeError("AuthorizationFailed")
-    assert E.deployed_runtime(cfg, az_down, None, "o/r", True).status == "INFRA"
+    assert E.deployed_runtime(cfg, az_down, None, "o/r", True).status == "ERROR"
 
 
 OLD_CFG = """#config-version=FGT60F-7.4.8-FW-build2795:opmode=0
@@ -225,7 +225,7 @@ def test_fortigate_diff():
     assert E.fortigate_diff(cfg, Src([("b2", t, same), ("b1", t, OLD_CFG)]), NOW, set(), True).status == "PASS"
     # approved change record
     assert E.fortigate_diff(cfg, Src([("b2", t, new), ("b1", t, OLD_CFG)]), NOW, {"system admin", "vpn ssl settings"}, True).status == "PASS"
-    # missing, stale, shrunk: INFRA
+    # missing, stale, shrunk: ERROR
     assert E.fortigate_diff(cfg, Src([("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_missing"
     assert E.fortigate_diff(cfg, Src([("b2", NOW - timedelta(hours=30), OLD_CFG), ("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_stale"
     assert E.fortigate_diff(cfg, Src([("b2", t, "x"), ("b1", t, OLD_CFG)]), NOW, set(), True).reason == "backup_shrunk"
@@ -340,7 +340,7 @@ def test_est07_old_key_is_refused_with_the_line_to_write(cfg, high):
 def test_est07_old_key_makes_the_check_a_configuration_error_never_a_pass(fixtures):
     o = E.github_alerts(lambda path: (200, []), "o/r", {}, datetime(2026, 12, 15, tzinfo=timezone.utc),
                         {"max_age_days_high": 30}, set())
-    assert o.status == "INFRA" and o.reason == "configuration_error" and "max_age_days_high" in o.detail
+    assert o.status == "ERROR" and o.reason == "configuration_error" and "max_age_days_high" in o.detail
 
 
 def test_est07_shipped_estate_yml_uses_the_defaults():
@@ -461,5 +461,5 @@ def test_est07_graphql_follows_cursors(fixtures):
                                  {"max_age_days_high": -1}])
 def test_est07_bad_deadline_is_a_config_error_not_a_pass(cfg):
     o = E.github_alerts(lambda p: (200, []), "o/r", {}, NOW, cfg, set())
-    assert (o.status, o.reason) == ("INFRA", "configuration_error")
+    assert (o.status, o.reason) == ("ERROR", "configuration_error")
     assert any(w in o.detail for w in ("1 to 365", "not one of", "mapping", "removed in 3.3.0"))

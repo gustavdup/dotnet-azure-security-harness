@@ -13,7 +13,7 @@
 # Every entry needs: id, key (copied from the GH-ACCESS detail or access.json in the run archive),
 # reason, owner, approved_by (not the owner), created and expires (YYYY-MM-DD, at most 365 days
 # apart). An expired entry accepts nothing, so the finding returns. An invalid entry makes
-# GH-ACCESS INFRA (never PASS). A key names the permission too: when read access becomes admin,
+# GH-ACCESS ERROR (never PASS). A key names the permission too: when read access becomes admin,
 # the old entry no longer matches.
 version: 1
 
