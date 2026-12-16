@@ -201,3 +201,13 @@ def test_help_shows_the_whole_header():
     p = subprocess.run(["bash", str(SETUP), "--help"], capture_output=True, text=True)
     assert p.returncode == 0 and "Administrator or Global Administrator in Entra ID" in p.stdout
     assert "AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID" in p.stdout and "set -euo" not in p.stdout
+
+
+def test_repo_baseline_prints_the_same_collision_free_names():
+    import sys
+    from test_fix330_F_setup import ROOT
+    sys.path.insert(0, str(ROOT / "harness" / "github" / "repo-baseline"))
+    from repobaseline import payloads as P
+    assert P.fic_name("a-b", "c", "harness-main") != P.fic_name("a", "b-c", "harness-main")
+    for owner, repo in (("a-b", "c"), ("a", "b-c"), ("My.Org", "x_y")):
+        assert P.fic_name(owner, repo, "harness-main") == _fic_name(f"{owner}/{repo}")
