@@ -44,8 +44,8 @@ def refused(tmp_path, gates: dict, default="block") -> str:
 
 def test_lock_table_is_one_table_with_the_agreed_members():
     assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01"}
-    assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02"}
+                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07"}
+    assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS"}
     assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
     assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
     assert not P.PERMANENT_WARN_OK & (P.LOCKED | P.NEW_ALWAYS_BLOCKS)
@@ -109,7 +109,7 @@ def test_new_always_blocks_takes_block_and_block_new_as_they_are(tmp_path, cid):
     assert rollout(tmp_path, {cid: "block"}).gate(cid).kind == "block"
 
 
-@pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS))
+@pytest.mark.parametrize("cid", sorted(P.NEW_ALWAYS_BLOCKS - {"GH-ACCESS"}))   # its own fix text, below
 def test_new_always_blocks_refuses_warn_until_and_says_block_new_with_the_date(tmp_path, cid):
     msg = refused(tmp_path, {cid: {"mode": "warn-until:2027-01-20", "note": "x"}})
     assert f"new findings always block for {cid}" in msg
@@ -168,7 +168,7 @@ def test_permanent_warn_allowed_for_the_short_list(tmp_path, cid):
     assert g.kind == "warn"
 
 
-@pytest.mark.parametrize("cid", ["PR-02", "PR-07-BASICAUTH", "EST-02", "EST-06", "EST-07", "HX-VERSIONS"])
+@pytest.mark.parametrize("cid", ["PR-02", "PR-07-BASICAUTH", "EST-02", "HX-VERSIONS"])
 def test_permanent_warn_elsewhere_is_refused_with_a_dated_window(tmp_path, cid):
     msg = refused(tmp_path, {cid: {"mode": "warn", "note": "why"}})
     cap = (TODAY + timedelta(days=90)).isoformat()
@@ -685,8 +685,8 @@ def test_workflows_baseline_expiry_at_most_90_days(tmp_path):
     near = {"baselines": {"workflows": {"file": "w.json", "expires": "2027-03-01"}}}
     assert any("90 days" in e for e in P.check_baselines(far, TODAY, tmp_path))
     assert P.check_baselines(near, TODAY, tmp_path) == []
-    # 3.1.x baselines keep their rules.
-    assert P.check_baselines({"baselines": {"semgrep": {"file": "w.json", "expires": "2027-06-01"}}}, TODAY, tmp_path) == []
+    # 3.3.1 (G7): the Checkov and Semgrep baselines are capped too.
+    assert P.check_baselines({"baselines": {"semgrep": {"file": "w.json", "expires": "2027-06-01"}}}, TODAY, tmp_path)
 
 
 def _git(repo, *args):
@@ -790,3 +790,86 @@ def test_each_refused_value_fits_one_report_cell(tmp_path):
     assert len(exc.value.problems) == len(gates) + 1
     for line in exc.value.problems:
         assert len(line) <= 300, line
+
+
+# --------------------------------------------------------------------------- 3.3.1 group A1 (G7, G10, R2-331-5)
+
+
+@pytest.mark.parametrize("cid", ["PR-07", "PR-02", "PR-01-CA", "PR-05", "WF-02", "HX-VERSIONS", "GH-ACCESS"])
+def test_backlog_blocks_from_beyond_90_days_is_refused(tmp_path, cid):
+    """G7: block-new with a far backlog date is a permanent warn on backlog; capped like warn-until."""
+    cap = (TODAY + timedelta(days=90)).isoformat()
+    g = P.Gate(cid, "block-new", backlog_blocks_from=date(2099, 1, 1))
+    assert P.gate_problem(g, TODAY)
+    msg = refused(tmp_path, {cid: {"mode": "block-new", "backlog_blocks_from": "2099-01-01"}})
+    assert f"{cid}: asks block-new with backlog_blocks_from 2099-01-01" in msg
+    assert f"backlog_blocks_from: {cap}" in msg and "at most 90 days ahead" in msg
+
+
+def test_backlog_blocks_from_exactly_90_days_or_in_the_past_is_accepted(tmp_path):
+    cap = TODAY + timedelta(days=90)
+    assert rollout(tmp_path, {"PR-07": {"mode": "block-new", "backlog_blocks_from": cap.isoformat()}}).gate(
+        "PR-07").backlog_blocks_from == cap
+    assert "PR-07" in refused(tmp_path, {"PR-07": {"mode": "block-new",
+                                                   "backlog_blocks_from": (cap + timedelta(days=1)).isoformat()}})
+    g = rollout(tmp_path, {"PR-07": {"mode": "block-new", "backlog_blocks_from": "2026-01-01"}}).gate("PR-07")
+    assert g.decide("FAIL", 0, 3, TODAY) == "block"
+
+
+@pytest.mark.parametrize("cid", ["PR-09", "WF-02", "GH-ACCESS", "HX-VERSIONS"])
+def test_block_new_without_a_date_still_loads(tmp_path, cid):
+    """G7 caps the date, it does not demand one: these run block-new with no date on purpose."""
+    g = rollout(tmp_path, {cid: {"mode": "block-new", "note": "x"}}).gate(cid)
+    assert g.kind == "block-new" and g.backlog_blocks_from is None
+
+
+@pytest.mark.parametrize("name", ["checkov", "semgrep", "workflows"])
+def test_every_baseline_expiry_at_most_90_days(tmp_path, name):
+    (tmp_path / "b.json").write_text("{}")
+    far = {"baselines": {name: {"file": "b.json", "expires": "2099-01-01"}}}
+    near = {"baselines": {name: {"file": "b.json", "expires": "2027-03-01"}}}
+    assert any("more than 90 days ahead" in e for e in P.check_baselines(far, TODAY, tmp_path))
+    assert P.check_baselines(near, TODAY, tmp_path) == []
+
+
+@pytest.mark.parametrize("cid", ["GH-ACCESS", "EST-06", "EST-07"])
+@pytest.mark.parametrize("mode", ["warn-until:2027-01-10", "warn"])
+def test_access_and_alert_checks_can_never_warn(tmp_path, cid, mode):
+    """R2-331-5, decision 6: a WARN outcome on the nightly is never sent, so rollout.yml cannot mute these."""
+    assert P.gate_problem(P.Gate(cid, mode.split(":")[0], until=date(2027, 1, 10) if ":" in mode else None,
+                                 note="x"), TODAY)
+    msg = refused(tmp_path, {cid: {"mode": mode, "note": "x"}})
+    assert f"{cid}: asks {mode.split(' ')[0]}" in msg
+
+
+@pytest.mark.parametrize("cid", ["EST-06", "EST-07"])
+def test_est06_est07_are_locked(tmp_path, cid):
+    assert cid in P.LOCKED
+    assert f"{cid} always blocks" in refused(tmp_path, {cid: "block-new"})
+    assert rollout(tmp_path, {cid: "block"}).gate(cid).kind == "block"
+
+
+def test_gh_access_new_entries_always_block_and_the_fix_names_accepted_access(tmp_path):
+    assert "GH-ACCESS" in P.NEW_ALWAYS_BLOCKS
+    msg = refused(tmp_path, {"GH-ACCESS": {"mode": "warn-until:2027-01-10", "note": "x"}})
+    assert "new findings always block for GH-ACCESS" in msg and "accepted-access.yml" in msg
+    g = rollout(tmp_path, {}).gate("GH-ACCESS")
+    assert g.kind == "block-new" and g.decide("FAIL", 1, 0, TODAY) == "block"
+
+
+def test_owners_yml_that_is_not_a_mapping_blocks_hx_policy(tmp_path):
+    """G10: an unreadable owners.yml is a settings error decided with the verdict, never PASS with errors."""
+    root, cfg = _config(tmp_path, {})
+    (cfg / "owners.yml").write_text(yaml.safe_dump({"owners": ["@a", "@b"]}))
+    v = A.aggregate(_results(tmp_path), cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    rows = {r.check_id: r for r in v.rows}
+    assert rows["HX-POLICY"].outcome == "BLOCK" and "owners.yml" in rows["HX-POLICY"].reason
+    assert v.overall == "FAIL" and v.exit_code == A.EXIT_FAIL
+    assert not any("owners.yml" in e for e in v.errors) and "HX-RESULTS" not in rows
+
+
+def test_owners_yml_still_maps_role_names(tmp_path):
+    root, cfg = _config(tmp_path, {})
+    (cfg / "owners.yml").write_text(yaml.safe_dump({"owners": {"[Dev lead]": "@octo"}}))
+    v = A.aggregate(_results(tmp_path), cfg, "pr-gate", "pull_request", {}, now=NOW, repo_root=root)
+    assert v.overall == "PASS" and {r.check_id: r.owner for r in v.rows}["WF-02"] == "@octo"
