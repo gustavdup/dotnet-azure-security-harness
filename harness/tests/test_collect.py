@@ -512,7 +512,7 @@ def test_draft_verdict_job_is_never_pass_and_the_api_decides_the_mode():
 
 
 @pytest.mark.parametrize("names", [[], ["Final verdict", "Draft verdict"], ["Final verdict", "Final verdict"],
-                                   ["Final verdict", "verdict"], ["Verdict"]])
+                                   ["verdict"], ["Verdict"]])
 def test_no_single_known_gate_job_is_missing(names):
     run, checks = _gate_case(names)
     assert run["overall"] == "MISSING" and run["mode"] is None and run["conclusion"] is None and checks == []
