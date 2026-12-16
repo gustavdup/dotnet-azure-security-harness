@@ -1078,6 +1078,9 @@ def cmd_heartbeat(a):
 
 
 def cmd_history(a):
+    if not Path(a.verdict).is_file():   # the verdict job died (M15): notify already sent HX-RESULTS INFRA
+        print("history: no verdict for this run; nothing appended")
+        return 0
     v = json.loads(Path(a.verdict).read_text(encoding="utf-8"))
     arch = Path(a.archive)
 

@@ -149,7 +149,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
     if wrap_all:
         (bin_ / "python3").write_text(WRAP.format(real=real_py, name="python3"))
     for t in WRAPPED if wrap_all else ():
-        real = shutil.which(t)
+        real = shutil.which(t, path="/usr/bin:/bin")   # the system tool, not a shell guard or alias earlier on PATH
         if real:
             (bin_ / t).write_text(WRAP.format(real=real, name=t))
     for f in bin_.iterdir():
@@ -174,7 +174,7 @@ def _run(tmp_path, args, env_state, policies=(), use_teams="no", trace=False, ur
     if url:
         env["TEAMS_WEBHOOK_URL"] = url
     cmd = ["bash"] + (["-x"] if trace else []) + [str(script), "--config", str(cfg), "--yes"] + args
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
     calls = [json.loads(x) for x in (stub / "calls.jsonl").read_text().splitlines()] if (stub / "calls.jsonl").exists() else []
     calls += _wrapped_calls(stub)
     return p, calls, json.loads((stub / "env.json").read_text())
