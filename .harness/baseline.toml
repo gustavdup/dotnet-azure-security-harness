@@ -193,6 +193,8 @@ wait_timer = 0
 # Harness releases (release.yml): both release runs are on main, so no tag patterns. A person
 # approves each release run. Required reviewers on a PRIVATE repo need GitHub Enterprise; on a
 # plan without them verify reports the reviewer rows NOT_CONFIGURED with that reason, never PASS.
+# apply turns off "Allow administrators to bypass" here (can_admins_bypass false; verify:
+# env.harness-release.admin_bypass), so the owner, an admin, also approves each release run.
 deploy_from = "default_branch"
 deploy_tag_patterns = []
 required_reviewers = ["gustavdup"]  # TEST REPO

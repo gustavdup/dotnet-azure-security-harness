@@ -156,15 +156,16 @@ patterns = ["v*"]
 block_update = true
 block_deletion = true
 block_force_push = true
-# Restricting creation with no bypass list would stop everyone, release
-# automation included, from making release tags. Off by default: anyone with
-# write access can create a v* tag, but once made nobody can move or delete it,
-# an admin included. Turn on together with admin_bypass.
-restrict_creation = false
+# On by default: only a repo admin creates a v* tag (the creation ruleset below, with the admin
+# bypass). Without it anyone with write access can create a v* tag that prod may deploy from;
+# once made nobody can move or delete it, an admin included. Release automation that pushes tags
+# with a token cannot create them while this is on: set both to false only for such a repo.
+restrict_creation = true
 creation_name = "baseline-release-tag-creation"
 # true (needs restrict_creation): the Repository admin role is the only bypass actor of the creation
 # ruleset, so only a repo admin can create a release tag; Actions, deploy keys and write users cannot.
-admin_bypass = false
+# With restrict_creation and no admin_bypass, nobody can create a release tag.
+admin_bypass = true
 
 [environments.dev]
 # Deploys to dev come from the default branch only. Setting "any" lets any
@@ -184,7 +185,8 @@ deploy_tag_patterns = ["v*"]
 # apply while any CHANGE-ME value is left. Up to 6 reviewers in total.
 # Three-person trade-off: list at least two people. With prevent_self_review,
 # the person who started the deploy cannot approve it, so a single listed
-# reviewer could never deploy their own change.
+# reviewer could never deploy their own change. With reviewers, apply also turns off "Allow
+# administrators to bypass" (can_admins_bypass false): an admin waits for approval too.
 required_reviewers = ["CHANGE-ME-dev-lead", "CHANGE-ME-developer-2"]
 reviewer_teams = []      # org team slugs, for example "release-approvers"
 prevent_self_review = true

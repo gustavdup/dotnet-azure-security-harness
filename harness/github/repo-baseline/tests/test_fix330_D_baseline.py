@@ -88,7 +88,8 @@ class FloorConfigTests(unittest.TestCase):
         shipped = C.load_config(SHIPPED)
         self.assertNotIn("single_maintainer", tomllib.loads(SHIPPED.read_text())["branch_ruleset"])
         self.assertTrue(shipped["repo"]["delete_branch_on_merge"])
-        self.assertFalse(shipped["tag_ruleset"]["admin_bypass"])
+        # 3.3.1 item 15: product repos restrict release-tag creation to a repo admin by default.
+        self.assertTrue(shipped["tag_ruleset"]["restrict_creation"] and shipped["tag_ruleset"]["admin_bypass"])
         own = C.load_config(HARNESS_OWN)
         self.assertTrue(own["branch_ruleset"]["single_maintainer"])
         self.assertTrue(own["tag_ruleset"]["restrict_creation"] and own["tag_ruleset"]["admin_bypass"])
@@ -108,7 +109,7 @@ class TagRulesetTests(unittest.TestCase):
         self.assertEqual(creation["bypass_actors"], [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}])
         self.assertEqual([r["type"] for r in creation["rules"]], ["creation"])
         self.assertEqual(P.branch_ruleset_payload(cfg)["bypass_actors"], [])
-        self.assertIsNone(P.tag_creation_ruleset_payload(base_cfg()))
+        self.assertIsNone(P.tag_creation_ruleset_payload(base_cfg(tag_ruleset={"restrict_creation": False})))
 
 
 class VerifyFloorTests(unittest.TestCase):
@@ -284,7 +285,7 @@ class PlanDiffTests(unittest.TestCase):
 
     def test_adding_a_bypass_is_weaker(self):
         cfg = base_cfg(tag_ruleset={"restrict_creation": True, "admin_bypass": True})
-        live = P.tag_creation_ruleset_payload(base_cfg(tag_ruleset={"restrict_creation": True}))
+        live = P.tag_creation_ruleset_payload(base_cfg(tag_ruleset={"restrict_creation": True, "admin_bypass": False}))
         diff, weaker, _, _ = PL.ruleset_diff(P.tag_creation_ruleset_payload(cfg), live)
         self.assertTrue(any("adds bypass actor" in w for w in weaker))
 
