@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 LINK = re.compile(r"\]\(([^)\s]+)\)")
-DASHES = re.compile("[–—]")
+DASHES = re.compile("[" + chr(0x2013) + chr(0x2014) + "]")   # en dash, em dash
 TEXT_SUFFIXES = {".md", ".py", ".yml", ".yaml", ".sh", ".toml", ".json", ".bicep", ".txt", ".html", ".cs", ".kql", ".in"}
 SCOPE = (".github/", "harness/", "examples/", "README.md")
 # A test that checks for the dash itself has to contain it.
