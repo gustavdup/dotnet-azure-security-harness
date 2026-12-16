@@ -79,6 +79,79 @@ def parse_image(ref: str) -> dict:
     return m.groupdict() if m else {}
 
 
+# Scanner images come from a copy of each pinned image in the harness repo's own package space on
+# ghcr.io (.github/workflows/mirror-scanners.yml copies them with the same digest), because
+# anonymous Docker Hub pulls on shared runners hit its rate limit and the gate then fails closed
+# on every pull request. The pull falls back to the Docker Hub reference with the same digest,
+# never to a tag. Images from mcr.microsoft.com have no such limit and are not mirrored.
+UNMIRRORED_REGISTRIES = ("mcr.microsoft.com/",)
+_SOURCE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+$")
+_TOOL = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+# The scanner images each job of the reusable workflows runs (github.job of the called workflow).
+# setup-job.sh pulls only these, so a job never pulls an image it does not run. A job that is not
+# listed pulls every mirrored image. test_scanner_mirror.py checks this against the workflows.
+JOB_IMAGES: dict[str, tuple[str, ...]] = {
+    "secrets": ("gitleaks",), "history": ("gitleaks",), "semgrep": ("semgrep",), "iac": ("checkov",),
+    "selftest": ("actionlint",),
+    # Jobs that run setup-job.sh and no scanner image.
+    "build-test": (), "security-tests": (), "policy": (), "dependency-review": (), "verdict": (),
+    "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
+    "merge": (), "estate": (), "rescan": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
+}
+
+
+def mirror_base(source: str) -> str:
+    """ghcr.io/<owner>/<repo>/scanners for the harness repo owner/repo ('' when unknown)."""
+    source = (source or "").strip()
+    if not source:
+        return ""
+    if not _SOURCE.match(source):
+        raise PolicyError(f"harness source {source!r} is not owner/repo")
+    return f"ghcr.io/{source.lower()}/scanners"
+
+
+def mirror_ref(tool: str, pin: str, base: str) -> str | None:
+    """The mirror reference for a pin: <base>/<tool>:<tag>@sha256:<same digest>.
+
+    None for a registry that is not mirrored (mcr.microsoft.com). A pin without a digest is refused."""
+    m = IMAGE_FROM.match("FROM " + (pin or ""))
+    if not m:
+        raise PolicyError(f"{tool}: {pin!r} is not image:tag@sha256:<64 hex>; the harness only pulls by digest")
+    if not _TOOL.match(tool or ""):
+        raise PolicyError(f"{tool!r} is not a harness/images/<tool> folder name")
+    if m.group("image").startswith(UNMIRRORED_REGISTRIES):
+        return None
+    if not base:
+        raise PolicyError("no mirror base (the harness repo is not known)")
+    return f"{base}/{tool}:{m.group('tag')}@sha256:{m.group('digest')}"
+
+
+def fallback_ref(mirror: str, hub: str) -> str:
+    """The Docker Hub reference to fall back to: only one with exactly the mirror's digest."""
+    dm, dh = (mirror or "").rpartition("@")[2], (hub or "").rpartition("@")[2]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", dh) or dm != dh or not IMAGE_FROM.match("FROM " + hub):
+        raise PolicyError(f"fallback {hub!r} does not have the mirror's digest {dm!r}; no fallback")
+    return hub
+
+
+def image_sources(images_dir: Path, base: str, job: str | None) -> list[tuple[str, str, str]]:
+    """[(NAME_IMAGE, docker hub ref, mirror ref)] for the mirrored images a job runs (job None: all)."""
+    pins = image_pins(images_dir)
+    tools = None if job is None or job not in JOB_IMAGES else set(JOB_IMAGES[job])
+    out = []
+    for f in sorted(Path(images_dir).glob("*/Dockerfile")):
+        tool = f.parent.name
+        var = tool.upper().replace("-", "_") + "_IMAGE"
+        if tools is not None and tool not in tools:
+            continue
+        mirror = mirror_ref(tool, pins[var], base)
+        if mirror is None:
+            continue
+        out.append((var, fallback_ref(mirror, pins[var]), mirror))
+    return out
+
+
 # --------------------------------------------------------------------------- inventory
 
 
