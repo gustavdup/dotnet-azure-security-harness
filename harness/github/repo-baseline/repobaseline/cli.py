@@ -67,7 +67,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     elif r.status != 404:
         problems.append(f"cannot list rulesets (HTTP {r.status})")
     # The live rulesets this tool manages, so the plan is a diff and apply can refuse to drop rules.
-    for name in (cfg["branch_ruleset"]["name"], cfg["tag_ruleset"]["name"]):
+    for name in (cfg["branch_ruleset"]["name"], cfg["tag_ruleset"]["name"], cfg["tag_ruleset"]["creation_name"]):
         if name not in ex.rulesets:
             continue
         d = runner.get(f"{base}/rulesets/{ex.rulesets[name]}")

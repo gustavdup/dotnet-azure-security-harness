@@ -55,9 +55,12 @@ class SettingsFilesFloorTests(unittest.TestCase):
         text = G.codeowners(base_cfg(settings_path_in_repo="cfg"))
         self.assertIn("/cfg/", text)
 
-    def test_shipped_configs_name_the_harness_settings_folder(self):
-        for p in (ROOT / "harness/github/repo-baseline/baseline.toml", ROOT / ".harness/baseline.toml"):
-            self.assertEqual(C.settings_dir_in_repo(C.load_config(p)), "harness/config", p)
+    def test_shipped_configs_name_their_settings_folder(self):
+        # 3.3.0 final round (R2-I1): the product template points at .harness/; only the harness
+        # repo's own baseline names harness/config.
+        self.assertEqual(C.settings_dir_in_repo(C.load_config(ROOT / "harness/github/repo-baseline/baseline.toml")),
+                         ".harness")
+        self.assertEqual(C.settings_dir_in_repo(C.load_config(ROOT / ".harness/baseline.toml")), "harness/config")
 
 
 if __name__ == "__main__":

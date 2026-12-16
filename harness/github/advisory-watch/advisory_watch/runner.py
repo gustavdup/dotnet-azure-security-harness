@@ -79,7 +79,7 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
     if page:
         extra += f" Pages under rule '{rule}'."
     elif notify and notify.get("escalate_if_open_hours"):
-        extra += (f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
+        extra += (f" Escalates (with Azure) if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
                   " record a decision (affected or not_affected) in advisory-decisions.yml to close it.")
     if adv.severity is None:
         extra += " The feed gives no severity; medium assumed."
@@ -102,6 +102,9 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
 
 
 def _status_payload(check_id, feed_id, status, severity, title, summary, run_url, dedup_suffix="status") -> dict:
+    """dedup_suffix "status": a per-feed status record (a result row in notify). "notice:<kind>": a
+    one-off notice (error streak, state reset, baseline) that goes to Teams but never opens an
+    alert, since nothing could resolve it (3.3.0 final review R3-13)."""
     return P.make(
         check_id=check_id,
         source=feed_id,
@@ -254,7 +257,10 @@ def run(
         fs["last_attempt"] = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         cache = copy.deepcopy(fs.get("cache") or {})
-        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash and not feed_baseline
+        # A baseline run reads the long history too (3.3.0 final review F4-6): it stores the new
+        # manifest hash, so skipping the read here would skip it for good. It still alerts every
+        # must-alert match and absorbs the rest by name.
+        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash
         ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {},
                            now=now, full_history=full_history)
         try:
@@ -272,7 +278,7 @@ def run(
                             check, feed_id, "ERROR", rules.error_escalation_severity,
                             f"{feed_id} feed has been ERROR for {n} runs in a row",
                             f"Latest reason: {reason}. New advisories from this feed are not being seen.",
-                            run_url, f"error-streak-{fs.get('last_success', 'never')}",
+                            run_url, f"notice:error-streak-{fs.get('last_success', 'never')}",
                         ),
                         "teams",
                         feed_id,
@@ -383,7 +389,7 @@ def run(
                     check, "state", "BASELINE" if quiet else "ERROR", "info" if quiet else rules.error_escalation_severity, title,
                     f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
                     "baseline_absorbed).",
-                    run_url, "state-reset" if state_reset_reason else "baseline",
+                    run_url, "notice:state-reset" if state_reset_reason else "notice:baseline",
                 ),
                 "status" if quiet else "teams",
                 "state",

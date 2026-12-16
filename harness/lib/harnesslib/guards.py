@@ -73,7 +73,13 @@ def _blocks(text: str):
                     break
 
 
-_SITE_DECL = re.compile(r"'microsoft\.web/sites@", re.I)
+# A web app or a deployment slot (3.3.0 final fix B-05): a slot swap puts the slot's settings into
+# production, so a slot needs the two policies too. A slot declared inside a site's body ('slots@')
+# is counted but never parsed, so it ends as not understood, never as covered by the site's policies.
+_SITE_DECL = re.compile(r"'(?:microsoft\.web/sites(?:/slots)?|slots)@", re.I)
+_SITE_TYPES = ("microsoft.web/sites", "microsoft.web/sites/slots")
+_POLICY_TYPES = ("microsoft.web/sites/basicpublishingcredentialspolicies",
+                 "microsoft.web/sites/slots/basicpublishingcredentialspolicies")
 _SITE_MODULE = re.compile(r"^\s*module\s+\w+\s+'[^']*web/site[^'/]*(?::|@|')", re.I | re.M)
 
 
@@ -84,7 +90,8 @@ def _sites_not_understood(files: dict[str, str], sites: dict[str, tuple[str, int
         parsed = sum(1 for p, _ in sites.values() if p == path)
         declared = len(_SITE_DECL.findall(text))
         if declared > parsed:
-            out.append(f"{path}: {declared} Microsoft.Web/sites declarations, {parsed} read (a loop or condition the guard does not follow)")
+            out.append(f"{path}: {declared} Microsoft.Web/sites or slots declarations, {parsed} read (a loop, a condition or "
+                       "a nested slot the guard does not follow)")
         for m in _SITE_MODULE.finditer(text):
             out.append(f"{path}:{text.count(chr(10), 0, m.start()) + 1}: a web site module ({m.group(0).strip()[:80]}); the guard cannot see its settings")
     return out
@@ -96,13 +103,13 @@ def bicep_basic_auth(files: dict[str, str]) -> Outcome:
     problems = []
     for path, text in files.items():
         for sym, rtype, body, line in _blocks(text):
-            if rtype.lower() == "microsoft.web/sites":
+            if rtype.lower() in _SITE_TYPES:
                 sites[sym] = (path, line)
                 for nm in ("scm", "ftp"):  # nested child declared inside the site body
                     nested = re.search(r"resource\s+\w+\s+'basicPublishingCredentialsPolicies@[^']*'\s*=\s*\{[^}]*name:\s*'" + nm + r"'[^}]*\}", body, re.S)
                     if nested:
                         policies[(sym, nm)] = bool(re.search(r"allow:\s*false", nested.group(0)))
-            elif rtype.lower() == "microsoft.web/sites/basicpublishingcredentialspolicies":
+            elif rtype.lower() in _POLICY_TYPES:
                 parent = re.search(r"parent:\s*(\w+)", body)
                 name = re.search(r"name:\s*'(\w+)'", body)
                 allow_false = bool(re.search(r"allow:\s*false", body))
@@ -333,15 +340,33 @@ def other_verdict_jobs(files: dict[str, str], allowed: set[tuple[str, str]]) -> 
 CHECK_WRITE_SCOPES = ("checks", "statuses")
 
 
-def _check_write_problems(path: str, jname, perms) -> list:
+def _check_write_scopes(perms) -> str:
+    """The check-reporting scopes a permissions value grants, as text; "" when none."""
     if isinstance(perms, str) and perms.strip().lower() == "write-all":
-        what = "permissions: write-all"
-    elif isinstance(perms, dict) and any(str(perms.get(s, "")).strip().lower() == "write" for s in CHECK_WRITE_SCOPES):
-        what = ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
-    else:
+        return "permissions: write-all"
+    if isinstance(perms, dict):
+        return ", ".join(f"{s}: write" for s in CHECK_WRITE_SCOPES if str(perms.get(s, "")).strip().lower() == "write")
+    return ""
+
+
+def _check_write_problems(path: str, jname, perms) -> list:
+    what = _check_write_scopes(perms)
+    if not what:
         return []
     return [_P("wf-check-write", path, f"{path}:{jname}: {what} lets the job report a check or status named "
                f"'Final verdict' (the required check) through the API; no workflow job may hold it")]
+
+
+def _top_check_write_problems(path: str, perms) -> list:
+    """A top-level grant is every job's grant unless the job sets its own permissions: WF-01 (locked),
+    not only the baselineable WF-02 top-level hygiene finding (3.3.0 final fix B-01, R1-I1). Reported
+    once per file, even when every job overrides it today (the next job added would inherit it)."""
+    what = _check_write_scopes(perms)
+    if not what:
+        return []
+    return [_P("wf-check-write", path, f"{path}: top-level {what} lets the job report a check or status named "
+               f"'Final verdict' (the required check) through the API, in every job without its own permissions; "
+               f"no workflow job may hold it")]
 
 
 def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions", "github"), harness_source: str = "",
@@ -365,11 +390,16 @@ def workflow_hardening(files: dict[str, str], allowed_owners: tuple = ("actions"
             problems.append(_P("wf-pull-request-target", path, f"{path}: uses pull_request_target"))
         if doc.get("permissions", None) != {}:
             problems.append(_P("wf-top-permissions", path, f"{path}: top-level permissions must be {{}}"))
+        problems += _top_check_write_problems(path, doc.get("permissions"))
         on_pr = "pull_request" in events
         for jname, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            problems += _check_write_problems(path, jname, job.get("permissions"))
+            # A job with its own permissions: that value. Without: the top-level value, reported once
+            # above. Neither: the repository's default token permissions (repo-baseline keeps them at
+            # read; without it they are write), which the top-level hygiene rule names.
+            if "permissions" in job:
+                problems += _check_write_problems(path, jname, job.get("permissions"))
             if "uses" in job:  # reusable workflow call
                 ref = str(job["uses"])
                 if not ref.startswith("./") and not _SHA.match(ref):

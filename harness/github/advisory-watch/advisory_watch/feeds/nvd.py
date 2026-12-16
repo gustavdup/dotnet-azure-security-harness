@@ -12,7 +12,7 @@ descriptions[], metrics{cvssMetricV31[{cvssData{baseSeverity}}], ...}}}].
 
 NVD asks clients not to poll more often than every 2 hours, so this adapter has
 min_interval_minutes = 120 and the runner skips it on runs in between,
-whatever the hourly schedule. Without an NVD_API_KEY the public rate limit is
+whatever the schedule. Without an NVD_API_KEY the public rate limit is
 5 requests in 30 seconds, so requests are spaced by request_delay_seconds
 (default 6).
 Only components with match.cpe entries are queried. NVD does the CPE match

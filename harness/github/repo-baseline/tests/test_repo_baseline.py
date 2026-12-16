@@ -188,7 +188,8 @@ class PayloadTests(unittest.TestCase):
         types = {r["type"] for r in body["rules"]}
         self.assertEqual(types, {"update", "deletion", "non_fast_forward"})
         cfg = base_cfg(tag_ruleset={"restrict_creation": True})
-        self.assertIn("creation", {r["type"] for r in P.tag_ruleset_payload(cfg)["rules"]})
+        self.assertNotIn("creation", {r["type"] for r in P.tag_ruleset_payload(cfg)["rules"]})
+        self.assertEqual([r["type"] for r in P.tag_creation_ruleset_payload(cfg)["rules"]], ["creation"])
 
     def test_environment_team_plan_omits_reviewers(self):
         env = base_cfg()["environments"]["prod"]
@@ -262,10 +263,10 @@ class PayloadTests(unittest.TestCase):
             got = subprocess.run(["bash", "-c", fn + '\nfic_name "$1" "$2"', "x", f"{owner}/{repo}", env],
                                  capture_output=True, text=True, check=True).stdout
             self.assertEqual(P.fic_name(owner, repo, env), got)
-        self.assertEqual(P.fic_name("acme", "app", "harness-main"), "github-acme-app-harness-main")
+        self.assertEqual(P.fic_name("acme", "app", "harness-main"), "github-acme-app-harness-main-d526ad82")
         out = PL.render_oidc(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
         self.assertIn("az identity federated-credential create", out)
-        self.assertIn("--name github-acme-app-prod", out)
+        self.assertIn("--name github-acme-app-prod-fb3d8b9a", out)
 
     def test_oidc_subjects(self):
         subs = P.oidc_subjects(base_cfg(), P.Context("acme", "app", "private", "team", "free", "main"))
@@ -481,7 +482,8 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     c = ctx(visibility=visibility, plan=cfg["plan"], tier=cfg["tier"])
     branch = P.branch_ruleset_payload(cfg, c)
     tag = P.tag_ruleset_payload(cfg)
-    prod = cfg["environments"]["prod"]
+    creation = P.tag_creation_ruleset_payload(cfg)
+    prod = cfg["environments"].get("prod") or {"required_reviewers": []}
     r = {
         b: Response(200, {"permissions": {"admin": admin}, "visibility": visibility, "default_branch": "main",
                           "owner": {"type": "Organization"}, "allow_auto_merge": cfg["repo"]["allow_auto_merge"],
@@ -496,9 +498,11 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
                                                            "languages": ["csharp", "actions"]}),
         f"{b}/rulesets?includes_parents=false&per_page=100": Response(200, [
             {"id": 1, "name": branch["name"], "source_type": "Repository"},
-            {"id": 2, "name": tag["name"], "source_type": "Repository"}]),
+            {"id": 2, "name": tag["name"], "source_type": "Repository"}]
+            + ([{"id": 3, "name": creation["name"], "source_type": "Repository"}] if creation else [])),
         f"{b}/rulesets/1": Response(200, copy.deepcopy(branch)),
         f"{b}/rulesets/2": Response(200, copy.deepcopy(tag)),
+        f"{b}/rulesets/3": Response(200, copy.deepcopy(creation)) if creation else Response(404, {}),
         f"{b}/environments?per_page=100": Response(200, {"environments": [
             {"name": "dev", "deployment_branch_policy": {"protected_branches": False,
                                                          "custom_branch_policies": True},
@@ -531,6 +535,9 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
     r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
     r[f"{b}/contents/?ref=main"] = Response(200, [{"name": "README.md", "type": "file"}])
+    # GitHub's own reading of it (3.3.0 final round, R2-I5) and who can write (R2-I7).
+    r[f"{b}/codeowners/errors?ref=main"] = Response(200, {"errors": []})
+    r[f"{b}/collaborators?permission=push&per_page=100"] = Response(200, [{"login": "lead", "type": "User"}])
     return r
 
 

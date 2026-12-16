@@ -892,9 +892,11 @@ def tag_commit(lk: Lookups, source: str, tag: str) -> tuple[str | None, str]:
 
 
 def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
-    """WARN rows for HX-VERSIONS (3.2.0): a caller pins the harness by a commit that is not the
-    commit of the release its version comment names. WF-01 accepts any 40-hex commit of the
-    approved source at pull request time; this nightly check says when it is not a release."""
+    """FAIL rows for HX-VERSIONS: a caller pins the harness by a commit that is not the commit of
+    the release its version comment names, names a tag the source does not have, or has no version
+    comment. WF-01 accepts any 40-hex commit of the approved source at pull request time, so this is
+    where an unreleased harness commit is refused (3.3.0 final fix B-02, R1-I4: a red nightly, never
+    a backlog warning). A tag lookup that failed is ERROR, never PASS."""
     pins: dict[tuple[str, str], str] = {}
     prefix = f"{source.lower()}/.github/workflows/"
     for f in _workflow_files(repo):
@@ -907,8 +909,8 @@ def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
         vm = _VCOMMENT.match(comment)
         base = {"id": "harness-pin", "name": rel, "file": rel}
         if not vm:
-            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} without a '# vX.Y.Z' comment: "
-                                                          "cannot tell whether it is a release"})
+            rows.append({**base, "state": "FAIL", "note": f"harness pinned at {sha[:12]} without a '# vX.Y.Z' comment: "
+                                                          "cannot tell whether it is a release; pin a release commit with its version comment"})
             continue
         tag = f"v{vm.group(1)}"
         if tag not in seen:
@@ -918,11 +920,12 @@ def caller_pin_rows(lk: Lookups, repo: Path, source: str) -> list[dict]:
                 seen[tag] = (None, type(exc).__name__)
         commit, problem = seen[tag]
         if problem == "missing":
-            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', but {source} has no tag {tag}"})
+            rows.append({**base, "state": "FAIL", "note": f"harness pinned at {sha[:12]} '# {comment}', but {source} has no tag {tag}: "
+                                                          "not a release"})
         elif problem:
             rows.append({**base, "state": "ERROR", "note": f"could not read tag {tag} of {source}: {problem}"})
         elif commit != sha:
-            rows.append({**base, "state": "WARN", "note": f"harness pinned at {sha[:12]} '# {comment}', which is not the "
+            rows.append({**base, "state": "FAIL", "note": f"harness pinned at {sha[:12]} '# {comment}', which is not the "
                                                           f"{tag} release commit ({commit[:12]}): pin the release commit"})
     return rows
 
@@ -1015,6 +1018,8 @@ def hx_versions(repo: Path, repo_name: str, lk: Lookups, now: datetime, cfg: dic
             reasons.append("update_job_missed")
         if any(r in rep.components and r["state"] == "FAIL" for r in fails):
             reasons.append("security_fix_waiting")
+        if any(r in rep.callers and r.get("id") == "harness-pin" for r in fails):
+            reasons.append("harness_pin_not_release")
         if rep.inventory:
             reasons.append("inventory_drift")
         detail = "; ".join([label(r) for r in fails[:6]] + rep.inventory[:4]) + error_note

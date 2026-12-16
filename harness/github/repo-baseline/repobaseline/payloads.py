@@ -5,6 +5,7 @@ Nothing here touches the network, so all of it is unit tested.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -202,8 +203,9 @@ def branch_ruleset_rules(cfg: dict, ctx: Context | None = None) -> list[dict]:
         "parameters": {
             "strict_required_status_checks_policy": br["strict_status_checks"],
             "do_not_enforce_on_create": False,
-            # Bound to GitHub Actions: a status of the same name from any other app or a
-            # commit-status API call does not satisfy the rule.
+            # Bound to GitHub Actions (15368): a check of the same name from any other app does not
+            # satisfy the rule. A check run or commit status posted with a workflow job's own token
+            # does (it belongs to this app); see config.GITHUB_ACTIONS_APP_ID for what stops that.
             "required_status_checks": [{"context": c, "integration_id": br["status_checks_integration_id"]}
                                        for c in br["required_status_checks"]],
         },
@@ -233,6 +235,8 @@ def branch_ruleset_payload(cfg: dict, ctx: Context | None = None) -> dict:
 
 
 def tag_ruleset_rules(cfg: dict) -> list[dict]:
+    """The release-tag protection ruleset: update, deletion, force push. Never creation (that is the
+    creation ruleset, which may have a bypass)."""
     tr = cfg["tag_ruleset"]
     rules: list[dict] = []
     if tr["block_update"]:
@@ -241,8 +245,6 @@ def tag_ruleset_rules(cfg: dict) -> list[dict]:
         rules.append({"type": "deletion"})
     if tr["block_force_push"]:
         rules.append({"type": "non_fast_forward"})
-    if tr["restrict_creation"]:
-        rules.append({"type": "creation"})
     return rules
 
 
@@ -251,23 +253,38 @@ ADMIN_ROLE_ID = 5
 ADMIN_BYPASS = {"actor_id": ADMIN_ROLE_ID, "actor_type": "RepositoryRole", "bypass_mode": "always"}
 
 
-def tag_bypass_actors(cfg: dict) -> list[dict]:
-    """Only the Repository admin role, and only with tag_ruleset.admin_bypass. The branch ruleset
-    never has a bypass actor (the floor)."""
-    return [dict(ADMIN_BYPASS)] if cfg["tag_ruleset"]["admin_bypass"] else []
+def _tag_conditions(cfg: dict) -> dict:
+    return {"ref_name": {"include": [f"refs/tags/{p}" for p in cfg["tag_ruleset"]["patterns"]], "exclude": []}}
 
 
 def tag_ruleset_payload(cfg: dict) -> dict:
-    tr = cfg["tag_ruleset"]
+    """Release tags cannot be moved, deleted or force-pushed, by anyone: no bypass actor, ever (3.3.0
+    final round, R2-I4: a bypass actor covers every rule of its ruleset, so the admin bypass that
+    creation needs lives in tag_creation_ruleset_payload)."""
     return {
-        "name": tr["name"],
+        "name": cfg["tag_ruleset"]["name"],
         "target": "tag",
         "enforcement": "active",
-        "bypass_actors": tag_bypass_actors(cfg),
-        "conditions": {
-            "ref_name": {"include": [f"refs/tags/{p}" for p in tr["patterns"]], "exclude": []}
-        },
+        "bypass_actors": [],
+        "conditions": _tag_conditions(cfg),
         "rules": tag_ruleset_rules(cfg),
+    }
+
+
+def tag_creation_ruleset_payload(cfg: dict) -> dict | None:
+    """With restrict_creation: who may create a release tag. Its only rule is creation; with
+    admin_bypass the Repository admin role is its only bypass actor (nobody else creates v* tags).
+    None without restrict_creation."""
+    tr = cfg["tag_ruleset"]
+    if not tr["restrict_creation"]:
+        return None
+    return {
+        "name": tr["creation_name"],
+        "target": "tag",
+        "enforcement": "active",
+        "bypass_actors": [dict(ADMIN_BYPASS)] if tr["admin_bypass"] else [],
+        "conditions": _tag_conditions(cfg),
+        "rules": [{"type": "creation"}],
     }
 
 
@@ -408,11 +425,13 @@ def read_oidc_subject_prefix(runner, owner: str, repo: str) -> tuple[str, str]:
 
 def fic_name(owner: str, repo: str, environment: str) -> str:
     """Federated credential name: github-<owner>-<repo>-<environment>, every character other than
-    a letter, digit, - or _ replaced by -, at most 120 characters. The same as fic_name() in
+    a letter, digit, - or _ replaced by -, the first 110 characters, then - and 8 characters of a sha256 of
+    lower(owner/repo):environment, so a-b/c and a/b-c never share a name (3.3.0 final, R3-18). The same as fic_name() in
     harness/azure/setup.sh, so the credential this prints is the one setup.sh creates (one per repo
     and environment, so several repos can share one managed identity)."""
     raw = f"{owner}-{repo}-{environment}"
-    return ("github-" + re.sub(r"[^A-Za-z0-9_-]", "-", raw))[:120]
+    h = hashlib.sha256(f"{owner}/{repo}".lower().encode() + b":" + environment.encode()).hexdigest()[:8]
+    return ("github-" + re.sub(r"[^A-Za-z0-9_-]", "-", raw))[:110] + "-" + h
 
 
 def oidc_subjects(cfg: dict, ctx: Context, prefix: str | None = None) -> list[FederatedCredential]:

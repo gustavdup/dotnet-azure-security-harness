@@ -271,7 +271,7 @@
    "id": 4,
    "type": "stat",
    "title": "Open page alerts",
-   "description": "Alerts that paged the on-duty person and are still open (last 90 days, whatever the time range). Click: Azure Monitor alerts.",
+   "description": "Alerts that paged the on-duty person and are still open: the newest row of the alert, whatever its route (a Resolved row is sent with route teams), is Open (last 90 days, whatever the time range). Click: Azure Monitor alerts.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -291,7 +291,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"alert\" and route == \"page\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state) by dedup_key\n| where state == \"Open\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\"",
+      "query": "HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, state), paged = countif(route == \"page\") by dedup_key\n| where paged > 0 and state == \"Open\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade\"",
       "resources": [
        "$workspace"
       ],

@@ -390,7 +390,7 @@ def test_no_job_that_runs_dotnet_holds_a_secret_or_an_identity():
 
 def test_nightly_takes_est06_only_with_the_rescan_digest():
     wf = _wf(WORKFLOWS / "nightly-estate.yml")
-    assert wf["jobs"]["rescan"]["permissions"] == {"contents": "read"}
+    assert wf["jobs"]["rescan"]["permissions"] == {"contents": "read", "packages": "read"}
     assert "rescan" in wf["jobs"]["estate"]["needs"] and wf["jobs"]["estate"]["if"] == "always()"
     take = next(s for s in wf["jobs"]["estate"]["steps"] if str(s.get("name", "")).startswith("EST-06 (taken only"))
     assert "needs.rescan.outputs.results-digest" in str(take["env"]) and "ERROR rescan_result_missing" in take["run"]

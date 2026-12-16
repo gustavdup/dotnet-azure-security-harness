@@ -72,6 +72,12 @@ param healthDashboardName string = '${dashboardName}-health'
 #disable-next-line BCP335 // a dashboardName over 21 characters needs this name set (the deploy says so)
 param activityDashboardName string = '${dashboardName}-activity'
 
+@description('Repos (OWNER/REPO) connected to this install. setup.sh fills it from GITHUB_REPO and the federated credentials on the GitHub identity. The missed-run rules report a listed repo that sent no row in their 2-day window, so a repo that stays silent keeps its alert; a repo that is not listed is still watched from its first row on, until it has been silent for 2 days.')
+param expectedRepos array = []
+
+@description('Repos (OWNER/REPO) whose advisory watch runs once a day, not every 4 hours: the harness repo itself, when it is connected. Its watch-missed limit and its Grafana freshness limit are 30 hours instead of 10. setup.sh: DAILY_WATCH_REPOS.')
+param dailyWatchRepos array = []
+
 param tags object = {
   workload: 'security-harness'
   'harness-install': installStem
@@ -194,8 +200,8 @@ var columns = [
   { name: 'workflow_file', type: 'string' }
   { name: 'attempt', type: 'int' }
   { name: 'update_group', type: 'string' }
-  // 3.3.0: the nightly collectors (harnesslib/collect.py). Additive only; the schema level stays 2.
-  // A row from a collector reaching an older stream loses only these columns.
+  // 3.3.0: the nightly collectors (harnesslib/collect.py). With the ERROR rename and payload 2.0
+  // they make schema 3 (output schemaVersion below). A row reaching an older stream loses only these columns.
   { name: 'started_at', type: 'datetime' }
   { name: 'opened_at', type: 'datetime' }
   { name: 'merged_at', type: 'datetime' }
@@ -283,6 +289,7 @@ module dashboard '../grafana/dashboard.bicep' = {
     dashboardName: dashboardName
     healthDashboardName: healthDashboardName
     activityDashboardName: activityDashboardName
+    dailyWatchRepos: dailyWatchRepos
     tags: tags
   }
   dependsOn: [ table ]
@@ -295,12 +302,16 @@ module dashboard '../grafana/dashboard.bicep' = {
 // ingested since the last run, over a 2-hour window, so a late row is still caught once. They are
 // stateless: every new row alerts.
 //
-// Missed-run rules run every hour. Azure only accepts windows of 5, 10, 15, 30, 45, 60, 120, 180,
-// 240, 300, 360, 720, 1440 or 2880 minutes, and a rule's query cannot see rows older than its
-// window, so each window is the first allowed value at or above the query's lookback (10 hours:
-// 12 hours; 26 hours: 2 days). They are stateful (autoMitigate): one alert when the workflow goes
-// quiet, resolved by itself when its next row arrives, no repeat every hour.
-// Before a workflow's first row ever arrives (a new install, or GitHub not connected yet) its
+// Missed-run rules run every hour, per repo (3.3.0 final, R3-2): one repo that keeps sending rows
+// no longer hides another that stopped. Azure only accepts windows of 5, 10, 15, 30, 45, 60, 120,
+// 180, 240, 300, 360, 720, 1440 or 2880 minutes, and a rule's query cannot see rows older than its
+// window, so both use the longest, 2 days: the newest check row per repo in that window, against
+// the repo's limit (watch 10 hours, or 30 for a repo in dailyWatchRepos; nightly 26 hours). A repo
+// with no row at all in the window is reported only when it is in expectedRepos (setup.sh fills
+// it); a repo added with --add-repo is in that list from the next full setup run, and until then
+// its alert resolves after 2 days of silence. They are stateful (autoMitigate) and split by repo:
+// one alert per repo when it goes quiet, resolved by itself when its next row arrives.
+// Before a listed repo's first row ever arrives (a new install, or GitHub not connected yet) its
 // missed-run rule fires once and stays fired until that first row. Set missedRunRulesEnabled to
 // false until part E is done if you do not want that alert.
 // Overdue rules run every hour over 2 days and alert once per item (see overdueBase).
@@ -318,14 +329,21 @@ var freq = 'PT${evaluationFrequencyMinutes}M'
 var overlapMinutes = 5
 var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'
 
-// Overdue items (vuln_alert and finding_issue rows, schema 2) carry a due date and a stable
-// dedup_key; the collectors send a fresh snapshot row per open item every 4 hours (finding issues
-// nightly). Rows are append-only, so the rule looks at the latest row per item, keeps it only when
+// Overdue items (vuln_alert rows from EST-07 each night, advisory_item rows from each advisory
+// watch run; finding_issue has a column and no producer yet) carry a due date and a stable
+// dedup_key, and are sent again as a fresh snapshot row while the item is open. Rows are append-only, so the rule looks at the latest row per item, keeps it only when
 // it is still Open and past due, and alerts when the first row that was already past due when it
 // was written arrived in the last hour: one alert per item when it becomes overdue, none on the
 // following snapshots. It depends on those re-sent snapshots: a 2-day window is the longest Azure
 // allows for an hourly rule.
 var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due) | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated | summarize arg_max(TimeGenerated, state, due, kev, RecordType, severity, package, ghsa, advisory_id, check_id, issue_number), first_overdue = minif(ingested, overdue_when_sent) by repo, dedup_key | where state == "Open" and due < now() and first_overdue > ago(${60 + overlapMinutes}m)'
+
+// Missed-run rules (3.3.0 final, R3-2): the newest check row of a workflow per repo in 2 days, plus
+// every expected repo with no row (repo names in lower case, as GitHub ignores case); kept when
+// that is older than the repo's limit in hours. Each rule ends with a TimeGenerated column, which a
+// log alert split by a dimension may bin on.
+var expectedList = string(expectedRepos)
+var dailyList = string(dailyWatchRepos)
 
 var rules = [
   {
@@ -347,10 +365,11 @@ var rules = [
     display: 'Security harness: advisory watch has not run for 10 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where RecordType == "check" and workflow == "advisory-watch" and TimeGenerated > ago(10h) | summarize n = count() | where n == 0'
-    window: 'PT12H'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "advisory-watch" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
+    window: 'P2D'
     frequency: 'PT1H'
     stateful: true
+    byRepo: true
     enabled: missedRunRulesEnabled
     deploy: true
   }
@@ -360,10 +379,11 @@ var rules = [
     display: 'Security harness: nightly check has not run for 26 hours'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where RecordType == "check" and workflow == "nightly-estate" and TimeGenerated > ago(26h) | summarize n = count() | where n == 0'
+    query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "nightly-estate" and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: true
+    byRepo: true
     enabled: missedRunRulesEnabled
     deploy: true
   }
@@ -376,13 +396,15 @@ var rules = [
     // can never keep it (or any other rule) quiet, and it goes to the notify group, never a page.
     // Fires once per run: when its workflow_run row first arrives (the window overlaps). Push runs
     // are never cancelled by concurrency (pr-gate.yml), so a missing result is never a superseded
-    // run. Seen after the next nightly (collect-runs), so within a day of the push.
+    // run. Seen after the next nightly (collect-runs), so within a day of the push; a run started up
+    // to 47 hours ago still counts (3.3.0 final, R3-15), so its row arriving one missed collector
+    // night late is caught, and its check rows are still inside the 2-day window.
     legacy: 'harness-gate-result-missing'
     suffix: 'main-verdict-missing'
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(36h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
+    query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
     window: 'P2D'
     frequency: 'PT1H'
     stateful: false
@@ -408,13 +430,15 @@ var rules = [
     // A critical or high finding from the nightly or the advisory watch, the first time it is sent
     // or when it changes: notify() sends an unchanged open finding again with route "summary", and
     // a page-route finding is W-6's. pr-gate is left out: a failing main already fires the verdict
-    // rule above for the same run.
+    // rule above for the same run. 3.3.0 final (R3-11): also a scheduled check in ERROR (any
+    // severity), the first time it is sent: without it an expired reader token reached no Azure
+    // rule, and nobody at all when no Teams webhook is set.
     legacy: 'harness-alert-open'
     suffix: 'finding-opened'
-    display: 'Security harness: critical or high finding opened (notify)'
+    display: 'Security harness: critical or high finding opened, or a scheduled check in ERROR (notify)'
     severity: 1
     actionGroup: notifyActionGroupId
-    query: '${tableName} | where ${fresh} | where RecordType == "alert" and severity in ("critical", "high") and status == "FAIL" and state == "Open" and route == "teams" and workflow != "pr-gate" | project TimeGenerated, repo, workflow, check_id, severity, advisory_id, component_id, alert_title, run_url'
+    query: '${tableName} | where ${fresh} | where RecordType == "alert" and ((severity in ("critical", "high") and status == "FAIL") or status == "ERROR") and state == "Open" and route == "teams" and workflow != "pr-gate" | project TimeGenerated, repo, workflow, check_id, status, severity, advisory_id, component_id, alert_title, run_url'
     window: 'PT2H'
     frequency: freq
     stateful: false
@@ -465,6 +489,14 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
         {
           query: r.query
           timeAggregation: 'Count'
+          // Missed-run rules: one alert per repo, each resolved on its own (3.3.0 final, R3-2).
+          dimensions: contains(r, 'byRepo') ? [
+            {
+              name: 'repo'
+              operator: 'Include'
+              values: [ '*' ]
+            }
+          ] : []
           operator: 'GreaterThan'
           threshold: 0
           failingPeriods: {

@@ -298,8 +298,8 @@ def test_hx_versions_warns_when_the_callers_miss_the_default_branch(tmp_path):
     assert ".github/workflows/pr-gate.yml" not in {f for f, _ in V.caller_branch_problems(tmp_path, "master")}
 
 
-def test_hx_versions_warns_when_the_harness_pin_is_not_a_release_commit(tmp_path):
-    """3.2.0: WF-01 accepts any 40-hex commit of the approved source; the nightly says when the
+def test_hx_versions_fails_when_the_harness_pin_is_not_a_release_commit(tmp_path):
+    """3.2.0: WF-01 accepts any 40-hex commit of the approved source; the nightly fails when the
     pinned commit is not the commit of the release named in its version comment."""
     src, rel, other = "o/dotnet-security-harness", "a" * 40, "b" * 40
     wf = tmp_path / ".github" / "workflows"
@@ -320,7 +320,9 @@ def test_hx_versions_warns_when_the_harness_pin_is_not_a_release_commit(tmp_path
         return 404, None
     rows = {r["name"]: r for r in V.caller_pin_rows(V.Lookups(gh, None, None), tmp_path, src)}
     assert ".github/workflows/pr-gate.yml" not in rows                       # the release commit
-    assert rows[".github/workflows/nightly-estate.yml"]["state"] == "WARN"
+    assert rows[".github/workflows/nightly-estate.yml"]["state"] == "FAIL"
+    assert rows[".github/workflows/advisory-watch.yml"]["state"] == "FAIL"
+    assert rows[".github/workflows/codeql.yml"]["state"] == "FAIL"
     assert "not the v3.2.0 release commit" in rows[".github/workflows/nightly-estate.yml"]["note"]
     assert "has no tag v9.9.9" in rows[".github/workflows/advisory-watch.yml"]["note"]
     assert "without a '# vX.Y.Z' comment" in rows[".github/workflows/codeql.yml"]["note"]

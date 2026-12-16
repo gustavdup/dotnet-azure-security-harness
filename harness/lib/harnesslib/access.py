@@ -20,6 +20,13 @@ Decision (harness/README.md, "GH-ACCESS"):
   same run wins over it). The detail lists the unaccepted high entries it absorbed. The owner
   removes what is not expected, accepts every expected high entry, then commits
   `baseline_recorded_at: YYYY-MM-DD` to accepted-access.yml.
+- From the second night on the marker is required: without it the run is FAIL baseline_marker_missing
+  with the line to commit, every night until it is committed (3.3.0 final round, R1-I2/R2-I6). "Not
+  the first night" means a saved state exists OR the nightly workflow has an earlier completed run in
+  the Actions run history (Actions: read), so deleting the cache before every night does not make
+  each night a quiet first baseline. History that cannot be read, with no state and no marker, is
+  ERROR. Remaining limit: someone who can delete workflow runs as well as caches can still make a
+  night look like the first.
 - With that marker present, a category with no saved state (the cache was cleared or evicted, the
   file was not in the expected shape, or the category could not be read on the night the state was
   rebuilt) is not re-baselined (3.3.0 review M2): it is compared
@@ -58,6 +65,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import tokens
 from .scanners import Outcome
 
 CHECK_ID = "GH-ACCESS"
@@ -83,8 +91,8 @@ PERMISSION = {
     "app": "organisation permission 'Administration: read' (an organisation owner's token)",
     "runner": "repository permission 'Administration: read'",
 }
-TOKEN_HELP = ("BASELINE_TOKEN or ESTATE_READER_TOKEN: one fine-grained token with read-only Administration, "
-              "Webhooks, Variables, Secret scanning alerts, Dependabot alerts and Code scanning alerts")
+TOKEN_HELP = ("BASELINE_TOKEN or ESTATE_READER_TOKEN: one fine-grained token with read-only "
+              + tokens.READER_PERMISSIONS)
 PERSONAL_APPS = ("personal account: GitHub has no API that lists the apps installed on a personal account for a "
                  "personal access token (it needs a GitHub App user token). Review Settings > Applications > "
                  "Installed GitHub Apps by hand, or move the repo to an organisation")
@@ -423,8 +431,9 @@ def _line(e: Entry, extra: str = "") -> str:
 
 
 def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepted_raw, today: date,
-             now: datetime | None = None) -> tuple[Outcome, dict, dict]:
-    """(outcome, new state, report). Pure: no I/O."""
+             now: datetime | None = None, history: tuple[bool | None, str] = (None, "run history not read")
+             ) -> tuple[Outcome, dict, dict]:
+    """(outcome, new state, report). Pure: no I/O. history: earlier_runs() for this nightly."""
     now = now or datetime.now(timezone.utc)
     try:
         accepted, notes = load_accepted(accepted_raw, today)
@@ -445,6 +454,17 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
     # (the whole state lost or malformed, or a category that was unreadable on the night the state
     # was rebuilt) is compared with accepted-access.yml only, never quietly re-baselined.
     state_lost = marker is not None
+    # No marker although a baseline exists from an earlier night: FAIL baseline_marker_missing
+    # (decision 4 of the 3.3.0 final round: from the second night, no grace period). The date to
+    # commit is any day up to today; today is offered.
+    # The saved state lives in the Actions cache, which anyone with write access can delete before
+    # every night; so the first night is also decided by the Actions run history (an earlier
+    # completed run of this nightly means it is not the first night). Unreadable history without
+    # the marker and without a state is ERROR, never a quiet baseline.
+    earlier, history_why = history
+    marker_missing = marker is None and (bool(prev_cats) or earlier is True)
+    history_unknown = marker is None and not prev_cats and earlier is None
+    marker_day = today.isoformat()
     rep_entries = []
     infra, not_conf, partial = [], [], []
     read_kinds = []
@@ -569,13 +589,33 @@ def evaluate(cats: dict[str, Category], repo: str, meta: dict, prev_raw, accepte
         items = [f"{'HIGH' if e.severity == 'high' else 'warn'} {_line(e, extra)}" for e, extra in high + warn]
         lost_high = any(x.startswith("no saved state for ") for _, x in high)
         reason = "state_lost" if lost_high else "access_drift" if high else "access_drift_warn"
+        if marker_missing:
+            tail_s = (f"accepted-access.yml has no `baseline_recorded_at: {marker_day}` line (commit it once the "
+                      "baseline is reviewed)" + (f". {tail_s}" if tail_s else ""))
         detail = (f"{len(high)} high, {len(warn)} warn access entries not accepted: " + "; ".join(items[:8])
                   + (f" (+{len(items) - 8} more)" if len(items) > 8 else "") + (f". {tail_s}" if tail_s else ""))
         bad_kinds = {e.kind for e, _ in high + warn}
         passed = sum(1 for k in read_kinds if k not in bad_kinds)
         return (Outcome("FAIL", reason, passed, max(total, 1), new_findings=len(high), backlog_findings=len(warn),
                         detail=detail, findings=findings), new_state, report)
-    if infra:
+    if marker_missing:
+        # A baseline was recorded on an earlier night (a saved state exists) and the reviewed marker is
+        # still not committed: never a pass (3.3.0 R1-I2/R2-I6). Without the marker a deleted cache
+        # would turn new access into a quiet baseline.
+        line = f"baseline_recorded_at: {marker_day}"
+        why = "a saved state exists" if prev_cats else f"no saved state, but {history_why} (the cache was cleared?)"
+        msg = (f"accepted-access.yml has no `{line}` line: not the first night ({why}) and nothing reviewed says a "
+               "baseline was recorded, so a deleted cache would re-baseline new access quietly. Review the baseline "
+               f"(access.json), accept every expected high entry, then commit `{line}` to accepted-access.yml")
+        passed = max(total - 1, 0)
+        return (Outcome("FAIL", "baseline_marker_missing", passed, max(total, 1), new_findings=1,
+                        detail=msg + (f". {tail_s}" if tail_s else ""),
+                        findings=[{"file": None, "line": None, "rule": "baseline_marker_missing", "severity": "high",
+                                   "message": msg}]), new_state, report)
+    if infra or history_unknown:
+        if history_unknown:
+            tail_s = (f"no saved state and no baseline_recorded_at, and {history_why}: cannot tell a first night "
+                      "from a deleted cache" + (f". {tail_s}" if tail_s else ""))
         return Outcome("ERROR", "token_cannot_read", detail=tail_s), new_state, report
     if lost_kinds:
         # Nothing unaccepted and high, but the state was lost: said once, never a quiet pass.
@@ -595,14 +635,40 @@ def _entry_dict(e: Entry) -> dict:
             **({"note": e.note} if e.note else {})}
 
 
-def run(gh_pages, repo: str, prev_raw, accepted_raw, today: date, now: datetime | None = None) -> tuple[Outcome, dict | None, dict]:
+def workflow_file(workflow_ref: str) -> str:
+    """The nightly's workflow file name from GITHUB_WORKFLOW_REF (owner/repo/.github/workflows/<file>@<ref>),
+    "" when it is not one."""
+    path = (workflow_ref or "").split("@", 1)[0]
+    m = re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/([A-Za-z0-9_.-]+\.ya?ml)", path)
+    return m.group(1) if m else ""
+
+
+def earlier_runs(gh_pages, repo: str, workflow: str, run_id: str = "") -> tuple[bool | None, str]:
+    """Has this nightly workflow finished a run before this one? (3.3.0 final round: the Actions run
+    history, which a cache delete does not touch, decides whether a missing state may be the first
+    night.) (True|False, why) or (None, why) when it cannot be read. A cancelled or skipped run does
+    not count. Repository permission Actions: read."""
+    if not workflow:
+        return None, "the nightly's workflow file is not known (GITHUB_WORKFLOW_REF)"
+    code, body, _ = gh_pages(f"/repos/{repo}/actions/workflows/{workflow}/runs?status=completed&per_page=20")
+    if code != 200 or not isinstance(body, dict) or not isinstance(body.get("workflow_runs"), list):
+        return None, (f"cannot read the run history of {workflow}: HTTP {code}; the token needs the repository "
+                      "permission 'Actions: read'")
+    done = [r for r in body["workflow_runs"] if isinstance(r, dict) and str(r.get("id")) != str(run_id)
+            and r.get("conclusion") not in (None, "cancelled", "skipped")]
+    return bool(done), f"{len(done)} earlier completed run(s) of {workflow}"
+
+
+def run(gh_pages, repo: str, prev_raw, accepted_raw, today: date, now: datetime | None = None,
+        workflow: str = "", run_id: str = "") -> tuple[Outcome, dict | None, dict]:
     """Read and decide. The state is None when nothing may be saved (the repo itself was unreadable)."""
     code, meta, _ = gh_pages(f"/repos/{repo}")
     if code != 200 or not isinstance(meta, dict):
         return (Outcome("ERROR", "token_cannot_read", detail=f"cannot read {repo}: HTTP {code}; {TOKEN_HELP}"),
                 None, {"repository": repo, "error": f"HTTP {code}"})
     cats = inventory(gh_pages, repo, meta)
-    return evaluate(cats, repo, meta, prev_raw, accepted_raw, today, now)
+    history = earlier_runs(gh_pages, repo, workflow, run_id)
+    return evaluate(cats, repo, meta, prev_raw, accepted_raw, today, now, history=history)
 
 
 # --------------------------------------------------------------------------- Azure rows
@@ -676,7 +742,9 @@ def main(argv=None) -> int:
             acc = yaml.safe_load(acc_path.read_text(encoding="utf-8")) if acc_path.exists() else None
         except (OSError, yaml.YAMLError) as exc:
             return Outcome("ERROR", "configuration_error", detail=f"accepted-access.yml unreadable: {type(exc).__name__}")
-        o, st, rep = run(lambda p: M.gh_get_page(p, reader), repo, prev, acc, M._today())
+        o, st, rep = run(lambda p: M.gh_get_page(p, reader), repo, prev, acc, M._today(),
+                         workflow=workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", "")),
+                         run_id=os.environ.get("GITHUB_RUN_ID", ""))
         if st is not None:
             state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = state_path.with_suffix(".tmp")

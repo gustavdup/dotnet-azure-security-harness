@@ -282,10 +282,13 @@ def test_every_column_link_is_a_real_data_link_opening_a_new_tab():
 
 
 def test_multi_value_variables_send_all_for_contains():
+    n = 0
     for d in DASHES.values():
         for v in d["templating"]["list"]:
             if v.get("multi"):
+                n += 1
                 assert v["includeAll"] and v["allValue"] == "all", v["name"]
+    assert n >= len(DASHES), "no multi-value variable found: the test would pass on nothing"
 
 
 def test_colours_are_value_mappings_never_green_by_default():
@@ -353,18 +356,18 @@ def test_heartbeat_takes_result_from_the_latest_run_per_repo():
 # ---------------------------------------------------------------------------------------------- setup.sh
 
 def test_setup_dry_run_plans_three_dashboards(tmp_path):
-    from test_layout import _setup
+    from test_layout import _deploys, _setup
     p, calls, _ = _setup(tmp_path, "--dry-run")
     assert p.returncode == 0, p.stdout + p.stderr
     assert '"security-harness", "security-harness-health", "security-harness-activity"' in p.stdout
-    assert "az deployment" not in calls
+    assert not _deploys(calls)
     p, calls, _ = _setup(tmp_path, "--only", "dashboard", "--dry-run")
     assert p.returncode == 0 and "security-harness-health and security-harness-activity" in p.stdout
-    assert "az deployment" not in calls
+    assert not _deploys(calls)
 
 
 def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
-    from test_layout import _setup
+    from test_layout import _deploys, _setup
     p, calls, _ = _setup(tmp_path, "--only", "dashboard")
     assert p.returncode == 0, p.stdout + p.stderr
     assert ("dashboardName=security-harness healthDashboardName=security-harness-health "
@@ -374,9 +377,9 @@ def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
 
 
 def test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names(tmp_path):
-    from test_layout import _setup
+    from test_layout import _deploys, _setup
     p, calls, _ = _setup(tmp_path, "--dry-run", extra="DASHBOARD_NAME='a-dashboard-name-of-25-ch'\n")
-    assert p.returncode != 0 and "over 30 characters" in p.stderr and "az deployment" not in calls
+    assert p.returncode != 0 and "over 30 characters" in p.stderr and not _deploys(calls)
 
 
 def test_setup_teardown_selects_all_three_dashboards():

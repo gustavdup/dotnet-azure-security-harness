@@ -1,11 +1,13 @@
-"""GHCR housekeeping for the harness repo: delete old `ci-<commit>` images (3.2.0).
+"""GHCR housekeeping for the harness repo: delete old `ci-<commit>` and `rc-<commit>` images (3.2.0).
 
 The harness repo's gate pushes ghcr.io/<owner>/<repo>:ci-<commit> for every pull request commit
-(.github/workflows/gate.yml). Those images are only needed while the pull request is open. This
-module picks the package versions that are safe to delete:
+(.github/workflows/gate.yml). Those images are only needed while the pull request is open. The
+release build pushes rc-<commit> first and adds the release tag (3.3.0) to the same version only at
+the end (.github/workflows/release.yml); an rc-<commit> without a release tag is a build that
+stopped before its last step. This module picks the package versions that are safe to delete:
 
-- every tag of the version is ci-<40 hex> (a version that also carries a release tag such as 3.2.0
-  is never touched: deleting a version deletes all of its tags);
+- every tag of the version is ci-<40 hex> or rc-<40 hex> (a version that also carries a release tag
+  such as 3.2.0 is never touched: deleting a version deletes all of its tags);
 - it has at least one tag (untagged versions may be the platform children of a multi-arch index);
 - it is older than min_age_days;
 - its digest is not pinned by any release (the digests in the v* tags' workflows).
@@ -33,7 +35,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-CI_TAG = re.compile(r"^ci-[0-9a-f]{40}$")
+CI_TAG = re.compile(r"^(ci|rc)-[0-9a-f]{40}$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 
@@ -168,7 +170,7 @@ def main(argv=None) -> int:
         page += 1
     picks = deletable(versions, protected, datetime.now(timezone.utc), a.min_age_days)
     print(f"{len(versions)} versions, {len(protected)} release digests protected, "
-          f"{len(picks)} ci-* versions older than {a.min_age_days} days{'' if a.apply else ' (dry run: nothing deleted)'}")
+          f"{len(picks)} ci-*/rc-* versions older than {a.min_age_days} days{'' if a.apply else ' (dry run: nothing deleted)'}")
     failed = 0
     for v in picks:
         tags = ",".join(v["metadata"]["container"]["tags"])
