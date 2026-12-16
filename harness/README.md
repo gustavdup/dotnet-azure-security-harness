@@ -17,7 +17,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `nightly-estate` | 00:23 UTC (02:23 SAST; off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Nothing while every update job's `auto_merge` is `off` (the default). Otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > full-scan > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
-| `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Deletes them only when run by hand with `apply`, or when the repo variable `HARNESS_GHCR_CLEANUP` is `apply`. Needs this repo to have the Admin role on the package. An old package under another name is not touched: delete it in its package settings. | No |
+| `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
 | `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 ### What each check protects against
@@ -1069,6 +1069,25 @@ allow access from repositories in the organisation (so callers can use the reusa
 in the harness package settings on GitHub Packages, Manage Actions access, add each product repo
 with Read (the callers grant `packages: read`). While this repo is public the package can be
 public and neither step is needed.
+
+<a id="ghcr-housekeeping"></a>
+**Package roles and housekeeping.** In the harness package settings, Manage Actions access, give
+this repo the **Write** role: the gate pushes `ci-<commit>` images and the release pushes
+`:X.Y.Z`. Do not give it Admin. With Admin, the job token of any workflow on any branch of this
+repo can delete package versions, a released image included, and every product repo on that
+release then fails at the image pull.
+
+The weekly `ghcr-cleanup` workflow only lists the `ci-<commit>` versions that may go. It stops
+(exit 2) when the release digests it protects are not complete: a `v*` tag missing from the
+checkout, a tag that pins no image digest, or a tag list it cannot read. The package admin deletes
+the listed versions from a laptop, with their own token, from a clone with every tag fetched:
+
+```sh
+git fetch origin --tags
+gh auth refresh -s read:packages,delete:packages
+GH_TOKEN=$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.ghcr --owner OWNER \
+  --package dotnet-security-harness --repo OWNER/dotnet-security-harness --git . --apply
+```
 
 ### Installing in a product repo
 
