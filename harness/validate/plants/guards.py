@@ -188,14 +188,16 @@ def plants(tree: str):
     for label, widen in (("write-all", "permissions: write-all\n"), ("checks-write", "permissions:\n  contents: read\n  checks: write\n"),
                          ("statuses-write", "permissions:\n  statuses: write\n")):
         r = child(tree, "wf01", [widen])
-        add(f"B-01 top-level {label} after a baselined contents: read", "plant", r.get("wf01") == "FAIL", json.dumps(r)[:220])
+        add(f"B-01 top-level {label} after a baselined contents: read", "plant",
+            r.get("wf01") == "FAIL" and "named 'Final verdict'" in r.get("detail", ""), json.dumps(r)[:220])
     r = child(tree, "wf01", ["permissions:\n  contents: read\n"])
     add("B-01 control: unchanged contents: read", "control", r.get("wf01") == "PASS", json.dumps(r)[:220])
 
     # B-02: a caller at a non-release commit must turn the nightly red (a new finding, not backlog).
     for label, sha, c in (("commit is not the tag's", OTHER, "v3.3.0"), ("tag does not exist", REL, "v9.9.9"), ("no version comment", REL, "main")):
         r = child(tree, "pin", [sha, c])
-        add(f"B-02 harness pin, {label}", "plant", r.get("new", 0) >= 1 and r.get("status") == "FAIL", json.dumps(r)[:220])
+        add(f"B-02 harness pin, {label}", "plant", r.get("new", 0) >= 1 and (r.get("status"), r.get("reason")) == ("FAIL", "harness_pin_not_release"),
+            json.dumps(r)[:220])
     r = child(tree, "pin", [REL, "v3.3.0"])
     # (The fake API serves no release list or Dependabot runs, so other rows are ERROR on every tree.)
     add("B-02 control: the release commit", "control", r.get("pin_states") == [] and r.get("new") == 0, json.dumps(r)[:220])
@@ -229,9 +231,11 @@ def plants(tree: str):
 
     # B-05: deployment slots.
     r = child(tree, "slot", [SITE])
-    add("B-05 basic auth: a slot with no policies", "plant", r.get("status") in ("FAIL", "ERROR"), json.dumps(r)[:220])
+    add("B-05 basic auth: a slot with no policies", "plant", (r.get("status"), r.get("reason")) == ("FAIL", "basic_auth_publishing_enabled")
+        and "slot: no basicPublishingCredentialsPolicies 'scm'" in r.get("detail", ""), json.dumps(r)[:220])
     r = child(tree, "slot", [SITE + SLOTPOL.format(n="scm", a="true") + SLOTPOL.format(n="ftp", a="false")])
-    add("B-05 basic auth: a slot with allow: true", "plant", r.get("status") in ("FAIL", "ERROR"), json.dumps(r)[:220])
+    add("B-05 basic auth: a slot with allow: true", "plant", (r.get("status"), r.get("reason")) == ("FAIL", "basic_auth_publishing_enabled")
+        and "basic publishing is not disabled" in r.get("detail", ""), json.dumps(r)[:220])
     r = child(tree, "slot", [SITE.split("resource slot")[0]])
     add("B-05 control: a site with both policies off, no slot", "control", r.get("status") == "PASS", json.dumps(r)[:220])
     r = child(tree, "slot", [SITE + SLOTPOL.format(n="scm", a="false") + SLOTPOL.format(n="ftp", a="false")])
