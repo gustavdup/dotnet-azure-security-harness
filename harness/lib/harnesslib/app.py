@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .policy import PolicyError, load_yaml
+from .result import _SAFE as _CONTROL
 
 # How messages name the file: a product repo keeps it in its settings folder.
 APP_YML = ".harness/app.yml (harness/config/app.yml in the harness repo)"
@@ -55,6 +56,11 @@ class App:
 
 def _clean(key: str, value) -> str:
     v = str(value if value is not None else "").strip().replace("\\", "/")
+    # A value goes into $GITHUB_ENV as NAME=value (setup-job.sh): a line break or any other control
+    # character would start a line of its own choosing there, such as PYTHONPATH or BASH_ENV (3.3.0
+    # final fix R1-B2). A deny set, not an allow set, so a path with accents or spaces still works.
+    if _CONTROL.search(v):
+        raise PolicyError(f"{APP_YML}: {key} holds a line break or another control character: {v!r}")
     p = PurePosixPath(v) if v else PurePosixPath(".")
     if p.is_absolute() or ".." in p.parts:
         raise PolicyError(f"{APP_YML}: {key} must be a path inside the repo, not {v!r}")
@@ -111,7 +117,7 @@ def load(repo: Path, config_dir: Path | None = None) -> App:
                # global.json may be missing: that is PR-09's finding, not a configuration error.
                global_json=_join(root, _clean("global_json", data["global_json"])),
                nuget_config=_join(root, nuget) if nuget else "",
-               infra_dir="" if str(data["infra_dir"]).strip().lower() == "none"
+               infra_dir="" if _clean("infra_dir", data["infra_dir"]).lower() == "none"
                else _join(root, _clean("infra_dir", data["infra_dir"])),
                test_globs=[str(g) for g in globs], security_test_projects=[str(p) for p in pats],
                anonymous_allowlist_file=_join(root, allow) if allow else "",
