@@ -135,8 +135,7 @@ def check_owners(runner, owner_name: str, repo: str, a: Answers) -> tuple[list[s
             if not t.ok:
                 errors.append(f"{who}: team not found (HTTP {t.status})")
                 continue
-            r = runner.get(f"orgs/{t_org}/teams/{slug}/repos/{owner_name}/{repo}")
-            perms = (r.data or {}).get("permissions") or {} if r.ok else {}
+            perms = team_repo_permissions(runner, t_org, slug, owner_name, repo)
             if not (perms.get("push") or perms.get("maintain") or perms.get("admin")):
                 errors.append(f"{who}: the team has no write access to {owner_name}/{repo}; its review would not count")
             mem = runner.get(f"orgs/{t_org}/teams/{slug}/members?per_page=100")
@@ -276,9 +275,56 @@ BUILD_FILE_PATTERNS = (
 HOOK_PATTERNS = ("/.githooks/",)
 
 
-def codeowners_block(a: Answers, settings_rel: str) -> str:
+# The media type that makes GET orgs/{org}/teams/{slug}/repos/{owner}/{repo} return the repository
+# with the team's permissions (with the default type GitHub answers 204 and no body).
+TEAM_REPO_MEDIA_TYPE = "application/vnd.github.v3.repository+json"
+
+
+def team_repo_permissions(runner, org: str, slug: str, owner: str, repo: str) -> dict:
+    """The team's permissions on owner/repo ({} when it has none or they cannot be read)."""
+    r = runner.get(f"orgs/{org}/teams/{slug}/repos/{owner}/{repo}", accept=TEAM_REPO_MEDIA_TYPE)
+    if r.ok and isinstance(r.data, dict) and r.data.get("permissions"):
+        return r.data["permissions"]
+    if r.status == 204 or (r.ok and not r.data):
+        # Access exists but the role was not returned: read it from the team's repository list.
+        lst = runner.get(f"orgs/{org}/teams/{slug}/repos?per_page=100")
+        if lst.ok and isinstance(lst.data, list):
+            for x in lst.data:
+                if str(x.get("full_name", "")).lower() == f"{owner}/{repo}".lower():
+                    return x.get("permissions") or {}
+    return {}
+
+
+_ALLOWLIST_LINE = re.compile(r"^anonymous_allowlist_file:\s*(\"[^\"]*\"|'[^']*'|[^#]*?)\s*(#.*)?$")
+
+
+def anonymous_allowlist(repo_root: Path, settings_rel: str) -> str:
+    """The anonymous-endpoint allowlist named in <settings>/app.yml (PR-05 drops every method listed
+    there), as a repo-relative path, or "" when none is set. A path that is not a plain relative
+    path is refused: it would go into CODEOWNERS."""
+    f = repo_root / settings_rel / "app.yml"
+    if not f.is_file():
+        return ""
+    for ln in f.read_text(encoding="utf-8").splitlines():
+        m = _ALLOWLIST_LINE.match(ln)
+        if m:
+            raw = m.group(1).strip("'\"")
+            if not raw:
+                return ""
+            path = raw[2:] if raw.startswith("./") else raw
+            if path.startswith("/") or ".." in path.split("/") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+                raise InitError(f"{f}: anonymous_allowlist_file must be a plain repo-relative path, not {raw!r}")
+            return path
+    return ""
+
+
+def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
     both = " ".join(sorted({a.dev_lead, a.security_owner}))
-    sec = " ".join(sorted({a.dev_lead, a.security_owner}))
+    # The security owner alone owns the files that decide what the gate accepts (suppressions,
+    # rollout, alert routes, owners, baseline, baselines), so their review is required, not one of
+    # two. A security owner who is one person then cannot merge their own change to these files:
+    # use a team of two or more.
+    sec = a.security_owner
     rows = [
         ("/.github/", a.dev_lead if a.dev_lead == a.security_owner else both),
         *[(p, both) for p in BUILD_FILE_PATTERNS],
@@ -290,6 +336,9 @@ def codeowners_block(a: Answers, settings_rel: str) -> str:
         (f"/{settings_rel}/owners.yml", sec),
         (f"/{settings_rel}/baseline.toml", sec),
         (f"/{settings_rel}/baselines/", sec),
+        # M33: PR-05 drops every method listed in the anonymous-endpoint allowlist, so a new line
+        # there is an exception like a suppression: the security owner reviews it.
+        *([(f"/{allowlist}", sec)] if allowlist else []),
     ]
     body = [BEGIN, "# Later lines win in CODEOWNERS, so this block stays last."]
     body += [f"{p:<40} {o}" for p, o in rows[:1]]
@@ -313,6 +362,14 @@ def merge_codeowners(existing: str, block: str) -> str:
     return (existing.rstrip("\n") + "\n\n" if existing.strip() else "") + block
 
 
+def lines_after_block(existing: str) -> list[str]:
+    """Owner lines after the harness block. CODEOWNERS uses the last matching line, so these can
+    override the block's owners."""
+    if END not in existing:
+        return []
+    return [ln for ln in existing.split(END, 1)[1].splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+
 def replace_roles(text: str, a: Answers) -> str:
     for role, who in ((ROLE_DEV, a.dev_lead), (ROLE_SEC, a.security_owner), (ROLE_NET, a.network)):
         text = text.replace(role, who)
@@ -321,6 +378,7 @@ def replace_roles(text: str, a: Answers) -> str:
 
 def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, visibility: str,
               harness_source: str = "") -> list[Path]:
+    allow = anonymous_allowlist(repo_root, settings_rel)   # refuses a bad path before anything is written
     settings = repo_root / settings_rel
     settings.mkdir(parents=True, exist_ok=True)
     out = []
@@ -335,7 +393,11 @@ def write_all(repo_root: Path, settings_rel: str, template: str, a: Answers, vis
     out.append(settings / "owners.yml")
     co = repo_root / ".github" / "CODEOWNERS"
     co.parent.mkdir(parents=True, exist_ok=True)
-    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel)),
+    after = lines_after_block(co.read_text(encoding="utf-8")) if co.exists() else []
+    if after:
+        print(f"WARNING: {co} has {len(after)} owner line(s) after the harness block; later lines win in "
+              f"CODEOWNERS, so they can override it: {'; '.join(after[:5])}", file=sys.stderr)
+    co.write_text(merge_codeowners(co.read_text(encoding="utf-8") if co.exists() else "", codeowners_block(a, settings_rel, allow)),
                   encoding="utf-8")
     out.append(co)
     for name in ("rollout.yml", "alert-routes.yml"):

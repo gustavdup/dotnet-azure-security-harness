@@ -24,7 +24,7 @@ class Fake:
     def __init__(self, routes):
         self.routes, self.calls = routes, []
 
-    def get(self, path):
+    def get(self, path, accept=None):
         self.calls.append(path)
         r = self.routes.get(path, Response(404, {"message": "Not Found"}))
         return Response(r.status, r.data, r.error, path)
@@ -164,7 +164,7 @@ class CodeownersBlockTests(unittest.TestCase):
 
     def test_settings_rows_still_win_after_the_build_rows(self):
         self.assertEqual(self.owner_of(".harness/app.yml"), "@lead")
-        self.assertEqual(self.owner_of(".harness/suppressions.yml"), "@acme/sec @lead")
+        self.assertEqual(self.owner_of(".harness/suppressions.yml"), "@acme/sec")  # 3.3.0 M22: security owner only
         self.assertEqual(self.owner_of(".github/workflows/pr-gate.yml"), "@acme/sec @lead")
 
     def test_one_owner_for_both_roles(self):
