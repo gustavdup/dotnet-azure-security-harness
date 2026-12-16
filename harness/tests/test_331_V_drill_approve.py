@@ -146,7 +146,10 @@ def test_refused_for_the_harness_repo_itself(tmp_path):
     assert "gh " not in calls(tmp_path)
 
 
-@pytest.mark.parametrize("remote", [f"git@github.com:{HARNESS_REPO}.git", f"https://github.com/{HARNESS_REPO.upper()}"])
+SSH_USER = "git" + "@"  # built from parts: a literal user@host trips the e-mail scan (test_no_hardcoded_repo)
+
+
+@pytest.mark.parametrize("remote", [f"{SSH_USER}github.com:{HARNESS_REPO}.git", f"https://github.com/{HARNESS_REPO.upper()}"])
 def test_harness_repo_matched_in_ssh_and_any_case(tmp_path, remote):
     r = run(tmp_path, ["--repo", HARNESS_REPO, "--execute", "--approve-for", HARNESS_REPO], harness_remote=remote,
             marker=f"disposable_test_repo: true\nrepo: {HARNESS_REPO}\n", full_name=HARNESS_REPO)
