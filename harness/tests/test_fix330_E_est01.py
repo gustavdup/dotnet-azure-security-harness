@@ -22,8 +22,7 @@ def test_kev_match_absorbed_by_baseline_fails():
 def test_mixed_absorbed_and_missing_names_both():
     kev = _kev()
     keys = sorted(_all_keys(kev))
-    if len(keys) < 2:
-        return
+    assert len(keys) >= 2, "the fixture must have two KEV matches, or this test checks nothing"
     o = E.kev_sweep(kev, MANIFEST, _st(absorbed={keys[0]: "x"}), NOW, {})
     assert o.reason == "kev_match_absorbed_by_baseline" and o.new_findings == len(keys)
     assert f"{len(keys) - 1} never recorded" in o.detail
@@ -51,7 +50,8 @@ def test_zero_matches_is_error_not_pass(tmp_path):
     p = tmp_path / "m.yml"
     p.write_text(yaml.safe_dump(m))
     o = E.kev_sweep(_kev(), p, _st(), NOW, {})
-    assert (o.status, o.reason) == ("ERROR", "kev_no_matches")
+    # 3.3.0 final review F4-2: a manifest with no kev_canary at all is named first.
+    assert (o.status, o.reason) == ("ERROR", "kev_canary_missing")
 
 
 def test_canary_not_matched_is_error(tmp_path):

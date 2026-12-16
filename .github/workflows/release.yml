@@ -1,17 +1,24 @@
 # release: build, attest and publish one harness version (harness/README.md#releasing-the-harness).
 # Both steps run by hand on main, in the harness-release environment (a reviewer approves each run):
 #   build   (step 2) harnesslib.releasecheck preflight: the main commit was merged through a pull
-#           request whose "Final verdict" passed, harness/VERSION and the CHANGELOG match, and
-#           neither the v<version> tag nor the :<version> image exists (an image tag is pushed
-#           once). Then build, push, CycloneDX SBOM, attest build provenance and the SBOM (GitHub
-#           artifact attestations; harness/config/release.yml), check the image, and upload the
-#           artifact release-image-<version> (image reference and SBOM).
+#           request whose "Final verdict" passed, harness/VERSION and the CHANGELOG match, neither
+#           the v<version> tag nor the :<version> image exists (an image tag is pushed once), and
+#           harness/config/release.yml can work on this repo (attestation: required on a private
+#           repo stops here). Then build and push under the staging tag rc-<commit>, CycloneDX
+#           SBOM, attest build provenance and the SBOM (GitHub artifact attestations), check the
+#           image and verify the attestations, upload the artifact release-image-<version> (image
+#           reference and SBOM), and only as the last step add the :<version> tag to that digest.
+#           A failure before the last step leaves only rc-<commit>: fix it and run build again.
+#           Once :<version> exists the version is used; release the next patch version.
 #   publish (step 4) harnesslib.releasecheck verify v<version>: the owner's tag is that main commit
 #           plus the image pins and nothing else, the pinned image is the one the build run
-#           recorded, and its attestations verify. Then the GitHub release.
+#           recorded, and its attestations verify. Then the GitHub release, with the image
+#           reference and the SBOM attached (verify reads the reference there after the run
+#           artifact expires).
 # Step 3, the release commit and the v* tag, is the owner's: the v* tag ruleset lets only the repo
 # admin create a v* tag, and this workflow never creates or pushes one. A workflow's GITHUB_TOKEN
-# cannot change workflow files, so it could not make the pin commit anyway.
+# cannot change workflow files, so it could not make the pin commit anyway. The printed step 3
+# runs releasecheck verify on the local tag before the tag is pushed.
 name: release
 run-name: "release ${{ inputs.version }} (${{ inputs.step }})"
 
@@ -64,7 +71,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/rvenv"
           "$RUNNER_TEMP/rvenv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r harness/requirements.txt
-      - name: Preflight (reviewed commit on main, version, tag and image tag not taken)
+      - name: Preflight (reviewed commit on main, version, tag and image tag not taken, attestation possible)
         id: cfg
         env:
           VERSION: ${{ inputs.version }}
@@ -74,24 +81,25 @@ jobs:
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck preflight \
             --version "$VERSION" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck config >> "$GITHUB_OUTPUT"
-      - name: Build and push
+      - name: Build and push under the staging tag rc-<commit> (never :<version> here)
         id: push
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          staging="$image:rc-$GITHUB_SHA"
           echo "$GITHUB_REPOSITORY" > harness/SOURCE     # the approved source WF-01 checks in product repos
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
           docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$image:$VERSION" harness
-          docker push -q "$image:$VERSION"
+            -t "$staging" harness
+          docker push -q "$staging"
           docker logout ghcr.io >/dev/null
-          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$staging")
           digest="${ref#*@}"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the pushed image"; exit 1; }
-          { echo "image=$image"; echo "digest=$digest"; echo "ref=$image:$VERSION@$digest"; } >> "$GITHUB_OUTPUT"
+          { echo "image=$image"; echo "digest=$digest"; echo "staging=$staging@$digest"; echo "ref=$image:$VERSION@$digest"; } >> "$GITHUB_OUTPUT"
       - name: Syft pin (harness/images/syft/Dockerfile, updated by Dependabot like the scanner images)
         id: syft
         run: |
@@ -108,7 +116,7 @@ jobs:
           # Syft reads a saved copy of the image: no Docker socket and no network for the scanner
           # container. The image is a file tree with no package database, so the Python cataloger
           # reads harness/requirements.txt (the packages every job installs with --require-hashes).
-          docker save -o "$RUNNER_TEMP/sbom-in/image.tar" "$IMAGE:$VERSION"
+          docker save -o "$RUNNER_TEMP/sbom-in/image.tar" "$IMAGE:rc-$GITHUB_SHA"
           docker run --rm --network none -v "$RUNNER_TEMP/sbom-in:/in:ro" "$SYFT_IMAGE" docker-archive:/in/image.tar -q \
             --source-name "$IMAGE" --source-version "$VERSION" \
             --select-catalogers +python-package-cataloger -o cyclonedx-json > "$RUNNER_TEMP/release/sbom.cdx.json"
@@ -135,13 +143,20 @@ jobs:
           create-storage-record: false
       - name: Check the pushed image (pull by digest, extract, run harnesslib, verify the attestations)
         env:
+          STAGING: ${{ steps.push.outputs.staging }}
           REF: ${{ steps.push.outputs.ref }}
           ATTESTATION: ${{ steps.cfg.outputs.attestation }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          docker image rm -f "${REF%@*}" >/dev/null
-          docker pull -q "$REF"
-          cid=$(docker create "$REF")
+          docker image rm -f "${STAGING%@*}" >/dev/null
+          if ! docker pull -q "$STAGING" >/dev/null 2>&1; then
+            # A private package: pull with the job token (packages: write covers read), from a
+            # throwaway Docker config removed when the pull ends.
+            (dc=$(mktemp -d); trap 'rm -rf "$dc"' EXIT; export DOCKER_CONFIG="$dc"
+             echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+             docker pull -q "$STAGING" >/dev/null)
+          fi
+          cid=$(docker create "$STAGING")
           docker cp "$cid:/harness" "$RUNNER_TEMP/harness"
           docker rm "$cid" >/dev/null
           test "$(cat "$RUNNER_TEMP/harness/SOURCE")" = "$GITHUB_REPOSITORY"
@@ -150,7 +165,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/harness/lib" "$RUNNER_TEMP/venv/bin/python" -P -m harnesslib --help >/dev/null
           if [ "$ATTESTATION" = required ]; then
             for p in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
-              gh attestation verify "oci://$REF" --repo "$GITHUB_REPOSITORY" \
+              gh attestation verify "oci://$STAGING" --repo "$GITHUB_REPOSITORY" \
                 --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$GITHUB_SHA" \
                 --source-ref refs/heads/main --deny-self-hosted-runners --predicate-type "$p" >/dev/null
             done
@@ -165,6 +180,17 @@ jobs:
             ${{ runner.temp }}/release/sbom.cdx.json
           if-no-files-found: error
           retention-days: 90
+      - name: Add the version tag (last step; until here nothing named the version)
+        id: version_tag
+        env:
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Copies the checked manifest to :<version> and reads it back; refuses a :<version> that
+          # is another digest. From here on the version is used.
+          PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck tag-image \
+            --version "$VERSION" --digest "$DIGEST" --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"
       - name: Next step
         env:
           REF: ${{ steps.push.outputs.ref }}
@@ -179,16 +205,21 @@ jobs:
             echo
             if [ "$ATTESTATION" = required ]; then echo "Build provenance and SBOM attested."; else echo "Not attested: $REASON (harness/config/release.yml)."; fi
             echo
-            echo "Commit: \`$GITHUB_SHA\`. Step 3, by the repo admin (harness/README.md#releasing-the-harness):"
+            echo "Commit: \`$GITHUB_SHA\`. Step 3, by the repo admin (harness/README.md#releasing-the-harness)."
+            echo "One command: it stops at the first failure, and the tag is pushed only when releasecheck verify prints OK."
             echo
             echo '```sh'
-            echo "git fetch origin && git switch --detach $GITHUB_SHA"
-            echo "harness/bin/pin-image.sh $REF"
-            echo "git commit -am \"Release v$VERSION: pin the harness image\" && git tag -a v$VERSION -m v$VERSION"
-            echo "git push origin v$VERSION                # the tag only"
+            echo "git fetch origin && git switch --detach $GITHUB_SHA \\"
+            echo "  && test -z \"\$(git status --porcelain)\" \\"
+            echo "  && harness/bin/pin-image.sh $REF \\"
+            echo "  && git add .github/workflows && git commit -m \"Release v$VERSION: pin the harness image\" \\"
+            echo "  && test -z \"\$(git status --porcelain)\" && git tag -a v$VERSION -m v$VERSION \\"
+            echo "  && GH_TOKEN=\$(gh auth token) PYTHONPATH=harness/lib python3 -P -m harnesslib.releasecheck verify v$VERSION --repo $GITHUB_REPOSITORY \\"
+            echo "  && git push origin v$VERSION"
             echo "git switch main"
             echo '```'
             echo
+            echo "If it stopped: nothing was pushed. Remove a local tag with git tag -d v$VERSION, fix the cause, run it again."
             echo "Then step 4: run this workflow on main with version $VERSION and step publish."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -225,7 +256,7 @@ jobs:
           # On success it writes ref=, attestation= and reason= (the tag's harness/config/release.yml).
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck verify "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" --artifact-dir "$RUNNER_TEMP/build" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-      - name: GitHub release
+      - name: GitHub release (image reference and SBOM attached)
         env:
           VERSION: ${{ inputs.version }}
           REF: ${{ steps.verify.outputs.ref }}
@@ -237,6 +268,8 @@ jobs:
           sbom=$(find "$RUNNER_TEMP/build" -name sbom.cdx.json | head -n 1)
           [ -n "$sbom" ] || { echo "::error::the build run's SBOM is missing"; exit 1; }
           cp "$sbom" "$RUNNER_TEMP/harness-$VERSION.sbom.cdx.json"
+          # Kept with the release: releasecheck verify reads it once the run artifact has expired.
+          echo "$REF" > "$RUNNER_TEMP/harness-$VERSION.ref.txt"
           if [ "$ATTESTATION" = required ]; then
             att="Build provenance and SBOM attested by .github/workflows/release.yml (gh attestation verify, harness/README.md#verifying-a-harness-release)."
           else
@@ -244,4 +277,4 @@ jobs:
           fi
           { echo "Image: \`$REF\`"; echo; echo "$att"; } > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/harness-$VERSION.sbom.cdx.json"
+            -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/harness-$VERSION.sbom.cdx.json" "$RUNNER_TEMP/harness-$VERSION.ref.txt"

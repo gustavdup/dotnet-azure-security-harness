@@ -57,9 +57,11 @@ not_wake_up:
   - { id: W-4c, name: "No Activity Log in the workspace for 2 days: the subscription export deleted or redirected (Azure alert rule activity-log-silent, 3.3.0)", owner: "[Security owner]", first_step: "Check the subscription diagnostic setting, restore it, find who changed it. W-3 and W-4 cannot page until rows arrive again." }
 
 # GitHub side: how the notify step routes each payload.
-#   page     Teams (marked PAGE) plus a HarnessResults_CL row with page=true, which the Azure
-#            alert rule sends to ag-harness-page (with escalation). Without Azure there is no
-#            SMS, no voice and no escalation: a page is a Teams post only.
+#   page     Teams (marked PAGE) plus a HarnessResults_CL row with route "page", which the Azure
+#            alert rule sends to ag-harness-page (with escalation); a repeat of an open alert that
+#            Azure already took has route "summary" (page=true stays). Without Azure there is no
+#            SMS, no voice and no escalation: a page is a Teams post only, and a page that reaches
+#            no channel at all keeps the run red.
 #   teams    Teams plus a HarnessResults_CL row.
 #   summary  job summary, run archive and HarnessResults_CL only.
 github:
@@ -86,7 +88,7 @@ github:
   pass_route: summary           # a PASS is summary only, except when it resolves an open alert (teams)
   error_route: teams
   retry:
-    max_attempts: 3             # a failed Teams post is retried on the next runs; after 3 it is ERROR
+    max_attempts: 3             # a failed Teams post is retried on the next runs until Teams takes it; from the 3rd failure each run is ERROR
 
 # Advisory watch (harness/github/advisory-watch): when a match pages. Merged here from
 # paging-rules.yml in 3.3.0, so routing lives in one file. A match pages when ANY page_when rule

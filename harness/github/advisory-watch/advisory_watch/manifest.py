@@ -15,6 +15,12 @@ class ConfigError(Exception):
 
 
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# Every key a component or its match block may hold (3.3.0 final review F4-9): a misspelt key
+# (kev_products_patterns, kev_canaries, match.kev_canary) used to load without a word, so the
+# manifest silently had no KEV patterns or canary.
+COMPONENT_KEYS = {"id", "name", "vendor", "product", "version", "internet_facing", "owner", "match", "kev_canary"}
+MATCH_KEYS = {"vendors", "products", "product_patterns", "kev_product_patterns", "keywords", "cpe", "packages",
+              "github_repos", "dotnet_channel"}
 
 
 def _list(value, where: str) -> list:
@@ -38,6 +44,9 @@ def load_manifest(path: str | Path) -> list[Component]:
         where = f"components[{i}]"
         if not isinstance(raw, dict):
             raise ConfigError(f"{where} must be a mapping")
+        unknown = sorted(set(map(str, raw)) - COMPONENT_KEYS)
+        if unknown:
+            raise ConfigError(f"{where} has unknown keys {unknown} (known: {sorted(COMPONENT_KEYS)})")
         for key in ("id", "vendor", "product", "version", "internet_facing", "owner"):
             if key not in raw:
                 raise ConfigError(f"{where} is missing '{key}'")
@@ -58,6 +67,9 @@ def load_manifest(path: str | Path) -> list[Component]:
         ident = raw.get("match") or {}
         if not isinstance(ident, dict):
             raise ConfigError(f"{where}.match must be a mapping")
+        unknown = sorted(set(map(str, ident)) - MATCH_KEYS)
+        if unknown:
+            raise ConfigError(f"{where}.match has unknown keys {unknown} (known: {sorted(MATCH_KEYS)})")
         patterns = [str(p) for p in _list(ident.get("product_patterns"), f"{where}.match.product_patterns")]
         for p in patterns:
             try:
