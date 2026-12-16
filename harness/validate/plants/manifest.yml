@@ -263,6 +263,15 @@ suites:
     - P-E1
     - P-E2
     - C-E1
+  collect:
+    - "collect: forged archive, traversal member"
+    - "collect: forged archive, absolute member"
+    - "collect: forged archive, symlink member"
+    - "collect: forged archive, bomb member"
+    - "collect: forged archive writes nothing to disk"
+    - "collect: reader artifact rows cannot raise alerts"
+    - "collect: forged PASS archive on a failed run"
+    - "collect: forged PASS archive under another outer job name"
 
 known_issues:
   single-results-artifact-flat:

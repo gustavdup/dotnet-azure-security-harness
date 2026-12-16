@@ -41,9 +41,27 @@ def i9():
     steps = wf["jobs"]["watch"]["steps"]
     save = next(s for s in steps if s.get("name") == "Save watch state")
     notify = next(s for s in steps if s.get("id") == "notify")
-    gated = "steps.notify.outputs.code == '0'" in str(save.get("if"))
     runs = notify.get("if") == "always()"
-    return gated and runs, f"save-state if={save.get('if')!r}; notify if={notify.get('if')!r}"
+    if "steps.notify.outputs.code == '0'" in str(save.get("if")):
+        return runs, f"save-state if={save.get('if')!r}; notify if={notify.get('if')!r}"
+    # 3.3.0 final: one step decides (steps.<id>.outputs.save). Run that step's own script with each
+    # notify exit code: the state may be saved only after notify exit 0.
+    m = re.search(r"steps\.([\w-]+)\.outputs\.save == 'true'", str(save.get("if")))
+    gate = next((s for s in steps if m and s.get("id") == m.group(1)), None)
+    if gate is None:
+        return False, f"save-state if={save.get('if')!r}: no step decides it"
+    import os
+    import subprocess
+    saved = {}
+    with tempfile.TemporaryDirectory() as d:
+        for code in ("0", "1", "2", "3", ""):
+            out = Path(d) / f"out{code or 'unset'}"
+            env = {**{k: v for k, v in os.environ.items() if k.startswith(("PATH", "HOME"))},
+                   "NOTIFY": code, "AZ_TOKEN": "off", "WATCH_EXIT": "0", "GITHUB_OUTPUT": str(out)}
+            subprocess.run(["bash", "-e", "-c", gate["run"]], env=env, capture_output=True, text=True)
+            saved[code or "unset"] = "save=true" in (out.read_text() if out.exists() else "")
+    ok = runs and saved.get("0") and not any(v for k, v in saved.items() if k != "0")
+    return ok, f"state saved after notify exit {saved}; notify if={notify.get('if')!r}"
 
 
 def i10():
