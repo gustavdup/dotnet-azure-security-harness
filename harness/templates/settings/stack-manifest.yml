@@ -31,7 +31,7 @@ components:
     name: .NET 10 runtime and ASP.NET Core shared framework (App Service and Functions isolated)
     vendor: Microsoft
     product: .NET
-    version: unknown        # set to the patch App Service reports, e.g. "10.0.16"; nightly EST-02 checks it
+    version: unknown        # set to the patch App Service reports, e.g. "10.0.16"; nothing updates it for you
     internet_facing: true
     owner: "<dev-lead>"
     kev_canary: [CVE-2023-38180]   # KEV ".NET Core and Visual Studio"

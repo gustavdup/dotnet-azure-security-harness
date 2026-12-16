@@ -79,7 +79,7 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
     if page:
         extra += f" Pages under rule '{rule}'."
     elif notify and notify.get("escalate_if_open_hours"):
-        extra += (f" Escalates if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
+        extra += (f" Escalates (with Azure) if still open after {notify['escalate_if_open_hours']} h (rule '{notify.get('name', 'unnamed rule')}'):"
                   " record a decision (affected or not_affected) in advisory-decisions.yml to close it.")
     if adv.severity is None:
         extra += " The feed gives no severity; medium assumed."
@@ -254,7 +254,10 @@ def run(
         fs["last_attempt"] = now.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
         cache = copy.deepcopy(fs.get("cache") or {})
-        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash and not feed_baseline
+        # A baseline run reads the long history too (3.3.0 final review F4-6): it stores the new
+        # manifest hash, so skipping the read here would skip it for good. It still alerts every
+        # must-alert match and absorbs the rest by name.
+        full_history = bool(fs.get("manifest_hash")) and fs.get("manifest_hash") != manifest_hash
         ctx = FetchContext(http=http, components=components, cache=cache, baseline=feed_baseline, options=cfg.get("options") or {},
                            now=now, full_history=full_history)
         try:

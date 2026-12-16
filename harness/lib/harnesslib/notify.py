@@ -12,8 +12,14 @@ Every workflow reports through this module. Checks never talk to a channel direc
 - Every send attempt writes a delivery record: dedup_key, channel, timestamp, outcome
   (HTTP status or error), retry count. Records go to the run archive (deliveries.jsonl) and,
   when Azure is configured, to HarnessResults_CL as RecordType=delivery rows.
-- A failed Teams post stays pending in the notify state and is retried on later runs; after
-  retry.max_attempts it is a final failure and the notify result is ERROR.
+- "Open" is recorded per channel (3.3.0 final review R3-1): an alert already open with the same
+  finding is folded to the summary route only on a channel that took it. A page whose Azure row was
+  refused (HTTP error, no token, schema too old) is sent with route page again by the next run that
+  sees it, and a Teams post that keeps failing is never folded away.
+- A failed Teams post stays pending in the notify state until Teams takes it; from
+  retry.max_attempts on, every run that still cannot post it is a final failure (notify ERROR).
+- A page that reached no channel at all (no Teams post, no Azure row) is a final failure too, so
+  the advisory watch keeps the match unseen and the run red until a channel exists.
 
 Sinks: stdout (always), file (run archive, always), teams (only if TEAMS_WEBHOOK_URL is set),
 azure_monitor (only if AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID and a token are set,
@@ -98,9 +104,22 @@ class Routes:
     max_attempts: int
 
 
+ROUTE_WORDS = ("page", "teams", "summary")
+
+
+def _route_value(value, where: str) -> str:
+    if value not in ROUTE_WORDS:
+        raise P.PolicyError(f"alert-routes.yml: {where} has unknown route {value!r} (one of {', '.join(ROUTE_WORDS)})")
+    return value
+
+
 def load_routes(path: Path) -> Routes:
+    """Every route value and retry.max_attempts is checked (3.3.0 final review R3-12): a misspelt
+    route used to send every ERROR or main verdict nowhere, with no error."""
     data = P.load_yaml(path)
     g = data.get("github") or {}
+    if not isinstance(g, dict):
+        raise P.PolicyError("alert-routes.yml: github must be a mapping")
     if "notify_escalation" in g:
         # 3.3.0: the escalation is recorded once, in advisory_watch.notify_when.
         raise P.PolicyError("alert-routes.yml: github.notify_escalation was merged into advisory_watch.notify_when in 3.3.0. "
@@ -109,15 +128,32 @@ def load_routes(path: Path) -> Routes:
         raise P.PolicyError("alert-routes.yml: github.infra_route was renamed to github.error_route in 3.3.0 (could not run is "
                             "called ERROR everywhere). Rename it (see harness/templates/settings/alert-routes.yml)")
     sev = g.get("severity_route") or {}
+    if not isinstance(sev, dict):
+        raise P.PolicyError("alert-routes.yml: github.severity_route must be a mapping")
     for k, v in sev.items():
-        if v not in ("page", "teams", "summary"):
-            raise P.PolicyError(f"alert-routes.yml: severity {k} has unknown route {v!r}")
+        _route_value(v, f"github.severity_route.{k}")
+    wfr = g.get("workflow_route") or {}
+    if not isinstance(wfr, dict):
+        raise P.PolicyError("alert-routes.yml: github.workflow_route must be a mapping")
+    for wf, events in wfr.items():
+        if not isinstance(events, dict):
+            raise P.PolicyError(f"alert-routes.yml: github.workflow_route.{wf} must be a mapping of event to route")
+        for ev, v in events.items():
+            _route_value(v, f"github.workflow_route.{wf}.{ev}")
+    pass_route = _route_value(g.get("pass_route", "summary"), "github.pass_route")
+    error_route = _route_value(g.get("error_route", "teams"), "github.error_route")
+    retry = g.get("retry") or {}
+    if not isinstance(retry, dict):
+        raise P.PolicyError("alert-routes.yml: github.retry must be a mapping")
+    attempts = retry.get("max_attempts", 3)
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
+        raise P.PolicyError(f"alert-routes.yml: github.retry.max_attempts must be a whole number of at least 1, not {attempts!r}")
     return Routes(
         page_allowed_checks=set(g.get("page_allowed_checks") or []),
         page_allowed_sources=set(g.get("page_allowed_sources") or []),
-        severity_route=sev, workflow_route=g.get("workflow_route") or {},
-        pass_route=g.get("pass_route", "summary"), error_route=g.get("error_route", "teams"),
-        max_attempts=int((g.get("retry") or {}).get("max_attempts", 3)),
+        severity_route=sev, workflow_route=wfr,
+        pass_route=pass_route, error_route=error_route,
+        max_attempts=attempts,
     )
 
 
@@ -195,10 +231,26 @@ def payload_from_result(r: Result, outcome: str, check_def: P.CheckDef | None, w
 # own record when the batch failed, and the heartbeat's, which is sent after notify. They go with
 # the next run's batch, so "Delivery failures" and the Heartbeat table see all three channels.
 CARRIED_MAX = 200
+# An open alert no run has sent for this many days is dropped from the state (3.3.0 final review
+# R3-13: the file only grew). Counted from the last run that sent it, never from when it opened, so
+# an alert that is still being sent every night is never dropped and never pages again.
+OPEN_MAX_DAYS = 90
+
+
+def _status_record(p: dict) -> bool:
+    """An advisory-watch per-feed status record (dedup key <check>:<feed>:status:<run id>): a result
+    row for the dashboard, never an open alert (3.3.0 final review R3-13)."""
+    return ":status:" in p["dedup_key"]
 
 
 class NotifyState:
-    """open alerts, pending (failed) deliveries and carried delivery records, persisted with actions/cache."""
+    """open alerts, pending (failed) deliveries and carried delivery records, persisted with actions/cache.
+
+    open[key]: since, last_seen, fingerprint (the payload summary), check_id, severity and
+    delivered {teams, azure}: which channel took this fingerprint (3.3.0 final review R3-1).
+    pending[key]: payload, attempts, state (Open or Resolved) and route of a Teams post not taken yet.
+    No migration from the 3.3.0 shape: an entry without `delivered` counts as delivered nowhere, so
+    the first run after the upgrade sends an open page once more."""
 
     def __init__(self, path: Path | None):
         self.path = path
@@ -213,6 +265,22 @@ class NotifyState:
                     self.data["carried"] = [r for r in carried if isinstance(r, dict)][-CARRIED_MAX:] if isinstance(carried, list) else []
             except (OSError, json.JSONDecodeError):
                 path.rename(path.with_name(path.name + ".corrupt"))
+
+    def prune(self, now: datetime) -> list[str]:
+        """Drop open alerts no run has sent for OPEN_MAX_DAYS days. Returns the keys dropped."""
+        gone = []
+        for key, o in list(self.data["open"].items()):
+            when = str((o or {}).get("last_seen") or (o or {}).get("since") or "")
+            try:
+                t = datetime.fromisoformat(when.replace("Z", "+00:00"))
+                if t.tzinfo is None:
+                    t = t.replace(tzinfo=timezone.utc)
+            except ValueError:
+                t = None
+            if t is None or (now - t).days > OPEN_MAX_DAYS:
+                del self.data["open"][key]
+                gone.append(key)
+        return gone
 
     def carry(self, row: dict) -> None:
         """Keep a delivery record for the next run's Azure batch (newest CARRIED_MAX kept)."""
@@ -317,8 +385,13 @@ class AzureMonitorSink:
                         error="" if ok else f"HTTP {status}")
 
 
+# Events whose runs never post to a channel (they hold no secrets): one list for Teams and Azure
+# (3.3.0 final review R3-18).
+PR_EVENTS = ("pull_request", "pull_request_target")
+
+
 def azure_configured(env: dict, event: str) -> tuple[bool, str]:
-    if event in ("pull_request", "pull_request_target"):
+    if event in PR_EVENTS:
         return False, "pull request runs never use Azure"
     need = ("AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID", "AZURE_MONITOR_TOKEN")
     missing = [k for k in need if not str(env.get(k, "")).strip()]
@@ -333,6 +406,7 @@ class NotifyRun:
     sent: int = 0
     failed_final: int = 0
     pending: int = 0
+    unsent_pages: int = 0  # pages that reached no channel in this run or before (counted in failed_final)
     deliveries: list[Delivery] = field(default_factory=list)
     envelopes: list[dict] = field(default_factory=list)
     azure: str = "not_configured"
@@ -353,8 +427,14 @@ class NotifyRun:
             azure = f"azure_monitor sent {self.azure_rows} rows (HTTP {az.http_status})"
         else:
             azure = f"azure_monitor FAILED ({az.error or 'error'})"
+        unsent = f"; pages that reached no channel {self.unsent_pages}" if self.unsent_pages else ""
         return (f"notify: {payloads} payloads; teams sent {self.sent} ({self.teams}), pending retry {self.pending}; "
-                f"{azure}; final failures {self.failed_final}")
+                f"{azure}{unsent}; final failures {self.failed_final}")
+
+
+def _bad_payload(p, why: str, attempts: int = 0) -> Delivery:
+    key = str(p.get("dedup_key", "payload")) if isinstance(p, dict) else "payload"
+    return Delivery(key, "teams", "failed", retry_count=attempts, error=why[:300])
 
 
 def notify(
@@ -369,14 +449,17 @@ def notify(
     azure_poster=http_post_json,
     out=sys.stdout,
     extra_rows: list[dict] | None = None,
+    now: datetime | None = None,
 ) -> NotifyRun:
     """extra_rows: dashboard rows (RecordType check, warn_gate, suppression_expiring) that go to
     the archive and Azure Monitor only, never to a channel."""
     env = dict(os.environ if env is None else env)
+    now = now or datetime.now(timezone.utc)
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     run = NotifyRun()
     archive_dir.mkdir(parents=True, exist_ok=True)
     teams = None
-    if env.get("TEAMS_WEBHOOK_URL", "").strip() and event not in ("pull_request",):
+    if env.get("TEAMS_WEBHOOK_URL", "").strip() and event not in PR_EVENTS:
         try:
             teams = TeamsSink(env["TEAMS_WEBHOOK_URL"].strip(), teams_poster)
             run.teams = "configured"
@@ -392,51 +475,97 @@ def notify(
     envelope_base = {"workflow": workflow, "run_id": env.get("GITHUB_RUN_ID", "local"), "repo": env.get("GITHUB_REPOSITORY", ""),
                      "commit": env.get("GITHUB_SHA", "")}
 
-    # Retry what failed on earlier runs first.
-    work: list[tuple[dict, int]] = []
-    for key, pend in list(state.data["pending"].items()):
-        work.append((pend["payload"], int(pend.get("attempts", 1))))
-        del state.data["pending"][key]
-    work += [(p, 0) for p in payloads]
+    # Every payload is validated before the first send (3.3.0 final review R3-18): one bad line used
+    # to stop the run after some Teams posts, so the next run posted them again. A bad payload is a
+    # named final failure; the others are still sent.
+    fresh: list[dict] = []
+    for p in payloads:
+        try:
+            AWP.validate(p)
+        except AWP.PayloadError as exc:
+            run.deliveries.append(_bad_payload(p, f"payload not valid, not sent: {exc}"))
+            run.failed_final += 1
+            continue
+        fresh.append(p)
+    fresh_keys = {p["dedup_key"] for p in fresh}
 
-    for p, attempts in work:
-        if attempts:
-            try:
-                AWP.validate(p)
-            except AWP.PayloadError as exc:
-                # A retry saved by an older harness (payload 1.0, old status word): never resent, never
-                # dropped quietly. A final failure the run reports (3.3.0: payload 2.0).
-                run.deliveries.append(Delivery(str((p or {}).get("dedup_key", "pending")), "teams", "failed", retry_count=attempts,
-                                               error=f"pending payload not valid any more, not resent: {exc}"[:300]))
-                run.failed_final += 1
-                continue
-        AWP.validate(p)
+    # Teams posts still pending from earlier runs go first. A pending key that comes again in this
+    # run is merged into the fresh payload (its attempts kept), so a key is sent once per run.
+    pending, state.data["pending"] = dict(state.data["pending"]), {}
+    work: list[tuple[dict, int, dict | None]] = []
+    merged: dict[str, dict] = {}
+    for key, pend in pending.items():
+        pend = pend if isinstance(pend, dict) else {}
+        attempts = int(pend.get("attempts", 1) or 1)
+        try:
+            AWP.validate(pend.get("payload"))
+        except AWP.PayloadError as exc:
+            # A retry saved by an older harness (payload 1.0, old status word): never resent, never
+            # dropped quietly. A final failure the run reports (3.3.0: payload 2.0).
+            run.deliveries.append(_bad_payload(pend.get("payload") or {"dedup_key": key},
+                                               f"pending payload not valid any more, not resent: {exc}", attempts))
+            run.failed_final += 1
+            continue
+        if key in fresh_keys:
+            merged[key] = pend
+        else:
+            work.append((pend["payload"], attempts, pend))
+    work += [(p, int(merged.get(p["dedup_key"], {}).get("attempts", 0) or 0), merged.get(p["dedup_key"])) for p in fresh]
+
+    azure_keys: list[str] = []   # open alerts whose row is in this run's Azure batch
+    page_keys: list[str] = []    # open alerts routed page in this run
+    for p, attempts, pend in work:
         key = p["dedup_key"]
         route = route_for(p, routes, workflow, event)
         opened = state.data["open"].get(key)
-        if p["status"] == "BASELINE":
+        status_record = _status_record(p)
+        pure_retry = pend is not None and key not in fresh_keys
+        entry = None
+        if p["status"] == "BASELINE" or status_record:
             # A first-run record neither opens nor resolves an alert: an open FAIL or ERROR of the
-            # same check stays open (a baseline never hides one), and nothing goes to a channel.
+            # same check stays open (a baseline never hides one), and nothing goes to a channel. A
+            # per-feed status record of the advisory watch is a result row, never an open alert.
             alert_state = ""
         elif p["status"] == "PASS":
             if opened:
                 alert_state = "Resolved"
                 route = "teams" if route == "summary" else route
                 del state.data["open"][key]
+            elif pend and pend.get("state") == "Resolved":
+                # A [RESOLVED] post that failed before keeps its state and route (R3-1).
+                alert_state = "Resolved"
+                route = pend.get("route") if pend.get("route") in ("page", "teams") else "teams"
             else:
                 alert_state = ""
         else:
             alert_state = "Open"
-            if opened and opened.get("fingerprint") == p["summary"] and attempts == 0:
-                route = "summary"  # already open with the same finding: do not repeat in Teams
-            state.data["open"][key] = {"since": (opened or {}).get("since", p["timestamp"]), "fingerprint": p["summary"],
-                                       "check_id": p["check_id"], "severity": p["severity"]}
-        env_row = {**envelope_base, "RecordType": "alert" if p["status"] not in ("PASS", "BASELINE") or alert_state else "result",
-                   "state": alert_state, "route": route, **p}
+            same = bool(opened) and opened.get("fingerprint") == p["summary"]
+            took = (opened or {}).get("delivered") if same else None
+            took = took if isinstance(took, dict) else {}
+            entry = {"since": (opened or {}).get("since", p["timestamp"]), "last_seen": stamp, "fingerprint": p["summary"],
+                     "check_id": p["check_id"], "severity": p["severity"],
+                     "delivered": {"teams": took.get("teams") is True, "azure": took.get("azure") is True}}
+            state.data["open"][key] = entry
+        to_channel = route in ("page", "teams")
+        if entry is not None:
+            # Folded to summary per channel, only on a channel that already took this finding.
+            teams_due = to_channel and not entry["delivered"]["teams"]
+            azure_route = route if to_channel and not entry["delivered"]["azure"] else "summary"
+            shown = route if teams_due or (azure is not None and azure_route != "summary") else "summary"
+            if route == "page":
+                page_keys.append(key)
+        else:
+            teams_due = to_channel
+            # A retried [RESOLVED] post goes to Teams only: its Azure row went with its first run (R3-5).
+            azure_route = "summary" if pure_retry else route
+            shown = route
+        env_row = {**envelope_base,
+                   "RecordType": "result" if status_record or (p["status"] in ("PASS", "BASELINE") and not alert_state) else "alert",
+                   "state": alert_state, "route": shown, **p}
         run.envelopes.append(env_row)
-        print(f"[{route.upper()}] {p['status']} {p['severity']} {p['check_id']}: {p['title']}" + (f" ({alert_state})" if alert_state else ""), file=out)
+        print(f"[{shown.upper()}] {p['status']} {p['severity']} {p['check_id']}: {p['title']}" + (f" ({alert_state})" if alert_state else ""), file=out)
 
-        if route in ("page", "teams"):
+        if teams_due:
             if teams is None:
                 run.deliveries.append(Delivery(key, "teams", "skipped", error="TEAMS_WEBHOOK_URL not set"))
             else:
@@ -445,14 +574,24 @@ def notify(
                 run.deliveries.append(d)
                 if d.outcome == "sent":
                     run.sent += 1
-                elif attempts + 1 >= routes.max_attempts:
-                    d.outcome = "failed"
-                    run.failed_final += 1
-                else:
-                    state.data["pending"][key] = {"payload": p, "attempts": attempts + 1}
+                    if entry is not None:
+                        entry["delivered"]["teams"] = True
+                elif d.outcome == "pending":
+                    # Over the per-run post cap: not an attempt, posted on a later run.
+                    state.data["pending"][key] = {"payload": p, "attempts": attempts, "state": alert_state, "route": route}
                     run.pending += 1
+                else:
+                    # Kept until Teams takes it (R3-1): from max_attempts on, each run that still
+                    # cannot post it is a final failure, never a quiet drop.
+                    state.data["pending"][key] = {"payload": p, "attempts": attempts + 1, "state": alert_state, "route": route}
+                    if attempts + 1 >= routes.max_attempts:
+                        run.failed_final += 1
+                    else:
+                        run.pending += 1
         if azure is not None:
-            azure.add(env_row)
+            azure.add({**env_row, "route": azure_route})
+            if entry is not None:
+                azure_keys.append(key)
 
     with (archive_dir / "payloads.jsonl").open("a", encoding="utf-8") as fh:
         for e in run.envelopes:
@@ -476,15 +615,29 @@ def notify(
         if d.outcome == "sent":
             run.azure_rows = n
             state.data["carried"] = state.data["carried"][len(carried):]
+            for key in azure_keys:
+                if key in state.data["open"]:
+                    state.data["open"][key]["delivered"]["azure"] = True
         elif d.outcome == "failed":
             run.failed_final += 1
             state.carry({**envelope_base, **d.row()})
     else:
         run.deliveries.append(Delivery("batch", "azure_monitor", "failed" if run.azure.startswith("HARNESS_AZURE_SCHEMA") else "skipped",
                                        error=run.azure))
+    # A page that no channel took, in this run or before, is a final failure (3.3.0 final review,
+    # owner decision 7): the watch then keeps the match unseen and its run red until a channel exists.
+    for key in dict.fromkeys(page_keys):
+        took = (state.data["open"].get(key) or {}).get("delivered") or {}
+        if not (took.get("teams") or took.get("azure")):
+            run.unsent_pages += 1
+            run.failed_final += 1
+            run.deliveries.append(Delivery(key, "page", "failed",
+                                           error="page reached no channel: no Teams post and no Azure row took it"))
+            print(f"::error::page {key} reached no channel (no Teams post, no Azure row): connect Teams or Azure", file=out)
     with (archive_dir / "deliveries.jsonl").open("a", encoding="utf-8") as fh:
         for d in run.deliveries:
             fh.write(json.dumps({**envelope_base, **d.row()}, sort_keys=True) + "\n")
+    state.prune(now)
     state.save()
     return run
 

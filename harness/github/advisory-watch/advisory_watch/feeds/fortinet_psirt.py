@@ -12,8 +12,11 @@ item not seen before, the adapter fetches the CSAF JSON and reads products and
 version ranges from product_tree, and severity from
 vulnerabilities[].scores[].cvss_v3.baseSeverity.
 
-- In --baseline runs CSAF is not fetched. The item ids are recorded as
-  baselined and are never reported later.
+- The CSAF is read again when the RSS item changes (a revision) and every
+  refresh_hours (24 by default), so a revision that adds FortiOS is matched.
+- A baseline run reads the CSAF like any run; the watch then absorbs non-KEV,
+  non-paging matches by name (runner.py). Items past max_enrich_per_run are
+  deferred to the next run, never marked baselined unread.
 - A CSAF document with no products is valid (informational advisories); the
   item is then keyword-matched on its RSS text, so at most low confidence.
 - If a CSAF fetch or parse fails, the whole feed is ERROR for this run and the
@@ -139,18 +142,15 @@ class FortinetPsirt(FeedAdapter):
             sig = hashlib.sha256(f"{title}\n{it.findtext('pubDate') or ''}\n{desc_html}".encode("utf-8")).hexdigest()[:16]
             entry = cache.get(fgid)
             if entry is not None and entry.get("status") == "baselined":
-                if entry.get("sig") == sig:
-                    continue
-                entry = None   # revised since the baseline skipped it: read it now
+                entry = None   # left unread by an older baseline run: read it now (3.3.0 final review F4-9)
             stale = entry is not None and (entry.get("sig") != sig or _age_hours(entry.get("fetched_at"), ctx.now) >= refresh_hours)
             if entry is None or stale:
                 if enriched_now >= max_enrich:
                     if entry is None:
-                        if ctx.baseline:
-                            # Over the per-run budget on a baseline: skipped until the item changes.
-                            cache[fgid] = {"status": "baselined", "sig": sig}
-                        else:
-                            deferred += 1
+                        # Over the per-run budget: read on the next run, a baseline run included
+                        # (3.3.0 final review F4-9). Never marked baselined unread: a FortiOS KEV or
+                        # paging match in the tail would be absorbed without being looked at.
+                        deferred += 1
                         continue
                     stale_kept += 1   # use the older copy this run; refreshed on a later run
                 else:

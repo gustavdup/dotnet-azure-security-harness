@@ -39,11 +39,11 @@ def test_revised_csaf_is_read_again_after_refresh_hours(components):
 def test_changed_rss_item_is_read_again_at_once(components):
     cache = {}
     run(FakeHttp(), components, cache)
-    rss = (FIX / "fortinet_rss.xml").read_text().replace("FG-IR-26-280</title>", "FG-IR-26-280 (revised)</title>", 1)
-    if rss == (FIX / "fortinet_rss.xml").read_text():
-        # The fixture spells the title differently: change the item's pubDate instead.
-        import re
-        rss = re.sub(r"(<link>[^<]*26-280[^<]*</link>)", r"\1<pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate>", rss, count=1)
+    orig = (FIX / "fortinet_rss.xml").read_text()
+    # One explicit edit (3.3.0 final review T4): the FG-IR-26-280 item's title is revised.
+    title = "<title>Path confusion vulnerability in GUI</title><link>https://fortiguard.fortinet.com/psirt/FG-IR-26-280</link>"
+    assert orig.count(title) == 1
+    rss = orig.replace(title, title.replace("in GUI</title>", "in GUI (revised)</title>"))
     http2 = FakeHttp({URL_280: FORTIOS_CSAF, RSS: rss})
     _, m = _fg280(run(http2, components, cache, now=NOW + timedelta(hours=1)), components)
     assert URL_280 in http2.calls and m
