@@ -23,6 +23,11 @@ class Step:
     body: dict | None = None
     needs: str = "repo admin"
     note: str = ""
+    # Rulesets only: the diff against the live ruleset (when it was read), the changes that make
+    # it weaker, and live rules of a type this tool does not manage (the PUT would drop them).
+    diff: list[str] = field(default_factory=list)
+    weaker: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
 
     def gh_command(self) -> str:
         if self.kind != "write":
@@ -43,6 +48,112 @@ class Existing:
     team_ids: dict[str, int] = field(default_factory=dict)            # slug -> id
     variables: dict[str, str | None] = field(default_factory=dict)    # name -> value (None = not set)
     labels: set[str] | None = None                                     # names, lower case (None = not read)
+    ruleset_detail: dict[str, dict] = field(default_factory=dict)      # name -> live ruleset (GET by id)
+
+
+# Rule types this tool writes (payloads.branch_ruleset_rules and tag_ruleset_rules). A live rule of
+# any other type was added by hand or by another tool: the PUT would drop it, so apply refuses
+# unless --drop-unknown-rules.
+MANAGED_RULE_TYPES = {"pull_request", "required_status_checks", "non_fast_forward", "deletion",
+                      "required_linear_history", "required_signatures", "code_scanning", "update", "creation"}
+# Boolean parameters where true is the stronger value.
+STRONGER_TRUE = {"dismiss_stale_reviews_on_push", "require_code_owner_review", "require_last_push_approval",
+                 "required_review_thread_resolution", "strict_required_status_checks_policy"}
+STRONGER_FALSE = {"do_not_enforce_on_create"}
+
+
+def _actor(a: dict) -> tuple:
+    return (a.get("actor_type"), a.get("actor_id"), a.get("bypass_mode", "always"))
+
+
+def _norm_conditions(c: dict | None) -> dict:
+    c = c or {}
+    out = {k: v for k, v in c.items() if k != "ref_name"}
+    rn = c.get("ref_name") or {}
+    out["ref_name"] = {"include": sorted(rn.get("include") or []), "exclude": sorted(rn.get("exclude") or [])}
+    return out
+
+
+def ruleset_diff(desired: dict, live: dict | None) -> tuple[list[str], list[str], list[str], dict]:
+    """(diff lines, weaker lines, unknown rule types, body to send) for desired vs the live ruleset.
+
+    The body keeps live parameters this tool does not manage inside the rules it does manage (for
+    example require_extra_approval_for_unattributed_changes), so a PUT never resets them silently.
+    Unknown rule types are reported, not kept: apply refuses until the owner passes
+    --drop-unknown-rules."""
+    if live is None:
+        return [f"creates ruleset '{desired['name']}'"], [], [], desired
+    diff: list[str] = []
+    weaker: list[str] = []
+    body = {**desired, "rules": []}
+    if live.get("enforcement") != desired["enforcement"]:
+        diff.append(f"enforcement {live.get('enforcement')} -> {desired['enforcement']}")
+    lc, dc = _norm_conditions(live.get("conditions")), _norm_conditions(desired["conditions"])
+    if lc != dc:
+        diff.append(f"conditions {lc} -> {dc}")
+    have_b = {_actor(a) for a in live.get("bypass_actors") or []}
+    want_b = {_actor(a) for a in desired["bypass_actors"]}
+    for a in sorted(want_b - have_b, key=str):
+        diff.append(f"adds bypass actor {a}")
+        weaker.append(f"adds bypass actor {a}")
+    for a in sorted(have_b - want_b, key=str):
+        diff.append(f"removes bypass actor {a}")
+    live_rules = {r.get("type"): r for r in live.get("rules") or []}
+    want_types = [r["type"] for r in desired["rules"]]
+    unknown = sorted(t for t in live_rules if t not in want_types and t not in MANAGED_RULE_TYPES)
+    for t in sorted(t for t in live_rules if t not in want_types):
+        diff.append(f"removes rule {t}" + ("" if t in MANAGED_RULE_TYPES else " (not managed by this tool)"))
+        if t in MANAGED_RULE_TYPES:
+            weaker.append(f"removes rule {t}")
+    for rule in desired["rules"]:
+        t = rule["type"]
+        have = live_rules.get(t)
+        if have is None:
+            diff.append(f"adds rule {t}")
+            body["rules"].append(rule)
+            continue
+        want_p = rule.get("parameters")
+        have_p = have.get("parameters") or {}
+        if want_p is None:
+            body["rules"].append(rule)
+            continue
+        merged = dict(want_p)
+        for k, v in have_p.items():
+            if k not in want_p:
+                merged[k] = v   # kept: not managed here
+        body["rules"].append({"type": t, "parameters": merged})
+        for k, w in want_p.items():
+            if k not in have_p:
+                diff.append(f"{t}.{k} set to {w}")
+                continue
+            h = have_p[k]
+            if k == "required_status_checks":
+                hs = {(c.get("context"), c.get("integration_id")) for c in h}
+                ws = {(c.get("context"), c.get("integration_id")) for c in w}
+                if hs != ws:
+                    diff.append(f"{t}.required_status_checks {sorted(hs, key=str)} -> {sorted(ws, key=str)}")
+                    lost = hs - ws
+                    if lost:
+                        weaker.append(f"{t}: drops required check(s) {sorted(lost, key=str)}")
+                continue
+            if k == "allowed_merge_methods":
+                if set(h) != set(w):
+                    diff.append(f"{t}.allowed_merge_methods {sorted(h)} -> {sorted(w)}")
+                    if set(w) - set(h):
+                        weaker.append(f"{t}: allows merge methods {sorted(set(w) - set(h))}")
+                continue
+            if h == w:
+                continue
+            diff.append(f"{t}.{k} {h} -> {w}")
+            if k == "required_approving_review_count" and isinstance(h, int) and w < h:
+                weaker.append(f"{t}.{k} {h} -> {w}")
+            elif k in STRONGER_TRUE and h is True and w is not True:
+                weaker.append(f"{t}.{k} true -> false")
+            elif k in STRONGER_FALSE and h is False and w is True:
+                weaker.append(f"{t}.{k} false -> true")
+            elif k == "code_scanning_tools":
+                weaker.append(f"{t}.code_scanning_tools changed (check thresholds)")
+    return diff, weaker, unknown, body
 
 
 def _ruleset_step(why: str, body: dict, ctx: Context, existing: Existing | None) -> Step:
@@ -51,13 +162,17 @@ def _ruleset_step(why: str, body: dict, ctx: Context, existing: Existing | None)
     if existing is None:
         return Step("write", why, "POST", f"{base}/rulesets", body,
                     note=f"Idempotent: --apply first lists rulesets and uses "
-                         f"PUT {base}/rulesets/<id> if one named '{name}' exists.")
+                         f"PUT {base}/rulesets/<id> if one named '{name}' exists. "
+                         f"Run with --resolve to see the diff against the live ruleset.")
     if name in existing.rulesets:
         rid = existing.rulesets[name]
-        return Step("write", why, "PUT", f"{base}/rulesets/{rid}", body,
-                    note=f"Ruleset '{name}' exists (id {rid}): replaced in place.")
+        diff, weaker, unknown, sent = ruleset_diff(body, existing.ruleset_detail.get(name))
+        return Step("write", why, "PUT", f"{base}/rulesets/{rid}", sent,
+                    note=f"Ruleset '{name}' exists (id {rid}): replaced in place." +
+                         ("" if diff else " No change."),
+                    diff=diff, weaker=weaker, unknown=unknown)
     return Step("write", why, "POST", f"{base}/rulesets", body,
-                note=f"No ruleset named '{name}': created.")
+                note=f"No ruleset named '{name}': created.", diff=[f"creates ruleset '{name}'"])
 
 
 def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> list[Step]:
@@ -68,9 +183,11 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
 
     # 0. Repo merge settings -------------------------------------------------
     am = cfg["repo"]["allow_auto_merge"]
-    steps.append(Step("write", f"Allow auto-merge {'on' if am else 'off'} (harness/config/updates.yml auto_merge)",
-                      "PATCH", base, {"allow_auto_merge": am},
-                      note="On only when an update job in updates.yml has auto_merge other than off."))
+    dbm = cfg["repo"]["delete_branch_on_merge"]
+    steps.append(Step("write", f"Allow auto-merge {'on' if am else 'off'} (harness/config/updates.yml auto_merge); "
+                               f"delete head branches on merge {'on' if dbm else 'off'}",
+                      "PATCH", base, {"allow_auto_merge": am, "delete_branch_on_merge": dbm},
+                      note="Auto-merge on only when an update job in updates.yml has auto_merge other than off."))
 
     # 0b. Harness tier variables (read by pr-gate and nightly-estate) ----------
     for name, value in P.harness_variables(cfg, ctx).items():
@@ -229,6 +346,13 @@ def render_plan(steps: list[Step], ctx: Context, cfg: dict) -> str:
             lines.append(f"needs: {s.needs}")
             if s.note:
                 lines.append(f"note: {s.note}")
+            for d in s.diff:
+                lines.append(f"diff: {d}")
+            for w in s.weaker:
+                lines.append(f"WEAKER: {w} (apply refuses without --allow-weaker)")
+            for u in s.unknown:
+                lines.append(f"UNKNOWN RULE: live rule '{u}' is not managed by this tool and the PUT would drop it "
+                             "(apply refuses without --drop-unknown-rules)")
             lines.append("```")
             lines.append(s.gh_command())
             lines.append("```")

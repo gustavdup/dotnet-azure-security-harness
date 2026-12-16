@@ -7,6 +7,8 @@ state_dir: .state            # state.json lives here; persisted by actions/cache
 http:
   timeout_seconds: 30
   retries: 2                 # network fetches only, with backoff
+  max_response_mb: 64        # a larger body is refused (INFRA for that feed, never retried)
+  deadline_seconds: 120      # one fetch in all (redirect hops and the whole body); slower is refused
 
 feeds:
   cisa_kev:

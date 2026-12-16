@@ -51,7 +51,8 @@ disabled feed), `--state-dir`, `--result-file`, `--summary-json`, `--config`,
 
 Exit codes follow the harness contract: `0` run completed (new matches are
 reported, but the watch never blocks anything), `2` INFRA (a feed failed, an
-alert could not be delivered, or the state was reset), `3` configuration error.
+alert could not be delivered, the state was reset, or a baseline ran: reasons
+`state_reset`, `baseline_run`, `baseline_absorbed`), `3` configuration error.
 Alerts held back by the Teams per-run cap (`max_posts_per_run`, default 20,
 pages first) are left unseen and sent on later runs; that is not INFRA.
 
@@ -75,7 +76,12 @@ and `GITHUB_SERVER_URL` variables set by Actions fill in `run_url`.
 
 Each adapter module starts with a docstring that records the URL, the format
 seen on 14 Dec 2026 and anything uncertain (marked `# VERIFY`). Only hosts on
-the allowlist in `advisory_watch/http.py` can be fetched.
+the allowlist in `advisory_watch/http.py` can be fetched. Redirects are followed
+by hand and every hop must be https and on the allowlist; the GitHub token and
+the NVD key are only sent to their own host. A body over `http.max_response_mb`
+(64, counted after decompression) or a fetch longer than
+`http.deadline_seconds` (120) is refused. A refused fetch is never retried; the
+feed is INFRA with the reason named.
 
 ## Matching and confidence
 
@@ -171,8 +177,9 @@ INFRA records have `component_id` and `advisory_id` set to null.
    specific; they only ever give low confidence.
 3. Run the tests. `tests/test_config.py` loads the shipped manifest.
 4. Decide about history. The next run alerts on every current advisory that
-   matches the new component. To skip that, run once with `--baseline` (in CI:
-   run the workflow by hand with `baseline` ticked) straight after merging.
+   matches the new component. To hold back the non-KEV history, run once with
+   `--baseline` (in CI: run the workflow by hand with `baseline` ticked) straight
+   after merging. KEV and paging matches still alert (see Baseline procedure).
 
 ## Adding a feed
 
@@ -185,7 +192,8 @@ INFRA records have `component_id` and `advisory_id` set to null.
    `ALLOWED_HOSTS` in `advisory_watch/http.py`.
 3. Add it to `config.yml`. With `--baseline-if-missing` (as in the workflow), a
    feed with no state yet is baselined on its first run, so switching it on
-   does not flood Teams.
+   does not flood Teams: its non-KEV matches are absorbed and named in one post,
+   and that run is INFRA `baseline_absorbed`.
 4. Record a fixture response in `tests/fixtures/`, map its URL in
    `tests/conftest.py`, and add a parse test and a malformed-input test.
 5. If the source asks for a slower cadence, set `min_interval_minutes` on the
@@ -194,9 +202,12 @@ INFRA records have `component_id` and `advisory_id` set to null.
 ## State handling
 
 State is one JSON file, `<state_dir>/state.json`, written atomically. Per feed
-it holds `seen` (dedup key to first-seen time), `consecutive_infra`,
+it holds `seen` (dedup key to first-alerted time: matches that were alerted),
+`seen_baseline` (matches a baseline absorbed without an alert), `consecutive_infra`,
 `last_status`, `last_run`, `last_success`, `last_attempt`, `baselined_at`, and a
-small adapter `cache` (the Fortinet CSAF product lists).
+small adapter `cache` (the Fortinet CSAF product lists). The file has
+`schema_version: 2` (3.3.0); an older file is treated as missing and re-seeded,
+because its `seen` mixed alerted and absorbed matches.
 
 - The dedup key is `check_id:feed:advisory_id:component_id`. A match is marked
   seen only after every sink on its route accepted it, so a Teams outage means
@@ -204,6 +215,13 @@ small adapter `cache` (the Fortinet CSAF product lists).
 - A feed counts as unseeded until its first successful run, so a feed that was
   INFRA during a baseline is still baselined (with `--baseline-if-missing`)
   when it recovers, instead of flooding.
+- **A baseline never absorbs a KEV or paging match.** On any baseline run
+  (`--baseline`, a re-seeded state, a feed's first good run) such a match alerts
+  as usual. Every other new match goes to `seen_baseline`, is listed in the run
+  summary (`baseline_absorbed` in `advisory-watch-summary.json`) and named in one
+  Teams post, and the run is INFRA, never a pass. EST-01 (the nightly KEV sweep)
+  counts only `seen` as recorded: a KEV match found only in `seen_baseline`
+  fails it with `kev_match_absorbed_by_baseline`.
 - An INFRA feed leaves its `seen` set and cache untouched and increments
   `consecutive_infra`. When it reaches 2 (`infra.escalate_after_consecutive`),
   one INFRA alert goes to Teams. It is not repeated every hour after that. A
@@ -219,25 +237,29 @@ secret, and its writes cannot touch code. The cost: cache entries are immutable
 and restores the newest by prefix), they are evicted after 7 days unused or
 when the repo's 10 GB cache limit is reached, and they are scoped to the
 branch. The workflow protects against eviction with `--baseline-if-missing`: a
-missing or unreadable state is re-seeded without alerting and raises one INFRA
-alert saying so, instead of flooding Teams with every historical advisory.
-Advisories published in the gap before that run are not alerted; the INFRA
-alert asks for a manual look. The save step runs with `if: always()`, so INFRA
+missing or unreadable state is re-seeded and raises one INFRA alert saying so,
+instead of flooding Teams with every historical advisory. KEV and paging
+matches still alert. The INFRA alert names every match it absorbed (up to 25,
+the rest in the run summary) and every feed it could not read, so the gap can
+be checked by hand. The save step runs with `if: always()`, so INFRA
 counts survive failed runs, and the concurrency group never cancels a run in
 progress, so two runs cannot race on the cache.
 
 ## Baseline procedure
 
-On day one every feed holds years of history (CISA KEV alone has 21 FortiOS
-entries that would page). So:
+On day one every feed holds years of history. So:
 
 1. Fill in `stack-manifest.yml` with real versions and owners.
-2. Run the workflow by hand with `baseline` ticked. This reads every feed,
-   records every current match as seen and sends nothing. Feed status records
-   still go to the job log.
-3. Check the job summary: every feed should be PASS. Anything INFRA must be
-   fixed and the baseline repeated for that feed (`--feed <id> --baseline`).
-4. From then on the hourly schedule alerts only on new matches.
+2. Run the workflow by hand with `baseline` ticked. This reads every feed and
+   absorbs every current non-KEV match without an alert (named in one Teams
+   post and in the run summary). **KEV and paging matches are never absorbed:**
+   they alert, and page, on this run too (CISA KEV alone has 21 FortiOS entries
+   that would page). Expect those pages, and record each as affected or not
+   affected; EST-01 counts a KEV match as recorded only once it was alerted.
+   The run is INFRA (`baseline_run`), never a pass.
+3. Check the job summary: every feed should have been read. Anything INFRA must
+   be fixed and the baseline repeated for that feed (`--feed <id> --baseline`).
+4. From then on the schedule alerts only on new matches.
 
 Re-baseline after a large manifest change if historical matches for the change
 are not wanted. Locally, `--baseline` with a throwaway `--state-dir` shows what
