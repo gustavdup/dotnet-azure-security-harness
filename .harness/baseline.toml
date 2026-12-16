@@ -258,4 +258,5 @@ label = [
   { name = "github-actions", color = "000000", description = "GitHub Actions pins" },
   { name = "harness", color = "5319e7", description = "Harness tooling dependencies" },
   { name = "scanner-images", color = "1d76db", description = "Pinned scanner container images" },
+  { name = "harness: warnings", color = "fbca04", description = "Harness verdict passed with warnings" },
 ]
