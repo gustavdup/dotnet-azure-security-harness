@@ -502,3 +502,27 @@ def test_d19_dry_run_changes_nothing_and_never_merges(tmp_path):
     plan = r.stderr.split("PLAN:")[1].split("\n\n")[0]
     assert "D19a: push drill/skip-ci-" in plan and "D19b: delete that red gate run" in plan and "D02" not in plan
     assert "gh pr merge" not in (LIVE / "drills.sh").read_text()
+
+
+# --------------------------------------------------------------------------- the nightly verdict
+
+
+def test_nightly_blocks_on_a_gateproof_fail_and_on_its_missing_result(tmp_path, config_dir):
+    from harnesslib import aggregate as A
+    from harnesslib import result as RS
+    root = config_dir.parent.parent
+    for b in (yaml.safe_load((config_dir / "rollout.yml").read_text()).get("baselines") or {}).values():
+        (root / b["file"]).parent.mkdir(parents=True, exist_ok=True)
+        (root / b["file"]).write_text("{}")
+    ids = ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "AW-HEARTBEAT", "HX-VERSIONS"]
+    res = tmp_path / "res"
+    for cid in ids + ["EST-04", "EST-05"]:
+        RS.finish(res, cid, "PASS", "ok", 1, 1)
+    run = lambda: A.aggregate(res, config_dir, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)  # noqa: E731
+    v = run()
+    assert v.overall != "PASS" and v.exit_code != 0                          # no GH-GATEPROOF result: never a pass
+    RS.finish(res, G.CHECK_ID, "FAIL", "final_verdict_not_from_gate", 0, 1, new_findings=1)
+    v = run()
+    assert {r.check_id: r.outcome for r in v.rows}[G.CHECK_ID] == "BLOCK" and v.exit_code == 1
+    RS.finish(res, G.CHECK_ID, "PASS", "ok", 2, 2)
+    assert run().overall == "PASS"
