@@ -2,7 +2,7 @@
 
 How the harness stays current today, what it cannot do yet, and the planned additions in build order. This file owns these items; the release roadmaps link here instead of repeating them.
 
-## Where it stands (3.2.0)
+## Where it stands
 
 The harness keeps itself current and notices when it breaks. It does not yet improve itself.
 
