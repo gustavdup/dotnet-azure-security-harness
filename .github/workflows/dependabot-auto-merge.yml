@@ -70,6 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: read
     outputs:
       enabled: ${{ steps.cfg.outputs.enabled }}
@@ -172,6 +173,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      packages: read                   # pull the harness image when its package is private (3.3.0 final fix P4-E1)
       contents: write          # gh pr merge --auto
       pull-requests: write
     steps:

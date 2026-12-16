@@ -88,6 +88,19 @@ _BUILD_FAILED = re.compile(r"Build FAILED|error (?:CS|MSB|NETSDK|NU)\d+", re.I)
 _SEV_CODE = {"critical": "NU1904", "high": "NU1903", "moderate": "NU1902", "low": "NU1901"}
 
 
+def vulnerable_list_problem(report) -> str:
+    """'' when `dotnet list package --vulnerable --format json` listed every project. A report with
+    `problems` (a project it could not read, a source it could not reach) or without a `projects`
+    list did not, so it is never read as "nothing vulnerable" (3.3.0 final fix R1-M3)."""
+    if not isinstance(report, dict) or not isinstance(report.get("projects"), list):
+        return "dotnet list package --vulnerable gave no projects list"
+    problems = report.get("problems")
+    if problems:
+        text = "; ".join(str(p.get("text") if isinstance(p, dict) else p) for p in list(problems)[:3])
+        return f"dotnet list package --vulnerable reported problems: {text}"[:300]
+    return ""
+
+
 def vulnerable_packages(report: dict, projects: dict | None = None) -> dict[tuple, str]:
     """(package, version, advisory url) -> NuGet code, from `dotnet list package --vulnerable
     --include-transitive --format json`. That listing ignores NoWarn, NuGetAudit=false and

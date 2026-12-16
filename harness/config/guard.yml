@@ -17,7 +17,10 @@ harness_anonymous_allowlist: []
 key_file_extensions: [".pfx", ".p12", ".jks", ".keystore", ".key", ".publishsettings"]
 pem_private_key_marker: "PRIVATE KEY-----"
 content_checked_key_extensions: [".pem", ".snk"]
-key_file_allowlist: []                 # repo paths, each with a suppression id in a comment
+# key_file_allowlist: repo paths PR-04-KEYS lets through (a key file that holds no secret). A line
+# counts only while an active PR-04-KEYS suppression names the same path (suppressions.yml: owner,
+# approver, reason, expiry); a line without one fails HX-SUPPRESS.
+key_file_allowlist: []
 
 # PR-01-CA: analyser rule ids counted as security findings.
 ca_security_rule_pattern: '^CA(2100|2109|2119|21[5-9]\d|23\d\d|3\d{3}|5\d{3})$'
