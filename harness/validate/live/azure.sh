@@ -73,12 +73,27 @@ section "A3 alert rules deployed and enabled (missed-run, W-4b/W-4c silent sourc
 if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): az monitor scheduled-query list -g $RG"; else
   rules=$(az monitor scheduled-query list --subscription "$SUB" -g "$RG" --query '[].{n:name,e:enabled}' -o tsv)
   log "$(wc -l <<<"$rules" | tr -d ' ') scheduled query rules"
-  for pat in missed w4b w4c verdict; do
-    line=$(grep -i "$pat" <<<"$rules" | head -1)
-    if [ -z "$line" ]; then result FAIL "A3 no rule matching $pat"
-    elif grep -qi true <<<"$line"; then result PASS "A3 $(cut -f1 <<<"$line") enabled"
+  # Expected rules from this tree's bicep: name suffix and the legacy name an adopted install keeps.
+  want=$(python3 - "$ROOT/harness/azure" <<'PY'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+pairs = {}
+for f in ("results/main.bicep", "alerts/main.bicep"):
+    t = (root / f).read_text()
+    for legacy, suffix in re.findall(r"legacy: '([^']+)'\s*\n\s*suffix: '([^']+)'", t):
+        pairs[suffix] = legacy
+for s in ("advisory-watch-missed", "nightly-check-missed", "main-verdict-missing",
+          "w4b-entra-audit-log-silent", "w4c-activity-log-silent"):
+    print(s, pairs.get(s, "-"))
+PY
+)
+  while read -r suffix legacy; do
+    line=$(awk -F'\t' -v s="-$suffix" -v l="$legacy" '$1 == l || substr($1, length($1) - length(s) + 1) == s' <<<"$rules" | head -1)
+    if [ -z "$line" ]; then result FAIL "A3 rule $suffix (or $legacy) not deployed"
+    elif [ "$(cut -f2 <<<"$line")" = True ] || [ "$(cut -f2 <<<"$line")" = true ]; then result PASS "A3 $(cut -f1 <<<"$line") enabled"
     else result FAIL "A3 $(cut -f1 <<<"$line") deployed but disabled"; fi
-  done
+  done <<<"$want"
 fi
 
 section "A4 delivery records (notify writes one per send attempt)"

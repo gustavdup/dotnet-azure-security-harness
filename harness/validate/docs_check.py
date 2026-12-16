@@ -86,9 +86,10 @@ def check_links(root: Path, files: list[str]) -> list[str]:
     return bad
 
 
-def scoped_text(root: Path, files: list[str]):
+def scoped_text(root: Path, files: list[str], fixtures: bool = False):
+    """Tracked text in SCOPE; test fixtures only when asked (the names check reads them too)."""
     for rel in files:
-        if not rel.startswith(SCOPE) or Path(rel).suffix not in TEXT_SUFFIXES or "/fixtures/" in rel:
+        if not rel.startswith(SCOPE) or Path(rel).suffix not in TEXT_SUFFIXES or ("/fixtures/" in rel and not fixtures):
             continue
         p = root / rel
         if p.is_file():
@@ -112,7 +113,7 @@ def check_denylist(root: Path, files: list[str], listfile: Path) -> list[str]:
         return []
     rx = re.compile("|".join(f"(?:{w})" for w in words), re.I)
     bad = []
-    for rel, text in scoped_text(root, files):
+    for rel, text in scoped_text(root, files, fixtures=True):
         for no, line in enumerate(text.splitlines(), 1):
             if rx.search(line):
                 bad.append(f"{rel}:{no}: a denied name")   # the word itself is not printed

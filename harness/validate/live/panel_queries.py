@@ -5,8 +5,8 @@ workspace, read-only (T4 of harness/docs/TESTING.md).
   panel_queries.py --workspace-id GUID --subscription SUB [--days 7] [--dashboards DIR]
 
 Grafana macros are replaced so the query runs in Log Analytics as it does on the dashboard with
-every filter on "All": $__timeFilter(col) becomes `col > ago(<days>d)`, $__contains(col, $var)
-becomes `true`. Prints one tab-separated row per panel: dashboard, panel title, status, rows.
+every list filter on "All": $__timeFilter(col) becomes `col > ago(<days>d)`, $__contains(col, $var)
+becomes `true`, and a custom variable (state, show) takes its saved default. Prints one tab-separated row per panel: dashboard, panel title, status, rows.
 Status: DATA (rows came back), EMPTY (the query ran, no rows: compare with TO-TEST 9), ERROR (the
 query failed: a dashboard bug or a schema mismatch). Exit 1 when any panel is ERROR.
 """
@@ -28,12 +28,24 @@ def panels(d):
         yield from panels(p)
 
 
+def defaults(d) -> dict:
+    """Custom variables at their saved default (state: Open, show: Needs attention)."""
+    out = {}
+    for v in (d.get("templating") or {}).get("list", []):
+        cur = (v.get("current") or {}).get("value")
+        if v.get("type") == "custom" and isinstance(cur, str) and cur != "$__all":
+            out[v["name"]] = cur
+    return out
+
+
 def queries(dashboard: Path):
     d = json.loads(dashboard.read_text())
     for p in panels(d):
         for t in p.get("targets") or []:
             q = t.get("query") or (t.get("azureLogAnalytics") or {}).get("query")
             if q:
+                for name, val in defaults(d).items():
+                    q = re.sub(r"\$\{?" + name + r"\}?\b", val, q)
                 yield p.get("title") or f"panel {p.get('id')}", q
 
 
