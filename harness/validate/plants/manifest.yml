@@ -183,6 +183,19 @@ suites:
     - "A1 GH-ACCESS warn-until"
     - "A1 EST-07 warn-until"
     - "A1 owners.yml owners as a list"
+    - 'N gateproof: skip-ci head with a fake Final verdict'
+    - 'N gateproof: merged head with its gate run deleted'
+    - 'N gateproof: merged past a red Final verdict'
+    - 'N gateproof: only a Draft verdict'
+    - 'N gateproof: skip-ci squash commit on main'
+    - 'N gateproof: push run on another branch or workflow'
+    - 'N gateproof: job token plain push without a run'
+    - 'N gateproof: API answers 500'
+    - 'N rollout GH-GATEPROOF warn-until or block-new'
+    - 'N EST-07 suppression understates the alert'
+    - 'N PR-06-SEC removal entry without an approver'
+    - 'control: N gateproof good repo passes'
+    - "control: N EST-07 suppression at the alert's severity applies"
   watch:
     - I5-manual-baseline-kev
     - I5-est01-old-seen

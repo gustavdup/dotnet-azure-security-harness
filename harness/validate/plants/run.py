@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = {"baseline": ["baseline.py"], "watch": ["watch1.py", "watch2.py", "watch3.py"], "states": ["states.py"],
+SCRIPTS = {"baseline": ["baseline.py"], "watch": ["watch1.py", "watch2.py", "watch3.py"], "states": ["states.py", "gateproof_n.py"],
            "pipeline": ["pipeline.py"], "guards": ["guards.py"], "release": ["release.py"], "notify": ["notify.py"],
            "azsetup": ["azsetup.py"], "collect": ["collect.py"], "gate": ["gate.py"]}
 GOOD = {"BLOCKED", "OK"}
