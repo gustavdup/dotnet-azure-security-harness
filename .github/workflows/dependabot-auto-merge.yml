@@ -10,7 +10,10 @@
 # base branch where "Final verdict" is not a required status check, and any pull request with a commit
 # that is not Dependabot's own (fix-330 M5): the `disarm` job turns auto-merge off for every event a
 # person causes on a Dependabot pull request (a push, an "Update branch"), and `merge` refuses while
-# such a commit is on the branch and turns auto-merge off when it refuses. Dependabot pull requests are grouped
+# such a commit is on the branch and turns auto-merge off when it refuses (also when a step before the
+# decision failed). Auto-merge is armed with --match-head-commit, so it never merges a head it did not
+# judge, and `disarm-when-off` turns it off when updates.yml says off or cannot be read (3.3.1).
+# Dependabot pull requests are grouped
 # (dependabot.yml): a group is judged by every dependency in it, so one major or unknown update in
 # a group keeps the whole pull request waiting, and a <job>-major group is never taken.
 #
@@ -206,9 +209,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+          # Armed for the head that was judged, and only that one (3.3.1, R2-331-6).
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
       - name: Turn auto-merge off when not allowed
-        if: steps.decide.outputs.allow != 'true'
+        # always(): also when an earlier step failed before decide wrote allow (an image pull, the
+        # setup, an exception), so a merge armed for an older head never stays armed (3.3.1, R2-331-6).
+        if: always() && steps.decide.outputs.allow != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
@@ -218,6 +225,26 @@ jobs:
             gh pr merge --disable-auto "$PR_URL"
             echo "auto-merge turned off" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  disarm-when-off:
+    name: Turn auto-merge off when the setting is off or unreadable
+    # merge is skipped when updates.yml turns auto-merge off for every job, or when config fails:
+    # a pull request armed before that must not still merge on its own (3.3.1, R2-331-6).
+    needs: [config]
+    if: >-
+      always() && github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (needs.config.result != 'success' || needs.config.outputs.enabled != 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write          # gh pr merge --disable-auto
+      pull-requests: write
+    steps:
+      - name: gh pr merge --disable-auto
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: *disarm
 
   disarm:
     name: Turn auto-merge off after a person's push

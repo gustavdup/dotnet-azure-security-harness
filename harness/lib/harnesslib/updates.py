@@ -128,7 +128,7 @@ class Schedule:
     interval: str = "weekly"
     day: str = "monday"
     time: str = "06:00"
-    timezone: str = "Africa/Johannesburg"
+    timezone: str = "UTC"
     cooldown_days: int = 7
     open_pull_requests_limit: int = 5
     # Open version update pull requests per APP job when its version updates are on. None (not set):
@@ -230,7 +230,7 @@ def load_updates(path: Path) -> UpdatesConfig:
                               "harness updates are always on")
         vu = "on"
         if kind == "app":
-            vu = _onoff(j.get("app_version_updates", "off"))
+            vu = _onoff(j.get("app_version_updates", "weekly"))  # default on (3.3.1)
             if vu not in APP_VERSION_UPDATES:
                 raise PolicyError(f"{path}: job {jid}: app_version_updates must be one of {', '.join(APP_VERSION_UPDATES)}, "
                                   f"not {j.get('app_version_updates')!r}")
@@ -584,7 +584,7 @@ def dependency_levels(updated_dependencies_json: str) -> list[str] | None:
 
 
 def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, update_type: str,
-           required_checks: set[str] | None, dependency_group: str = "", updated_dependencies_json: str = "") -> Decision:
+           required_checks: set[tuple[str, int | None]] | None, dependency_group: str = "", updated_dependencies_json: str = "") -> Decision:
     """Whether to turn on auto-merge for one Dependabot pull request. Every 'no' has a reason.
 
     A grouped pull request (dependency_group set) is allowed only when EVERY dependency in it is an
@@ -622,9 +622,12 @@ def decide(cfg: UpdatesConfig, author: str, ecosystem: str, directory: str, upda
         return Decision(False, f"job {job.id} auto_merge is {job.auto_merge}; a {level} update waits for a person", job.id)
     if required_checks is None:
         return Decision(False, "could not read the base branch rules; refusing", job.id)
-    if REQUIRED_CHECK not in required_checks:
+    if not any(c == REQUIRED_CHECK for c, _app in required_checks):
         return Decision(False, f"'{REQUIRED_CHECK}' is not a required status check on the base branch; "
                                "auto-merge would merge without the gate", job.id)
+    if not gate_required_from_actions(required_checks):
+        return Decision(False, f"'{REQUIRED_CHECK}' is required on the base branch but not bound to GitHub Actions "
+                               f"(app {GITHUB_ACTIONS_APP_ID}): any token that can post a status could pass it; refusing", job.id)
     return Decision(True, f"job {job.id} allows {job.auto_merge}; {level} update; merges when '{REQUIRED_CHECK}' passes", job.id)
 
 
@@ -668,11 +671,21 @@ def pr_commits(gh_get_page, repo: str, number: str) -> list | None:
     return out
 
 
-def required_checks(gh_get, repo: str, branch: str) -> set[str] | None:
-    """Required status check names on a branch, from rulesets and classic branch protection.
-    None when neither could be read."""
-    found: set[str] = set()
+# GitHub Actions' app id. "Final verdict" must be required FROM it: a check of that name bound to any
+# source (or another app) can be posted by any token with statuses: write (3.3.1, R2-331-9).
+GITHUB_ACTIONS_APP_ID = 15368
+
+
+def required_checks(gh_get, repo: str, branch: str) -> set[tuple[str, int | None]] | None:
+    """Required status checks on a branch as (context, app id), from rulesets (integration_id) and
+    classic branch protection (checks[].app_id; the legacy contexts list has no app: None). An app id
+    of None or -1 means any source. None when neither could be read."""
+    found: set[tuple[str, int | None]] = set()
     read_any = False
+
+    def app(v) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
     code, rules = gh_get(f"/repos/{repo}/rules/branches/{branch}?per_page=100")
     if code == 200 and isinstance(rules, list):
         read_any = True
@@ -680,14 +693,22 @@ def required_checks(gh_get, repo: str, branch: str) -> set[str] | None:
             if r.get("type") == "required_status_checks":
                 for c in (r.get("parameters") or {}).get("required_status_checks") or []:
                     if c.get("context"):
-                        found.add(c["context"])
+                        found.add((c["context"], app(c.get("integration_id"))))
     code, br = gh_get(f"/repos/{repo}/branches/{branch}")
     if code == 200 and isinstance(br, dict):
         read_any = True
         rsc = ((br.get("protection") or {}).get("required_status_checks") or {})
-        found |= set(rsc.get("contexts") or [])
-        found |= {c.get("context") for c in rsc.get("checks") or [] if c.get("context")}
+        checks = [c for c in rsc.get("checks") or [] if isinstance(c, dict) and c.get("context")]
+        found |= {(c["context"], app(c.get("app_id"))) for c in checks}
+        named = {c["context"] for c in checks}
+        found |= {(c, None) for c in rsc.get("contexts") or [] if c not in named}
     return found if read_any else None
+
+
+def gate_required_from_actions(required) -> bool:
+    """True when "Final verdict" is required from GitHub Actions on at least one rule (every
+    requirement must pass, so one bound to Actions is enough)."""
+    return (REQUIRED_CHECK, GITHUB_ACTIONS_APP_ID) in required
 
 
 def run_limit_days(job: UpdateJob, schedule: Schedule) -> int:

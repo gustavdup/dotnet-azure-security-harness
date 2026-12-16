@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from .scanners import Outcome
 
 # AW-HEARTBEAT limit in the harness repo itself, whose own watch runs once a day (3.2.0).
 CENTRAL_WATCH_MAX_HOURS = 30.0
+# The advisory watch runs on a schedule; a person may start it by hand. Other events do not count.
+HEARTBEAT_EVENTS = ("schedule", "workflow_dispatch")
 
 HERE = Path(__file__).resolve().parent
 AW = HERE.parents[1] / "github" / "advisory-watch"
@@ -127,10 +130,9 @@ def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: d
         return Outcome("ERROR", "kev_canary_not_matched",
                        detail="KEV canary entries the manifest must match did not match (spelling or manifest changed): "
                               + "; ".join(canary_missing[:10]))
-    if not pairs:
-        return Outcome("ERROR", "kev_no_matches",
-                       detail="no KEV entry matches any manifest component, so nothing could be compared; a mis-spelt "
-                              "manifest looks the same. Add kev_canary (a historic KEV CVE) to a component")
+    # Here at least one canary matched, so pairs is never empty: "no matches at all" is the
+    # kev_canary_missing or kev_canary_not_matched ERROR above (3.3.1 removed the unreachable
+    # kev_no_matches branch).
     missed, by_baseline = set(), set()
     for adv_id, cid in pairs:
         key = f"advisory-watch:cisa_kev:{adv_id}:{cid}"
@@ -278,7 +280,8 @@ def fix_hint(row: dict) -> str:
         pin = ("a yarn `resolutions` entry" if manifest.endswith("yarn.lock") else
                "an npm `overrides` entry" if manifest.endswith("package-lock.json") else
                "a yarn `resolutions` (or npm `overrides`) entry")
-        who = f"the parent package {parent}" if parent else "the parent package that pins it (yarn why / npm ls)"
+        who = (f"the parent package{'s' if parent and ', ' in parent else ''} {parent}" if parent
+           else "the parent package that pins it (yarn why / npm ls)")
         return f"upgrade or replace {who}, or add {pin} forcing {want}; then Dependabot or a manual lock update can move it"
     who = f"the parent package {parent}" if parent else "the package that pins it"
     return f"upgrade or replace {who}, or reference {want} directly"
@@ -337,11 +340,283 @@ def all_alerts(gh_get, gh_pages, path: str) -> tuple[int, list | None, bool]:
     return 200, items, False
 
 
+# --------------------------------------------------------------------------- EST-07: the parent from the lock file
+#
+# Dependabot's error body often names no parent ("Could not find a compatible non-vulnerable version",
+# seen on the test app, 16 Dec 2026). The nightly has the repo checked out, so the parent is read
+# from the alert's own lock file: the direct dependency in package.json whose tree holds the
+# vulnerable version (3.3.1 item 20). Only names and versions that pass the strict token patterns
+# are kept; nothing else from the file.
+
+_PKG_NAME = re.compile(r"(?:@[a-z0-9][a-z0-9._-]{0,100}/)?[a-z0-9][a-z0-9._-]{0,100}")
+_PKG_VER = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?")
+LOCK_MAX_BYTES = 30 * 1024 * 1024
+_YARN_HEAD = re.compile(r"^(?P<h>\S.*):\s*$")
+_YARN_VER = re.compile(r'^  version:?\s+"?(?P<v>[^"\s]+)"?\s*$')
+_YARN_DEPS = re.compile(r"^  (dependencies|optionalDependencies):\s*$")
+_YARN_DEP = re.compile(r'^    "?(?P<n>@?[^"\s:]+)"?:?\s+"?(?P<r>[^"]*?)"?\s*$')
+
+
+def _vt(v: str) -> tuple | None:
+    m = re.match(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(v or "").strip())
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def in_vulnerable_range(version: str, rng: str | None, fixed: str | None) -> bool:
+    """version inside Dependabot's vulnerable_version_range (">= 10.0.0, < 10.2.3"); without a
+    readable range, below the first patched version; without either, True."""
+    v = _vt(version)
+    if v is None:
+        return False
+    parts = [p.strip() for p in str(rng or "").split(",") if p.strip()]
+    ops = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
+           "<": lambda a, b: a < b, "=": lambda a, b: a == b}
+    ok = bool(parts)
+    for p in parts:
+        m = re.match(r"^(>=|<=|>|<|=)\s*(\S+)$", p)
+        b = _vt(m.group(2)) if m else None
+        if b is None:
+            ok = False
+            break
+        if not ops[m.group(1)](v, b):
+            return False
+    if ok:
+        return True
+    f = _vt(fixed) if fixed else None
+    return v < f if f else True
+
+
+def _descriptor_name(desc: str) -> tuple[str, str]:
+    desc = desc.strip().strip('"')
+    at = desc.find("@", 1)
+    if at < 0:
+        return desc, ""
+    rng = desc[at + 1:]
+    return desc[:at], rng[4:] if rng.startswith("npm:") else rng
+
+
+def parse_yarn_lock(text: str) -> dict[str, tuple[str, dict]]:
+    """yarn.lock (v1 and berry) -> {"name@range": (version, {dep: range})}."""
+    out: dict = {}
+    keys: list[str] = []
+    in_deps = False
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = _YARN_HEAD.match(line)
+        if m:
+            keys, in_deps = [], False
+            for d in m.group("h").split(","):
+                n, r = _descriptor_name(d)
+                keys.append(f"{n}@{r}")
+                out.setdefault(f"{n}@{r}", ["", {}])
+            continue
+        m = _YARN_VER.match(line)
+        if m and keys:
+            for k in keys:
+                out[k][0] = m.group("v")
+            in_deps = False
+            continue
+        if _YARN_DEPS.match(line):
+            in_deps = True
+            continue
+        if line.startswith("  ") and not line.startswith("    "):
+            in_deps = False
+            continue
+        m = _YARN_DEP.match(line)
+        if m and in_deps and keys:
+            r = m.group("r")
+            r = r[4:] if r.startswith("npm:") else r
+            for k in keys:
+                out[k][1][m.group("n")] = r
+    return {k: (v[0], v[1]) for k, v in out.items()}
+
+
+def _yarn_parents(lock: dict, direct: dict[str, str], pkg: str, vuln) -> set[str]:
+    found = set()
+    for dname, drange in direct.items():
+        root = lock.get(f"{dname}@{drange}")
+        if not root or dname == pkg:
+            continue
+        seen, todo = set(), [f"{dname}@{drange}"]
+        while todo:
+            k = todo.pop()
+            if k in seen or k not in lock:
+                continue
+            seen.add(k)
+            ver, deps = lock[k]
+            if k.rsplit("@", 1)[0] == pkg and vuln(ver):
+                found.add(f"{dname}@{root[0]}")
+                break
+            todo += [f"{n}@{r}" for n, r in deps.items()]
+    return found
+
+
+def _npm_parents(data: dict, pkg: str, vuln) -> set[str]:
+    """package-lock.json v2/v3 ("packages"): resolve each dependency the way node does (nearest
+    node_modules up the path) from every direct dependency of the root."""
+    pk = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(pk, dict):
+        return set()
+    root = pk.get("") or {}
+
+    def deps_of(e):
+        out = {}
+        for key in ("dependencies", "optionalDependencies", "devDependencies", "peerDependencies"):
+            if isinstance(e.get(key), dict) and (key != "devDependencies" or e is root):
+                out.update(e[key])
+        return out
+
+    def resolve(frm: str, name: str) -> str | None:
+        base = frm
+        while True:
+            cand = f"{base}/node_modules/{name}" if base else f"node_modules/{name}"
+            if cand in pk:
+                return cand
+            if not base:
+                return None
+            i = base.rfind("/node_modules/")
+            base = base[:i] if i >= 0 else ""
+
+    found = set()
+    for dname in deps_of(root):
+        start = resolve("", dname)
+        if not start or dname == pkg:
+            continue
+        seen, todo = set(), [start]
+        while todo:
+            p = todo.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            e = pk.get(p) or {}
+            if p.rsplit("node_modules/", 1)[-1] == pkg and vuln(str(e.get("version") or "")):
+                found.add(f"{dname}@{(pk.get(start) or {}).get('version') or '?'}")
+                break
+            todo += [q for q in (resolve(p, n) for n in deps_of(e)) if q]
+    return found
+
+
+def lock_parents(root: Path | None, manifest: str, pkg: str, rng: str | None, fixed: str | None,
+                 cache: dict | None = None) -> str | None:
+    """'gulp@4.0.2' (or 'gulp@4.0.2, postcss-url@10.1.3'): the direct dependencies whose tree holds a
+    vulnerable pkg, read from the alert's lock file in the checked-out repo. None when the file is
+    missing, unreadable, outside the repo, or names nothing."""
+    if root is None or not manifest or not _PKG_NAME.fullmatch(pkg or ""):
+        return None
+    rel = Path(manifest)
+    if rel.is_absolute() or ".." in rel.parts:
+        return None
+    if rel.name not in ("yarn.lock", "package-lock.json", "package.json"):
+        return None
+    folder = rel.parent
+    lock_name = rel.name if rel.name != "package.json" else None
+    cache = {} if cache is None else cache
+    try:
+        base = Path(root).resolve()
+        names = [lock_name] if lock_name else ["yarn.lock", "package-lock.json"]
+        for name in names:
+            lp = (base / folder / name).resolve()
+            if base not in lp.parents or not lp.is_file() or lp.stat().st_size > LOCK_MAX_BYTES:
+                continue
+            pj = (base / folder / "package.json").resolve()
+            key = str(lp)
+            if key not in cache:
+                text = lp.read_text(encoding="utf-8", errors="replace")
+                if name == "yarn.lock":
+                    direct = {}
+                    if base in pj.parents and pj.is_file():
+                        pdata = json.loads(pj.read_text(encoding="utf-8", errors="replace"))
+                        for k in ("dependencies", "devDependencies", "optionalDependencies"):
+                            if isinstance(pdata.get(k), dict):
+                                direct.update({str(n): str(r) for n, r in pdata[k].items()})
+                    cache[key] = ("yarn", parse_yarn_lock(text), direct)
+                else:
+                    cache[key] = ("npm", json.loads(text), None)
+            kind, data, direct = cache[key]
+            vuln = lambda v: in_vulnerable_range(v, rng, fixed)  # noqa: E731
+            found = _yarn_parents(data, direct or {}, pkg, vuln) if kind == "yarn" else _npm_parents(data, pkg, vuln)
+            ok = sorted(p for p in found if "@" in p[1:] and _PKG_NAME.fullmatch(p.rsplit("@", 1)[0])
+                        and _PKG_VER.fullmatch(p.rsplit("@", 1)[1]))
+            if ok:
+                return ", ".join(ok[:3]) + (f" (+{len(ok) - 3} more)" if len(ok) > 3 else "")
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return None
+    return None
+
+
+# --------------------------------------------------------------------------- EST-07: closed alerts
+
+# Dismissed or resolved alerts in the last N days (3.3.1, R2-331-2): closing an alert on GitHub
+# skips the harness's exception path (owner, approver, expiry). Each one FAILs unless a live
+# suppression covers it.
+CLOSED_LOOKBACK_DAYS = 30
+_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?")
+_REASON = re.compile(r"[^a-z0-9 _'-]")
+
+
+def _login(u) -> str:
+    login = str((u or {}).get("login") or "") if isinstance(u, dict) else ""
+    return login if _LOGIN.fullmatch(login) else "?"
+
+
+def _enum(v) -> str:
+    return _REASON.sub("", str(v or "").lower())[:40] or "no reason given"
+
+
+def recent_closed(gh_get, gh_pages, path: str, states: tuple, at_keys: tuple, cutoff: datetime) -> tuple[int, list | None]:
+    """(status, alerts in one of states closed at or after cutoff). path asks for sort=updated,
+    newest first; paging stops at the first page that holds nothing updated since cutoff. Each item
+    is checked on its own state and date, never trusted to the query string."""
+    items: list = []
+    if gh_pages is None:
+        code, body = gh_get(path)
+        if code != 200 or not isinstance(body, list):
+            return code, None
+        items = body
+    else:
+        nxt = path
+        while nxt and len(items) < MAX_ALERTS:
+            code, body, nxt = gh_pages(nxt)
+            if code != 200 or not isinstance(body, list):
+                return code, None
+            items += body
+            if not any(_closed_at(a, ("updated_at",) + at_keys) >= cutoff for a in body if isinstance(a, dict)):
+                break
+    out = []
+    for a in items:
+        if isinstance(a, dict) and a.get("state") in states and _closed_at(a, at_keys) >= cutoff:
+            out.append(a)
+    return 200, out
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _closed_at(a: dict, keys: tuple) -> datetime:
+    for k in keys:
+        v = a.get(k)
+        if v:
+            try:
+                return _parse_ts(str(v))
+            except ValueError:
+                continue
+    return _EPOCH
+
+
+def _lookback(cfg: dict) -> int:
+    v = cfg.get("closed_lookback_days", CLOSED_LOOKBACK_DAYS)
+    return _days(v, "closed_lookback_days")
+
+
 def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due: dict | None,
-                          failed: dict[int, dict] | None, suppressed: set[str]) -> list[dict]:
+                          failed: dict[int, dict] | None, suppressed: set[str], repo_root: Path | None = None) -> list[dict]:
     """One structured row per open Dependabot alert: ids, package, severity, KEV, first detection,
-    due date, overdue, Dependabot's update error. Built from structured fields only (no advisory text)."""
+    due date, overdue, Dependabot's update error. Built from structured fields only (no advisory text).
+    When the security update failed and Dependabot's error names no parent, the parent comes from the
+    alert's lock file under repo_root (lock_parents), marked update_parent_from "lock file"."""
     rows = []
+    lock_cache: dict = {}
     today = now.date()
     for a in alerts:
         adv = a.get("security_advisory") or {}
@@ -372,14 +647,20 @@ def dependabot_alert_rows(alerts: list[dict], now: datetime, days: dict, kev_due
         })
         f = (failed or {}).get(int(num)) if isinstance(num, int) else None
         rows[-1].update(update_error=(f or {}).get("error_type"), update_parent=(f or {}).get("parent"),
-                        pr_number=(f or {}).get("pr_number"))
+                        pr_number=(f or {}).get("pr_number"), update_parent_from="error" if (f or {}).get("parent") else None)
+        if rows[-1]["update_error"] and not rows[-1]["update_parent"] and repo_root is not None:
+            vuln = a.get("security_vulnerability") or {}
+            parent = lock_parents(repo_root, rows[-1]["manifest"], rows[-1]["package"], vuln.get("vulnerable_version_range"),
+                                  patched, lock_cache)
+            if parent:
+                rows[-1].update(update_parent=parent, update_parent_from="lock file")
         rows[-1]["fix"] = fix_hint(rows[-1]) if rows[-1]["update_error"] else None
     return rows
 
 
 def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, suppressed: set[str],
                   gh_graphql=None, kev_json=None, report: dict | None = None, gh_pages=None,
-                  kev_min_entries: int = 1000) -> Outcome:
+                  kev_min_entries: int = 1000, repo_root: Path | None = None) -> Outcome:
     """gh_get(path) -> (status_code, parsed JSON). Open Dependabot alerts, plus code and secret
     scanning alerts when those tiers are on.
 
@@ -387,17 +668,28 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
     critical, high and KEV alerts that are not yet due are listed in the detail at once ("not yet
     due"), so a person sees them the first night without the check blocking. A failed Dependabot
     security update (GraphQL dependabotUpdate.error with no pull request) FAILs too: nothing will
-    fix that alert on its own. gh_graphql(query, variables) -> (status, JSON); kev_json: the CISA
-    catalogue, to class alerts whose CVE is in KEV. A missing GraphQL answer only adds a note. A KEV
-    catalogue that could not be read, or has fewer than kev_min_entries entries, is ERROR
-    kev_join_unavailable while any Dependabot alert is open (an alert in KEV would get a severity
-    deadline instead of 2 days; 3.3.0 review M32), never a quiet pass.
+    fix that alert on its own; the parent package that holds it back is named (from Dependabot's
+    error, or the lock file in repo_root, default the checked-out repo). gh_graphql(query,
+    variables) -> (status, JSON); kev_json: the CISA catalogue, to class alerts whose CVE is in KEV.
+    A missing GraphQL answer only adds a note. A KEV catalogue that could not be read, or has fewer
+    than kev_min_entries entries, is ERROR kev_join_unavailable while any Dependabot alert is open
+    (3.3.0 review M32), never a quiet pass.
+
+    Closed alerts (3.3.1, R2-331-2): a Dependabot alert dismissed (by a person or an auto-triage
+    rule), a code scanning alert dismissed, or a secret scanning alert resolved other than as
+    revoked, in the last closed_lookback_days (default 30), FAILs (alert_dismissed_without_suppression)
+    unless a live suppression covers it: the GHSA id for Dependabot, code-scanning:<number> or
+    secret-scanning:<number> for the others. Dependabot low and code scanning below high are not
+    counted, as for open alerts. Who closed it and the reason code are named, never the comment.
     report: filled with the per-alert rows and the summary (the JSON findings file)."""
     problems, infra, notes, checked, no_analysis = [], [], [], 0, False
     try:
         days, cfg_notes = deadlines(cfg)
+        lookback = _lookback(cfg)
     except DeadlineError as exc:  # a bad deadline is a configuration error, never a pass
         return Outcome("ERROR", "configuration_error", detail=str(exc)[:300])
+    root = repo_root if repo_root is not None else paths.repo()
+    cutoff = now - timedelta(days=lookback)
     notes += cfg_notes
     vulns = (kev_json or {}).get("vulnerabilities") if isinstance(kev_json, dict) else None
     kev_ok = isinstance(vulns, list) and len(vulns) >= int(kev_min_entries)
@@ -406,7 +698,16 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         notes.append("KEV join unavailable this run (catalogue unreadable or too small; alerts classed by severity only)")
     rows: list[dict] = []
     failed_rows: list[dict] = []
+    closed: list[str] = []
+    closed_rows: list[dict] = []
     summary: dict = {}
+
+    def closed_problem(kind: str, num, what: str, when: datetime, who: str, why: str) -> None:
+        closed.append(f"{kind} #{num} {what} {'auto-dismissed' if who == 'auto-triage rule' else 'closed'} "
+                      f"{when:%Y-%m-%d} by {who} ({why}) with no suppression")
+        closed_rows.append({"source": kind, "number": num, "what": what, "closed_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "closed_by": who, "reason": why})
+
     # Oldest first, every page: the oldest alerts are the ones most likely overdue.
     code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/dependabot/alerts?state=open&sort=created&direction=asc&per_page=100")
     if truncated:
@@ -418,7 +719,7 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         failed, why = failed_updates(gh_graphql, repo) if body else ({}, "")
         if failed is None:
             notes.append(f"failed Dependabot security updates could not be read ({why})")
-        rows = dependabot_alert_rows(body, now, days, kev_due, failed, suppressed)
+        rows = dependabot_alert_rows(body, now, days, kev_due, failed, suppressed, repo_root=root)
         live = [r for r in rows if not r["suppressed"]]
         for r in sorted((r for r in live if r["overdue"]), key=lambda r: r["due"]):
             problems.append(f"Dependabot #{r['number']} {r['class']} {r['package']} {r['ghsa']} overdue since {r['due']}")
@@ -431,17 +732,39 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
                          key=lambda r: r["due"])
         counts = {s: sum(1 for r in live if r["class"] == s) for s in SEVERITY_ORDER}
         dated = [r["due"] for r in live if r["due"] and not r["overdue"]]
+        held: dict[str, int] = {}
+        for r in failed_rows:
+            for p in (r["update_parent"] or "").split(", "):
+                if p and not p.startswith("(+"):
+                    held[p] = held.get(p, 0) + 1
         summary = {"open": len(live), "suppressed": len(rows) - len(live), "by_class": counts,
                    "overdue": sum(1 for r in live if r["overdue"]),
                    "failed_updates": sum(1 for r in live if r["update_error"]),
                    "not_yet_due_critical_high": len(waiting), "nearest_due": min(dated) if dated else None,
-                   "deadline_days": days, "kev_joined": kev_due is not None, "update_errors_read": failed is not None}
+                   "deadline_days": days, "kev_joined": kev_due is not None, "update_errors_read": failed is not None,
+                   "held_back_by": dict(sorted(held.items(), key=lambda kv: (-kv[1], kv[0])))}
         if waiting:
             notes.insert(0, "not yet due: " + "; ".join(f"#{r['number']} {r['class']} {r['package']} {r['ghsa']} due {r['due']}"
                                                          for r in waiting[:5]) + (f" (+{len(waiting) - 5} more)" if len(waiting) > 5 else ""))
+        code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/dependabot/alerts?state=dismissed,auto_dismissed"
+                                   "&sort=updated&direction=desc&per_page=100", ("dismissed", "auto_dismissed"),
+                                   ("dismissed_at", "auto_dismissed_at"), cutoff)
+        if gone is None:
+            infra.append(f"dismissed dependabot alerts: HTTP {code}")
+        else:
+            for r, a in zip(dependabot_alert_rows(gone, now, days, kev_due, {}, suppressed), gone):
+                if r["suppressed"] or r["class"] not in days:
+                    continue
+                auto = a.get("state") == "auto_dismissed"
+                closed_problem("Dependabot", r["number"], f"{r['class']} {r['package']} {r['ghsa']}",
+                               _closed_at(a, ("auto_dismissed_at", "dismissed_at") if auto else ("dismissed_at",)),
+                               "auto-triage rule" if auto else _login(a.get("dismissed_by")),
+                               "auto-dismissed" if auto else _enum(a.get("dismissed_reason")))
     if tiers.get("code_security"):
         checked += 1
-        code, body = gh_get(f"/repos/{repo}/code-scanning/alerts?state=open&per_page=100")
+        # Every page, oldest first (3.3.1, R2-331-3): an overdue alert is never on an unread page.
+        code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=open&sort=created"
+                                                             "&direction=asc&per_page=100")
         if code == 404:
             # GitHub answers 404 ("no analysis found") until CodeQL has analysed the default branch once.
             no_analysis = True
@@ -449,41 +772,79 @@ def github_alerts(gh_get, repo: str, tiers: dict, now: datetime, cfg: dict, supp
         elif code != 200 or not isinstance(body, list):
             infra.append(f"code scanning alerts: HTTP {code}")
         else:
+            if truncated:
+                notes.append(f"truncated: only the oldest {MAX_ALERTS} open code scanning alerts were read")
             for a in body:
                 sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
                 if sev in ("high", "critical") and (now - _parse_ts(a["created_at"])).days > days[sev]:
                     problems.append(f"code scanning #{a.get('number')} {sev} {(a.get('rule') or {}).get('id')}")
+            code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/code-scanning/alerts?state=dismissed&sort=updated"
+                                       "&direction=desc&per_page=100", ("dismissed",), ("dismissed_at",), cutoff)
+            if gone is None:
+                infra.append(f"dismissed code scanning alerts: HTTP {code}")
+            else:
+                for a in gone:
+                    sev = norm_severity((a.get("rule") or {}).get("security_severity_level"))
+                    if sev not in ("high", "critical") or f"code-scanning:{a.get('number')}" in suppressed:
+                        continue
+                    rule = re.sub(r"[^A-Za-z0-9_./-]", "", str((a.get("rule") or {}).get("id") or "?"))[:80]
+                    closed_problem("code scanning", a.get("number"), f"{sev} {rule}", _closed_at(a, ("dismissed_at",)),
+                                   _login(a.get("dismissed_by")), _enum(a.get("dismissed_reason")))
     if tiers.get("secret_protection"):
         checked += 1
-        code, body = gh_get(f"/repos/{repo}/secret-scanning/alerts?state=open&per_page=100")
+        code, body, truncated = all_alerts(gh_get, gh_pages, f"/repos/{repo}/secret-scanning/alerts?state=open&per_page=100")
         if code != 200 or not isinstance(body, list):
             infra.append(f"secret scanning alerts: HTTP {code}")
         else:
             for a in body:
                 problems.append(f"secret scanning #{a.get('number')} {a.get('secret_type_display_name', a.get('secret_type'))}"
                                 + (" (push protection bypassed)" if a.get("push_protection_bypassed") else ""))
+            code, gone = recent_closed(gh_get, gh_pages, f"/repos/{repo}/secret-scanning/alerts?state=resolved&sort=updated"
+                                       "&direction=desc&per_page=100", ("resolved",), ("resolved_at",), cutoff)
+            if gone is None:
+                infra.append(f"resolved secret scanning alerts: HTTP {code}")
+            else:
+                for a in gone:
+                    # Revoked is the fix the harness asks for (rotate the secret); every other resolution
+                    # (false positive, used in tests, won't fix, pattern edited) needs a suppression.
+                    if a.get("resolution") == "revoked" or f"secret-scanning:{a.get('number')}" in suppressed:
+                        continue
+                    kind = re.sub(r"[^A-Za-z0-9 _.-]", "", str(a.get("secret_type") or "?"))[:60]
+                    closed_problem("secret scanning", a.get("number"), kind, _closed_at(a, ("resolved_at",)),
+                                   _login(a.get("resolved_by")), _enum(a.get("resolution")))
+    if summary:
+        summary["closed_without_suppression"] = len(closed)
+        summary["closed_lookback_days"] = lookback
     if report is not None:
         report.update({"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "repository": repo, "summary": summary,
-                       "dependabot_alerts": rows, "notes": notes})
+                       "dependabot_alerts": rows, "closed_alerts": closed_rows, "notes": notes})
     head = ""
     if summary:
         c = summary["by_class"]
         head = (f"{summary['open']} open Dependabot alerts (KEV {c['kev']}, critical {c['critical']}, high {c['high']}, "
                 f"medium {c['medium']}, low {c['low']}); overdue {summary['overdue']}; failed updates {summary['failed_updates']}; "
                 f"nearest due {summary['nearest_due'] or '-'}")
+        if summary["held_back_by"]:
+            # The fix a person makes first: the parent that holds most alerts back (3.3.1 item 20).
+            head += "; upgrade first: " + ", ".join(f"{p} (holds {n})" for p, n in list(summary["held_back_by"].items())[:3])
     tail = "; ".join(notes)
-    if problems:
+    if problems or closed:
         reasons = []
         if any(not p.startswith("Dependabot could not fix") for p in problems):
             reasons.append("open_security_alerts")
         if any(p.startswith("Dependabot could not fix") for p in problems):
             reasons.append("security_update_failed")
-        # The summary first: the result file keeps 400 characters of the detail.
-        detail = (f"{head}. " if head else "") + "; ".join(problems[:8]) + (f". {tail}" if tail else "") \
+        if closed:
+            reasons.append("alert_dismissed_without_suppression")
+        # The summary first: the result file keeps 400 characters of the detail. A closed alert
+        # comes before the open ones: it is the one nothing else reports.
+        everything = closed + problems
+        detail = (f"{head}. " if head else "") + "; ".join(everything[:8]) + (f". {tail}" if tail else "") \
             + (f" (also ERROR: {'; '.join(infra)})" if infra else "")
-        return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(problems), detail=detail,
-                       findings=[{"file": None, "line": None, "message": p} for p in problems
-                                 if not p.startswith("Dependabot could not fix")]
+        return Outcome("FAIL", "+".join(reasons), checked - 1, checked, new_findings=len(everything), detail=detail,
+                       findings=[{"file": None, "line": None, "message": p} for p in closed]
+                       + [{"file": None, "line": None, "message": p} for p in problems
+                          if not p.startswith("Dependabot could not fix")]
                        + [{"file": r["manifest"] or None, "line": None, "package": r["package"], "advisory": r["ghsa"],
                            "severity": r["severity"], "via": r["update_parent"] or None,
                            "message": f"Dependabot could not fix {r['ghsa']} in {r['package']}: {r['update_error']}. Fix: {r['fix']}"}
@@ -512,15 +873,24 @@ def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict) -> Outcome:
     if paths.is_central():
         # The harness repo runs its own watch once a day (3.2.0); product repos every 4 hours.
         limit = max(limit, CENTRAL_WATCH_MAX_HOURS)
-    code, body = gh_get(f"/repos/{repo}/actions/workflows/{wf}/runs?status=success&per_page=1")
+    # Only a scheduled or hand-started run on the default branch counts (3.3.1, R2-331-7): a success
+    # on another branch runs other code and says nothing about the watch on the default branch.
+    code, meta = gh_get(f"/repos/{repo}")
+    branch = meta.get("default_branch") if code == 200 and isinstance(meta, dict) else None
+    if not isinstance(branch, str) or not branch:
+        return Outcome("ERROR", "github_api_error", detail=f"default branch not readable (HTTP {code})")
+    code, body = gh_get(f"/repos/{repo}/actions/workflows/{wf}/runs?branch={urllib.parse.quote(branch, safe='')}"
+                        f"&status=success&per_page=50")
     if code == 404:
         return Outcome("FAIL", "watch_workflow_missing", 0, 1, new_findings=1, detail=f"{wf} not found")
     if code != 200 or not isinstance(body, dict):
         return Outcome("ERROR", "github_api_error", detail=f"HTTP {code}")
-    runs = body.get("workflow_runs") or []
+    runs = [r for r in body.get("workflow_runs") or [] if isinstance(r, dict) and r.get("head_branch") == branch
+            and r.get("event") in HEARTBEAT_EVENTS and r.get("conclusion", "success") == "success"]
     if not runs:
-        return Outcome("FAIL", "watch_never_succeeded", 0, 1, new_findings=1, detail=f"no successful {wf} run")
-    last = _parse_ts(runs[0].get("updated_at") or runs[0]["created_at"])
+        return Outcome("FAIL", "watch_never_succeeded", 0, 1, new_findings=1,
+                       detail=f"no successful scheduled or hand-started {wf} run on {branch} among the newest 50")
+    last = max(_parse_ts(r.get("updated_at") or r["created_at"]) for r in runs)
     hours = (now - last).total_seconds() / 3600
     if hours > limit:
         return Outcome("FAIL", "watch_missed_runs", 0, 1, new_findings=1,
@@ -662,9 +1032,15 @@ def fortigate_diff(cfg: dict, source, now: datetime, approved: set[str], creds_p
     if fw_old.split(":")[0] != fw_new.split(":")[0] and "firmware" not in approved:
         changes.append("firmware version changed")
     total = len(watched) + 1
+    # Records refused by approved_change_keys (no owner, owner as approver, longer than 365 days):
+    # they approve nothing, and they are named here (3.3.1 item 6).
+    refused = list(getattr(approved, "problems", None) or [])
+    note = ("; refused approved-change record(s), which approve nothing: " + "; ".join(refused[:5])) if refused else ""
     if changes:
         return Outcome("FAIL", "unapproved_config_change", total - len(changes), total, new_findings=len(changes),
-                       detail="; ".join(changes))
+                       detail="; ".join(changes) + note)
+    if refused:
+        return Outcome("ERROR", "approved_change_invalid", detail=f"{n_old} -> {n_new}, no unapproved change{note}"[:400])
     return Outcome("PASS", "ok", total, total, detail=f"{n_old} -> {n_new}")
 
 
@@ -687,21 +1063,63 @@ class AzBlobSource:
         return out
 
 
-def approved_change_keys(dir_: Path, today: date) -> set[str]:
-    """Approved-change records: YAML files with `section` and `expires`. Expired ones do not count."""
+APPROVED_CHANGE_REQUIRED = ("section", "reason", "owner", "approved_by", "created", "expires")
+APPROVED_CHANGE_MAX_DAYS = 365
+
+
+class ApprovedChanges(set):
+    """The approved sections, plus `problems`: one line per record that was refused (and so
+    approves nothing). fortigate_diff names them, so a refused record is never silent."""
+
+    def __init__(self, keys=(), problems=None):
+        super().__init__(keys)
+        self.problems: list[str] = list(problems or [])
+
+
+def _record_day(v, what: str) -> date:
+    if isinstance(v, datetime):
+        v = v.date()
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v))
+    except ValueError:
+        raise ValueError(f"{what} is not a date (YYYY-MM-DD): {str(v)[:30]!r}") from None
+
+
+def approved_change_keys(dir_: Path, today: date) -> ApprovedChanges:
+    """Approved-change records: YAML files with section, reason, owner, approved_by, created and
+    expires, held to the suppression rules (3.3.1 item 6): an approver who is not the owner, created
+    not in the future, expires at most 365 days after created. Expired records do not count. A record
+    that breaks a rule approves nothing and is listed in .problems."""
     import yaml
 
-    keys = set()
+    out = ApprovedChanges()
     if not dir_.exists():
-        return keys
+        return out
     for p in sorted(dir_.glob("*.y*ml")):
         try:
-            d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            if date.fromisoformat(str(d["expires"])) >= today:
-                keys.add(str(d["section"]))
-        except (OSError, KeyError, ValueError, yaml.YAMLError):
-            continue
-    return keys
+            d = yaml.safe_load(p.read_text(encoding="utf-8"))
+            if not isinstance(d, dict):
+                raise ValueError("not a mapping")
+            missing = [k for k in APPROVED_CHANGE_REQUIRED if not str(d.get(k) or "").strip()]
+            if missing:
+                raise ValueError("missing " + ", ".join(missing))
+            owner, approver = str(d["owner"]).strip(), str(d["approved_by"]).strip()
+            if owner.casefold() == approver.casefold():
+                raise ValueError("approved_by must be someone other than the owner")
+            created, expires = _record_day(d["created"], "created"), _record_day(d["expires"], "expires")
+            if created > today:
+                raise ValueError(f"created {created} is in the future")
+            if expires < created:
+                raise ValueError(f"expires {expires} is before created {created}")
+            if (expires - created).days > APPROVED_CHANGE_MAX_DAYS:
+                raise ValueError(f"expires {expires} is more than {APPROVED_CHANGE_MAX_DAYS} days after created {created}")
+            if expires >= today:
+                out.add(str(d["section"]).strip())
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            out.problems.append(f"{p.name}: {str(exc)[:120]}")
+    return out
 
 
 def now_utc() -> datetime:
