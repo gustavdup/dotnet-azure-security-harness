@@ -69,8 +69,8 @@ that says what to write instead.
   another workflow proves nothing. FAIL `final_verdict_not_from_gate` (a fake check, a `[skip ci]`
   head, a cancelled or deleted gate run, a draft run only, or a merge past a red verdict), FAIL
   `main_commit_without_gate_run` (a `[skip ci]` merge message, a force push), ERROR
-  `github_api_error`. It detects; the organisation required workflow (TODO.md section 2 item 4) is
-  still the prevention.
+  `github_api_error`. It detects; the organisation required workflow ([TO-CONFIGURE.md](docs/TO-CONFIGURE.md), "if the team moves to a
+  GitHub organisation plan") is still the prevention.
 - **The README was wrong about the fake check.** 3.3.0 said a fake "Final verdict" needs a change
   under `/.github/` in the pull request. A workflow on another branch can post one without it.
   Corrected in the harness README, with GH-GATEPROOF as the detection.
