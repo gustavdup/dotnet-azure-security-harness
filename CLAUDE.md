@@ -86,11 +86,12 @@ Details: `harness/README.md` "Releasing the harness".
   `docs/CHECKS.md`; the docs, README and rollout lock table must match the code in the same change.
 - A new job that runs `setup-job.sh` must be added to `versions.JOB_IMAGES`, or the scanner mirror
   test fails. A new scanner image gets its `harness/images/<tool>/Dockerfile` pin and a mirror copy.
-- Every change adds a CHANGELOG entry, newest first. The version rules are at the top of
-  `harness/CHANGELOG.md` (patch: a fix; minor: a new check, option or dashboard page; major: the team
-  must change a setting to keep working). Until the hand-over they are a guide, not a gate: 3.3.1 is
-  a patch with a new check and settings changes, so its entry says so at the top and lists every
-  change the team must make under "Breaking changes" and "Upgrading from".
+- Every change adds a CHANGELOG entry, newest first. Version numbers follow the README, "Versions
+  and updates" (`harness/README.md#versions-and-updates`): patch for a fix, minor for a new check or
+  option, major when a team must change something to keep the harness working. The rule that
+  governs until the hand-over is the next one: a release can still carry breaking changes (3.3.1 is
+  a patch with a new check and settings changes), and its entry says so at the top and lists them
+  under "Breaking changes" and "Upgrading from".
 - Breaking changes are allowed until the harness is handed over: no compatibility shims. Refuse
   the old shape with a message that says what to write instead, and list it under "Breaking changes".
 - Changes reach `main` through a pull request that passes this repo's own gate and code owner review.
