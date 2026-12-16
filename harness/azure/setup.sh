@@ -10,7 +10,9 @@
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
 #                                               turn on the three missed-run rules (after SETUP-GUIDE 2.11 passes):
-#                                               redeploys harness/azure/results only, saves MISSED_RUN_RULES=yes
+#                                               redeploys the whole harness/azure/results template (table, DCR,
+#                                               dashboards and every harness rule at this version), saves
+#                                               MISSED_RUN_RULES=yes
 #   harness/azure/setup.sh --adopt              existing install (before 3.2.0): read the names in the resource
 #                                               group and write them to setup.env, deploy nothing; the next
 #                                               run keeps them and changes display names, titles and tags only
@@ -19,6 +21,11 @@
 #                                               connect one more repo to this install: a federated credential on
 #                                               the existing identity, the GitHub environment and the five
 #                                               variables. Nothing in Azure is redeployed (needs setup.env)
+#
+# GitHub variables AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are the usual names for
+# azure/login, so a repo may already use them for its own deploys. Setup never overwrites one that
+# holds another value (it stops and names it), and teardown deletes a variable only when it still
+# holds this install's value (3.3.0 final).
 #
 # Answers are saved to harness/azure/setup.env (gitignored; copy setup.env.example to start
 # from a file). A re-run offers them as defaults. Phone numbers and e-mail addresses stay in that
@@ -69,7 +76,7 @@ KEYS="SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE
 FREQUENCY_MINUTES EMAILS PAGE_SMS PAGE_VOICE BACKUP_SMS BACKUP_VOICE USE_TEAMS PIPELINE_CALLER_IDS GITHUB_REPO
 GITHUB_ENVIRONMENT IDENTITY_NAME ACTIVITY_LOG_EXPORT ACTIVITY_LOG_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_EXPORT ENTRA_SETTING
 ENTRA_SETTING_CREATED ENTRA_SIGNIN_LOGS ESCALATION ESCALATION_WAIT_MINUTES
-MISSED_RUN_RULES SECURITY_ALERT_RULES HARNESS_TABLE_RETENTION_DAYS HARNESS_ACTIVITY_RETENTION_DAYS RECOMMENDED
+MISSED_RUN_RULES SECURITY_ALERT_RULES HARNESS_TABLE_RETENTION_DAYS HARNESS_ACTIVITY_RETENTION_DAYS RECOMMENDED DAILY_WATCH_REPOS
 DCR_NAME AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME RULE_NAMES DASHBOARD_NAME"
 
 get() { eval "printf '%s' \"\${CFG_$1:-}\""; }
@@ -95,7 +102,8 @@ validate_keys() {
   local k re v
   for k in SUBSCRIPTION_ID TENANT_ID LOCATION RESOURCE_GROUP WORKSPACE_MODE WORKSPACE_ID WORKSPACE_NAME IDENTITY_NAME DCR_NAME \
            AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME RULE_NAMES \
-           ACTIVITY_LOG_SETTING ENTRA_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_SETTING_CREATED GITHUB_REPO GITHUB_ENVIRONMENT; do
+           ACTIVITY_LOG_SETTING ENTRA_SETTING ACTIVITY_LOG_SETTING_CREATED ENTRA_SETTING_CREATED GITHUB_REPO GITHUB_ENVIRONMENT \
+           DAILY_WATCH_REPOS; do
     v="$(get "$k")"; [ -n "$v" ] || continue
     case "$k" in
       SUBSCRIPTION_ID|TENANT_ID) re='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' ;;
@@ -114,6 +122,7 @@ validate_keys() {
       *_CREATED) re='^(yes|no)$' ;;
       GITHUB_REPO) re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ;;
       GITHUB_ENVIRONMENT) re='^[A-Za-z0-9_.-]{1,255}$' ;;
+      DAILY_WATCH_REPOS) re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$' ;;
     esac
     printf '%s\n' "$v" | grep -Eq "$re" || die "$k in $CONFIG is not valid: '$v' (allowed: $re)"
   done
@@ -300,7 +309,7 @@ LEGACY_RULES="harness-w1-priv-role-added harness-w2-sp-credential-added harness-
 harness-w4-diagnostic-settings-changed harness-n4-new-user-or-guest harness-n8-app-or-consent harness-n5-role-assignment
 harness-n6-key-vault-access harness-escalate-to-backup harness-w6-kev-page harness-watch-missed harness-nightly-missed
 harness-verdict-failed-main harness-alert-open harness-overdue harness-overdue-kev harness-gate-result-missing
-harness-w4b-audit-logs-silent harness-w4c-activity-log-silent"
+harness-w4b-audit-logs-silent harness-w4c-activity-log-silent harness-escalation-run-failed"
 T_WS=Microsoft.OperationalInsights/workspaces; T_ID=Microsoft.ManagedIdentity/userAssignedIdentities
 T_DCR=Microsoft.Insights/dataCollectionRules; T_AG=Microsoft.Insights/actionGroups; T_LA=Microsoft.Logic/workflows
 T_RULE=Microsoft.Insights/scheduledQueryRules
@@ -498,6 +507,11 @@ foreign_to_ws() {  # foreign_to_ws "<lines>" activity|entra: another setting (no
     'BEGIN {n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1}
      tolower($2) == w && !(tolower($1) in mine) {print $1; exit}'
 }
+owned_export() {  # owned_export activity|entra NAME: one of this install's own names, or recorded as created by it
+  if [ "$1" = activity ]; then [ "$(get ACTIVITY_LOG_SETTING_CREATED)" = yes ] && return 0
+  else [ "$(get ENTRA_SETTING_CREATED)" = yes ] && return 0; fi
+  owned_names "$1" | awk -v n="$(lc "$2")" 'tolower($0) == n {f = 1} END {exit !f}'
+}
 export_target() {  # export_target "<lines>" NAME: the workspace id that setting sends to, or nothing
   printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print $2; exit}'
 }
@@ -544,6 +558,14 @@ resolve_exports() {
     ENTRA_NAME="${ENTRA_NAME:-$(export_name entra)}"
     [ -n "$ENTRA_FOREIGN" ] || put ENTRA_SETTING "$ENTRA_NAME"
   fi
+  # 3.3.0 final (R3-17): a name that setup.env already holds is written only when it is this
+  # install's: one of its own names, or recorded as created by it (*_CREATED=yes), or not there yet
+  # (then it is created and recorded). A setting of that name that exists and is not this install's
+  # (a setup.env written by --adopt of 3.2.x, or by hand) is only read: the source, never changed.
+  if [ -n "$(get ACTIVITY_LOG_SETTING)" ] && ! owned_export activity "$ACT_NAME" \
+     && [ "$(lc "$(export_target "$SUB_EXPORTS" "$ACT_NAME")")" = "$(lc "$WS_ID")" ]; then ACT_FOREIGN="$ACT_NAME"; fi
+  if [ -n "$(get ENTRA_SETTING)" ] && ! owned_export entra "$ENTRA_NAME" \
+     && [ "$(lc "$(export_target "$ENTRA_EXPORTS" "$ENTRA_NAME")")" = "$(lc "$WS_ID")" ]; then ENTRA_FOREIGN="$ENTRA_NAME"; fi
   [ -n "$ENTRA_FOREIGN" ] && [ "$(get ENTRA_EXPORT)" = yes ] && ENTRA_SOURCE="$ENTRA_FOREIGN"
   if [ "$ENTRA_RULES" = no ] && [ "$ENTRA_READ" = yes ]; then
     ENTRA_SOURCE="$(printf '%s\n' "$ENTRA_EXPORTS" | awk -F'\t' -v w="$(lc "$WS_ID")" 'tolower($2) == w {print $1; exit}')"
@@ -590,7 +612,7 @@ resolve_exports() {
   nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
     + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
   nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 3 || echo 0 )
-  # 3.3.0 (I14): W-4b (no AuditLogs for a day) and W-4c (no Activity Log for two days), hourly, with
+  # 3.3.0 (I14): W-4b (no AuditLogs) and W-4c (no Activity Log) for 48 hours by default, hourly, with
   # the Entra and the Activity Log rules.
   nsilent=$(( $( [ "$ENTRA_RULES" = yes ] && echo 1 || echo 0 ) + $( [ "$ACTIVITY_RULES" = yes ] && echo 1 || echo 0 ) ))
   # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
@@ -658,14 +680,16 @@ plan() {
  E0 GitHub $(env_text) (before E1)
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
- D  harness/azure/results/main.bicep: table HarnessResults_CL (schema 2, kept $TABLE_DAYS days), DCR $DCR_NAME, Grafana dashboards
+ D  harness/azure/results/main.bicep: table HarnessResults_CL (schema $SCHEMA_TARGET, kept $TABLE_DAYS days), DCR $DCR_NAME, Grafana dashboards
     "$DASHBOARD", "$DASH_HEALTH", "$DASH_ACTIVITY" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES);
-    open critical or high finding, overdue item, overdue KEV item: $(get SECURITY_ALERT_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
+    open critical or high finding or scheduled check in ERROR, overdue item, overdue KEV item: $(get SECURITY_ALERT_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
+    missed-run rules per repo, expected repos: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(watch once a day: $(get DAILY_WATCH_REPOS))")
     AzureActivity retention: $( [ -n "$(get HARNESS_ACTIVITY_RETENTION_DAYS)" ] && echo "$(get HARNESS_ACTIVITY_RETENTION_DAYS) days" || echo 'not changed (workspace default)')
  C2 Escalation Logic App $LA_ESC (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the
-    subscription and Monitoring Metrics Publisher on the DCR for its own identity: $(get ESCALATION)
- E2 GitHub $REPO: variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
-    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
+    subscription and Monitoring Metrics Publisher on the DCR for its own identity, and a metric alert that pages
+    the backup when one of its runs fails: $(get ESCALATION)
+ E2 GitHub $REPO: variables $VAR_TEXT,
+    HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET (after D succeeds)
     HARNESS_AZURE_SCHEMA=$SCHEMA_TARGET also on the other connected repos: $(other_repos_text)
 Cost: about $nrules alert rules x USD $per + $nmissed hourly missed-run rules x USD 0.50 + $nsec hourly overdue rules x USD 0.50
 + $nsilent hourly source-silent rules x USD 0.50
@@ -698,6 +722,9 @@ EOF
   fi
   if [ -n "$EXPORT_PROBLEMS" ]; then
     say "REFUSED: this would redirect another install's export:$EXPORT_PROBLEMS"
+  fi
+  if [ -n "$VAR_PROBLEMS" ]; then
+    say "REFUSED: GitHub variables that are not this install's:$VAR_PROBLEMS"
   fi
 }
 
@@ -748,13 +775,18 @@ stage_b() {
     python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" "$cur" > "$body" <<'PY'
 import json, sys
 cur = json.load(open(sys.argv[3])) or {}
-logs = {l["category"]: dict(l) for l in (cur.get("properties") or {}).get("logs") or [] if l.get("category")}
+# Every property of the existing setting goes back (3.3.0 final, R3-17): the PUT replaces the whole
+# setting, so an event hub or storage destination left out of the body would be removed.
+props = dict(cur.get("properties") or {})
+logs = {l["category"]: dict(l) for l in props.get("logs") or [] if l.get("category")}
 logs.setdefault("AuditLogs", {"category": "AuditLogs"})["enabled"] = True
 if sys.argv[2] == "yes":
     logs.setdefault("SignInLogs", {"category": "SignInLogs"})["enabled"] = True
 else:
     logs.setdefault("SignInLogs", {"category": "SignInLogs", "enabled": False})
-print(json.dumps({"properties": {"workspaceId": sys.argv[1], "logs": list(logs.values())}}))
+props["workspaceId"] = sys.argv[1]
+props["logs"] = list(logs.values())
+print(json.dumps({"properties": props}))
 PY
     rm -f "$cur"
     if ! az rest --method put --url "$ENTRA_URL" --body @"$body" --query name -o tsv; then
@@ -819,8 +851,16 @@ stage_c() {  # $1 = escalation yes|no
 }
 
 fic_name() {  # federated credential name for repo $1 (owner/name) and environment $2
-  local n; n="github-$(printf '%s-%s' "${1/\//-}" "$2" | tr -c 'A-Za-z0-9_-' '-')"
-  printf '%s' "${n:0:120}"
+  # 3.3.0 final (R3-18): with 8 characters of a hash of "owner/name:environment", so a-b/c and
+  # a/b-c (both github-a-b-c-...) get two names and the second never replaces the first one's subject.
+  local n h
+  h="$(printf '%s:%s' "$(lc "$1")" "$2" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')"
+  n="github-$(printf '%s-%s' "${1/\//-}" "$2" | tr -c 'A-Za-z0-9_-' '-')"
+  printf '%s-%s' "${n:0:110}" "$h"
+}
+fic_for_subject() {  # fic_for_subject SUBJECT: the name of the credential on the identity that has it, or nothing
+  az identity federated-credential list $(S) -g "$RG" --identity-name "$ID_NAME" --query "[].[name, subject]" -o tsv 2>/dev/null \
+    | awk -F'\t' -v s="$1" '$2 == s {print $1; exit}'
 }
 
 stage_e1() {
@@ -836,7 +876,9 @@ add_fic() {  # the federated credential for $REPO and $ENVN on identity $ID_NAME
   say "   subject: $subject"
   # One credential per repo and environment: several product repos can share the identity, and a
   # second repo must not overwrite the first one's credential (names allow letters, digits, - and _).
-  local fic; fic="$(fic_name "$REPO" "$ENVN")"
+  # A credential that already has this subject keeps its name (an install from before the hashed
+  # names): a second credential with the same issuer and subject is not created next to it.
+  local fic; fic="$(fic_for_subject "$subject")"; fic="${fic:-$(fic_name "$REPO" "$ENVN")}"
   say "   credential: $fic"
   az identity federated-credential create $(S) -g "$RG" --identity-name "$ID_NAME" --name "$fic" \
     --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
@@ -871,6 +913,7 @@ stage_dashboard() {  # --only dashboard: the three dashboards on their own, noth
   register_dashboard_provider
   az deployment group create $(S) -g "$RG" -n harness-dashboard -f "$ROOT/harness/azure/grafana/dashboard.bicep" \
     -p workspaceName="$WS" dashboardName="$DASHBOARD" healthDashboardName="$DASH_HEALTH" activityDashboardName="$DASH_ACTIVITY" \
+    -p "dailyWatchRepos=$(csv_json "$(get DAILY_WATCH_REPOS)")" \
     -p "tags={\"workload\": \"security-harness\", \"harness-install\": \"$STEM\", \"managed-by\": \"harness-setup\"}" \
     --query properties.provisioningState -o tsv
 }
@@ -894,15 +937,19 @@ deploy_results() {  # harness/azure/results/main.bicep, alerts to the action gro
   P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" P_RET_DEFAULT="$(table_days_default)" \
   P_ACT_RET="$(get HARNESS_ACTIVITY_RETENTION_DAYS)" P_SEC="$(get SECURITY_ALERT_RULES)" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_MISSED="$(get MISSED_RUN_RULES)" P_STEM="$STEM" P_STYLE="$(get RULE_NAMES)" \
-  P_DCR="$DCR_NAME" P_DASH="$DASHBOARD" P_DASH_H="$DASH_HEALTH" P_DASH_A="$DASH_ACTIVITY" python3 -I - "$pf" <<'PY'
+  P_DCR="$DCR_NAME" P_DASH="$DASHBOARD" P_DASH_H="$DASH_HEALTH" P_DASH_A="$DASH_ACTIVITY" \
+  P_EXPECTED="$(expected_repos | tr '\n' ',')" P_DAILY="$(get DAILY_WATCH_REPOS)" python3 -I - "$pf" <<'PY'
 import json, os, sys
 E = os.environ
+def csv(v):
+    return [x.strip() for x in v.split(",") if x.strip()]
 p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "",
      "pageActionGroupId": E["P_PAGE"], "notifyActionGroupId": E["P_NOTIFY"], "retentionDays": int(E["P_RET"] or E["P_RET_DEFAULT"]),
      "activityRetentionDays": int(E["P_ACT_RET"] or 0), "securityRulesEnabled": E["P_SEC"] != "no",
      "evaluationFrequencyMinutes": int(E["P_FREQ"]), "missedRunRulesEnabled": E["P_MISSED"] == "yes",
      "installStem": E["P_STEM"], "ruleNameStyle": E["P_STYLE"], "dcrName": E["P_DCR"], "dashboardName": E["P_DASH"],
      "healthDashboardName": E["P_DASH_H"], "activityDashboardName": E["P_DASH_A"],
+     "expectedRepos": csv(E["P_EXPECTED"]), "dailyWatchRepos": csv(E["P_DAILY"]),
      "tags": {"workload": "security-harness", "harness-install": E["P_STEM"], "managed-by": "harness-setup"}}
 json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
            "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
@@ -977,8 +1024,57 @@ repo-baseline apply, harness/docs/SETUP-GUIDE.md 1.3), then run setup.sh again."
   fi
 }
 
+# ------------------------------------------------------------------------------------- repo variables
+# 3.3.0 final (R3-6; the names stay until 4.0): AZURE_CLIENT_ID, AZURE_TENANT_ID and
+# AZURE_SUBSCRIPTION_ID are the usual names for azure/login with OIDC, so a product repo may
+# already hold them for its own deploys. Each variable is read before anything is written: one of
+# those three with another value stops setup (plan: REFUSED), named; teardown deletes a variable
+# only when it still holds this install's value. AZURE_MONITOR_DCR_* are the harness's own names:
+# another value is shown as changed and replaced.
+GENERIC_VARS="AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID"
+HARNESS_VARS="AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID"
+var_get() {  # var_get OWNER/REPO NAME: prints the value; status 0 set, 3 not set, 1 could not be read
+  local out
+  if out="$(gh variable get "$2" --repo "$1" 2>&1)"; then printf '%s' "$out"; return 0; fi
+  case "$out" in *"was not found"*) return 3 ;; esac
+  return 1
+}
+var_mask() { local v="$1"; [ "${#v}" -le 8 ] && printf '****' || printf '%s****' "${v:0:4}"; }
+install_values() {  # this install's values, read only: VAL_<NAME>; empty when not known yet (a new install)
+  VAL_AZURE_CLIENT_ID="${CLIENT_ID:-$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_TENANT_ID="$(get TENANT_ID)"; VAL_AZURE_SUBSCRIPTION_ID="$SUB"
+  VAL_AZURE_MONITOR_DCR_ENDPOINT="${DCR_ENDPOINT:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_MONITOR_DCR_ID="${DCR_IMMUTABLE_ID:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)}"
+}
+vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VAR_PROBLEMS (refusals)
+  local v cur rc want state
+  VAR_TEXT=""; VAR_PROBLEMS=""
+  install_values
+  for v in $GENERIC_VARS $HARNESS_VARS; do
+    rc=0; cur="$(var_get "$1" "$v")" || rc=$?
+    eval "want=\${VAL_$v:-}"
+    if [ "$rc" = 3 ]; then state=new
+    elif [ "$rc" != 0 ]; then state="UNREADABLE"
+      VAR_PROBLEMS="$VAR_PROBLEMS
+   $v on $1 could not be read (gh signed in as a repo admin?): setup does not write a variable it cannot see."
+    elif [ -n "$want" ] && [ "$cur" = "$want" ]; then state=unchanged
+    elif case " $GENERIC_VARS " in *" $v "*) true ;; *) false ;; esac; then state="REFUSED, holds $(var_mask "$cur")"
+      VAR_PROBLEMS="$VAR_PROBLEMS
+   $v on $1 already holds $(var_mask "$cur"), not this install's value$( [ -n "$want" ] || printf ' (none yet)'). It is probably the repo's
+   own deploy login (azure/login); setup would overwrite it and teardown would delete it. Remove it if it
+   is stale, or move the repo's own workflows to other variable names, then run setup.sh again."
+    else state="changed from $(var_mask "$cur")"; fi
+    VAR_TEXT="$VAR_TEXT $v ($state),"
+  done
+  VAR_TEXT="${VAR_TEXT%,}"; VAR_TEXT="${VAR_TEXT# }"
+}
+
 stage_e2() {
   step "E2 GitHub variables on $REPO (environment $ENVN was checked before E1)"
+  # Read again just before writing: nothing is overwritten that the plan did not show.
+  vars_check "$REPO"
+  [ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO:$VAR_PROBLEMS"
+
   gh variable set AZURE_CLIENT_ID --repo "$REPO" --body "$CLIENT_ID"
   gh variable set AZURE_TENANT_ID --repo "$REPO" --body "$(get TENANT_ID)"
   gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
@@ -1013,6 +1109,9 @@ connected_repos() {
   az identity federated-credential list $(S) -g "$RG" --identity-name "$ID_NAME" --query "[].subject" -o tsv 2>/dev/null \
     | sed -nE 's#^repo:([A-Za-z0-9_.-]+)(@[0-9]+)?/([A-Za-z0-9_.-]+)(@[0-9]+)?:.*#\1/\3#p' | sort -u
 }
+expected_repos() {  # GITHUB_REPO and every repo with a credential on the identity, one per line (missed-run rules)
+  { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
+}
 other_repos_text() {
   local r out=""
   for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || out="$out $r"; done
@@ -1041,20 +1140,22 @@ add_repo() {
   DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)"
   { [ -n "$DCR_ENDPOINT" ] && [ -n "$DCR_IMMUTABLE_ID" ]; } || die "deployment harness-results not found in $RG: run setup.sh for the first repo first"
   SCHEMA_LEVEL="$(deployed_schema)"
+  vars_check "$REPO"
   cat <<PLAN
  E0 GitHub $(env_text) (before E1)
  E1 federated credential $(fic_name "$REPO" "$ENVN") on identity $ID_NAME (subject read from GitHub:
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
- E2 GitHub $REPO: variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
-    AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID (the same values as the first repo),
+ E2 GitHub $REPO: variables $VAR_TEXT (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge "$SCHEMA_TARGET" ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
  Not changed: every Azure resource, alert rule and action group, and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
  Side effect: rule W-4 (page) reports the new federated credential once (a new credential on the
  GitHub identity is one way to write rows as the harness). Tell the on-call person first.
- The missed-run rules watch the workspace, not each repo: while one repo still sends rows, another that
- stops is not reported by them.
+ The missed-run rules watch each repo from its first row. $REPO joins their expected-repo list at the
+ next full setup run; until then a silence of more than 2 days resolves its alert.
 PLAN
+  [ -z "$VAR_PROBLEMS" ] || say "REFUSED: GitHub variables that are not this install's:$VAR_PROBLEMS"
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing changed."; exit 0; }
+  [ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO that are not this install's (see above); nothing changed"
   if [ "$YES" = 0 ]; then
     printf '\nApply this plan? (yes/no) [no]: ' > "$TTY"; IFS= read -r a < "$TTY" || a=""
     [ "$a" = yes ] || die "not applied"
@@ -1071,7 +1172,9 @@ only_missed_run_rules() {
   # Redeploys harness/azure/results/main.bicep with the missed-run rules on. It writes alert rules,
   # so this install's W-4 pages once: tell the on-call person first.
   step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing)) in $RG"
-  say "   redeploys harness/azure/results/main.bicep only (table, DCR and dashboard unchanged); W-4 pages once"
+  say "   redeploys the whole harness/azure/results/main.bicep: the table schema, the DCR, the three dashboards and"
+  say "   every harness rule are brought to this version (on an older install that is the schema $SCHEMA_TARGET upgrade),"
+  say "   then HARNESS_AZURE_SCHEMA is set on the connected repos. No action group or identity rule changes. W-4 pages once"
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv 2>/dev/null || true)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv 2>/dev/null || true)"
   [ -n "$NOTIFY_AG" ] || die "deployment harness-monitoring not found in $RG: run the full setup first"
@@ -1189,7 +1292,7 @@ teardown() {
  2 Subscription diagnostic setting $ACT_NAME: $(get ACTIVITY_LOG_EXPORT), only if it sends to $WS and this install created it
  3 Subscription-scope role assignments of the escalation Logic App identity
  4 $( [ "$TEARDOWN_MODE" = group ] && echo "Workspace $WS (permanently, no 14-day soft delete) and resource group $RG with everything in it, including identity $ID_NAME (setup created the group: tag $RG_TAG; every resource in it carries harness-install=$STEM)" || echo "Harness resources in $RG only (tag harness-install=$STEM, or the exact names from before 3.2.0: rules, action groups, Logic Apps, DCR $DCR_NAME, dashboards $DASHBOARD, $DASH_HEALTH and $DASH_ACTIVITY, table, identity$( [ "$(get WORKSPACE_MODE)" = existing ] || echo ", the workspace when it carries the tag")); the group$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' and the workspace') are kept$( [ -n "$FOREIGN_RESOURCES" ] && echo " (it also holds resources that are not this install's: $FOREIGN_RESOURCES)" || { [ "$(get WORKSPACE_MODE)" = existing ] || echo ' (setup did not create the group)'; })")
- 5 GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo deleted) (the environments are kept)
+ 5 GitHub variables AZURE_* on $(teardown_repos | tr '\n' ' '): $( [ "$KEEP_GITHUB" = 1 ] && echo kept || echo "each deleted only when it holds this install's value, and HARNESS_AZURE_SCHEMA only where AZURE_MONITOR_DCR_ID is this install's") (the environments are kept)
 EOF
   [ "$DRY" = 1 ] && { say ""; say "Dry run: nothing deleted."; exit 0; }
   # 3.3.0 (M25): --yes does not skip this; unattended, the group name comes from --confirm-group.
@@ -1200,6 +1303,14 @@ EOF
     [ "$ans" = "$RG" ] || die "not confirmed; nothing deleted"
   fi
   local repos; repos="$(teardown_repos)"
+  # Read before anything is deleted (3.3.0 final, R3-6 and R3-18): this install's variable values
+  # (the identity and the DCR are deleted below) and, in resources mode, the resources to delete.
+  # A listing that fails stops teardown here, with nothing deleted.
+  install_values
+  local ids=""
+  if [ "$TEARDOWN_MODE" != group ]; then
+    ids="$(teardown_ids)" || die "could not list the resources in $RG (az resource list failed; needs Reader): nothing deleted"
+  fi
   # Only a setting that sends to this install's workspace: never another install's export.
   local t
   if [ "$(get ENTRA_EXPORT)" = yes ]; then
@@ -1229,19 +1340,27 @@ EOF
     az monitor log-analytics workspace delete $(S) -g "$RG" -n "$WS" --force true --yes -o none 2>/dev/null || true
     az group delete $(S) -n "$RG" --yes
   else
-    local ids
-    ids="$(teardown_ids)"
     [ -n "$ids" ] && az resource delete $(S) --ids $ids -o none
     az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
   fi
   if [ "$KEEP_GITHUB" = 0 ]; then
     # Every connected repo (3.3.0, M25): a repo added with --add-repo would otherwise keep trying to
     # log in to an identity that is gone.
-    local r
+    # 3.3.0 final (R3-6): a variable is deleted only when it still holds this install's value; a
+    # repo's own AZURE_CLIENT_ID (its deploy login) is kept and named.
+    local r v cur want ours
     for r in $repos; do
-      for v in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID HARNESS_AZURE_SCHEMA; do
-        gh variable delete "$v" --repo "$r" 2>/dev/null || true
+      ours=no
+      for v in $GENERIC_VARS $HARNESS_VARS; do
+        cur="$(var_get "$r" "$v")" || continue
+        eval "want=\${VAL_$v:-}"
+        if [ -n "$want" ] && [ "$cur" = "$want" ]; then
+          gh variable delete "$v" --repo "$r" 2>/dev/null && say "deleted $v on $r" || say "$v on $r: not deleted"
+          [ "$v" = AZURE_MONITOR_DCR_ID ] && ours=yes
+        else say "$v on $r: kept, it does not hold this install's value"; fi
       done
+      if [ "$ours" = yes ]; then gh variable delete HARNESS_AZURE_SCHEMA --repo "$r" 2>/dev/null || true
+      else say "HARNESS_AZURE_SCHEMA on $r: kept (its AZURE_MONITOR_DCR_ID is not this install's)"; fi
     done
   fi
   say "Teardown done. The answers file $CONFIG is kept."
@@ -1276,11 +1395,13 @@ if [ "$ONLY" = dashboard ]; then
   exit 0
 fi
 resolve_exports
+vars_check "$REPO"
 # Unclear names: nothing is saved, so the next run does not take a guess for a choice.
 [ "$DRY" = 1 ] || [ -n "$NAME_PROBLEMS" ] || save_config
 plan
 if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing changed."; exit 0; fi
 [ -z "$EXPORT_PROBLEMS" ] || die "refused: an existing export would be redirected (see above); nothing changed"
+[ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO that are not this install's (see above); nothing changed"
 [ -z "$NAME_PROBLEMS" ] || die "refused: set the names in $CONFIG or run setup.sh --adopt (see above); nothing changed"
 if [ "$YES" = 0 ]; then
   printf '\nApply this plan? (yes/no) [no]: ' > "$TTY"; IFS= read -r a < "$TTY" || a=""

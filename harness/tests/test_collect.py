@@ -300,9 +300,11 @@ def test_no_collector_column_can_satisfy_an_alert_rule():
 def _rules():
     text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
     base = re.search(r"var overdueBase = '(.*?)'\n", text).group(1)
+    missed = re.search(r"var missedBase = '(.*?)'\n", text).group(1)   # per repo (3.3.0 final)
     out = {}
     for m in re.finditer(r"legacy: '([\w-]+)'.*?query: '(.*?)'\n", text, re.S):
-        out[m.group(1)] = m.group(2).replace("${overdueBase}", base)
+        q = re.sub(r"\$\{replace\(missedBase, '\{WF\}', '([\w-]+)'\)\}", lambda x: missed.replace("{WF}", x.group(1)), m.group(2))
+        out[m.group(1)] = q.replace("${overdueBase}", base)
     return out
 
 

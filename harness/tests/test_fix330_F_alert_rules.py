@@ -80,8 +80,9 @@ def test_source_silent_rules():
     res = text[text.index("resource silentAlertRules"):]
     res = res[:res.index("\n}]")]
     b, c = _block(silent, "harness-w4b-audit-logs-silent"), _block(silent, "harness-w4c-activity-log-silent")
-    assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(24h)" in b and "window: 'P1D'" in b
-    assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(2d)" in c and "window: 'P2D'" in c
+    # 3.3.0 final (R3-20): the silence is a parameter (hours, 48 by default), the window the 2-day maximum.
+    assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(${auditLogsSilentHours}h)" in b and "window: 'P2D'" in b
+    assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(${activityLogSilentHours}h)" in c and "window: 'P2D'" in c
     for q in re.findall(r"query: '([^']*)'", silent):
         # A table that is missing altogether (the export never existed or was removed) also fires.
         assert q.startswith("union isfuzzy=true (") and q.endswith("| where rows == 0")

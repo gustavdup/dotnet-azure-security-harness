@@ -114,13 +114,20 @@ def test_setup_names_the_federated_credential_per_repo_and_environment():
     import subprocess
     text = (ROOT / "harness" / "azure" / "setup.sh").read_text()
     fn = re.search(r"^fic_name\(\) \{.*?^\}", text, re.M | re.S).group(0)
-    out = subprocess.run(["bash", "-c", fn + '\nfic_name "Some-Owner/my.repo" "harness-main"'],
+    lc = 'lc() { printf "%s" "$1" | tr "[:upper:]" "[:lower:]"; }\n'
+    out = subprocess.run(["bash", "-c", lc + fn + '\nfic_name "Some-Owner/my.repo" "harness-main"'],
                          capture_output=True, text=True, check=True).stdout
-    assert out == "github-Some-Owner-my-repo-harness-main"
+    # 3.3.0 final (R3-18): plus 8 characters of a hash of the repo and environment (no collisions)
+    assert re.fullmatch(r"github-Some-Owner-my-repo-harness-main-[0-9a-f]{8}", out), out
     assert '--name "$fic"' in text and '--name "github-$ENVN"' not in text
 
 
 # --------------------------------------------------------------------------- setup.sh with fake az and gh
+
+def _deploys(calls: str) -> list[str]:
+    """Deployments in the call log (a read such as az deployment group show is not one)."""
+    return [l for l in calls.splitlines() if l.startswith("az deployment") and " create " in l + " "]
+
 
 _FAKE_AZ = r'''#!/usr/bin/env bash
 echo "az $*" >> "$SHIM_LOG"
@@ -152,6 +159,7 @@ case "$*" in
   *custom_branch_policies*) echo "false true" ;;                 # harness-main limited to selected branches
   *deployment-branch-policies*) echo "branch:main" ;;            # ... the default branch only
   *".default_branch") echo main ;;
+  "variable get "*) echo "variable $3 was not found" >&2; exit 1 ;;   # no repo variable set yet (3.3.0 final, R3-6)
 esac
 '''
 _SETUP_ENV = """SUBSCRIPTION_ID='00000000-0000-0000-0000-000000000000'
@@ -221,7 +229,7 @@ def test_setup_names_exports_per_install_and_refuses_to_redirect(tmp_path):
     p, calls, cfg = _setup(tmp_path, env={"FAKE_SUB_EXPORTS": f"{_ACT}\\t{other}\\n", "FAKE_OTHER_W4": other_rg + "\\n"})
     assert p.returncode != 0 and "redirect" in p.stderr and "already sends the Activity Log to law-one" in p.stdout
     assert f"another harness install in this subscription (resource group: {other_rg}" in p.stdout
-    assert "az deployment" not in calls and "group create" not in calls  # nothing changed
+    assert not _deploys(calls) and "group create" not in calls  # nothing changed
     assert f"ACTIVITY_LOG_SETTING='{_ACT}'" in cfg
     # An install from before 3.1.3 whose old fixed-name export points at this workspace keeps it,
     # and so does a 3.1.3 install whose setup.env lost its name.
@@ -266,9 +274,9 @@ def test_setup_refuses_when_exports_cannot_be_read(tmp_path):
     """A failing listing is not an empty one: fail closed instead of maybe redirecting another install's export."""
     p, calls, _ = _setup(tmp_path, env={"FAKE_SUB_FAIL": "1"})
     assert p.returncode != 0 and "Could not list the subscription diagnostic settings" in p.stdout
-    assert "Monitoring Reader" in p.stdout and "az deployment" not in calls and "group create" not in calls
+    assert "Monitoring Reader" in p.stdout and not _deploys(calls) and "group create" not in calls
     p, calls, _ = _setup(tmp_path, env={"FAKE_ENTRA_FAIL": "1"})
-    assert p.returncode != 0 and "Could not list the Entra diagnostic settings" in p.stdout and "az deployment" not in calls
+    assert p.returncode != 0 and "Could not list the Entra diagnostic settings" in p.stdout and not _deploys(calls)
     # Exports off: nothing is written, so an unreadable listing does not stop the deploy (rules are skipped).
     p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n", env={"FAKE_SUB_FAIL": "1"})
     assert p.returncode == 0 and "REFUSED" not in p.stdout and "could not list the subscription diagnostic settings" in p.stdout
@@ -276,7 +284,7 @@ def test_setup_refuses_when_exports_cannot_be_read(tmp_path):
 
 def test_setup_keeps_harness_rows_a_year_and_leaves_azure_activity_alone(tmp_path):
     p, _, _ = _setup(tmp_path, "--dry-run")
-    assert "HarnessResults_CL (schema 2, kept 365 days)" in p.stdout and "harness rows kept 365 days" in p.stdout
+    assert "HarnessResults_CL (schema 3, kept 365 days)" in p.stdout and "harness rows kept 365 days" in p.stdout
     assert "30 days default retention" in p.stdout  # the workspace default stays RETENTION_DAYS
     assert "AzureActivity retention: not changed (workspace default)" in p.stdout
     p, _, _ = _setup(tmp_path, "--dry-run", extra="HARNESS_TABLE_RETENTION_DAYS='90'\nHARNESS_ACTIVITY_RETENTION_DAYS='180'\n")
@@ -343,9 +351,11 @@ def test_results_template_declares_schema_3():
     import re
     verdict = re.search(r"legacy: 'harness-verdict-failed-main'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'RecordType == "check"' in verdict and '(isempty(event) or event == "push")' in verdict
+    missed = re.search(r"var missedBase = '(.*?)'\n", text).group(1)   # per repo (3.3.0 final)
+    assert 'RecordType == "check"' in missed
     for name in ("harness-watch-missed", "harness-nightly-missed"):
         q = re.search(rf"legacy: '{name}'.*?query: '(.*?)'\n", text, re.S).group(1)
-        assert 'RecordType == "check"' in q
+        assert q.startswith("${replace(missedBase, '{WF}', ")
     alert_open = re.search(r"legacy: 'harness-alert-open'.*?query: '(.*?)'\n", text, re.S).group(1)
     assert 'route == "teams"' in alert_open and 'severity in ("critical", "high")' in alert_open
     assert "totalRetentionInDays: retentionDays" in text and "param retentionDays int = 365" in text
@@ -439,7 +449,7 @@ def test_setup_existing_install_keeps_its_names(tmp_path):
     # Two workspaces and no name: refused, nothing deployed.
     two = custom + _res(("law-other", "Microsoft.OperationalInsights/workspaces"))
     p, calls, _ = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_RESOURCES": two, "FAKE_RG_EXISTS": "x"})
-    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and "az deployment" not in calls
+    assert p.returncode != 0 and "set WORKSPACE_NAME" in p.stdout and not _deploys(calls)
 
 
 def test_setup_adopt_writes_the_names_and_deploys_nothing(tmp_path):
@@ -575,13 +585,13 @@ def test_setup_unclear_names_are_never_saved_as_a_choice(tmp_path):
     p = subprocess.run(["bash", str(ROOT / "harness" / "azure" / "setup.sh"), "--config", str(tmp_path / "saved.env"), "--yes"],
                        capture_output=True, text=True, env=e, timeout=120)
     calls2 = (tmp_path / "calls2.log").read_text()
-    assert p.returncode != 0 and "az deployment" not in calls2 and "log-harness-app" not in calls2
+    assert p.returncode != 0 and not _deploys(calls2) and "log-harness-app" not in calls2
 
 
 def test_setup_refuses_when_an_existing_group_cannot_be_listed(tmp_path):
     p, calls, cfg = _setup(tmp_path, extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
     assert p.returncode != 0 and "Could not list the resources in" in p.stdout
-    assert "az deployment" not in calls and "dcr-harness-app-results" not in calls + cfg + p.stdout
+    assert not _deploys(calls) and "dcr-harness-app-results" not in calls + cfg + p.stdout
     p, calls, _ = _setup(tmp_path, "--only", "missed-run-rules", extra=_NEW, env={"FAKE_RG_LIST_FAIL": "1", "FAKE_RG_EXISTS": "x"})
     assert p.returncode != 0 and "deployment group create" not in calls
     # A group that does not exist yet cannot be listed either: that is a new install.
@@ -608,7 +618,7 @@ def test_setup_dry_run_from_a_config_never_prompts(tmp_path):
     """The owner ran `setup.sh --config F --dry-run` without --yes and it waited for a terminal."""
     p, calls = _setup_no_yes(tmp_path, "--dry-run")
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "Dry run: nothing changed." in p.stdout and "az deployment" not in calls and "variable set" not in calls
+    assert "Dry run: nothing changed." in p.stdout and not _deploys(calls) and "variable set" not in calls
     # Teams on: a dry run needs no webhook URL.
     p, _ = _setup_no_yes(tmp_path, "--dry-run", extra="USE_TEAMS='yes'\n")
     assert p.returncode == 0, p.stdout + p.stderr
@@ -622,7 +632,7 @@ def test_setup_dry_run_from_a_config_never_prompts(tmp_path):
     assert p.returncode == 0 and "Dry run" in p.stdout
     # Without --dry-run and without --yes nothing is applied when nobody can confirm.
     p, calls = _setup_no_yes(tmp_path)
-    assert p.returncode != 0 and "az deployment" not in calls
+    assert p.returncode != 0 and not _deploys(calls)
 
 
 
@@ -666,7 +676,7 @@ def test_setup_refuses_names_that_could_change_a_query(tmp_path):
             # load_config strips one pair of outer quotes: a quote inside the value stays.
             p, calls, _ = _setup(tmp_path, *args, extra=f"{key}='{bad}'\n")
             assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (key, args, p.stderr)
-            assert "az deployment" not in calls and "delete" not in calls
+            assert not _deploys(calls) and "delete" not in calls
 
 
 def test_setup_never_lowers_current_retention(tmp_path):

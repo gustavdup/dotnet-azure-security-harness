@@ -106,6 +106,16 @@ param enableEntraRules bool = true
 @description('false: the AzureActivity rules (W-3, W-4, N-5, N-6) are not created, for a workspace that receives no Activity Log (no subscription export to it). They could never fire there.')
 param enableActivityRules bool = true
 
+@description('W-4b: hours without any AuditLogs row before the Entra export counts as gone, 24 to 48. A small or quiet tenant can go a day without a directory event; Azure limits a log alert window to 2 days, so 48 is the most.')
+@minValue(24)
+@maxValue(48)
+param auditLogsSilentHours int = 48
+
+@description('W-4c: hours without any AzureActivity row before the Activity Log export counts as gone, 24 to 48 (the same 2-day limit).')
+@minValue(24)
+@maxValue(48)
+param activityLogSilentHours int = 48
+
 // ---- W-5 and N-3 (App Insights fallback for UptimeRobot) ---------------------------------------
 
 @description('Existing Application Insights resource id for availability tests. Empty: no tests.')
@@ -375,8 +385,10 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
         }
         Wait: {
           type: 'Wait'
+          // Every outcome of Record_pending (3.3.0 final, R3-16): a timed-out or skipped record must
+          // not stop the escalation.
           runAfter: {
-            Record_pending: [ 'Succeeded', 'Failed' ]
+            Record_pending: [ 'Succeeded', 'Failed', 'TimedOut', 'Skipped' ]
           }
           inputs: {
             interval: {
@@ -817,26 +829,28 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 
 // ============================================================================ W-4b and W-4c: a source went quiet
 // 3.3.0 (I14). Hourly and stateful, like the missed-run rules: one alert when the table has had no
-// row for the window, resolved by itself when rows arrive again. AuditLogs always has directory
-// housekeeping within a day; a quiet subscription can go a day without an Activity Log entry, so
-// AzureActivity gets two days. Notify, not page: a quiet table is not always an attack.
+// row for the set number of hours, resolved by itself when rows arrive again. 3.3.0 final (R3-20):
+// the hours are parameters (auditLogsSilentHours, activityLogSilentHours), 48 by default: a small
+// tenant can go a day without a directory event and a quiet subscription a day or two without an
+// Activity Log entry. 48 hours is the most a log alert can see (its window is at most 2 days).
+// Notify, not page: a quiet table is not always an attack.
 var silentRules = [
   {
     legacy: 'harness-w4b-audit-logs-silent'
     suffix: 'w4b-entra-audit-log-silent'
     item: 'W-4b'
     entra: true
-    display: 'Security harness: no Entra AuditLogs for 24 hours, the Entra export may be gone (W-4b)'
-    query: 'union isfuzzy=true (AuditLogs | where TimeGenerated > ago(24h) | count) | summarize rows = sum(Count) | where rows == 0'
-    window: 'P1D'
+    display: 'Security harness: no Entra AuditLogs for ${auditLogsSilentHours} hours, the Entra export may be gone (W-4b)'
+    query: 'union isfuzzy=true (AuditLogs | where TimeGenerated > ago(${auditLogsSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
+    window: 'P2D'
   }
   {
     legacy: 'harness-w4c-activity-log-silent'
     suffix: 'w4c-activity-log-silent'
     item: 'W-4c'
     entra: false
-    display: 'Security harness: no Activity Log for 2 days, the subscription export may be gone (W-4c)'
-    query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(2d) | count) | summarize rows = sum(Count) | where rows == 0'
+    display: 'Security harness: no Activity Log for ${activityLogSilentHours} hours, the subscription export may be gone (W-4c)'
+    query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(${activityLogSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
     window: 'P2D'
   }
 ]
@@ -911,6 +925,43 @@ resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
 }
 
 // ============================================================================ W-5 and N-3 web tests
+
+// 3.3.0 final (R3-16): a failed run of the escalation Logic App (its "sent" row refused: a role
+// assignment not there yet, a recreated DCR, throttling) would page nobody, since the backup is
+// paged only through that row. This metric alert pages the backup directly on any failed run.
+resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (enableEscalation) {
+  name: legacyNames ? 'harness-escalation-run-failed' : '${rulePrefix}-escalation-run-failed'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'Security harness: the escalation Logic App run failed, so a page may not reach the backup (paging the backup)'
+    severity: 0
+    enabled: true
+    scopes: [ escalation.id ]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'RunsFailed'
+          metricName: 'RunsFailed'
+          metricNamespace: 'Microsoft.Logic/workflows'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: [
+      {
+        actionGroupId: agBackup.id
+      }
+    ]
+  }
+}
 
 var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true }]
 var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false }]
