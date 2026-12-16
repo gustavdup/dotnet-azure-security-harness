@@ -283,3 +283,32 @@ def test_both_guard_files_say_a_key_file_line_needs_a_suppression():
     for path in (HARNESS / "config" / "guard.yml", TEMPLATES / "guard.yml"):
         text = path.read_text()
         assert "PR-04-KEYS suppression" in text and "suppression id in a comment" not in text, path
+
+
+# ---------------------------------------------------------------- A-05 second half: notify with unusable routes
+
+def test_notify_with_unloadable_routes_posts_one_card_and_exits_3(tmp_path, monkeypatch):
+    from harnesslib import notify as N
+    settings = tmp_path / "s"
+    settings.mkdir()
+    (settings / "alert-routes.yml").write_text("github:\n  infra_route: teams\n")
+    monkeypatch.setattr(M, "SETTINGS", settings)
+    monkeypatch.setenv("TEAMS_WEBHOOK_URL", "https://example.logic.azure.com/x")
+    posted = []
+    monkeypatch.setattr(N, "http_post_json", lambda url, body, headers=None, timeout=15.0: posted.append(body) or 200)
+    monkeypatch.setattr(N.TeamsSink.__init__, "__defaults__", (N.http_post_json, 20))
+    code = M.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
+                   "--archive", str(tmp_path / "arch"), "--state", str(tmp_path / "state.json")])
+    assert code == 3 and len(posted) == 1
+    assert "alert_routes_unusable" in str(posted[0]) and "infra_route" in str(posted[0])
+
+
+def test_notify_with_unloadable_routes_and_no_teams_still_exits_3(tmp_path, monkeypatch):
+    settings = tmp_path / "s"
+    settings.mkdir()
+    (settings / "alert-routes.yml").write_text("github:\n  notify_escalation: {}\n")
+    monkeypatch.setattr(M, "SETTINGS", settings)
+    monkeypatch.delenv("TEAMS_WEBHOOK_URL", raising=False)
+    code = M.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--verdict", str(tmp_path / "none.json"),
+                   "--archive", str(tmp_path / "arch"), "--state", str(tmp_path / "state.json")])
+    assert code == 3

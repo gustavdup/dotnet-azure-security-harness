@@ -1120,8 +1120,31 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
     return rows, note
 
 
+def _misconfigured_card(error: str, workflow: str) -> str:
+    """One fixed Teams card when alert-routes.yml cannot be loaded (3.3.0 final fix R1-I5, R3-3):
+    no route can be trusted, so nothing else is sent, but the team hears that notify is broken
+    instead of nothing at all. Returns the delivery outcome (sent, failed, skipped)."""
+    url = os.environ.get("TEAMS_WEBHOOK_URL", "").strip()
+    if not url:
+        return "skipped"
+    r = result.Result(check_id="HX-POLICY", status="ERROR", reason="alert_routes_unusable",
+                      detail=f"notify is misconfigured and sent nothing else: {error}"[:600])
+    p = notify.payload_from_result(r, "ERROR", None, workflow or "notify", notify.AWP.run_url_from_env())
+    try:
+        d = notify.TeamsSink(url).send(p, "teams", "Open")
+    except notify.NotifyError as exc:
+        print(f"::warning::{exc}")
+        return "failed"
+    return d.outcome
+
+
 def cmd_notify(a):
-    routes = notify.load_routes(S("alert-routes.yml"))
+    try:
+        routes = notify.load_routes(S("alert-routes.yml"))
+    except policy.PolicyError as exc:
+        print(f"::error title=harness::alert-routes.yml cannot be loaded; one Teams card says so, nothing else is sent: {exc}")
+        print(f"misconfigured card: {_misconfigured_card(str(exc), a.workflow)}")
+        raise
     payloads: list[dict] = []
     # pr-gate on main with no usable verdict: send HX-RESULTS ERROR instead of nothing (M15).
     vm = verdict_missing.synthetic_for(a.verdict, a.workflow, a.event)
