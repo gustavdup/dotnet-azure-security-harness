@@ -34,6 +34,12 @@ github_alerts:                        # EST-07
     critical: 7
     high: 30
     medium: 90
+  # Closed alerts (3.3.1): an alert dismissed (Dependabot: by a person or an auto-triage rule; code
+  # scanning) or a secret scanning alert resolved other than as revoked, in the last
+  # closed_lookback_days, fails EST-07 unless a live suppression in suppressions.yml covers it
+  # (finding: the GHSA id, code-scanning:<alert number> or secret-scanning:<alert number>). Dependabot
+  # low and code scanning below high are not counted. Who closed it and the reason code are named.
+  closed_lookback_days: 30
   code_scanning: auto                 # auto = only when HARNESS_CODE_SECURITY is true
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 
@@ -65,7 +71,7 @@ fortigate_diff:                       # EST-04. Candidate to move into Azure lat
   prefix: ""                          # blob name prefix; the two newest blobs are compared
   max_age_hours: 26
   min_size_ratio: 0.5                 # newest smaller than half of the previous one: ERROR
-  approved_changes_dir: .harness/fortigate-approved-changes   # YAML records (section, expires); empty: <settings>/fortigate-approved-changes
+  approved_changes_dir: .harness/fortigate-approved-changes   # YAML records: section, reason, owner, approved_by (not the owner), created, expires (at most 365 days after created); empty: <settings>/fortigate-approved-changes
   watched_sections:
     - system admin
     - system accprofile

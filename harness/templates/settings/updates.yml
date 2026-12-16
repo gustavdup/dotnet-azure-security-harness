@@ -10,7 +10,7 @@ schedule:
   interval: weekly
   day: monday
   time: "06:00"
-  timezone: Africa/Johannesburg
+  timezone: UTC
   cooldown_days: 7               # a release must be a week old before Dependabot proposes it
   open_pull_requests_limit: 5    # harness jobs (the release pin)
   app_open_pull_requests_limit: 3  # app jobs, when their version updates are on (3.2.0; 3.1.x used 5)
@@ -22,7 +22,8 @@ jobs:
     kind: app
     ecosystem: nuget
     directories: ["/"]           # the folder holding the .sln, as Dependabot sees it
-    app_version_updates: "off"   # off | weekly | monthly
+    app_version_updates: weekly  # off | weekly | monthly. On by default (3.3.1): up to 3 open version update
+                                 # pull requests, so the major upgrade a security fix needs is proposed
     app_security_updates: "on"
     auto_merge: "off"
   npm:
@@ -31,7 +32,7 @@ jobs:
     kind: app
     ecosystem: npm
     directories: ["**/*"]
-    app_version_updates: "off"   # off | weekly | monthly
+    app_version_updates: weekly  # off | weekly | monthly (see nuget)
     app_security_updates: "on"
     auto_merge: "off"
   github-actions:
