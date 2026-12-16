@@ -1,0 +1,58 @@
+# mirror-scanners: copy every Docker Hub scanner image the harness pins (harness/images/<tool>/
+# Dockerfile, updated by Dependabot) to this repo's package space on ghcr.io, with the SAME digest:
+#   ghcr.io/<owner>/<repo>/scanners/<tool>:<tag>   (3.3.1 M)
+# Anonymous Docker Hub pulls on shared runners hit Docker Hub's rate limit, and the gate then fails
+# closed on every pull request until it resets. harness/bin/setup-job.sh pulls these copies first
+# (by digest) and falls back to the Docker Hub reference with the same digest. The release build
+# stops when a pin has no copy (release.yml, "Scanner mirror"). mcr.microsoft.com images (azure-cli)
+# have no such limit and are not copied.
+# harness/bin/mirror-images.sh copies byte for byte (skopeo copy --all --preserve-digests, the whole
+# multi-arch index) and fails unless the tag on ghcr.io then serves exactly the pinned digest. A pin
+# already there is not copied again, so the weekly run costs no Docker Hub pull.
+# Runs on the default branch only, with no environment and no secret: the job token's
+# packages: write is the only write it has.
+name: Mirror scanner images to ghcr.io (harness repo only)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "harness/images/**"
+      - ".github/workflows/mirror-scanners.yml"
+  schedule:
+    - cron: "17 4 * * 1"   # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mirror-scanners
+  cancel-in-progress: false
+
+env:
+  # Python never imports from the working folder nor from the user site
+  # (harness/README.md#trust-boundaries); the commands below also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+jobs:
+  mirror:
+    name: Copy the pinned scanner images (same digest)
+    if: github.ref == 'refs/heads/main'   # the default branch; a dispatch on another branch does nothing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write          # push the copies to this repo's package space on ghcr.io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Copy and verify (harness/bin/mirror-images.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/mvenv"
+          "$RUNNER_TEMP/mvenv/bin/pip" install -q --disable-pip-version-check --no-deps --require-hashes -r harness/requirements.txt
+          HARNESS_PY="$RUNNER_TEMP/mvenv/bin/python" bash harness/bin/mirror-images.sh copy | tee -a "$GITHUB_STEP_SUMMARY"

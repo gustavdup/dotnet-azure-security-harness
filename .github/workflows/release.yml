@@ -81,6 +81,13 @@ jobs:
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck preflight \
             --version "$VERSION" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"
           PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck config >> "$GITHUB_OUTPUT"
+      - name: Scanner mirror (every pinned Docker Hub image has its ghcr.io copy, same digest)
+        # A release never ships a pin without its copy: the gate pulls the scanners from the copy
+        # (harness/bin/setup-job.sh) because Docker Hub rate-limits shared runners. The copies are
+        # made by mirror-scanners.yml on main; run it (workflow_dispatch) when this step stops.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: HARNESS_PY="$RUNNER_TEMP/rvenv/bin/python" bash harness/bin/mirror-images.sh check
       - name: Build and push under the staging tag rc-<commit> (never :<version> here)
         id: push
         env:
@@ -106,11 +113,33 @@ jobs:
           ref=$(sed -n 's/^FROM[[:space:]]\{1,\}\([^[:space:]]*\)[[:space:]]*$/\1/p' harness/images/syft/Dockerfile)
           [[ "$ref" =~ ^anchore/syft:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || { echo "::error::harness/images/syft/Dockerfile must be one line FROM anchore/syft:<tag>@sha256:<digest>"; exit 1; }
           echo "image=$ref" >> "$GITHUB_OUTPUT"
+      - name: Syft image (the ghcr.io copy, else Docker Hub by the same digest)
+        id: syftpull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.syft.outputs.image }}
+        run: |
+          # The copy was checked by "Scanner mirror". Three tries; then Docker Hub by the pinned digest,
+          # never a tag. A throwaway Docker config, removed when the pull ends.
+          mirror=$(PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib image-sources --all --source "$GITHUB_REPOSITORY" |
+                   awk '$1 == "SYFT_IMAGE" { print $3 }')
+          [ "${mirror##*@}" = "${REF##*@}" ] || { echo "::error::no ghcr.io copy of $REF"; exit 1; }
+          used=""
+          (DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG; trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+           for i in 1 2 3; do docker pull -q "$mirror" >/dev/null && exit 0; [ "$i" = 3 ] || sleep $((i * 5)); done; exit 1) && used="$mirror"
+          if [ -z "$used" ]; then
+            for i in 1 2 3; do docker pull -q "$REF" >/dev/null && { used="$REF"; break; }; [ "$i" = 3 ] || sleep $((i * 5)); done
+            [ -n "$used" ] || { echo "::error::could not pull Syft from $mirror or Docker Hub"; exit 1; }
+            echo "::warning::Syft from Docker Hub ($REF): the ghcr.io copy could not be pulled"
+          fi
+          echo "Syft image: $used"
+          echo "image=$used" >> "$GITHUB_OUTPUT"
       - name: SBOM (CycloneDX, Syft)
         env:
           IMAGE: ${{ steps.push.outputs.image }}
           VERSION: ${{ inputs.version }}
-          SYFT_IMAGE: ${{ steps.syft.outputs.image }}
+          SYFT_IMAGE: ${{ steps.syftpull.outputs.image }}
         run: |
           mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/sbom-in"
           # Syft reads a saved copy of the image: no Docker socket and no network for the scanner
