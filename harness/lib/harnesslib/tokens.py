@@ -1,8 +1,7 @@
 """Reader tokens for the nightly: which one to use, cleaned, and plain messages when GitHub refuses it.
 
-One fine-grained personal access token (or a GitHub App) with read-only Administration,
-Variables, Secret scanning alerts, Dependabot alerts and Code scanning alerts is enough for every
-reader in the nightly. Store it as BASELINE_TOKEN (or ESTATE_READER_TOKEN); each reader uses the
+One fine-grained personal access token (or a GitHub App) with the read-only permissions in
+READER_PERMISSIONS (SETUP-GUIDE 1.2) is enough for every reader in the nightly. Store it as BASELINE_TOKEN (or ESTATE_READER_TOKEN); each reader uses the
 first one that is set, then the job token:
 
     EST-07       ESTATE_READER_TOKEN, then BASELINE_TOKEN, then the job token
@@ -48,12 +47,19 @@ def pick(env, check: str, job_token_var: str = "GH_API_TOKEN") -> tuple[str, str
     return JOB_TOKEN, clean(env.get(job_token_var) or env.get("GITHUB_TOKEN"))
 
 
+# The reader token's repository permissions, all read-only (SETUP-GUIDE 1.2 is the same list):
+# Contents for CODEOWNERS (codeowners.floor), Webhooks for GH-ACCESS. On an organisation repo also
+# the organisation permission Administration: read (two-factor row, GH-ACCESS apps).
+READER_PERMISSIONS = ("Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, "
+                      "Code scanning alerts, Secret scanning alerts and Dependabot alerts")
+
+
 def rejected_message(name: str) -> str:
     if name == JOB_TOKEN:
         return "GitHub rejects the job token (unexpected; re-run the workflow)"
     return (f"{name} is set but GitHub rejects it: copy it again and re-run `gh secret set {name}` "
-            "(one fine-grained token with read-only Administration, Variables, Secret scanning alerts, "
-            "Dependabot alerts and Code scanning alerts serves every reader; harness/README.md, \"Reader tokens\")")
+            f"(one fine-grained token with read-only {READER_PERMISSIONS} serves every reader; "
+            "harness/README.md, \"Reader tokens\")")
 
 
 def unusable_message(name: str) -> str:

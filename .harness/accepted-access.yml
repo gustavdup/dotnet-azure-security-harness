@@ -1,0 +1,12 @@
+# Accepted access for GH-ACCESS in the harness repo itself (harness/README.md#gh-access-access-drift).
+# The nightly reads .harness/ first; harness/config/accepted-access.yml is the default every product
+# repo falls back to and must never carry the marker. Same format as
+# harness/templates/settings/accepted-access.yml. Owned by the security owner (CODEOWNERS /.harness/).
+#
+# baseline_recorded_at: the access baseline recorded by the nightly was reviewed. From now on a lost
+# GH-ACCESS state is compared with the list below only (state_lost), never re-baselined quietly.
+# TEST REPO: one maintainer (the owner, admin); no deploy key, webhook, app or runner is expected.
+version: 1
+baseline_recorded_at: 2026-12-16
+
+accepted: []

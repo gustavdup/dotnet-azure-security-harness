@@ -65,9 +65,10 @@ def test_with_marker_a_newly_readable_category_is_compared_with_accepted_access_
     _, st, _ = go(Gh(org_routes(**{"/repos/acme/app/hooks?per_page=100": (403, {"message": "no"})})), accepted=_acc(marker=None))
     o, _, _ = go(Gh(org_routes()), prev=st, accepted=_acc())
     assert (o.status, o.reason) == ("FAIL", "state_lost") and "webhook:3:ci.example.net" in o.detail
-    # Without the marker it is that category's first baseline, as before.
+    # Without the marker the category still records its first baseline, but a saved state exists,
+    # so the night is FAIL baseline_marker_missing (3.3.0 final round), never quiet.
     o2, _, _ = go(Gh(org_routes()), prev=st, accepted=_acc(marker=None))
-    assert o2.reason == "baseline_recorded" and "baseline recorded for webhook" in o2.detail
+    assert o2.reason == "baseline_marker_missing" and "baseline recorded for webhook" in o2.detail
 
 
 @pytest.mark.parametrize("bad", ["2026-13-01", "yesterday", "2027-01-01"])

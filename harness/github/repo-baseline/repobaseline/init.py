@@ -101,8 +101,15 @@ def validate(a: Answers) -> Answers:
         raise InitError("required_approvals = 0 lets anyone merge unreviewed; only allowed with test_repo = true")
     if not a.require_code_owner_review and not a.test_repo:
         raise InitError("require_code_owner_review = false is below the baseline floor; only allowed with test_repo = true")
+    if not a.require_last_push_approval and not a.test_repo:
+        raise InitError("require_last_push_approval = false is below the baseline floor (a change pushed after the "
+                        "approval merges unreviewed); only allowed with test_repo = true")
     if len(a.prod_reviewers) > C.MAX_ENV_REVIEWERS:
         raise InitError(f"at most {C.MAX_ENV_REVIEWERS} prod reviewers (GitHub limit)")
+    if not a.prod_reviewers:
+        # No prod reviewers ("empty for none"): prevent_self_review has nobody to apply to, and the
+        # config refuses it without a reviewer. Written as false, never an error (R2-M4).
+        a.prevent_self_review = False
     if a.prevent_self_review and len(a.prod_reviewers) == 1 and not is_team(a.prod_reviewers[0]):
         raise InitError("prevent_self_review with a single prod reviewer: that person could never deploy their own "
                         "change. List two people, a team, or set prevent_self_review = false")
@@ -216,10 +223,14 @@ def baseline_text(template: str, a: Answers, visibility: str, settings_rel: str,
     t = set_key(t, "", "plan", a.plan)
     t = set_key(t, "", "expected_visibility", visibility or "private", mark if visibility == "public" else "")
     t = set_key(t, "", "config_path_in_repo", f"{settings_rel}/baseline.toml")
+    # Empty: codeowners.floor checks the folder holding config_path_in_repo (R2-I1). Never the
+    # harness repo's own harness/config.
+    t = set_key(t, "", "settings_path_in_repo", "")
     t = set_key(t, "branch_ruleset", "required_approvals", a.required_approvals, mark)
     t = set_key(t, "branch_ruleset", "require_last_push_approval", a.require_last_push_approval, mark)
     t = set_key(t, "branch_ruleset", "require_code_owner_review", a.require_code_owner_review, mark)
-    if a.test_repo and (a.required_approvals < 1 or not a.require_code_owner_review):
+    if a.test_repo and (a.required_approvals < 1 or not a.require_code_owner_review
+                        or not a.require_last_push_approval):
         # The only escape from the approvals floor; verify reports it NOT_CONFIGURED, never PASS.
         t = t.replace(f"require_code_owner_review = {_toml_value(a.require_code_owner_review)}  # {mark}",
                       f"require_code_owner_review = {_toml_value(a.require_code_owner_review)}  # {mark}\n"
@@ -330,9 +341,7 @@ def codeowners_block(a: Answers, settings_rel: str, allowlist: str = "") -> str:
         *[(p, both) for p in BUILD_FILE_PATTERNS],
         *[(p, both) for p in HOOK_PATTERNS],
         (f"/{settings_rel}/", a.dev_lead),
-        (f"/{settings_rel}/rollout.yml", sec),
-        (f"/{settings_rel}/suppressions.yml", sec),
-        (f"/{settings_rel}/alert-routes.yml", sec),
+        *[(f"/{settings_rel}/{n}", sec) for n in C.SETTINGS_FILES],
         (f"/{settings_rel}/owners.yml", sec),
         (f"/{settings_rel}/baseline.toml", sec),
         (f"/{settings_rel}/baselines/", sec),

@@ -63,8 +63,31 @@ def org_routes(**over) -> dict:
     return r
 
 
-def go(gh, prev=None, accepted=None, repo="acme/app", today=TODAY):
-    return AC.run(gh, repo, prev, accepted, today, NOW)
+# A set-up repo: the owner committed the marker after the first night (from the second night on it
+# is required: FAIL baseline_marker_missing without it, test_final_C_access.py).
+MARKED = {"accepted": [], "baseline_recorded_at": "2026-12-01"}
+NO_MARKER = object()
+
+
+WORKFLOW = "harness-nightly.yml"
+
+
+def runs_path(repo="acme/app"):
+    return f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?status=completed&per_page=20"
+
+
+def go(gh, prev=None, accepted=None, repo="acme/app", today=TODAY, history=None):
+    """history: the nightly's earlier completed runs (default: none when there is no state, one when
+    there is). A route the test set itself wins."""
+    if accepted is NO_MARKER:
+        accepted = None
+    elif accepted is None and prev is not None:
+        accepted = MARKED
+    if isinstance(gh, Gh) and runs_path(repo) not in gh.routes:
+        if history is None:
+            history = [] if prev is None else [{"id": 1, "conclusion": "success"}]
+        gh.routes[runs_path(repo)] = (200, {"total_count": len(history), "workflow_runs": history})
+    return AC.run(gh, repo, prev, accepted, today, NOW, workflow=WORKFLOW, run_id="999")
 
 
 def baseline(routes, repo="acme/app"):
@@ -183,7 +206,7 @@ def test_pending_entry_repeats_until_accepted_or_removed():
     assert o1.new_findings == o2.new_findings == 1          # still blocks the next night
     assert "pending since 2026-12-15" in o2.detail
     assert [e["state"] for e in rep2["entries"] if e["kind"] == "deploy_key"] == ["Baseline", "Pending"]
-    acc = {"accepted": [{"id": "AA-1", "key": "deploy_key:9:write", "reason": "release job pushes tags", "owner": "[Dev lead]",
+    acc = {"baseline_recorded_at": "2026-12-01", "accepted": [{"id": "AA-1", "key": "deploy_key:9:write", "reason": "release job pushes tags", "owner": "[Dev lead]",
                          "approved_by": "[Security owner]", "created": "2026-12-15", "expires": "2027-06-01"}]}
     o3, st3, rep3 = go(Gh(routes), prev=st2, accepted=acc)
     assert o3.status == "PASS"
@@ -196,7 +219,7 @@ def test_expired_acceptance_brings_the_finding_back():
     st = baseline(org_routes())
     routes = org_routes()
     routes["/repos/acme/app/keys?per_page=100"] = (200, [{"id": 9, "title": "ci", "read_only": False}])
-    acc = {"accepted": [{"id": "AA-1", "key": "deploy_key:9:write", "reason": "r", "owner": "a", "approved_by": "b",
+    acc = {"baseline_recorded_at": "2026-12-01", "accepted": [{"id": "AA-1", "key": "deploy_key:9:write", "reason": "r", "owner": "a", "approved_by": "b",
                          "created": "2026-01-01", "expires": "2026-12-01"}]}
     o, _, _ = go(Gh(routes), prev=st, accepted=acc)
     assert o.status == "FAIL" and "AA-1" in o.detail and "expired" in o.detail
@@ -237,7 +260,7 @@ def test_corrupt_or_foreign_state_records_baseline_never_pass():
         "[]",
     ]
     for bad in bad_states:
-        o, st, _ = go(Gh(org_routes()), prev=bad)
+        o, st, _ = go(Gh(org_routes()), prev=bad, accepted=NO_MARKER, history=[])
         assert (o.status, o.reason) == ("BASELINE", "baseline_recorded"), bad
         assert "not in the expected shape" in o.detail
         assert st["categories"].keys() == good["categories"].keys()
@@ -273,8 +296,10 @@ def test_category_first_readable_later_is_its_baseline_not_pass():
     routes["/repos/acme/app/hooks?per_page=100"] = (403, {"message": "Resource not accessible by integration"})
     o, st, _ = go(Gh(routes))
     assert o.status == "ERROR" and "webhook" not in st["categories"]
-    o, _, _ = go(Gh(org_routes()), prev=st)
-    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded") and "baseline recorded for webhook" in o.detail
+    o, _, _ = go(Gh(org_routes()), prev=st, accepted=NO_MARKER)
+    # The other categories have a saved state, so without the marker the night is FAIL (3.3.0 final
+    # round); the newly readable category is still recorded as its baseline, never a pass.
+    assert (o.status, o.reason) == ("FAIL", "baseline_marker_missing") and "baseline recorded for webhook" in o.detail
 
 
 def test_truncated_category_is_never_pass_and_drops_nothing():
@@ -370,7 +395,8 @@ def test_reproducer_token_cannot_read_never_passes(denial, which):
         for acc in (None, everything):
             o, _, _ = go(Gh(routes), prev=prev, accepted=acc)
             assert o.status != "PASS", (which, denial, prev is None, acc is None, o)
-            assert o.status in ("ERROR", "NOT_RUN"), o
+            # A saved state without the marker is FAIL baseline_marker_missing (also never a pass).
+            assert o.status in ("ERROR", "NOT_RUN") or o.reason == "baseline_marker_missing", o
 
 
 @pytest.mark.parametrize("denial", DENIALS, ids=lambda d: f"{d[0]}")
@@ -434,11 +460,12 @@ def test_cli_writes_result_state_and_archive(tmp_path, monkeypatch):
     from harnesslib import __main__ as M
     from harnesslib import result as RS
     monkeypatch.setenv("GITHUB_REPOSITORY", "acme/app")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", f"acme/app/.github/workflows/{WORKFLOW}@refs/heads/main")
     monkeypatch.setattr(M, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(M, "FINDINGS", tmp_path / "findings")
     real_s = M.S
     monkeypatch.setattr(M, "S", lambda name: tmp_path / name if name == "accepted-access.yml" else real_s(name))
-    gh = Gh(org_routes())
+    gh = Gh(org_routes(**{runs_path(): (200, {"workflow_runs": []})}))
     monkeypatch.setattr(M, "gh_get_page", lambda p, reader=None: gh(p))
     state, arch = tmp_path / "state" / "GH-ACCESS.json", tmp_path / "archive" / "access.json"
     assert AC.main(["--state", str(state), "--archive-out", str(arch)]) == 0
@@ -446,8 +473,12 @@ def test_cli_writes_result_state_and_archive(tmp_path, monkeypatch):
     assert (r.status, r.reason) == ("BASELINE", "baseline_recorded")
     assert AC.valid_state(json.loads(state.read_text())) is not None
     assert json.loads(arch.read_text())["baseline_recorded"]
+    AC.main(["--state", str(state), "--archive-out", str(arch)])
+    assert RS.read(RS.path_for(tmp_path / "results", "GH-ACCESS")).reason == "baseline_marker_missing"
+    (tmp_path / "accepted-access.yml").write_text("baseline_recorded_at: 2026-12-01\naccepted: []\n")
     assert AC.main(["--state", str(state), "--archive-out", str(arch)]) == 0
     assert RS.read(RS.path_for(tmp_path / "results", "GH-ACCESS")).status == "PASS"
+    (tmp_path / "accepted-access.yml").unlink()
     state.write_text("{not json")
     AC.main(["--state", str(state)])
     assert RS.read(RS.path_for(tmp_path / "results", "GH-ACCESS")).reason == "baseline_recorded"
