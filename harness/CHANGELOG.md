@@ -7,6 +7,9 @@ history record and dashboard shows it. Add an entry here with every change, newe
 - **Minor** (1.x.0): a new check, option or dashboard page. Existing settings keep working.
 - **Major** (x.0.0): the team must change a setting, a secret or a repo setting to keep it working.
 
+Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
+changes in any position (3.3.1 does), and each one is listed under its "Breaking changes" heading.
+
 ## 3.3.1 (17 Dec 2026)
 
 - Public content has no location hints: example phone country code is `1`, the example Azure region is `eastus`, the shipped `rollout.yml` template uses UTC (`timezone_offset_hours: 0`, also the default when the key is missing), and dates in docs say local time.
