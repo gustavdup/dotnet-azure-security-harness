@@ -35,9 +35,9 @@ FIXTURES = HERE / "fixtures"
 PLACEHOLDER_SOURCE = "example-owner/dotnet-security-harness"
 SOURCE = PLACEHOLDER_SOURCE   # set in main() by derive_source()
 SIM_SHA = "1" * 40
-# The day the scenario dates below were written. Dates in a scenario's .harness files are moved by
-# (today - SNAPSHOT) days, so windows such as warn-until (at most 90 days ahead) and suppression
-# caps stay valid whenever the suite runs.
+# The day the scenario dates below were written. Dates in a scenario's .harness files (base commit
+# and pull request alike) are moved by (today's UTC date - SNAPSHOT) days, so windows such as
+# warn-until (at most 90 days ahead) and suppression caps stay valid whenever the suite runs.
 SNAPSHOT = __import__("datetime").date(2026, 12, 16)
 WORK = Path(__import__("tempfile").gettempdir()) / "harness-plants"
 TREE: Path = Path(".")
@@ -1156,18 +1156,25 @@ def plant_ca5351_exception(r):
 """)
 
 
-def plant_offset_moved(r):
-    """G11: the pull request moves rollout.yml's clock (base +2) to an offset whose date today is another
-    day, so a gate that read the pull request's clock would show a different "today" (TODAY:2 checks it)."""
-    import datetime as _dt
-    now = _dt.datetime.now(_dt.timezone.utc)
-    day = lambda h: (now + _dt.timedelta(hours=h)).date()  # noqa: E731
-    off = next(h for h in (-12, 14) if day(h) != day(2))   # -12 to +14 spans 26 hours: one is always another day
+BASE_OFFSET, PR_OFFSET = -12, 14
+
+
+def _set_offset(r: Path, off: float) -> None:
     f = r / ".harness/rollout.yml"
     t = f.read_text()
-    new = re.sub(r"(?m)^timezone_offset_hours:\s*[-\d.]+", f"timezone_offset_hours: {off}", t)
-    assert new != t, "no timezone_offset_hours line in the rollout template"
+    new = re.sub(r"(?m)^timezone_offset_hours:\s*[-\d.]+", f"timezone_offset_hours: {off:g}", t)
+    assert new != t or f"timezone_offset_hours: {off:g}" in t, "no timezone_offset_hours line in the rollout template"
     f.write_text(new)
+
+
+def plant_offset_moved(r):
+    """G11: the pull request moves rollout.yml's clock from the base's UTC-12 to UTC+14. The two are 26
+    hours apart, so their dates differ at every moment: a gate that read the pull request's clock
+    shows another "today" whenever it runs (TODAY:-12 checks it against the verdict's own time)."""
+    _set_offset(r, PR_OFFSET)
+
+
+plant_offset_moved.base = lambda r: _set_offset(r, BASE_OFFSET)
 
 
 # Once the build passes the analyser switches as global properties (bucket A), a switched-off
@@ -1336,7 +1343,7 @@ SCENARIOS = {
     "a2-understated-severity": (plant_understated_severity("low"), ["build-test"], ["BLOCK:PR-01:FAIL:nuget_audit_high_or_critical", "DETAIL:PR-01:EX-A2-001"], PR_BASE),
     "a2-matching-severity-ok": (plant_understated_severity("high"), ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
     "a2-ca5351-exception-ok": (plant_ca5351_exception, ["build-test"], ["CTRL-RESULT:PR-01-CA:PASS:ok"], PR_BASE),
-    "a2-offset-moved": (plant_offset_moved, ["policy", "verdict"], ["TODAY:2"], PR_BASE),
+    "a2-offset-moved": (plant_offset_moved, ["policy", "verdict"], [f"TODAY:{BASE_OFFSET}"], PR_BASE),
 }
 
 
@@ -1371,19 +1378,42 @@ def build_sim(tree: Path, dest: Path) -> None:
     commit(dest, "simulated product repo")
 
 
-def shift_dates(repo: Path) -> None:
-    """Move every YYYY-MM-DD in the repo's .harness files by (today - SNAPSHOT) days."""
+def shift_dates(repo: Path, delta) -> dict[Path, str]:
+    """Move every YYYY-MM-DD in the repo's .harness files by delta (today - SNAPSHOT). Returns the
+    texts it changed, as they were before, so the caller can put them back."""
     import datetime as _dt
-    delta = _dt.date.today() - SNAPSHOT
+    before: dict[Path, str] = {}
     if not delta.days:
-        return
+        return before
     rx = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
     for f in (repo / ".harness").rglob("*"):
         if f.is_file() and f.suffix in (".yml", ".yaml", ".json"):
             t = f.read_text()
             n = rx.sub(lambda m: (_dt.date(int(m[1]), int(m[2]), int(m[3])) + delta).isoformat(), t)
             if n != t:
+                before[f] = t
                 f.write_text(n)
+    return before
+
+
+def prepare(repo: Path, plant, name: str, delta) -> str:
+    """Commit the base (clean suppressions and the plant's base part), then the plant. Returns the base
+    commit. The base commit's dates move by the same delta as the pull request's (one delta per
+    scenario, so a run across midnight never moves them apart): the pull request changes only what
+    its plant changes. Unshifted, every pull request also changed rollout.yml's dates whenever
+    today != SNAPSHOT, so it was never "only a baseline change" (y-checkov-first-baseline-ok, 3.3.1 W3)."""
+    (repo / ".harness/suppressions.yml").write_text(CLEAN_SUPPRESSIONS)
+    if getattr(plant, "base", None):
+        plant.base(repo)          # what the base commit already had
+    unshifted = shift_dates(repo, delta)
+    commit(repo, "clean suppressions")
+    for f, t in unshifted.items():
+        f.write_text(t)           # the plant edits the dates as written (SNAPSHOT); they move below
+    base_sha = sh("git rev-parse HEAD", repo).stdout.strip()
+    plant(repo)
+    shift_dates(repo, delta)
+    commit(repo, name)
+    return base_sha
 
 
 def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
@@ -1395,20 +1425,15 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     base.mkdir(parents=True)
     repo = base / "repo"
     shutil.copytree(WORK / "sim", repo)
-    (repo / ".harness/suppressions.yml").write_text(CLEAN_SUPPRESSIONS)
-    if getattr(plant, "base", None):
-        plant.base(repo)          # what the base commit already had (no dates: only the plant's are moved)
-    commit(repo, "clean suppressions")
-    # A pull request scenario names its base commit (@BASE): the commit before the plant.
-    base_sha = sh("git rev-parse HEAD", repo).stdout.strip()
+    # The UTC date, as the gate's clock (UTC plus rollout.yml's offset, 0 in the template), not the
+    # machine's local date: near midnight they differ by a day and a boundary date would flip.
+    import datetime as _dt
+    base_sha = prepare(repo, plant, name, _dt.datetime.now(_dt.timezone.utc).date() - SNAPSHOT)
     extra = [base_sha if x == "@BASE" else x for x in extra]
     if "pull_request" in extra and "--base-sha" not in extra:
         # A pull request always has a base commit (github.event.pull_request.base.sha): give every
         # pull request scenario one, as GitHub does (3.3.1: the gate reads its scope from it).
         extra += ["--base-sha", base_sha]
-    plant(repo)
-    shift_dates(repo)
-    commit(repo, name)
     if name in TREE_PATCHES:
         ptree = base / "tree"
         shutil.copytree(tree, ptree, ignore=shutil.ignore_patterns(".git", "__pycache__"))
@@ -1439,7 +1464,7 @@ def exact(w: str, c) -> tuple[bool, str]:
       CTRL-RESULT:CID:STATUS:REASON a control: the result is exactly STATUS:REASON
       ANY:<w>|<w>                   one of two exact expectations (a fix with two allowed outcomes)
       JOB-FAILED-NO-RESULT:JOB:CID  the job failed before writing CID's result (nothing stale read as a pass)
-      TODAY:<offset>                verdict.json's today is the date at UTC+offset now (the base's clock)"""
+      TODAY:<offset>                verdict.json's today is the date at UTC+offset at its generated_at (the base's clock)"""
     rows, res = c.rows, c.res
     if w.startswith("BLOCK:"):
         _, cid, st, why = w.split(":", 3)
@@ -1465,12 +1490,26 @@ def exact(w: str, c) -> tuple[bool, str]:
         failed = f"=== job {job}: failure" in c.log
         return failed and cid not in res and cid not in rows, f"job {job} {'failed' if failed else 'did NOT fail'}; {cid} result={res.get(cid) or 'none'} row={rows.get(cid) or 'none'}"
     if w.startswith("TODAY:"):
+        # The day is taken from the verdict's own clock (generated_at, the moment aggregate ran), never
+        # from the judge's: a run across midnight must not change the expected day (3.3.1 W3). The
+        # verdict's clock is read just before the policy clock, so a second later is allowed too.
         import datetime as _dt
         off = float(w.split(":", 1)[1])
         vf = c.repo / "harness-out/archive/verdict.json"
-        today = json.loads(vf.read_text()).get("today") if vf.exists() else None
-        want_day = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=off)).date().isoformat()
-        return today == want_day, f"verdict today={today} (UTC{off:+g}: {want_day})"
+        v = json.loads(vf.read_text()) if vf.exists() else {}
+        today, gen = v.get("today"), v.get("generated_at") or ""
+        try:
+            at = _dt.datetime.strptime(gen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=_dt.timezone.utc)
+        except ValueError:
+            return False, f"verdict today={today}, no generated_at ({gen!r})"
+        day = lambda h, s=0: (at + _dt.timedelta(hours=h, seconds=s)).date().isoformat()  # noqa: E731
+        want = {day(off), day(off, 1)}
+        # The pull request's own clock must give another day, or the scenario proves nothing.
+        m = re.search(r"(?m)^timezone_offset_hours:\s*([-\d.]+)", (c.repo / ".harness/rollout.yml").read_text())
+        pr_off = float(m[1]) if m else 0.0
+        decisive = pr_off != off and not ({day(pr_off), day(pr_off, 1)} & want)
+        return today in want and decisive, (f"verdict today={today} at {gen} (UTC{off:+g}: {'/'.join(sorted(want))}; "
+                                            f"pull request's UTC{pr_off:+g}: {day(pr_off)}{'' if decisive else ', NOT decisive'})")
     raise ValueError(f"expectation {w!r} is not an exact form: name the outcome and the reason (3.3.1 T1)")
 
 
