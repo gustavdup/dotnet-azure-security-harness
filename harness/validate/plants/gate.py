@@ -35,9 +35,9 @@ FIXTURES = HERE / "fixtures"
 PLACEHOLDER_SOURCE = "example-owner/dotnet-security-harness"
 SOURCE = PLACEHOLDER_SOURCE   # set in main() by derive_source()
 SIM_SHA = "1" * 40
-# The day the scenario dates below were written. Dates in a scenario's .harness files are moved by
-# (today - SNAPSHOT) days, so windows such as warn-until (at most 90 days ahead) and suppression
-# caps stay valid whenever the suite runs.
+# The day the scenario dates below were written. Dates in a scenario's .harness files (base commit
+# and pull request alike) are moved by (today's UTC date - SNAPSHOT) days, so windows such as
+# warn-until (at most 90 days ahead) and suppression caps stay valid whenever the suite runs.
 SNAPSHOT = __import__("datetime").date(2026, 12, 16)
 WORK = Path(__import__("tempfile").gettempdir()) / "harness-plants"
 TREE: Path = Path(".")
@@ -1425,7 +1425,10 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     base.mkdir(parents=True)
     repo = base / "repo"
     shutil.copytree(WORK / "sim", repo)
-    base_sha = prepare(repo, plant, name, __import__("datetime").date.today() - SNAPSHOT)
+    # The UTC date, as the gate's clock (UTC plus rollout.yml's offset, 0 in the template), not the
+    # machine's local date: near midnight they differ by a day and a boundary date would flip.
+    import datetime as _dt
+    base_sha = prepare(repo, plant, name, _dt.datetime.now(_dt.timezone.utc).date() - SNAPSHOT)
     extra = [base_sha if x == "@BASE" else x for x in extra]
     if "pull_request" in extra and "--base-sha" not in extra:
         # A pull request always has a base commit (github.event.pull_request.base.sha): give every
