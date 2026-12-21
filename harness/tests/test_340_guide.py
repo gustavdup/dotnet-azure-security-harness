@@ -593,7 +593,7 @@ def test_each_step_shows_why_tools_and_its_by_hand_actions():
 def test_by_hand_placeholders_are_filled_from_the_answers():
     res = _node(NODE_HEAD + """
 console.log(JSON.stringify([
-  G.fillPlaceholders('az group create -n <RESOURCE_GROUP> -l <LOCATION> --x <stem>', {RESOURCE_GROUP: 'rg-a', LOCATION: ''}),
+  G.fillPlaceholders('az group create -n <RESOURCE_GROUP> -l <LOCATION> --x <stem>', {RESOURCE_GROUP: 'rg-harness', LOCATION: ''}),
 ]));
 """)
-    assert res == ["az group create -n rg-a -l <LOCATION> --x <stem>"]
+    assert res == ["az group create -n rg-harness -l <LOCATION> --x <stem>"]
