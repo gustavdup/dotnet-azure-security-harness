@@ -528,7 +528,10 @@ def test_teams_without_the_url_is_refused_unattended_and_a_note_in_a_dry_run(tmp
 def test_add_repo_touches_only_the_credential_and_github(tmp_path):
     p, calls, after, cfg = run(tmp_path, ["add-repo", "o/app"], stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"})
     assert p.returncode == 0, p.stdout + p.stderr
-    assert [c for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]] == []
+    # Only the GitHub part is deployed: github-alerts (the missed-run rules now list o/app) and its drift record.
+    created = [c["argv"][c["argv"].index("-n") + 1] for c in calls
+               if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
+    assert sorted(created) == ["harness-github-alerts", "harness-github-alerts-drift"], created
     assert created_credentials(calls) and not [c for c in calls if c["tool"] == "az" and c["argv"][:2] == ["identity", "create"]]
     for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert (v, "o/app") in gh_var(calls, "set"), v

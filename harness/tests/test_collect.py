@@ -297,33 +297,43 @@ def test_no_collector_column_can_satisfy_an_alert_rule():
         assert not {"due", "dedup_key", "route", "state", "page", "kev", "RecordType", "TimeGenerated"} & set(cols), rt
 
 
+# 3.4.0 (G2): the harness-row rules live in github/alerts.bicep, keyed by suffix. W-4 there reads AzureActivity
+# (a multi-line query), not harness rows, so it has no single-line query and is left out.
+RULES_FILE = ROOT / "harness" / "azure" / "github" / "alerts.bicep"
+
+
+def _blocks():
+    text = RULES_FILE.read_text()
+    return {m.group(1): m.group(2) for m in re.finditer(r"suffix: '([\w-]+)'(.*?)\n  }", text, re.S)}
+
+
 def _rules():
-    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
+    text = RULES_FILE.read_text()
     base = re.search(r"var overdueBase = '(.*?)'\n", text).group(1)
     out = {}
-    for m in re.finditer(r"legacy: '([\w-]+)'.*?query: '(.*?)'\n", text, re.S):
-        out[m.group(1)] = m.group(2).replace("${overdueBase}", base)
+    for name, block in _blocks().items():
+        m = re.search(r"\n    query: '(.*?)'\n", block)
+        if m:
+            out[name] = m.group(1).replace("${overdueBase}", base)
     return out
 
 
 # 3.3.0 (fix M15): the one rule a collector row fires. It fires on a pr-gate push run's workflow_run
 # row and is kept quiet only by check rows, which no collector sends.
-FIRED_BY_COLLECTOR = "harness-gate-result-missing"
+FIRED_BY_COLLECTOR = "main-verdict-missing"
 # 3.3.1 (AZ-2): the collector health rule reads the collectors' own markers (inbox_snapshot) and no
 # other collector row; it notifies, never pages, and a marker keeps only that rule quiet.
-COLLECTOR_HEALTH = "harness-collector-missed"
+COLLECTOR_HEALTH = "collector-missed"
 
 
 def test_no_alert_rule_can_fire_on_collector_rows():
     """Each rule either keeps one RecordType that no collector sends, or needs a due date, which no
-    collector row carries (SEND_COLUMNS). harness-verdict-failed-main in particular reads check rows."""
+    collector row carries (SEND_COLUMNS). main-verdict-failed in particular reads check rows."""
     rules = _rules()
-    assert len(rules) == 9 and "harness-verdict-failed-main" in rules
+    assert len(rules) == 10 and "main-verdict-failed" in rules and "w4-monitoring-changed" not in rules
     health = rules[COLLECTOR_HEALTH]
     assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
-    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
-    block = text[text.index(f"legacy: '{COLLECTOR_HEALTH}'"):]
-    assert "actionGroup: notifyActionGroupId" in block[:block.index("\n  }")]
+    assert "page: false" in _blocks()[COLLECTOR_HEALTH]
     for name, q in rules.items():
         if name in (FIRED_BY_COLLECTOR, COLLECTOR_HEALTH):
             continue
@@ -333,7 +343,7 @@ def test_no_alert_rule_can_fire_on_collector_rows():
             assert not re.search(r"RecordType (in|!=|!in)", q), name
         else:
             assert "isnotnull(due)" in q and "isnotempty(dedup_key)" in q, name
-    v = rules["harness-verdict-failed-main"]
+    v = rules["main-verdict-failed"]
     assert re.findall(r'RecordType == "(\w+)"', v) == ["check"]
     for rt in ("pr_run", "pr_check", "workflow_run", "security_pr", "inbox_snapshot"):
         assert f'"{rt}"' not in v
@@ -552,12 +562,10 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
 
 
 def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages():
-    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     q = _rules()[FIRED_BY_COLLECTOR]
     fire, _, quiet = q.partition("join kind=leftanti")
     assert re.findall(r'RecordType == "(\w+)"', fire) == ["workflow_run"]
     assert re.findall(r'RecordType == "(\w+)"', quiet) == ["check"]          # no collector type keeps it quiet
     assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(${60 + overlapMinutes}m)" in q
-    block = text[text.index(f"legacy: '{FIRED_BY_COLLECTOR}'"):]
-    block = block[:block.index("}")]
-    assert "actionGroup: notifyActionGroupId" in block and "severity: 2" in block
+    block = _blocks()[FIRED_BY_COLLECTOR]
+    assert "page: false" in block and "severity: 2" in block
