@@ -535,7 +535,8 @@ def test_add_repo_touches_only_the_credential_and_github(tmp_path):
     p, calls, after, cfg = run(tmp_path, ["add-repo", "o/app"], stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"},
                                steps=GA_NOOP)
     assert p.returncode == 0, p.stdout + p.stderr
-    assert [c for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]] == []
+    deps = [c["argv"][c["argv"].index("-n") + 1] for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
+    assert set(deps) <= {"harness-github-alerts", "harness-github-alerts-drift"}    # only the missed-run rules (G2 built)
     assert created_credentials(calls) and not [c for c in calls if c["tool"] == "az" and c["argv"][:2] == ["identity", "create"]]
     for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert (v, "o/app") in gh_var(calls, "set"), v

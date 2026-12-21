@@ -1,5 +1,3 @@
 # Pending for G6 (split from G0 commit 2: dispatcher, lib/ split, removed flags, D1 names). Strict xfail:
 # G6 deletes a line when it ports or deletes the test.
 # Added by G0 commit 3 (no fallback to the 3.3.1 flow).
-test_layout.py::test_setup_cost_counts_only_the_rules_it_deploys  G6: 3.3.1 full flow; ported (G2) to test_340_steps.py::test_github_alerts_plan_says_it_pages_and_changes_nothing; G5 deletes this test
-test_layout.py::test_setup_removes_rules_that_can_never_fire  G6: 3.3.1 full flow; ported (G2) to test_340_steps.py::test_stale_w4_is_refused_and_deleted_only_with_the_override (estate: test_340_estate.py); G5 deletes this test

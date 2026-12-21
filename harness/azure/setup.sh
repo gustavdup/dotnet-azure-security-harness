@@ -17,9 +17,8 @@
 #   core-reader             optional: the read-only identity of the estate jobs in ESTATE_REPO
 #   upgrade                 github-alerts and github-dashboards; core or notify too when their revision rose
 #   add-repo OWNER/REPO     connect one more repo (federated credential, environment, variables)
-#   migrate                 once, 3.3.x to 3.4.0: tag every resource with its part
 #   teardown github|harness|all   remove a part (asks for the resource group name); bare: deletes nothing
-#   status | doctor         read only: what is installed, drift; tools, sign-in, rights
+#   status | doctor         read only: what is installed, drift, next step, dashboard links; tools, sign-in, rights
 #   access snapshot|check   read only: role assignments before and after setup
 #
 # Flags:
@@ -34,8 +33,7 @@
 #   --remove-stale-rules    allow deleting alert rules whose log source no longer reaches the workspace
 #   --keep-github           teardown: keep the GitHub variables and environment
 #   --confirm-group NAME    teardown with --yes: the resource group name, typed
-#   --snapshot FILE         status: write a snapshot of the install (migration check)
-#   --cleanup-records       migrate: delete the retired deployment records
+#   --snapshot FILE         status: write a snapshot of the install (ids, creation times, hashes; mode 600)
 #
 # Removed in 3.4.0 (refused, with the replacement named): --only dashboard, --only missed-run-rules,
 # --teardown, --add-repo, --adopt.
@@ -66,8 +64,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
 HARNESS_VERSION="$( { tr -d '[:space:]' < "$ROOT/harness/VERSION"; } 2>/dev/null || echo unknown)"
-YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
-ADVANCED=0; RULES_ONLY=""; REPLACE=0; OVERWRITE_DRIFT=0; SNAPSHOT=""; CLEANUP_RECORDS=0
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; KEEP_GITHUB=0; CONFIRM_GROUP=
+ADVANCED=0; RULES_ONLY=""; REPLACE=0; OVERWRITE_DRIFT=0; SNAPSHOT=""
 COMMAND=""; TARGET=""; PLAN_OF=""
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -88,7 +86,6 @@ while [ $# -gt 0 ]; do
     --keep-github) KEEP_GITHUB=1; shift ;;
     --confirm-group) CONFIRM_GROUP="${2:-}"; [ $# -ge 2 ] || { echo "--confirm-group takes the resource group name" >&2; exit 2; }; shift 2 ;;
     --snapshot) SNAPSHOT="${2:-}"; [ -n "$SNAPSHOT" ] || { echo "--snapshot takes FILE" >&2; exit 2; }; shift 2 ;;
-    --cleanup-records) CLEANUP_RECORDS=1; shift ;;
     --only) case "${2:-}" in
         dashboard) removed "--only dashboard" "use: harness/azure/setup.sh github-dashboards" ;;
         missed-run-rules) removed "--only missed-run-rules" "set MISSED_RUN_RULES='yes' in setup.env, then run: harness/azure/setup.sh github-alerts" ;;
@@ -118,10 +115,9 @@ only_for --rule "$RULES_ONLY" estate-alerts github-alerts
 only_for --replace "$REPLACE" github-dashboards estate-dashboard upgrade
 only_for --confirm-group "${CONFIRM_GROUP:-}" teardown
 only_for --keep-github "${KEEP_GITHUB:-0}" teardown
-only_for --snapshot "$SNAPSHOT" status migrate
-only_for --cleanup-records "$CLEANUP_RECORDS" migrate
+only_for --snapshot "$SNAPSHOT" status
 
-for f in common names exports github; do
+for f in common names exports github drift; do
   # shellcheck source=/dev/null
   . "$HERE/lib/$f.sh"
 done
