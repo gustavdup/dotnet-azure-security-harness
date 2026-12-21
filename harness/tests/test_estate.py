@@ -173,22 +173,39 @@ def test_watch_heartbeat_harness_repo_allows_a_daily_watch(monkeypatch):
 
 
 def test_deployed_runtime_states():
-    assert E.deployed_runtime({"enabled": False}, None, None, "o/r", True).reason == "not_configured"
-    assert E.deployed_runtime({"enabled": True, "apps": [{"name": "a"}]}, None, None, "o/r", False).reason == "credentials_missing"
+    assert E.deployed_runtime({"enabled": False}, None, None, ["o/app"], True).reason == "not_configured"
+    assert E.deployed_runtime({"enabled": True, "apps": [{"name": "a"}]}, None, None, ["o/app"], False).reason == "credentials_missing"
 
     def az(args):
         if args[0] == "webapp":
             return {"linuxFxVersion": "DOTNET-ISOLATED|10.0"}
         return {"tags": {"harness-package-sha256": "ab" * 32}}
-    cfg = {"enabled": True, "apps": [{"name": "a", "resource_group": "g", "expected_runtime": "DOTNET-ISOLATED|10.0"}], "hash_tag": "harness-package-sha256"}
-    ok = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": "ab" * 32}}]), "o/r", True)
+    cfg = {"enabled": True, "apps": [{"name": "a", "resource_group": "g", "expected_runtime": "DOTNET-ISOLATED|10.0", "repo": "o/app"}],
+           "hash_tag": "harness-package-sha256"}
+    seen = []
+
+    def gh(p, sha="ab"):
+        seen.append(p)
+        return 200, [{"payload": {"package_sha256": sha * 32}}]
+    ok = E.deployed_runtime(cfg, az, gh, ["o/app"], True)
     assert ok.status == "PASS"
-    bad = E.deployed_runtime(cfg, az, lambda p: (200, [{"payload": {"package_sha256": "cd" * 32}}]), "o/r", True)
-    assert bad.status == "FAIL" and "does not match" in bad.detail
+    # 3.4.0 (D21): the deployment records are read from the app's product repo, not the harness repo
+    assert seen and all(s.startswith("/repos/o/app/deployments?environment=prod") for s in seen)
+    bad = E.deployed_runtime(cfg, az, lambda p: gh(p, "cd"), ["o/app"], True)
+    assert bad.status == "FAIL" and "does not match" in bad.detail and "(o/app)" in bad.detail
 
     def az_down(args):
         raise RuntimeError("AuthorizationFailed")
-    assert E.deployed_runtime(cfg, az_down, None, "o/r", True).status == "ERROR"
+    assert E.deployed_runtime(cfg, az_down, None, ["o/app"], True).status == "ERROR"
+
+
+def test_deployed_runtime_needs_the_product_repo_of_each_app_and_it_must_be_listed():
+    cfg = {"enabled": True, "apps": [{"name": "a", "resource_group": "g", "expected_runtime": "X"}]}
+    o = E.deployed_runtime(cfg, None, None, ["o/app"], True)
+    assert o.status == "ERROR" and o.reason == "app_repo_missing" and "a" in o.detail
+    cfg["apps"][0]["repo"] = "o/other"
+    o = E.deployed_runtime(cfg, None, None, ["o/app"], True)
+    assert o.status == "ERROR" and o.reason == "app_repo_not_listed" and "o/other" in o.detail
 
 
 OLD_CFG = """#config-version=FGT60F-7.4.8-FW-build2795:opmode=0

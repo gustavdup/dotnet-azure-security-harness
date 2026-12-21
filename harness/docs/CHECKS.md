@@ -22,6 +22,8 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
 | New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
+| Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
+| New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
 | Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
@@ -33,8 +35,9 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | **Infrastructure** | | | |
 | Azure infrastructure settings | Insecure Azure settings in the Bicep files, such as open network access or missing encryption | Pull requests (optional) | <sub>Checkov, `PR-07`</sub> |
 | Basic-auth publishing on web apps | Web apps that accept deployments with a username and password | Pull requests (optional) | <sub>Bicep guard, `PR-07-BASICAUTH`</sub> |
-| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
-| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| Firewall configuration changes | Unreviewed changes to the FortiGate configuration | Nightly, harness repo (Azure) (optional) | <sub>FortiGate config diff, `EST-04`</sub> |
+| Deployed app runtime and package | A deployed app that differs from what the pipeline built | Nightly, harness repo (Azure) (optional) | <sub>Azure App Service, `EST-05`</sub> |
+| Sign-in and Azure activity logs arriving | The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped | Nightly, harness repo (Azure) | <sub>Azure Monitor diagnostic settings, `EST-08`</sub> |
 | **Pipeline and exceptions** | | | |
 | .NET SDK version | Building with a .NET SDK that no longer gets security fixes | Pull requests | <sub>global.json check, `PR-09`</sub> |
 | Security gate wiring | A workflow change that weakens or skips the security gate | Pull requests | <sub>Workflow check, `WF-01`</sub> |
@@ -43,10 +46,14 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Repository settings | Branch rules, required checks and security settings drifting from the baseline | Nightly | <sub>repo-baseline, `GH-BASELINE`</sub> |
 | Who can access the repos | A new admin, deploy key, webhook, app or self-hosted runner going unnoticed | Nightly | <sub>GitHub access inventory, `GH-ACCESS`</sub> |
 | Merges went through the real security gate | A merge let through by a fake Final verdict check, [skip ci], or a cancelled or deleted gate run | Nightly | <sub>GitHub Actions runs, `GH-GATEPROOF`</sub> |
+| Who can access the organisation | A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed | Nightly, harness repo (optional) | <sub>GitHub organisation inventory, `GH-ORG`</sub> |
 | Harness self-test | A harness change that breaks the harness's own tests | Pull requests (harness repo only) | <sub>pytest, `HX-SELFTEST`</sub> |
 | Workflow file errors | Broken workflow and caller template files in the harness | Pull requests (harness repo only) | <sub>actionlint, `HX-ACTIONLINT`</sub> |
 | Advisory watch is running | New advisories going unnoticed because the advisory watch stopped | Nightly | <sub>Heartbeat, `AW-HEARTBEAT`</sub> |
 | Tool versions and updates | Scanners and actions falling behind, and dependency updates not running | Nightly | <sub>Versions check, `HX-VERSIONS`</sub> |
+| Shared services all watched | A shared service a product repo depends on that no advisory watch covers | Nightly, harness repo | <sub>Stack manifests, `EST-09`</sub> |
+| Harness releases are genuine | A harness release tag that points at an unreviewed commit or an image the release workflow did not build | Nightly, harness repo | <sub>releasecheck verify, `HX-RELEASE`</sub> |
+| Estate advisory watch is running | New advisories for the shared services going unnoticed because the estate watch stopped | Nightly, harness repo | <sub>Heartbeat, `AW-HEARTBEAT-ESTATE`</sub> |
 <!-- end generated:check-table -->
 
 ## Each check
@@ -158,6 +165,27 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Advisory watch (outside-world feeds)
 - **Owner:** [Security owner]; response card `advisory-match`
 
+### Known exploited vulnerabilities (shared services)
+
+<sub>CISA KEV, `EST-01-ESTATE`, Dependencies</sub>
+
+**Protects against:** A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now.
+
+- **When:** Nightly, harness repo
+- **Detail:** KEV full sweep of the estate components
+- **Owner:** [Security owner]; response card `advisory-match`
+- **Pages** the on-call person when it fails
+
+### New advisories for our shared services
+
+<sub>Advisory feeds, `estate-watch`, Dependencies</sub>
+
+**Protects against:** A new advisory for a shared cloud or network service going unnoticed for days.
+
+- **When:** Every 4 hours, harness repo
+- **Detail:** Estate advisory watch (outside-world feeds, shared services)
+- **Owner:** [Security owner]; response card `advisory-match`
+
 ### Build and .NET security analysers
 
 <sub>.NET analysers, `PR-01-CA`, Code</sub>
@@ -255,10 +283,10 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** Unreviewed changes to the FortiGate configuration.
 
-- **When:** Nightly (optional)
+- **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** FortiGate configuration diff
 - **Owner:** [Network owner]; response card `fortigate-change`
-- **Turn it on:** Set fortigate_diff.enabled: true in estate.yml with storage_account, container and prefix; the nightly Azure login (AZURE_* variables) must be able to read that blob container
+- **Turn it on:** In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh estate-reader) Storage Blob Data Reader on that container
 
 ### Deployed app runtime and package
 
@@ -266,10 +294,20 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** A deployed app that differs from what the pipeline built.
 
-- **When:** Nightly (optional)
+- **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** Deployed runtime and package hash
 - **Owner:** [Dev lead]; response card `unknown-deployment`
-- **Turn it on:** Set deployed_runtime.enabled: true in estate.yml and list the apps; the nightly Azure login (AZURE_* variables) must be able to read each app
+- **Turn it on:** In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh estate-reader) needs Reader on each app's resource group
+
+### Sign-in and Azure activity logs arriving
+
+<sub>Azure Monitor diagnostic settings, `EST-08`, Infrastructure</sub>
+
+**Protects against:** The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped.
+
+- **When:** Nightly, harness repo (Azure)
+- **Detail:** Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)
+- **Owner:** [Security owner]; response card `log-export-missing`
 
 ### .NET SDK version
 
@@ -345,6 +383,17 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **Detail:** Every merge and main commit had a real gate run (Actions runs, not the check list)
 - **Owner:** [Security owner]; response card `gate-drift`
 
+### Who can access the organisation
+
+<sub>GitHub organisation inventory, `GH-ORG`, Pipeline and exceptions</sub>
+
+**Protects against:** A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed.
+
+- **When:** Nightly, harness repo (optional)
+- **Detail:** Organisation access (members and owners, base permission, two-factor, organisation apps)
+- **Owner:** [Security owner]; response card `access-change`
+- **Turn it on:** Runs when the harness repo belongs to an organisation and ESTATE_READER_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation
+
 ### Harness self-test
 
 <sub>pytest, `HX-SELFTEST`, Pipeline and exceptions</sub>
@@ -386,6 +435,36 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **When:** Nightly
 - **Detail:** Versions and updates (harness/versions.yml, Dependabot jobs)
 - **Owner:** [Dev lead]; response card `versions-behind`
+
+### Shared services all watched
+
+<sub>Stack manifests, `EST-09`, Pipeline and exceptions</sub>
+
+**Protects against:** A shared service a product repo depends on that no advisory watch covers.
+
+- **When:** Nightly, harness repo
+- **Detail:** Estate manifest coverage (every estate component a product repo lists is watched here)
+- **Owner:** [Security owner]; response card `manifest-gap`
+
+### Harness releases are genuine
+
+<sub>releasecheck verify, `HX-RELEASE`, Pipeline and exceptions</sub>
+
+**Protects against:** A harness release tag that points at an unreviewed commit or an image the release workflow did not build.
+
+- **When:** Nightly, harness repo
+- **Detail:** Every harness release tag is a reviewed main commit and an attested image
+- **Owner:** [Dev lead]; response card `gate-drift`
+
+### Estate advisory watch is running
+
+<sub>Heartbeat, `AW-HEARTBEAT-ESTATE`, Pipeline and exceptions</sub>
+
+**Protects against:** New advisories for the shared services going unnoticed because the estate watch stopped.
+
+- **When:** Nightly, harness repo
+- **Detail:** Estate advisory watch ran in the last 10 hours
+- **Owner:** [Security owner]; response card `watch-missed`
 <!-- end generated:check-reference -->
 
 ## Reasons added in 3.3.1

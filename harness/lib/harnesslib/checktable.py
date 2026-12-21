@@ -22,7 +22,10 @@ ROOT = HARNESS.parent
 CHECKS = HARNESS / "config" / "checks.yml"
 PR_GATE = ROOT / ".github" / "workflows" / "pr-gate.yml"
 GROUPS = ("Secrets", "Dependencies", "Code", "Tests", "Infrastructure", "Pipeline and exceptions")
-WORKFLOW_WHEN = {"pr-gate": "Pull requests", "nightly-estate": "Nightly", "advisory-watch": "Every 4 hours"}
+WORKFLOW_WHEN = {"pr-gate": "Pull requests", "nightly-estate": "Nightly", "advisory-watch": "Every 4 hours",
+                 # 3.4.0: the estate jobs run once, in the harness repo.
+                 "estate-github": "Nightly, harness repo", "estate-azure": "Nightly, harness repo (Azure)",
+                 "estate-watch": "Every 4 hours, harness repo"}
 BEGIN = "<!-- generated:{name} from harness/config/checks.yml by `python -m harnesslib.checktable`; do not edit by hand -->"
 END = "<!-- end generated:{name} -->"
 
@@ -45,7 +48,8 @@ def _when(c: dict) -> str:
     when = WORKFLOW_WHEN.get(c["workflow"], c["workflow"])
     notes = []
     if c.get("requires") == "central":
-        notes.append("harness repo only")
+        if "harness repo" not in when:
+            notes.append("harness repo only")
     elif c.get("requires") == "code_security":
         notes.append("needs GitHub Code Security")
     elif c.get("requires") == "secret_protection":
