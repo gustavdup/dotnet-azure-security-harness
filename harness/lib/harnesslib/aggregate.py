@@ -171,6 +171,19 @@ def settings_problems(config_dir: Path, f, today: date) -> list[str]:
         except Exception as exc:  # noqa: BLE001 - any loader failure is a settings error, never a pass
             msg = str(exc).strip() or type(exc).__name__
             out.append(msg if msg.startswith(name.split()[0]) else f"{name}: {msg}")
+    # 3.4.0 (Part B): EST-04 and EST-05 run in the harness repo's Azure estate job only. A product repo
+    # whose estate.yml still switches one on is told where it moved; switched off it loads unchanged.
+    # In the harness repo, its `repos:` list (the estate jobs read each product repo) must be owner/name.
+    own_estate = Path(config_dir) / "estate.yml"
+    from . import estate
+    try:
+        if not paths.is_central():
+            if own_estate.exists():
+                out.extend(estate.product_settings_problems(P.load_yaml(own_estate) or {}))
+        else:
+            out.extend(estate.estate_repos(P.load_yaml(f("estate.yml")) or {})[1])
+    except Exception as exc:  # noqa: BLE001 - an unreadable estate.yml is a settings error, never a pass
+        out.append(f"estate.yml: {str(exc).strip() or type(exc).__name__}")
     return out
 
 
