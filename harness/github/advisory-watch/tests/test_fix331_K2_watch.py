@@ -66,7 +66,8 @@ def test_msrc_customer_action_required_is_read():
     nov = {a.advisory_id: a for a in parse_cvrf(json.loads((FIX / "msrc_cvrf_2026_nov.json").read_text()), "msrc")}
     assert dec["CVE-2026-139934"].customer_action is True
     assert dec["CVE-2026-118743"].customer_action is False
-    assert nov["CVE-2026-109490"].customer_action is None
+    assert nov["CVE-2026-109490"].customer_action is False     # the live November value
+    assert nov["CVE-2026-105544"].customer_action is None      # no note: unknown
 
 
 # --------------------------------------------------------------------------- runner helpers

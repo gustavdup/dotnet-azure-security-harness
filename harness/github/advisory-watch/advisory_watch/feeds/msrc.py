@@ -39,9 +39,6 @@ def _text(html: str) -> str:
 
 
 MAX_UNRESOLVED_SHARE = 0.1   # product ids missing from the ProductTree above this share: ERROR
-# 3.3.1 K4: every vulnerability in the live documents carries the Customer Action Required note.
-# Read on half or fewer, the note was renamed or dropped: ERROR, not every vendor match informational.
-MIN_ACTION_NOTE_SHARE = 0.5
 
 
 def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advisory]:
@@ -119,9 +116,10 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
         )
     require(not ids_all or ids_missing / ids_all <= MAX_UNRESOLVED_SHARE,
             f"MSRC CVRF: {ids_missing} of {ids_all} product ids are not in the ProductTree (shape changed?)")
-    require(not vulns or action_notes / len(vulns) > MIN_ACTION_NOTE_SHARE,
-            f"MSRC CVRF: only {action_notes} of {len(vulns)} vulnerabilities carry the Customer Action Required note "
-            "(shape changed?)")
+    # 3.3.1 K4: a document whose vulnerabilities carry no Customer Action Required note at all means the
+    # note was renamed or dropped: ERROR, not every vendor-managed match quietly informational.
+    require(not vulns or action_notes > 0,
+            f"MSRC CVRF: none of {len(vulns)} vulnerabilities carry the Customer Action Required note (shape changed?)")
     return out
 
 

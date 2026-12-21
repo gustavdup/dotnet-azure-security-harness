@@ -477,9 +477,8 @@ pull request), then these.
   informational (severity info, summary route): no due date, never overdue, no Teams post, no
   finding-opened alert. A KEV advisory still pages, and an MSRC advisory with "Customer Action
   Required: Yes" is still a tracked finding. A vendor-reported "exploited" that is not in KEV stays
-  informational. An MSRC document where half or fewer of the vulnerabilities carry the "Customer
-  Action Required" note is a feed ERROR, so a renamed note cannot turn every vendor match
-  informational.
+  informational. An MSRC document where no vulnerability carries the "Customer Action Required"
+  note is a feed ERROR, so a renamed note cannot turn every vendor match informational.
 - **Stack manifest key `scope: estate`** for shared cloud and network components. Each advisory on
   one is tracked once, by the estate owner repo (`estate_owner_repo` in
   `harness/github/advisory-watch/config.yml`; empty, the default, means the harness repo). Other
