@@ -38,7 +38,9 @@ BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("bas
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).
-NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects")
+# entra_settings_not_readable (3.4.0, EST-08): the estate reader has no role on the Entra diagnostic
+# settings yet (group V: a Global Administrator grants it once); the rest of EST-08 still ran.
+NOT_CONFIGURED_REASONS = (NOT_CONFIGURED, "no_unit_test_projects", "entra_settings_not_readable")
 KEY_ORDER = (
     "CHECK_ID", "STATUS", "REASON", "PASSED", "TOTAL", "NEW_FINDINGS", "BACKLOG_FINDINGS",
     "RUN_ID", "COMMIT", "LABEL", "DETAIL",

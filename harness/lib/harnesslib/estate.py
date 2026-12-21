@@ -1250,16 +1250,20 @@ ENTRA_SETTINGS_URL = "https://management.azure.com/providers/microsoft.aadiam/di
 SUB_SETTINGS_URL = ("https://management.azure.com/subscriptions/{sub}/providers/Microsoft.Insights/diagnosticSettings"
                     "?api-version=2021-05-01-preview")
 # The categories the starter alerts read: Entra AuditLogs (N-4, N-5, N-8, W-4b) and the Activity
-# Log's Administrative and Security (W-1 to W-4).
+# Log's Administrative category (W-1 to W-4; group V, 21 Dec 2026).
 ENTRA_CATEGORIES = ("AuditLogs",)
-ACTIVITY_CATEGORIES = ("Administrative", "Security")
+ACTIVITY_CATEGORIES = ("Administrative",)
 _WORKSPACE_ID = re.compile(r"^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/"
                            r"Microsoft\.OperationalInsights/workspaces/[^/]+$", re.I)
 _GUID = re.compile(r"^[0-9a-fA-F-]{36}$")
-# VERIFY (plan 7, group V): which Entra role lets a managed identity read
-# microsoft.aadiam/diagnosticSettings. Until proven, a refused read is ERROR with this hint.
-ENTRA_READ_HINT = ("the estate reader identity cannot read the Entra diagnostic settings: an Entra administrator "
-                   "grants it the reader role named in harness/docs/SETUP-GUIDE.md (setup.sh estate-reader)")
+# Group V (21 Dec 2026, binding): reading microsoft.aadiam/diagnosticSettings needs an Azure role at
+# the scope /providers/Microsoft.aadiam (Reader, or a custom role with
+# microsoft.aadiam/diagnosticSettings/read), granted once by a Global Administrator after elevating
+# access. Until granted, a 403 there makes the Entra half NOT_CONFIGURED with this hint, never FAIL.
+ENTRA_READ_HINT = ("the estate reader identity may not read the Entra diagnostic settings yet: a Global Administrator "
+                   "elevates access once and grants it Reader (or a custom role with "
+                   "microsoft.aadiam/diagnosticSettings/read) at the scope /providers/Microsoft.aadiam "
+                   "(az role assignment create --assignee <estate reader> --role Reader --scope /providers/Microsoft.aadiam)")
 
 
 def _setting_list(body) -> list[dict]:
@@ -1357,6 +1361,7 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
 
     found: dict[str, list[str]] = {}
     unreadable: list[str] = []
+    entra_refused = ""
     passed: list[str] = []
     total = 0
 
@@ -1373,7 +1378,8 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
         except Exception as exc:  # noqa: BLE001 - a refused read is ERROR, never PASS
             msg = f"{type(exc).__name__}: {exc}"[:200]
             if kind.startswith("Entra") and re.search(r"403|Forbidden|Authorization", msg, re.I):
-                msg = f"{ENTRA_READ_HINT} ({msg[:120]})"
+                entra_refused = f"{kind}: not checked, {ENTRA_READ_HINT}"
+                continue
             unreadable.append(f"{kind}: {msg}")
             continue
         reason, lines, used = _export_problems(kind, _setting_list(body), ws, needed)
@@ -1414,10 +1420,17 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
         lines = [ln for r in _REASON_ORDER for ln in found.get(r, [])]
         if unreadable:
             lines.append("also not read: " + "; ".join(unreadable))
+        if entra_refused:
+            lines.append(entra_refused)
         n = sum(len(v) for v in found.values())
         return Outcome("FAIL", reason, max(total - n, 0), total, new_findings=n, detail=("; ".join(lines) + note)[:900])
     if unreadable:
-        return Outcome("ERROR", "azure_unreadable", detail=("; ".join(unreadable) + note)[:900])
+        return Outcome("ERROR", "azure_unreadable", detail=("; ".join([*unreadable, entra_refused] if entra_refused else unreadable)
+                                                            + note)[:900])
+    if entra_refused:
+        # Everything else checked out; the Entra setting itself is not proven, so not a PASS (group V).
+        return Outcome("NOT_RUN", "entra_settings_not_readable",
+                       detail=(entra_refused + "; checked: " + "; ".join(passed))[:900])
     return Outcome("PASS", "ok", total, total, detail=("; ".join(passed) + note)[:900])
 
 

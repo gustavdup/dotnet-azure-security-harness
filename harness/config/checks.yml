@@ -187,9 +187,10 @@ workflows:
           title: "Deployed app runtime and package", group: "Infrastructure", tool: "Azure App Service", internal: false,
           protects: "A deployed app that differs from what the pipeline built",
           turn_on: "In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh estate-reader) needs Reader on each app's resource group" }
-      - { id: EST-08, name: "Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)", owner: "[Security owner]", card: log-export-missing, severity: high,
+      - { id: EST-08, name: "Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)", owner: "[Security owner]", card: log-export-missing, severity: high, optional: true,
           title: "Sign-in and Azure activity logs arriving", group: "Infrastructure", tool: "Azure Monitor diagnostic settings", internal: false,
-          protects: "The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped" }
+          protects: "The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped",
+          turn_on: "Not configured only while the estate reader cannot read the Entra diagnostic settings: a Global Administrator elevates access once and grants it Reader at /providers/Microsoft.aadiam. Every other gap is a FAIL or an ERROR" }
 
   # Job 3c, the estate advisory watch (harness repo only): the manifest's scope: estate components.
   estate-watch:

@@ -332,19 +332,31 @@ def test_est08_quiet_tenant_with_a_row_this_week_passes():
     assert E.log_exports(CFG, FakeAz(rows={"AzureActivity": 1, "AuditLogs": 1}), SUB, True).status == "PASS"
 
 
-@pytest.mark.parametrize("fail", ["sub", "entra", "workspace", "AuditLogs"])
+@pytest.mark.parametrize("fail", ["sub", "workspace", "AuditLogs"])
 def test_est08_unreadable_is_error_never_pass(fail):
     o = E.log_exports(CFG, FakeAz(fail=[fail]), SUB, True)
     assert o.status == "ERROR" and o.reason == "azure_unreadable", o.detail
 
 
-def test_est08_entra_refused_names_the_reader_role_hint():
+def test_est08_entra_refused_is_not_configured_with_the_role_hint_never_fail_or_pass(reg):
+    # Group V (21 Dec 2026): the role sits at /providers/Microsoft.aadiam, granted once by a Global Administrator.
     o = E.log_exports(CFG, FakeAz(fail=["entra"]), SUB, True)
-    assert "Entra administrator" in o.detail
+    assert (o.status, o.reason) == ("NOT_RUN", "entra_settings_not_readable")
+    assert "/providers/Microsoft.aadiam" in o.detail and "Global Administrator" in o.detail
+    from harnesslib.result import NOT_CONFIGURED_REASONS
+    assert o.reason in NOT_CONFIGURED_REASONS and reg.find("EST-08").optional
+
+
+def test_est08_activity_export_needs_only_administrative():
+    assert E.log_exports(CFG, FakeAz(sub=[_setting("a", WS, ["Administrative"])]), SUB, True).status == "PASS"
+    o = E.log_exports(CFG, FakeAz(sub=[_setting("a", WS, ["Security"])]), SUB, True)
+    assert (o.status, o.reason) == ("FAIL", "export_category_off") and "Administrative" in o.detail
 
 
 def test_est08_a_problem_found_still_fails_when_another_part_was_unreadable():
     o = E.log_exports(CFG, FakeAz(sub=[], fail=["entra"]), SUB, True)
+    assert (o.status, o.reason) == ("FAIL", "export_missing") and "Microsoft.aadiam" in o.detail
+    o = E.log_exports(CFG, FakeAz(sub=[], fail=["workspace"]), SUB, True)
     assert (o.status, o.reason) == ("FAIL", "export_missing") and "also not read" in o.detail
 
 
