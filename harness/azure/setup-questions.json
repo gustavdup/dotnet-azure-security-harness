@@ -228,10 +228,11 @@
         "harness/azure/github/dashboards.bicep",
         "harness/azure/dashboards/action-needed.json",
         "harness/azure/dashboards/health.json",
-        "harness/azure/dashboards/prs-actions.json"
+        "harness/azure/dashboards/prs-actions.json",
+        "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 1,
-      "template_hash": "4ae577a04d8cb56c",
+      "revision": 2,
+      "template_hash": "deae2ccc8fea78c3",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
