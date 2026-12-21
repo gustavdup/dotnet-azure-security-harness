@@ -39,7 +39,16 @@ DOCS = (
     ("use", DOCS_DIR / "USING.md", "How to use the harness"),
     ("setup", DOCS_DIR / "SETUP-GUIDE.md", "Setup guide, full text"),
     ("checks", DOCS_DIR / "CHECKS.md", "Checks reference"),
+    # The operator reference: on the page, so the guide's links into it work offline (a link to the
+    # .md file would open raw text, and the anchors would do nothing).
+    ("ref", REPO / "harness" / "README.md", "Operator reference"),
 )
+# Anchors of the page (the skill names them, so a person can jump to the right place):
+#   #use-<slug>     a heading of USING.md          #setup-<slug>  a heading of SETUP-GUIDE.md
+#   #checks-<slug>  a heading of CHECKS.md         #ref-<slug>    a heading or <a id> of harness/README.md
+#   #step-<id>      a setup step or command card   #card-<name>   a response card (the cards table)
+#   #check-<ID>     a check in the checks reference
+# <slug> is GitHub's: lower case, punctuation and backticks dropped, spaces turned into hyphens.
 
 PART_LABEL = {
     "core": "Core",
@@ -325,6 +334,11 @@ def nav_html(steps: list[dict]) -> str:
 LIST_RX = re.compile(r"^(?P<indent> *)(?P<mark>[-*]|\d+\.) (?P<text>.*)$")
 HEADING_RX = re.compile(r"^(#{1,6}) +(.*?)\s*#*\s*$")
 LINK_RX = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+# A link or a code span, whichever starts first: a link's text may hold `code`, and code may hold [x](y).
+TOKEN_RX = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<url>[^)\s]+)\)|(?P<ticks>`+)(?P<code>.+?)(?P=ticks)")
+ANCHOR_LINE_RX = re.compile(r'^<a id="([A-Za-z0-9_-]+)"></a>\s*$')
+CHECK_SUB_RX = re.compile(r"^<sub>[^<]*?`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)`[^<]*</sub>\s*$")
+CARD_LINK_RX = re.compile(r"^`([a-z][a-z0-9-]*)`$")
 
 
 def slug(text: str) -> str:
@@ -341,12 +355,20 @@ class Doc:
         self.prefix, self.path, self.label = prefix, path, label
         self.text = path.read_text(encoding="utf-8")
         self.anchors: dict[str, str] = {}
+        self.check_ids: set[str] = set()
         counts: dict[str, int] = {}
         in_fence = False
         for line in self.text.splitlines():
             if line.startswith("```"):
                 in_fence = not in_fence
                 continue
+            a = ANCHOR_LINE_RX.match(line)
+            if a and not in_fence:
+                self.anchors[a.group(1)] = f"{prefix}-{a.group(1)}"
+                continue
+            c = CHECK_SUB_RX.match(line)
+            if c and not in_fence and prefix == "checks":
+                self.check_ids.add(c.group(1))
             m = HEADING_RX.match(line)
             if in_fence or not m:
                 continue
@@ -375,28 +397,37 @@ def _link_target(url: str, doc: Doc, docs: dict[Path, Doc]) -> str:
 
 def inline(text: str, doc: Doc, docs: dict[Path, Doc]) -> str:
     """Escape a line of text, then turn `code`, **bold**, [links](...) and <sub> into tags."""
-    out = []
-    parts = text.split("`")
-    if len(parts) % 2 == 0:  # an odd backtick: leave it as text
-        parts = [text]
-    for i, part in enumerate(parts):
-        if i % 2:
-            out.append(f"<code>{esc(part)}</code>")
-            continue
-        links: list[str] = []
+    if text.count("`") % 2:  # an odd backtick: leave every backtick as text
+        return _plain(text, doc, docs, code=False)
+    return _plain(text, doc, docs, code=True)
 
-        def keep_link(m: re.Match) -> str:
-            href = _link_target(m.group(2), doc, docs)
+
+def _href(url: str, label: str, doc: Doc, docs: dict[Path, Doc]) -> str:
+    card = CARD_LINK_RX.match(label)
+    if card and url.split("#", 1)[-1] == "5-response-cards":
+        return "#card-" + card.group(1)  # a response card named in a link: straight to its row
+    return _link_target(url, doc, docs)
+
+
+def _plain(text: str, doc: Doc, docs: dict[Path, Doc], code: bool) -> str:
+    """Code spans and links become placeholders first, so **bold** can hold them and a code span
+    never gets bold (a glob such as **/*.cs stays as written)."""
+    keep: list[str] = []
+
+    def hold(m: re.Match) -> str:
+        if code and m.group("code") is not None:
+            keep.append(f"<code>{esc(m.group('code').strip() if len(m.group('ticks')) > 1 else m.group('code'))}</code>")
+        else:
+            label, url = (m.group("text"), m.group("url")) if code else (m.group(1), m.group(2))
+            href = _href(url, label, doc, docs)
             ext = ' rel="noreferrer"' if href.startswith("http") else ""
-            links.append(f'<a href="{esc(href)}"{ext}>{esc(m.group(1))}</a>')
-            return f"\x00{len(links) - 1}\x00"
+            keep.append(f'<a href="{esc(href)}"{ext}>{_plain(label, doc, docs, code)}</a>')
+        return f"\x00{len(keep) - 1}\x00"
 
-        chunk = esc(LINK_RX.sub(keep_link, part))
-        chunk = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", chunk)
-        chunk = chunk.replace("&lt;sub&gt;", "<sub>").replace("&lt;/sub&gt;", "</sub>")
-        chunk = re.sub("\x00(\\d+)\x00", lambda m: links[int(m.group(1))], chunk)
-        out.append(chunk)
-    return "".join(out)
+    chunk = esc((TOKEN_RX if code else LINK_RX).sub(hold, text))
+    chunk = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", chunk)
+    chunk = chunk.replace("&lt;sub&gt;", "<sub>").replace("&lt;/sub&gt;", "</sub>")
+    return re.sub("\x00(\\d+)\x00", lambda m: keep[int(m.group(1))], chunk)
 
 
 def _table(rows: list[str], doc: Doc, docs: dict[Path, Doc]) -> str:
@@ -409,7 +440,19 @@ def _table(rows: list[str], doc: Doc, docs: dict[Path, Doc]) -> str:
     head = cells(rows[0])
     body = [cells(r) for r in rows[2:]] if len(rows) > 1 and re.match(r"^\|?[\s:|-]+\|?$", rows[1]) else [cells(r) for r in rows[1:]]
     th = "".join(f"<th>{inline(c, doc, docs)}</th>" for c in head)
-    trs = "".join("<tr>" + "".join(f"<td>{inline(c, doc, docs)}</td>" for c in r) + "</tr>" for r in body)
+    cards = head[:2] == ["Card", "Checks"]  # USING.md's response cards table: one anchor per card
+    check_ids = set().union(*(d.check_ids for d in docs.values()))
+
+    def td(i: int, c: str) -> str:
+        m = CARD_LINK_RX.match(c) if cards and i == 0 else None
+        cell = inline(c, doc, docs)
+        if cards and i == 1:  # each check id links to its entry in the checks reference
+            cell = re.sub(r"(?<![\w-])([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)(?![\w-])",
+                          lambda x: f'<a href="#check-{x.group(1)}">{x.group(1)}</a>' if x.group(1) in check_ids else x.group(1),
+                          cell)
+        return f'<td id="card-{esc(m.group(1))}">{cell}</td>' if m else f"<td>{cell}</td>"
+
+    trs = "".join("<tr>" + "".join(td(i, c) for i, c in enumerate(r)) + "</tr>" for r in body)
     return f'<div class="tablewrap"><table><thead><tr>{th}</tr></thead><tbody>{trs}</tbody></table></div>'
 
 
@@ -467,6 +510,19 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
             sections[-1].append(f'<pre class="cmdbox">{esc(chr(10).join(code))}</pre>')
             i += 1
             continue
+        a = ANCHOR_LINE_RX.match(line)
+        if a:
+            flush()
+            sections[-1].append(f'<a id="{esc(doc.prefix)}-{esc(a.group(1))}"></a>')
+            i += 1
+            continue
+        c = CHECK_SUB_RX.match(line) if doc.prefix == "checks" else None
+        if c and c.group(1) in doc.check_ids:
+            flush()
+            sections[-1].append(f'<a id="check-{esc(c.group(1))}"></a>')
+            para.append(line.strip())
+            i += 1
+            continue
         if line.strip().startswith("<!--"):
             while i < len(lines) and "-->" not in lines[i]:
                 i += 1
@@ -487,6 +543,8 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
                 nav.append((hid, re.sub(r"`", "", text)))
             else:
                 sections[-1].append(f'<h{level} id="{esc(hid)}">{inline(text, doc, docs)}</h{level}>')
+                if level == 3 and doc.prefix == "use":
+                    nav.append((hid, "\x00" + re.sub(r"`", "", text)))
             i += 1
             continue
         if not line.strip():
@@ -518,7 +576,7 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
     flush()
     intro, rest = sections[0], sections[1:]
     cards = [f'<section class="card doc" id="{esc(doc.prefix)}-top"><h2 class="doctitle">{esc(title)}</h2>{"".join(intro)}</section>']
-    for sec, (hid, _) in zip(rest, nav):
+    for sec, (hid, _) in zip(rest, [n for n in nav if not n[1].startswith("\x00")]):
         cards.append(f'<section class="card doc" id="{esc(hid)}-card">{"".join(sec)}</section>')
     return "\n".join(cards), nav
 
@@ -529,7 +587,13 @@ def docs_html(doc_list: tuple = DOCS) -> dict[str, str]:
     for doc in docs.values():
         body, nav = render_doc(doc, docs)
         links = [f'    <li><a href="#{esc(doc.prefix)}-top" data-nav="{esc(doc.prefix)}-top">{esc(doc.label)}</a></li>']
-        links += [f'    <li class="sub"><a href="#{esc(h)}" data-nav="{esc(h)}-card">{esc(t)}</a></li>' for h, t in nav]
+        card = ""
+        for h, t in nav:
+            if t.startswith("\x00"):  # a level-3 heading: listed, shown when the filter finds it
+                links.append(f'    <li class="sub2"><a href="#{esc(h)}" data-nav="{esc(card)}">{esc(t[1:])}</a></li>')
+            else:
+                card = h + "-card"
+                links.append(f'    <li class="sub"><a href="#{esc(h)}" data-nav="{esc(card)}">{esc(t)}</a></li>')
         out[doc.prefix] = body
         out[doc.prefix + "_nav"] = "\n".join(links)
     return out
@@ -570,6 +634,8 @@ def render(questions_path: Path = QUESTIONS) -> str:
         ("SETUP_DOC_HTML", rendered["setup"]),
         ("CHECKS_NAV", rendered["checks_nav"]),
         ("CHECKS_HTML", rendered["checks"]),
+        ("REF_NAV", rendered["ref_nav"]),
+        ("REF_HTML", rendered["ref"]),
         ("CSP", csp),
         ("CSS", css.rstrip("\n")),
         ("STEP_COUNT", str(len([s for s in steps if not s.get("optional")]))),

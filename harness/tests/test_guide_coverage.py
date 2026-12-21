@@ -139,7 +139,7 @@ def test_every_response_card_has_its_own_entry_in_using_md():
         assert re.search(r"`" + re.escape(card) + r"`", m.group(1)), f"response card {card} missing in USING.md"
 
 
-def test_every_check_with_a_card_is_in_the_guide_with_its_card():
+def test_every_check_id_appears_in_the_guide():
     text = _visible_text()
     for it in INVENTORY:
         if it["kind"] == "check":
@@ -188,3 +188,88 @@ def test_release_suite_t7_runs_the_guide_tests():
     t7 = text[text.index("T7"):]
     assert "test_guide_coverage.py" in t7
     assert "setup-guide/build.py" in t7 and "--check" in t7
+
+
+# ---- links (owner, 21 Dec: "the guides ... are linked") -----------------------------------------
+
+README_ROOT = REPO / "README.md"
+README_HARNESS = REPO / "harness" / "README.md"
+CHECKS_YML = REPO / "harness" / "config" / "checks.yml"
+
+
+def _top(path: Path, lines: int = 40) -> str:
+    return "\n".join(path.read_text(encoding="utf-8").splitlines()[:lines])
+
+
+def test_both_readmes_lead_to_the_guide_and_the_skill_near_the_top():
+    for readme in (README_ROOT, README_HARNESS):
+        top = _top(readme)
+        for needle in ("USING.md", "setup-guide/index.html", "/harness-setup"):
+            assert needle in top, f"{readme.relative_to(REPO)} does not point to {needle} in its first 40 lines"
+
+
+def test_every_internal_link_in_the_page_has_a_target():
+    page = INDEX.read_text(encoding="utf-8")
+    ids = set(re.findall(r'\bid="([^"]+)"', page))
+    hrefs = set(re.findall(r'href="#([^"]*)"', page))
+    assert len(hrefs) > 60
+    missing = sorted(h for h in hrefs if html.unescape(h) not in ids)
+    assert not missing, f"index.html links to anchors that do not exist: {missing[:10]}"
+
+
+def test_page_never_links_to_raw_operator_readme():
+    """The operator reference (harness/README.md) is on the page: a link to the .md file opens raw text."""
+    raw = re.findall(r'href="[^"#]*harness/README\.md[^"]*"', _visible_html())
+    assert not raw, f"index.html links to raw Markdown: {raw[:5]}"
+
+
+def test_page_says_how_to_start_the_skill_and_skill_names_page_anchors():
+    text = _visible_text()
+    assert "/harness-setup how do I" in text, "the page must say how to ask the skill a question"
+    assert "claude" in text and "clone of the harness repo" in text
+    skill = SKILL.read_text(encoding="utf-8")
+    for prefix in ("#use-", "#setup-", "#checks-", "#ref-", "#step-", "#card-"):
+        assert prefix in skill, f"the skill does not say how to link to {prefix} sections of the page"
+    assert "index.html#" in skill
+
+
+def test_every_check_entry_links_to_its_response_card():
+    import yaml
+    checks = (yaml.safe_load(CHECKS_YML.read_text(encoding="utf-8")) or {}).get("checks") or []
+    page = _visible_html()
+    for card in (it["id"] for it in INVENTORY if it["kind"] == "card"):
+        assert f'id="card-{card}"' in page, f"no anchor for response card {card}"
+    parts = re.split(r'id="check-', page)
+    entries = {p.split('"', 1)[0]: p for p in parts[1:]}
+    assert len(entries) >= 30, "the checks reference has no check-ID anchors"
+    for c in checks:
+        if not c.get("card"):
+            continue
+        assert c["id"] in entries, f"no anchor #check-{c['id']} in the checks reference"
+        assert f'href="#card-{c["card"]}"' in entries[c["id"]], f"check {c['id']} does not link to response card {c['card']}"
+
+
+def test_cards_table_links_back_to_the_checks():
+    page = _visible_html()
+    for card in ("secret-found", "code-finding"):
+        row = page.split(f'id="card-{card}"', 1)[1].split("</tr>", 1)[0]
+        assert 'href="#check-' in row, f"the {card} row does not link to its checks"
+
+
+def test_setup_steps_and_usage_topics_link_both_ways():
+    page = _visible_html()
+    for s in build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8"))):
+        card = page.split(f'id="step-{s["id"]}"', 1)[1].split("</section>", 1)[0]
+        assert re.search(r'href="#use-', card), f"step {s['id']} has no link to the usage half of the guide"
+        assert re.search(r'href="#setup-', card), f"step {s['id']} has no link to its full setup section"
+    setup_md = (REPO / "harness" / "docs" / "SETUP-GUIDE.md").read_text(encoding="utf-8")
+    assert "](USING.md" in setup_md, "SETUP-GUIDE.md does not link to USING.md"
+    using_md = USING.read_text(encoding="utf-8")
+    assert "](SETUP-GUIDE.md" in using_md, "USING.md does not link to SETUP-GUIDE.md"
+
+
+def test_skill_says_which_section_to_read():
+    skill = SKILL.read_text(encoding="utf-8")
+    assert "name the section" in skill.lower()
+    for flow in ("upgrade", "add-repo", "teardown"):
+        assert f"/harness-setup {flow}" in skill or f"`{flow}`" in skill, f"the skill has no flow for {flow}"
