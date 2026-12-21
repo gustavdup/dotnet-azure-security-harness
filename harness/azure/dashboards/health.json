@@ -6113,7 +6113,7 @@
    "id": 21,
    "type": "table",
    "title": "Harness resources: last change",
-   "description": "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the resource.",
+   "description": "Every resource in the harness's resource group (the group of the Workspace variable) that was written or deleted in 90 days, from the Activity Log (AzureActivity): who changed it last and how. A change by a person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. A tags write is left out when the same operation also wrote the resource. Click Name for the resource.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -6131,13 +6131,15 @@
       "type": "grafana-azure-monitor-datasource",
       "uid": "${ds}"
      },
-     "queryType": "Azure Resource Graph",
-     "subscriptions": [
-      "$sub"
-     ],
-     "azureResourceGraph": {
-      "query": "resources\n| where tags[\"workload\"] == \"security-harness\" and tostring(tags[\"harness-part\"]) in (\"core\", \"github\")\n| project Name = name, Type = type, Part = tostring(tags[\"harness-part\"]), [\"Resource group\"] = resourceGroup,\n    [\"Changed by\"] = tostring(systemData.lastModifiedBy), [\"Changed at\"] = todatetime(systemData.lastModifiedAt),\n    link_resource = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", id)\n| order by [\"Changed at\"] desc",
-      "resultFormat": "table"
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let activity = union isfuzzy=true (datatable(TimeGenerated: datetime, ActivityStatusValue: string, OperationNameValue: string, ResourceGroup: string, _ResourceId: string, Caller: string, CorrelationId: string) []), (AzureActivity | where TimeGenerated > ago(90d));\nlet harnessGroup = tolower(extract(@\"(?i)/resourceGroups/([^/]+)\", 1, \"$workspace\"));\nlet changes = activity\n| where TimeGenerated > ago(90d)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue endswith \"/write\" or OperationNameValue endswith \"/delete\"\n| where isnotempty(_ResourceId) and tolower(ResourceGroup) == harnessGroup\n| extend Resource = replace_regex(tolower(_ResourceId), @\"/providers/microsoft[.]resources/tags/default$\", \"\");\nlet resourceWrites = changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | distinct Resource, CorrelationId;\nlet tagsAlone = changes | where OperationNameValue =~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | join kind=leftanti resourceWrites on Resource, CorrelationId;\nlet kept = union (changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\"), tagsAlone;\nlet activityRows = toscalar(activity | count);\nkept\n| summarize arg_max(TimeGenerated, Caller, OperationNameValue), Changes = count() by Resource\n| extend Name = extract(@\"/([^/]+)$\", 1, Resource), Type = extract(@\"/providers/(.+)/[^/]+$\", 1, Resource), _ResourceId = Resource\n| union (print Name = \"Activity Log export not set up: run harness/azure/setup.sh estate-logs\" | where activityRows == 0)\n| project Name, Type, [\"Changed by\"] = Caller, Operation = OperationNameValue, [\"Changed at\"] = TimeGenerated,\n    [\"Changes (90 d)\"] = Changes, link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", _ResourceId), \"\")\n| order by [\"Changed at\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
      }
     }
    ],
@@ -6378,8 +6380,7 @@
       "cellOptions": {
        "type": "auto"
       }
-     },
-     "noValue": "No resource tagged harness-part core or github: run harness/azure/setup.sh"
+     }
     },
     "overrides": [
      {
@@ -6492,24 +6493,406 @@
   },
   {
    "id": 22,
+   "type": "table",
+   "title": "Recent changes to harness resources (30 d)",
+   "description": "Each successful write or delete in the harness's resource group in 30 days (Activity Log), newest first. Click Name for the Activity log of that resource.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 102,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let activity = union isfuzzy=true (datatable(TimeGenerated: datetime, ActivityStatusValue: string, OperationNameValue: string, ResourceGroup: string, _ResourceId: string, Caller: string, CorrelationId: string) []), (AzureActivity | where TimeGenerated > ago(90d));\nlet harnessGroup = tolower(extract(@\"(?i)/resourceGroups/([^/]+)\", 1, \"$workspace\"));\nlet changes = activity\n| where TimeGenerated > ago(90d)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue endswith \"/write\" or OperationNameValue endswith \"/delete\"\n| where isnotempty(_ResourceId) and tolower(ResourceGroup) == harnessGroup\n| extend Resource = replace_regex(tolower(_ResourceId), @\"/providers/microsoft[.]resources/tags/default$\", \"\");\nlet resourceWrites = changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | distinct Resource, CorrelationId;\nlet tagsAlone = changes | where OperationNameValue =~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | join kind=leftanti resourceWrites on Resource, CorrelationId;\nlet kept = union (changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\"), tagsAlone;\nlet activityRows = toscalar(activity | count);\nkept\n| where TimeGenerated > ago(30d)\n| extend Name = extract(@\"/([^/]+)$\", 1, Resource), _ResourceId = Resource\n| union (print Name = \"Activity Log export not set up: run harness/azure/setup.sh estate-logs\" | where activityRows == 0)\n| project [\"Changed at\"] = TimeGenerated, Name, [\"Changed by\"] = Caller, Operation = OperationNameValue,\n    link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", _ResourceId, \"/events\"), \"\")\n| order by [\"Changed at\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 53,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Activity log of the resource",
+          "url": "${__data.fields.link_resource}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 23,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 102,
+    "y": 112,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "text",
    "title": "About versions",
    "gridPos": {
     "x": 0,
-    "y": 103,
+    "y": 113,
     "w": 24,
     "h": 3
    },
@@ -6519,7 +6902,7 @@
    }
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Harness version and update health",
    "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
@@ -6529,7 +6912,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 106,
+    "y": 116,
     "w": 24,
     "h": 6
    },
@@ -6955,7 +7338,7 @@
    "links": []
   },
   {
-   "id": 25,
+   "id": 26,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
    "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
@@ -6965,7 +7348,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 112,
+    "y": 122,
     "w": 24,
     "h": 9
    },
@@ -7379,7 +7762,7 @@
    "links": []
   },
   {
-   "id": 26,
+   "id": 27,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
    "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
@@ -7389,7 +7772,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 121,
+    "y": 131,
     "w": 24,
     "h": 14
    },
@@ -7815,24 +8198,24 @@
    "links": []
   },
   {
-   "id": 27,
+   "id": 28,
    "type": "row",
    "title": "What the words mean",
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 135,
+    "y": 145,
     "w": 24,
     "h": 1
    },
    "panels": [
     {
-     "id": 28,
+     "id": 29,
      "type": "text",
      "title": "Glossary",
      "gridPos": {
       "x": 0,
-      "y": 136,
+      "y": 146,
       "w": 24,
       "h": 18
      },
