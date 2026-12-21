@@ -13,7 +13,8 @@ from test_aggregate import PR_IDS, run
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
-NOT_DRAFT = "!(inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft)"
+# 3.4.0: the mode job decides light (a draft, or a base branch outside HARNESS_GATE_BRANCHES) or full.
+NOT_DRAFT = "needs.mode.outputs.light == 'false'"
 
 
 def _quick_only(tmp_path, config_dir, status="PASS"):
@@ -65,13 +66,14 @@ def test_the_draft_flag_comes_from_the_event_payload_only():
     assert on["workflow_call"]["inputs"]["draft-quick-checks"]["default"] is False
     jobs = wf["jobs"]
     for name in ("build-test", "security-tests", "iac", "selftest", "dependency-review"):
-        assert NOT_DRAFT in str(jobs[name]["if"]), name
+        assert NOT_DRAFT in str(jobs[name]["if"]) and jobs[name]["needs"] == ["mode"], name
     for name in ("secrets", "semgrep", "policy", "verdict", "comment"):
-        assert "draft" not in str(jobs[name].get("if", "")), name
+        assert "draft" not in str(jobs[name].get("if", "")) and "mode" not in str(jobs[name].get("if", "")), name
+    for name in ("secrets", "semgrep", "policy"):
+        assert "needs" not in jobs[name], name      # the quick checks never wait for the mode job
     assert set(A.DRAFT_JOBS) == {"secrets", "semgrep", "policy"}
     agg = next(s for s in jobs["verdict"]["steps"] if s.get("name") == "Aggregate")
-    assert agg["env"]["DRAFT"] == ("${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && "
-                                   "github.event.pull_request.draft }}")
+    assert agg["env"]["DRAFT"] == "${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}"
     assert '[ "$DRAFT" = "true" ] && draft=(--draft)' in agg["run"] and '"${draft[@]}"' in agg["run"]
     final = next(s for s in jobs["verdict"]["steps"] if s.get("id") == "final")
     assert 'if [ "${VERDICT_EXIT:-3}" = "0" ]; then echo "result=pass"' in final["run"]

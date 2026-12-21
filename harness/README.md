@@ -14,7 +14,7 @@ page is for running it day to day.
 
 | Workflow | When | What it checks | Blocks merges? |
 | --- | --- | --- | --- |
-| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
+| `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request (the light check on any base branch; the full gate into `main`, the default branch, and the branches in `HARNESS_GATE_BRANCHES`), every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
 | `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
 | `repo-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, whose repo watch never pages (its `estate-watch` does); and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.4.0; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is skipped here and tracked once, KEV pages included, by the harness repo's `estate-watch` (`harness/github/advisory-watch/README.md`) | No |
 | `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). No Azure read: it logs in only to write its rows. | No |
@@ -145,6 +145,21 @@ is `DRAFT`, never a pass. The caller's verdict job then reports as "Draft verdic
 the quick checks pass, red when they find something), and the required "Final verdict" waits as
 "expected" until the full run (3.3). Mark the pull request ready for review to run the full gate
 (SETUP-GUIDE 1.13).
+
+**Light check on every pull request, full gate where you choose (3.4.0).** Every pull request runs
+at least the light check, whatever its base branch: the same quick checks a draft runs (secrets and
+key files, Semgrep, workflow and policy guards). It cannot be switched off. The full gate runs on
+pull requests into the default branch, always, and into the branches in the repo variable
+`HARNESS_GATE_BRANCHES` (comma separated names or GitHub globs such as `feature/**`; not set means
+`main`; `repo-baseline init` asks and `plan --apply` sets it). A pull request into any other branch
+gets the light check only: pr-gate's first job ("Gate mode") says which mode ran and why, for
+example `light: base feature/x not in HARNESS_GATE_BRANCHES`, the skipped checks read "not run:
+light (base branch not in HARNESS_GATE_BRANCHES)", and the caller reports "Draft verdict" (green or red), never "Final verdict". Pull requests
+into `main` behave exactly as before. A full run into a listed branch reports "Branch verdict" (pass
+or fail, the same report): only a pull request into the default branch (or a push) can report the
+required "Final verdict", so nothing from a feature-branch pull request can satisfy the default
+branch's ruleset, re-run or not. The name comes from the event payload alone (base branch against
+the repository's default branch). CodeQL still runs on pull requests into `main` only.
 
 A job is red when one of its checks would block, or could not finish (ERROR). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the

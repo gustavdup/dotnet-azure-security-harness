@@ -276,6 +276,7 @@ secret can be read by any workflow on any branch that names it.
 | --- | --- | --- | --- | --- |
 | `HARNESS_CODE_SECURITY` | Variable | Set by repo-baseline (1.3, 1.5) | `true` or `false` | Tier 1 (1.5) |
 | `HARNESS_SECRET_PROTECTION` | Variable | same | `true` or `false` | Tier 1 (1.5) |
+| `HARNESS_GATE_BRANCHES` | Variable | Set by repo-baseline from `gate_branches` (init asks) | Branch names or globs, comma separated; not set means `main` | Where the full gate runs; every pull request gets the light check |
 | `TEAMS_WEBHOOK_URL` | Secret | Environments > harness-main > Environment secrets | Teams Workflows URL (1.10) | Teams posts |
 | `HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the nightly | Nightly heartbeat (1.11) |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
@@ -374,6 +375,7 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    | `tier` | `free` (no paid GitHub security products) or `ghas` (Code Security and/or Secret Protection bought; see 1.5) | `free` |
    | `plan` | the GitHub plan of the repo owner: `free`, `pro`, `team` or `enterprise`. A repo under a personal account is `free` or `pro` (your account's plan); an org repo is the org's plan. It decides what a private repo can have: rulesets and environments need `pro`, `team` or `enterprise`; required reviewers on environments need `enterprise`. On a public repo all of these work on any plan | `team` |
    | `test_repo` | `true` for a one-person test repo: allows 0 approvals and no code owner review (written as `single_maintainer = true` with a reason; verify then reports `ruleset.branch.floor.approvals` as NOT_CONFIGURED, never PASS), marks the values `# TEST REPO`, and drops the one-person code owner warning. Never for a team repo | `false` |
+   | `gate_branches` | "The light check (secrets etc.) runs on every pull request. Which branches also get the full gate?" Comma separated branch names or GitHub globs (`*` within one path segment, `**` across them, `?` one character; no `!` patterns). The default branch always gets the full gate. Written to `[harness_variables] gate_branches`; `plan --apply` sets the repo variable `HARNESS_GATE_BRANCHES`; `verify` shows it | `main` |
 
    With one person as both code owners and `require_code_owner_review = true`, that person cannot
    get their own change to the code-owned paths approved (nobody approves their own pull request).
@@ -387,7 +389,7 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    code-owner review; Dependabot alerts and security updates; Actions permissions (read-only
    token, SHA pinning, allowed actions including the harness workflows); environments `dev`,
    `prod` and `harness-main`; the tier variables `HARNESS_SECRET_PROTECTION` and
-   `HARNESS_CODE_SECURITY` (1.5); the labels Dependabot puts on its pull requests (every label
+   `HARNESS_CODE_SECURITY` (1.5) and `HARNESS_GATE_BRANCHES` (where the full gate runs); the labels Dependabot puts on its pull requests (every label
    used in `.github/dependabot.yml`, plus `[labels]` in `baseline.toml`; without them Dependabot
    says "labels could not be found"); and Tier 1 settings when `tier = "ghas"` (or `--tier ghas`).
 4. Apply:
@@ -2062,6 +2064,7 @@ Part 5, Fire drill
 | --- | --- | --- | --- | --- | --- |
 | `HARNESS_CODE_SECURITY` | Variable | Repo | Optional | pr-gate, codeql, nightly | `true` when Code Security is bought |
 | `HARNESS_SECRET_PROTECTION` | Variable | Repo | Optional | pr-gate, nightly | `true` when Secret Protection is bought |
+| `HARNESS_GATE_BRANCHES` | Variable | Repo | Optional | pr-gate (Gate mode job) | Base branches whose pull requests get the full gate, for example `main, feature/**`; the default branch always does; not set means `main` |
 | `AZURE_CLIENT_ID` | Variable | Repo | For Azure | pr-gate notify, watch, nightly, the estate jobs' row login | Client id of `id-<stem>-github` |
 | `AZURE_TENANT_ID` | Variable | Repo | For Azure | same | Tenant id |
 | `AZURE_SUBSCRIPTION_ID` | Variable | Repo | For Azure | same | Subscription id |
