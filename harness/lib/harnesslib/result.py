@@ -31,7 +31,10 @@ ERROR_TEXT = "ERROR: could not run, not a pass"
 # recorded, and never over a FAIL or an ERROR. Only these checks may record one, and only with
 # these reasons; anything else claiming BASELINE blocks (aggregate._classify).
 BASELINE_TEXT = "baseline recorded"
-BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("baseline_absorbed",)}
+# 3.4.0: GH-ORG records the organisation inventory on its first run; the estate watch absorbs its
+# first run like the repo watch.
+BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("baseline_absorbed",),
+                    "GH-ORG": ("baseline_recorded",), "estate-watch": ("baseline_absorbed",)}
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific
 # ones say why in the report: no_unit_test_projects (PR-06: the solution has no unit test project).

@@ -163,7 +163,7 @@ workflows:
       - { id: GH-ORG, name: "Organisation access (members and owners, base permission, two-factor, organisation apps)", owner: "[Security owner]", card: access-change, optional: true,
           title: "Who can access the organisation", group: "Pipeline and exceptions", tool: "GitHub organisation inventory", internal: false,
           protects: "A new organisation owner, a wider base permission, two-factor switched off or a new organisation-wide app going unnoticed",
-          turn_on: "Runs when the harness repo belongs to an organisation and ESTATE_READER_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation" }
+          turn_on: "Runs when the harness repo belongs to an organisation and ESTATE_GITHUB_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation" }
       - { id: HX-RELEASE, name: "Every harness release tag is a reviewed main commit and an attested image", owner: "[Dev lead]", card: gate-drift, requires: central,
           title: "Harness releases are genuine", group: "Pipeline and exceptions", tool: "releasecheck verify", internal: true,
           protects: "A harness release tag that points at an unreviewed commit or an image the release workflow did not build" }
@@ -198,9 +198,10 @@ workflows:
     reusable: false
     azure_read: false
     checks:
-      - { id: estate-watch, name: "Estate advisory watch (outside-world feeds, shared services)", owner: "[Security owner]", card: advisory-match,
+      - { id: estate-watch, name: "Estate advisory watch (outside-world feeds, shared services)", owner: "[Security owner]", card: advisory-match, optional: true,
           title: "New advisories for our shared services", group: "Dependencies", tool: "Advisory feeds", internal: false,
-          protects: "A new advisory for a shared cloud or network service going unnoticed for days" }
+          protects: "A new advisory for a shared cloud or network service going unnoticed for days",
+          turn_on: "List the shared services (scope: estate) in the harness repo's .harness/stack-manifest.yml; EST-01-ESTATE reports an empty list every night" }
 
 # A SKIPPED result fails the verdict unless the check is listed here with a reason and an expiry.
 skip_allowlist: []

@@ -8,9 +8,12 @@ first one that is set, then the job token:
     GH-BASELINE  BASELINE_TOKEN, then ESTATE_READER_TOKEN, then the job token
 
 The estate jobs in the harness repo (3.4.0) read other repos and the organisation, which the job
-token cannot: EST-05 (each product repo's deployment records), EST-09 (each product repo's stack
-manifest) and GH-ORG (the organisation's members, settings and apps) use ESTATE_READER_TOKEN, then
-BASELINE_TOKEN, then the job token (which then reports what it cannot read).
+token cannot. Each has its own narrow token, then the job token (which then reports what it cannot read):
+
+    EST-09, GH-ORG  ESTATE_GITHUB_TOKEN (estate-github.yml: organisation Members and Administration
+                    read, Contents read on the repos in estate.yml `repos`)
+    EST-05          ESTATE_DEPLOYMENTS_TOKEN (estate-azure.yml, environment harness-estate:
+                    Deployments read on the repos in estate.yml `repos`)
 
 A secret pasted with a trailing newline or spaces is cleaned before use (surrounding whitespace is
 never part of a GitHub token). When GitHub still refuses it, the check reports ERROR with a message
@@ -23,9 +26,9 @@ JOB_TOKEN = "the job token"
 ORDER = {
     "EST-07": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
     "GH-BASELINE": ("BASELINE_TOKEN", "ESTATE_READER_TOKEN"),
-    "EST-05": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
-    "EST-09": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
-    "GH-ORG": ("ESTATE_READER_TOKEN", "BASELINE_TOKEN"),
+    "EST-05": ("ESTATE_DEPLOYMENTS_TOKEN",),
+    "EST-09": ("ESTATE_GITHUB_TOKEN",),
+    "GH-ORG": ("ESTATE_GITHUB_TOKEN",),
 }
 
 

@@ -992,7 +992,7 @@ def deployed_runtime(cfg: dict, az, gh_get, repos, creds_present: bool) -> Outco
     if unlisted:
         return Outcome("ERROR", "app_repo_not_listed",
                        detail=f"deployed_runtime.apps names {', '.join(unlisted)}, which is not in estate.yml repos: "
-                              "add it there (the reader token only reads the listed repos)")
+                              "add it there (ESTATE_DEPLOYMENTS_TOKEN only reads the listed repos)")
     missing = [str(a.get("name") or "?") for a in apps if not str(a.get("expected_runtime") or "").strip()]
     if missing:
         # Without it the runtime half would count as passed unchecked (3.3.0 review M32).
@@ -1461,19 +1461,21 @@ def manifest_coverage(own_manifest_text: str, repos: list[str], gh_get, manifest
     watched = {cid.lower() for cid, scope in own if scope == "estate"}
     own_repo_scope = {cid.lower() for cid, scope in own if scope != "estate"}
     gaps, unreadable, total = [], [], 0
+    read = 0   # manifests read: a PASS counts them, so an estate with no estate component is not 0 of 0
     for repo in repos:
         code, body = gh_get(f"/repos/{repo}/contents/{manifest_path}")
         if code == 404:
             unreadable.append(f"{repo}: no {manifest_path} (its own nightly reports it)")
             continue
         if code != 200 or not isinstance(body, dict) or body.get("encoding") != "base64":
-            unreadable.append(f"{repo}: {manifest_path} not readable (HTTP {code}; the reader token needs Contents: read)")
+            unreadable.append(f"{repo}: {manifest_path} not readable (HTTP {code}; ESTATE_GITHUB_TOKEN needs Contents: read)")
             continue
         try:
             comps = _manifest_components(base64.b64decode(str(body.get("content") or "")).decode("utf-8", "replace"))
         except (ValueError, TypeError) as exc:
             unreadable.append(f"{repo}: {manifest_path}: {exc}")
             continue
+        read += 1
         for cid, scope in comps:
             if scope != "estate":
                 continue
@@ -1485,11 +1487,11 @@ def manifest_coverage(own_manifest_text: str, repos: list[str], gh_get, manifest
         detail = "; ".join(gaps[:10]) + (f" (+{len(gaps) - 10} more)" if len(gaps) > 10 else "")
         if unreadable:
             detail += "; also not read: " + "; ".join(unreadable[:5])
-        return Outcome("FAIL", "estate_component_unwatched", total - len(gaps), total, new_findings=len(gaps),
+        return Outcome("FAIL", "estate_component_unwatched", read + total - len(gaps), read + total, new_findings=len(gaps),
                        detail=detail + ". Add it to the harness repo's .harness/stack-manifest.yml with scope: estate")
     if unreadable:
         return Outcome("ERROR", "manifest_unreadable", detail="; ".join(unreadable[:10]))
-    return Outcome("PASS", "ok", total, total,
+    return Outcome("PASS", "ok", read + total, read + total,
                    detail=f"{total} estate component(s) in {len(repos)} product repo(s), all watched by the estate watch")
 
 
@@ -1513,7 +1515,7 @@ def release_tags(tags: list[str], verify_tag, cfg: dict) -> Outcome:
     picked = sorted((t for t in tags if _vtuple(t) and _vtuple(t) >= floor), key=_vtuple)
     skipped = sum(1 for t in tags if _vtuple(t) and _vtuple(t) < floor)
     if not picked:
-        return Outcome("PASS", "ok", 0, 0, detail=f"no release tag at or after v{'.'.join(map(str, floor))} yet"
+        return Outcome("PASS", "ok", 1, 1, detail=f"no release tag at or after v{'.'.join(map(str, floor))} yet"
                                                   + (f" ({skipped} older tag(s) not checked)" if skipped else ""))
     bad, errors = [], []
     for tag in picked:

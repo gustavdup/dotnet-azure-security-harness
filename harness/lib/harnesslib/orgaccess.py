@@ -122,14 +122,14 @@ def run(pager, repo_meta: tuple[int, dict], prev: dict | None, cfg: dict, now: d
         inv = inventory(pager, org)
     except CannotRead as exc:
         return (Outcome("ERROR", "token_cannot_read",
-                        detail=f"{exc}: ESTATE_READER_TOKEN needs organisation Members: read and Administration: read "
+                        detail=f"{exc}: ESTATE_GITHUB_TOKEN needs organisation Members: read and Administration: read "
                                "(an owner's fine-grained token, or a GitHub App with those permissions)"), None, rep)
     rep["inventory"] = inv
     unknown = [k for k in ("two_factor", "base") if inv[k] is None]
     if unknown:
         return (Outcome("ERROR", "token_cannot_read",
                         detail=f"the organisation's {' and '.join(unknown)} setting is hidden from this token: give "
-                               "ESTATE_READER_TOKEN organisation Administration: read"), None, rep)
+                               "ESTATE_GITHUB_TOKEN organisation Administration: read"), None, rep)
 
     base_ok = isinstance(prev, dict) and prev.get("version") == STATE_VERSION and prev.get("organisation") == org
     baseline = prev if base_ok else None
@@ -161,7 +161,8 @@ def run(pager, repo_meta: tuple[int, dict], prev: dict | None, cfg: dict, now: d
             return (Outcome("FAIL", reason_if_high, 0, len(high), new_findings=len(high), detail="; ".join(high)[:900]),
                     new_state, rep)
         if not marker:
-            return (Outcome("PASS", "baseline_recorded", 1, 1,
+            # BASELINE (result.BASELINE_ALLOWED): the run is not green until someone reviews it.
+            return (Outcome("BASELINE", "baseline_recorded",
                             detail=f"first run for {org}: recorded {len(inv['owners'])} owner(s), {len(inv['apps'])} app(s) and "
                                    f"{len(inv['members'])} member(s). Review them in the run archive (orgaccess.json), then "
                                    "commit github_org.baseline_recorded_at to the harness repo's .harness/estate.yml"),

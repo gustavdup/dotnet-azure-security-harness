@@ -23,7 +23,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
 | New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours | <sub>Advisory feeds, `advisory-watch`</sub> |
 | Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
-| New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo | <sub>Advisory feeds, `estate-watch`</sub> |
+| New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo (optional) | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
 | Build and .NET security analysers | Code that does not build, and unsafe code the .NET security analysers find | Pull requests | <sub>.NET analysers, `PR-01-CA`</sub> |
 | Code security scan (community rules) | Injection, unsafe APIs and hard-coded secrets in C# code | Pull requests | <sub>Semgrep, `PR-02`</sub> |
@@ -182,9 +182,10 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 
 **Protects against:** A new advisory for a shared cloud or network service going unnoticed for days.
 
-- **When:** Every 4 hours, harness repo
+- **When:** Every 4 hours, harness repo (optional)
 - **Detail:** Estate advisory watch (outside-world feeds, shared services)
 - **Owner:** [Security owner]; response card `advisory-match`
+- **Turn it on:** List the shared services (scope: estate) in the harness repo's .harness/stack-manifest.yml; EST-01-ESTATE reports an empty list every night
 
 ### Build and .NET security analysers
 
@@ -392,7 +393,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **When:** Nightly, harness repo (optional)
 - **Detail:** Organisation access (members and owners, base permission, two-factor, organisation apps)
 - **Owner:** [Security owner]; response card `access-change`
-- **Turn it on:** Runs when the harness repo belongs to an organisation and ESTATE_READER_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation
+- **Turn it on:** Runs when the harness repo belongs to an organisation and ESTATE_GITHUB_TOKEN has organisation Members: read and Administration: read; a personal account has no organisation
 
 ### Harness self-test
 

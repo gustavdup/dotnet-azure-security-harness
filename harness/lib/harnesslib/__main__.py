@@ -1274,6 +1274,11 @@ def cmd_estate(a):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     now = estate.now_utc()
     tiers = policy.tiers_from_env(os.environ)
+    if a.scope and estate.KEV_SCOPES.get(a.check) != a.scope:
+        # --scope only confirms what the id says: EST-01 is the repo's components, EST-01-ESTATE the estate's.
+        want = {v: k for k, v in estate.KEV_SCOPES.items()}.get(a.scope, "EST-01 or EST-01-ESTATE")
+        print(f"estate {a.check} --scope {a.scope}: the scope comes from the check id; run `estate {want}`", file=sys.stderr)
+        return 3
     if a.check in estate.KEV_SCOPES:   # EST-01 (repo nightly), EST-01-ESTATE (GitHub estate nightly, 3.4.0)
         def run():
             state = json.loads(Path(a.aw_state).read_text(encoding="utf-8")) if a.aw_state and Path(a.aw_state).exists() else None
@@ -1882,7 +1887,9 @@ def main(argv=None) -> int:
     s = sub.add_parser("estate", help="a scheduled check by id: EST-01, EST-02 (currency), EST-07, AW-HEARTBEAT, HX-VERSIONS "
                                       "(repo nightly); EST-01-ESTATE, EST-09, HX-RELEASE, AW-HEARTBEAT-ESTATE (GitHub estate "
                                       "nightly); EST-04, EST-05, EST-08 (Azure estate nightly)")
-    s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
+    s.add_argument("check"); s.add_argument("--aw-state");
+    s.add_argument("--scope", choices=("repo", "estate"), default="",
+                   help="EST-01 and EST-01-ESTATE only: must match the id (EST-01 repo, EST-01-ESTATE estate)"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
     s.add_argument("--pages-out", help="EST-07: write a page payload per KEV-listed Dependabot alert here (JSONL, for notify)")

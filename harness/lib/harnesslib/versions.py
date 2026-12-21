@@ -98,9 +98,6 @@ JOB_IMAGES: dict[str, tuple[str, ...]] = {
     "build-test": (), "security-tests": (), "policy": (), "dependency-review": (), "verdict": (),
     "comment": (), "notify": (), "dotnet": (), "repo": (), "report": (), "watch": (), "config": (),
     "merge": (), "estate": (), "rescan": (), "collect-prs": (), "collect-runs": (), "collect-send": (),
-    # The estate jobs in the harness repo (3.4.0): estate-github.yml, estate-azure.yml (the read job
-    # and the report job), estate-watch.yml.
-    "estate-github": (), "azure-read": (), "estate-report": (), "estate-watch": (),
 }
 
 

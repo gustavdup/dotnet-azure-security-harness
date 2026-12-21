@@ -135,15 +135,20 @@ def test_check_table_names_every_workflow_and_the_estate_jobs_run_in_the_harness
 
 
 def test_estate_jobs_are_in_the_job_image_map_without_scanners():
-    for job in ("estate-github", "azure-read", "estate-report", "estate-watch"):
+    # S2's estate workflows reuse the existing job ids: estate, report, watch.
+    for job in ("estate", "report", "watch"):
         assert V.JOB_IMAGES[job] == ()
 
 
 def test_estate_readers_use_the_estate_reader_token_first():
-    env = {"ESTATE_READER_TOKEN": " t1 \n", "BASELINE_TOKEN": "t2", "GH_API_TOKEN": "j"}
+    env = {"ESTATE_GITHUB_TOKEN": " t1 \n", "ESTATE_DEPLOYMENTS_TOKEN": "t3", "ESTATE_READER_TOKEN": "t0",
+           "BASELINE_TOKEN": "t2", "GH_API_TOKEN": "j"}
+    assert tokens.pick(env, "EST-09") == ("ESTATE_GITHUB_TOKEN", "t1")
+    assert tokens.pick(env, "GH-ORG") == ("ESTATE_GITHUB_TOKEN", "t1")
+    assert tokens.pick(env, "EST-05") == ("ESTATE_DEPLOYMENTS_TOKEN", "t3")
+    # never a product repo's reader token: each estate token is narrow, else the job token
     for cid in ("EST-05", "EST-09", "GH-ORG"):
-        assert tokens.pick(env, cid) == ("ESTATE_READER_TOKEN", "t1")
-        assert tokens.pick({"GH_API_TOKEN": "j"}, cid) == (tokens.JOB_TOKEN, "j")
+        assert tokens.pick({"GH_API_TOKEN": "j", "ESTATE_READER_TOKEN": "t0", "BASELINE_TOKEN": "t2"}, cid) == (tokens.JOB_TOKEN, "j")
 
 
 def test_aggregate_expects_the_estate_checks_only_in_their_workflow(reg):
@@ -373,7 +378,7 @@ def _contents(text):
 def test_est09_passes_when_every_estate_component_is_watched():
     gh = lambda p: _contents("components:\n  - { id: dotnet-runtime }\n  - { id: Entra-ID, scope: estate }\n")  # noqa: E731
     o = E.manifest_coverage(OWN, ["o/app"], gh)
-    assert o.status == "PASS" and (o.passed, o.total) == (1, 1)
+    assert o.status == "PASS" and (o.passed, o.total) == (2, 2)   # one manifest read, one estate component
 
 
 def test_est09_an_estate_component_no_watch_covers_is_fail():
@@ -427,6 +432,7 @@ def test_hx_release_checks_tags_from_the_floor_and_fails_a_bad_one():
 def test_hx_release_unverifiable_is_error_and_no_tag_yet_passes():
     o = E.release_tags(["v3.4.0"], lambda t: [Row("tag", "ERROR", "no tag in the clone")], {})
     assert (o.status, o.reason) == ("ERROR", "release_unverifiable")
+    assert E.release_tags([], None, {}).total == 1   # a PASS is never 0 of 0 (aggregate refuses it)
     o = E.release_tags(["v3.4.0"], lambda t: [Row("built", "NOT_CONFIGURED", "x")], {})
     assert o.status == "ERROR"
 
@@ -508,7 +514,7 @@ def test_gh_org_on_a_personal_account_is_not_configured():
 
 def test_gh_org_first_run_records_a_baseline_then_a_new_owner_or_app_fails():
     o, st, rep = O.run(_org_pager(), ORG_REPO, None, {}, NOW)
-    assert (o.status, o.reason) == ("PASS", "baseline_recorded") and st["owners"] == ["boss"]
+    assert (o.status, o.reason) == ("BASELINE", "baseline_recorded") and st["owners"] == ["boss"]
     assert "baseline_recorded_at" in o.detail
     o2, st2, rep2 = O.run(_org_pager(owners=("boss", "mallory"), apps=("dependabot", "evil")), ORG_REPO, st, {}, NOW)
     assert (o2.status, o2.reason) == ("FAIL", "org_access_drift") and o2.new_findings == 2
@@ -548,3 +554,31 @@ def test_gh_org_unreadable_is_error(kw):
 def test_gh_org_bad_accepted_list_is_a_configuration_error():
     o, _, _ = O.run(_org_pager(), ORG_REPO, None, {"accepted_owners": ["not a login!"]}, NOW)
     assert (o.status, o.reason) == ("ERROR", "configuration_error")
+
+
+# ---------------------------------------------------------------- hand-overs S2 and S3 asked for
+
+
+def test_the_estate_watch_is_a_watch_for_notify_and_may_record_a_first_run_baseline():
+    from harnesslib import notify, result
+    assert notify.WATCH_WORKFLOWS == {"advisory-watch", "estate-watch"}
+    assert result.BASELINE_ALLOWED["estate-watch"] == ("baseline_absorbed",)
+    assert result.BASELINE_ALLOWED["GH-ORG"] == ("baseline_recorded",)
+
+
+def test_the_estate_watch_may_report_not_configured(reg):
+    c = reg.find("estate-watch")
+    assert c.optional and c.turn_on
+
+
+@pytest.mark.parametrize("check,scope,code", [("EST-01", "estate", 3), ("EST-01-ESTATE", "repo", 3), ("EST-02", "repo", 3)])
+def test_cli_scope_must_match_the_check_id(check, scope, code, capsys):
+    from harnesslib import __main__ as M
+    assert M.main(["estate", check, "--scope", scope]) == code
+    assert "the scope comes from the check id" in capsys.readouterr().err
+
+
+def test_est_azure_result_missing_has_a_fix_hint_for_each_azure_check():
+    hints = yaml.safe_load((HARNESS / "config" / "fix-hints.yml").read_text())["reasons"]
+    for cid in AZURE_READ:
+        assert f"{cid}:estate_azure_result_missing" in hints
