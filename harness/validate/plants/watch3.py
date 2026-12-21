@@ -426,6 +426,162 @@ def s3_fortios_version_missing():
     return got == [("fortigate-vpn", "high")], f"matches: {got}"
 
 
+# --------------------------------------------------------------------------- 3.4.0 S6: one plant per new
+# estate check (plan 8.7, house rule), each with its control. The fakes are S1's unit-test fakes
+# (harness/tests/test_340_jobs_registry.py), so a plant and its unit test read the same API shapes.
+
+
+def _j():
+    import test_340_jobs_registry as J
+    return J
+
+
+def s6_est01_estate_kev_unalerted():
+    """EST-01-ESTATE (estate-github): a KEV entry on the FortiGate (scope: estate) that the estate watch
+    never alerted. The estate sweep must FAIL for it (kev_match_not_recorded_by_watch) and name fortigate-vpn."""
+    J = _j()
+    from harnesslib import estate as E
+    o = E.kev_sweep(J._kev(), J.MANIFEST, J._state(), J.NOW, {}, scope=E.KEV_SCOPES["EST-01-ESTATE"])
+    return (o.status, o.reason) == ("FAIL", "kev_match_not_recorded_by_watch") and "fortigate-vpn" in o.detail, f"{o.status}:{o.reason}"
+
+
+def control_s6_est01_estate_alerted_passes():
+    """Control: every estate KEV match is in the estate watch's state (estate-watch: keys) -> PASS."""
+    J = _j()
+    from harnesslib import estate as E
+    first = E.kev_sweep(J._kev(), J.MANIFEST, J._state(), J.NOW, {}, scope="estate")
+    keys = [f"estate-watch:cisa_kev:{' '.join(p.split()[-2:]).replace(' ', ':')}" for p in first.detail.split("(+")[0].split(";") if p.strip()]
+    o = E.kev_sweep(J._kev(), J.MANIFEST, J._state(keys), J.NOW, {}, scope="estate")
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def s6_est08_export_deleted():
+    """EST-08 (estate-azure): the Entra diagnostic setting was deleted (the W-4b/W-4c case). FAIL
+    export_missing naming Entra, never a quiet PASS."""
+    J = _j()
+    from harnesslib import estate as E
+    o = E.log_exports(J.CFG, J.FakeAz(entra=[]), J.SUB, True)
+    return (o.status, o.reason) == ("FAIL", "export_missing") and "Entra" in o.detail, f"{o.status}:{o.reason}"
+
+
+def control_s6_est08_exports_in_place():
+    J = _j()
+    from harnesslib import estate as E
+    o = E.log_exports(J.CFG, J.FakeAz(), J.SUB, True)
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def s6_est09_component_unwatched():
+    """EST-09 (estate-github): a product repo lists the FortiGate as scope: estate, the harness repo's
+    manifest does not. FAIL estate_component_unwatched naming it (it would fall between the watches)."""
+    J = _j()
+    from harnesslib import estate as E
+    o = E.manifest_coverage(J.OWN, ["o/app"], lambda p: J._contents("components:\n  - { id: fortigate-vpn, scope: estate }\n"))
+    return (o.status, o.reason) == ("FAIL", "estate_component_unwatched") and "fortigate-vpn" in o.detail, f"{o.status}:{o.reason}"
+
+
+def control_s6_est09_covered():
+    J = _j()
+    from harnesslib import estate as E
+    o = E.manifest_coverage(J.OWN, ["o/app"], lambda p: J._contents("components:\n  - { id: entra-id, scope: estate }\n"))
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def s6_gh_org_new_owner():
+    """GH-ORG (estate-github): a new organisation owner and a new org-wide app after the baseline.
+    FAIL org_access_drift naming both."""
+    J = _j()
+    from harnesslib import orgaccess as O
+    _, st, _ = O.run(J._org_pager(), J.ORG_REPO, None, {}, J.NOW)
+    o, _, _ = O.run(J._org_pager(owners=("boss", "mallory"), apps=("dependabot", "evil")), J.ORG_REPO, st, {}, J.NOW)
+    return (o.status, o.reason) == ("FAIL", "org_access_drift") and "mallory" in o.detail and "evil" in o.detail, f"{o.status}:{o.reason}"
+
+
+def control_s6_gh_org_unchanged():
+    J = _j()
+    from harnesslib import orgaccess as O
+    _, st, _ = O.run(J._org_pager(), J.ORG_REPO, None, {}, J.NOW)
+    o, _, _ = O.run(J._org_pager(), J.ORG_REPO, st, {}, J.NOW)
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def s6_hx_release_unreviewed_tag():
+    """HX-RELEASE (estate-github): a release tag whose commit had no approved review. FAIL
+    release_not_genuine naming the tag."""
+    from harnesslib import estate as E
+    from harnesslib.releasecheck import Row
+
+    def verify(tag):
+        return [Row("reviewed", "FAIL", "no approved review")] if tag == "v3.4.1" else [Row("lineage", "PASS", "")]
+    o = E.release_tags(["v3.4.0", "v3.4.1"], verify, {})
+    return (o.status, o.reason) == ("FAIL", "release_not_genuine") and "v3.4.1" in o.detail, f"{o.status}:{o.reason}"
+
+
+def control_s6_hx_release_genuine():
+    from harnesslib import estate as E
+    from harnesslib.releasecheck import Row
+    o = E.release_tags(["v3.4.0", "v3.4.1"], lambda t: [Row("lineage", "PASS", ""), Row("reviewed", "PASS", "")], {})
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def s6_aw_heartbeat_estate_missed():
+    """AW-HEARTBEAT-ESTATE (estate-github): the estate watch last succeeded 12 hours ago (it runs every
+    4). FAIL watch_missed_runs, with no once-a-day allowance for the harness repo."""
+    import os
+    J = _j()
+    from harnesslib import estate as E
+    os.environ["HARNESS_CENTRAL"] = "1"
+    try:
+        seen = []
+        o = E.watch_heartbeat(J._runs(12, seen), "o/h", J.NOW, {}, estate=True)
+    finally:
+        os.environ.pop("HARNESS_CENTRAL", None)
+    ok = (o.status, o.reason) == ("FAIL", "watch_missed_runs") and bool(seen) and "estate-watch.yml" in seen[0]
+    return ok, f"{o.status}:{o.reason} read {seen[:1]}"
+
+
+def control_s6_aw_heartbeat_estate_fresh():
+    import os
+    J = _j()
+    from harnesslib import estate as E
+    os.environ["HARNESS_CENTRAL"] = "1"
+    try:
+        o = E.watch_heartbeat(J._runs(9, []), "o/h", J.NOW, {}, estate=True)
+    finally:
+        os.environ.pop("HARNESS_CENTRAL", None)
+    return o.status == "PASS", f"{o.status}:{o.reason}"
+
+
+def _product_settings(tmp, body):
+    import os
+    J = _j()
+    from harnesslib import aggregate as A
+    (tmp / "estate.yml").write_text(body)
+    (tmp / "stack-manifest.yml").write_text(J.MANIFEST.read_text())
+    f = lambda n: (tmp / n) if (tmp / n).exists() else (J.HARNESS / "config" / n)  # noqa: E731
+    os.environ["HARNESS_CENTRAL"] = "0"
+    try:
+        return A.settings_problems(tmp, f, J.NOW.date())
+    finally:
+        os.environ.pop("HARNESS_CENTRAL", None)
+
+
+def s6_est04_enabled_in_product():
+    """Plan 8.7: EST-04 (FortiGate diff) switched on in a product repo's estate.yml. It no longer runs
+    there, so the settings are refused (HX-POLICY) with the harness repo's .harness/estate.yml named,
+    never silently ignored."""
+    with tempfile.TemporaryDirectory() as d:
+        out = _product_settings(Path(d), "version: 1\nfortigate_diff: { enabled: true }\n")
+    hit = [x for x in out if "EST-04" in x and ".harness/estate.yml" in x]
+    return bool(hit), f"problems: {out}"[:200]
+
+
+def control_s6_est04_disabled_in_product_loads():
+    with tempfile.TemporaryDirectory() as d:
+        out = _product_settings(Path(d), "version: 1\nfortigate_diff: { enabled: false }\n")
+    return not any("EST-04" in x for x in out), f"problems: {out}"[:200]
+
+
 ROWS = [("C-est07-dismissed", est07_dismissed, False), ("control: C-est07-dismissed-suppressed", control_est07_dismissed_suppressed, True),
         ("C-est07-secret-resolved", est07_secret_resolved, False), ("control: C-est07-secret-revoked", control_est07_secret_revoked, True),
         ("C-est07-codescan-page2", est07_codescan_page2, False), ("C-aw-heartbeat-branch", aw_heartbeat_branch, False),
@@ -435,7 +591,20 @@ ROWS = [("C-est07-dismissed", est07_dismissed, False), ("control: C-est07-dismis
         ("K2-sssd-not-entra-id", k2_sssd_not_entra, False), ("control: K2-entra-id-product", control_k2_entra_product, True),
         ("K2-vendor-service-overdue", k2_vendor_service_overdue, False),
         ("S3-estate-kev-once", s3_estate_kev_once, False), ("control: S3-repo-kev-still-alerts", control_s3_repo_kev_still_alerts, True),
-        ("S3-estate-item-retired", s3_estate_item_retired, False), ("S3-fortios-version-missing", s3_fortios_version_missing, False)]
+        ("S3-estate-item-retired", s3_estate_item_retired, False), ("S3-fortios-version-missing", s3_fortios_version_missing, False),
+        ("S6-est01-estate-kev-unalerted", s6_est01_estate_kev_unalerted, False),
+        ("control: S6-est01-estate-alerted-passes", control_s6_est01_estate_alerted_passes, True),
+        ("S6-est08-export-deleted", s6_est08_export_deleted, False),
+        ("control: S6-est08-exports-in-place", control_s6_est08_exports_in_place, True),
+        ("S6-est09-component-unwatched", s6_est09_component_unwatched, False),
+        ("control: S6-est09-covered", control_s6_est09_covered, True),
+        ("S6-gh-org-new-owner", s6_gh_org_new_owner, False), ("control: S6-gh-org-unchanged", control_s6_gh_org_unchanged, True),
+        ("S6-hx-release-unreviewed-tag", s6_hx_release_unreviewed_tag, False),
+        ("control: S6-hx-release-genuine", control_s6_hx_release_genuine, True),
+        ("S6-aw-heartbeat-estate-missed", s6_aw_heartbeat_estate_missed, False),
+        ("control: S6-aw-heartbeat-estate-fresh", control_s6_aw_heartbeat_estate_fresh, True),
+        ("S6-est04-enabled-in-product", s6_est04_enabled_in_product, False),
+        ("control: S6-est04-disabled-in-product-loads", control_s6_est04_disabled_in_product_loads, True)]
 bad = 0
 for name, fn, control in ROWS:
     for mod in [m for m in list(sys.modules) if m.startswith(("advisory_watch", "harnesslib", "tests", "test_"))]:

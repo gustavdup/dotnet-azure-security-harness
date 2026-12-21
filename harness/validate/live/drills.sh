@@ -514,7 +514,7 @@ build_plan() {  # the confirm-once plan: every step that changes GitHub, in the 
     plan_step "retarget drill pull request #* to main" \
       "D19c: change that pull request's base to main (no run starts); read the merge state (expect BLOCKED)"
   fi
-  plan_step "dispatch the nightly on the test repo" "R4: dispatch nightly-estate.yml on $REPO once"
+  plan_step "dispatch the nightly on the test repo" "R4: dispatch repo-nightly.yml on $REPO once"
   plan_step "close drill pull request #* without merging" "clean-up: close every drill pull request opened above, without merging"
   plan_step "delete drill branch drill/*-$STAMP" "clean-up: delete every drill/*-$STAMP branch pushed above"
 }
@@ -563,8 +563,8 @@ section "R3 comment (read-only): every drill comment shows inert text, a fix hin
 manual "R3: read the D02, D05, D10 and D11 comments: each names the check, file and line, a fix, and D10 says the results were changed after they were sealed"
 
 section "R4 GH-ACCESS"
-ro gh run list -R "$REPO" --workflow nightly-estate.yml --limit 3 --json databaseId,conclusion,createdAt
-rw "dispatch the nightly on the test repo" gh workflow run nightly-estate.yml -R "$REPO"
+ro gh run list -R "$REPO" --workflow repo-nightly.yml --limit 3 --json databaseId,conclusion,createdAt
+rw "dispatch the nightly on the test repo" gh workflow run repo-nightly.yml -R "$REPO"
 manual "R4: in the nightly run, GH-ACCESS is PASS (or BASELINE on its first night, no Teams post). To test a change: add a throwaway collaborator, run the nightly again, expect GH-ACCESS FAIL naming them, then remove them (TO-TEST 25)"
 
 section "Clean-up"

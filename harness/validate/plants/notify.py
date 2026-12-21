@@ -68,12 +68,12 @@ def kev(**kw):
 
 def nightly_fail(**kw):
     base = dict(check_id="EST-02", source="EST-02", severity="high", status="FAIL", confidence="high", title="t", summary="s",
-                component_id=None, advisory_id=None, url=None, run_url=None, dedup_key="nightly-estate:EST-02", page=False,
+                component_id=None, advisory_id=None, url=None, run_url=None, dedup_key="repo-nightly:EST-02", page=False,
                 timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
 
-def send(d, n, payloads, env, teams=None, azure=None, workflow="advisory-watch", routes=None):
+def send(d, n, payloads, env, teams=None, azure=None, workflow="repo-watch", routes=None):
     teams, azure = teams or Poster(200), azure or Poster(204)
     try:
         r = N.notify(payloads, routes or ROUTES, workflow, "schedule", d / f"a{n}", N.NotifyState(d / "state.json"), env=env,
@@ -119,9 +119,9 @@ def p_teams_down_then_up():
     d = tmp()
     codes = []
     for n in (1, 2, 3, 4):
-        r, *_ = send(d, n, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(500), workflow="nightly-estate")
+        r, *_ = send(d, n, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(500), workflow="repo-nightly")
         codes.append(r.exit_code)
-    _, t5, _, _ = send(d, 5, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(200), workflow="nightly-estate")
+    _, t5, _, _ = send(d, 5, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, teams=Poster(200), workflow="repo-nightly")
     return len(t5.got) == 1 and codes == [0, 0, 2, 2], f"exit codes {codes}, cards posted after recovery {len(t5.got)}"
 
 
@@ -129,9 +129,9 @@ def p_pending_resolved():
     """R3-1 point 3: a [RESOLVED] post that fails once must be retried as RESOLVED."""
     d = tmp()
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
-    send(d, 1, [nightly_fail()], env, workflow="nightly-estate")
-    send(d, 2, [nightly_fail(status="PASS", severity="info")], env, teams=Poster(500), workflow="nightly-estate")
-    _, t3, _, _ = send(d, 3, [], env, workflow="nightly-estate")
+    send(d, 1, [nightly_fail()], env, workflow="repo-nightly")
+    send(d, 2, [nightly_fail(status="PASS", severity="info")], env, teams=Poster(500), workflow="repo-nightly")
+    _, t3, _, _ = send(d, 3, [], env, workflow="repo-nightly")
     ok = len(t3.got) == 1 and "[RESOLVED]" in json.dumps(t3.got)
     return ok, f"retry posts {len(t3.got)}, resolved={'[RESOLVED]' in json.dumps(t3.got)}"
 
@@ -142,8 +142,8 @@ def p_est07_page_azure_503():
                                   "manifest": "package-lock.json", "ghsa": "GHSA-xxxx-yyyy-zzzz", "cves": ["CVE-2024-4068"],
                                   "due": "2027-02-01", "url": None}]}
     d = tmp()
-    send(d, 1, E.kev_alert_pages(rep), {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, azure=Poster(503), workflow="nightly-estate")
-    _, _, a2, _ = send(d, 2, E.kev_alert_pages(rep), {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, workflow="nightly-estate")
+    send(d, 1, E.kev_alert_pages(rep), {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, azure=Poster(503), workflow="repo-nightly")
+    _, _, a2, _ = send(d, 2, E.kev_alert_pages(rep), {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, workflow="repo-nightly")
     return len(a2.pages()) == 1, f"page rows on night 2: {len(a2.pages())}"
 
 
@@ -164,8 +164,8 @@ def p_route_typo():
     except P.PolicyError as exc:
         return "unknown route 'team'" in str(exc), f"refused: {str(exc)[:80]}"
     err = nightly_fail(status="ERROR", severity="medium")
-    r, t, _, _ = send(d, 1, [err], {"TEAMS_WEBHOOK_URL": TEAMS}, routes=routes, workflow="nightly-estate")
-    return False, f"loaded; ERROR route {N.route_for(err, routes, 'nightly-estate', 'schedule')!r}, Teams posts {len(t.got)}, exit {r.exit_code}"
+    r, t, _, _ = send(d, 1, [err], {"TEAMS_WEBHOOK_URL": TEAMS}, routes=routes, workflow="repo-nightly")
+    return False, f"loaded; ERROR route {N.route_for(err, routes, 'repo-nightly', 'schedule')!r}, Teams posts {len(t.got)}, exit {r.exit_code}"
 
 
 def p_retry_repages():
@@ -194,7 +194,7 @@ def p_bad_payload_midway():
     d = tmp()
     bad = {**nightly_fail(dedup_key="x:bad"), "status": "MAYBE"}
     r, t, _, exc = send(d, 1, [nightly_fail(dedup_key="x:1"), bad, nightly_fail(dedup_key="x:2")], {"TEAMS_WEBHOOK_URL": TEAMS},
-                        workflow="nightly-estate")
+                        workflow="repo-nightly")
     if exc is not None:
         return False, f"raised {type(exc).__name__} after {len(t.got)} post(s); state saved: {(d / 'state.json').exists()}"
     return len(t.got) == 2 and r.exit_code == 2, f"posts {len(t.got)}, exit {r.exit_code}"
@@ -339,7 +339,7 @@ def p_teams_alert_no_channel():
     d = tmp()
     r, *_ = send(d, 1, [_teams_only()], {})
     failed = [x for x in r.deliveries if x.channel == "teams" and x.outcome == "failed" and "nowhere to go" in (x.error or "")]
-    gate = next(s for s in _steps("advisory-watch.yml", "watch") if s.get("id") == "gate")
+    gate = next(s for s in _steps("repo-watch.yml", "watch") if s.get("id") == "gate")
     _, kv = _bash(gate["run"], {"WATCH_EXIT": "0", "NOTIFY": str(r.exit_code), "AZ_TOKEN": "off"}, tmp())
     ok = r.exit_code == 2 and getattr(r, "unsent_alerts", 0) == 1 and bool(failed) and kv.get("save") == "false"
     return ok, f"notify exit {r.exit_code}, unsent alerts {getattr(r, 'unsent_alerts', '-')}, nowhere-to-go rows {len(failed)}, watch save={kv.get('save')}"
@@ -449,7 +449,7 @@ def _bash(script, env, cwd):
 
 def p_heartbeat_config_error():
     """F4-7: a watch that stopped on a configuration error (exit 3) still pinged the heartbeat."""
-    steps = _steps("advisory-watch.yml", "watch")
+    steps = _steps("repo-watch.yml", "watch")
     hb = next(s for s in steps if str(s.get("name", "")).startswith("Heartbeat"))
     cond = str(hb.get("if", ""))
     if "steps.gate.outputs.alive" in cond:
@@ -461,7 +461,7 @@ def p_heartbeat_config_error():
 
 def p_result_step_crash():
     """F4-9: the aggregator crashing (Python exit 1, no verdict.json) read as new matches: green."""
-    res = next(s for s in _steps("advisory-watch.yml", "watch") if s.get("name") == "Result")
+    res = next(s for s in _steps("repo-watch.yml", "watch") if s.get("name") == "Result")
     d = tmp()
     code, _ = _bash(res["run"], {"WATCH_EXIT": "0", "VERDICT_EXIT": "1", "NOTIFY": "0", "AZ_TOKEN": "off"}, d)
     return code == 2, f"Result step exit {code}"
@@ -470,12 +470,61 @@ def p_result_step_crash():
 def p_private_image():
     """P4-E1: a job that pulls the harness image without packages: read cannot pull a private one."""
     missing = []
-    for wf in ("advisory-watch.yml", "nightly-estate.yml"):
+    for wf in ("repo-watch.yml", "repo-nightly.yml"):
         for name, job in yaml.safe_load((tree / ".github/workflows" / wf).read_text())["jobs"].items():
             if any('docker pull -q "$HARNESS_IMAGE"' in str(s.get("run", "")) for s in job.get("steps") or []):
                 if (job.get("permissions") or {}).get("packages") != "read":
                     missing.append(f"{wf}:{name}")
     return (not missing) or "FAILS-CLOSED", f"jobs without packages: read: {missing}"
+
+
+# --------------------------------------------------------------------------- 3.4.0 S6: estate KEV pages
+
+
+def _central(fn):
+    """Run fn as the harness repo (HARNESS_CENTRAL=1), then back to a product repo."""
+    os.environ["HARNESS_CENTRAL"] = "1"
+    try:
+        return fn()
+    finally:
+        os.environ["HARNESS_CENTRAL"] = "0"
+
+
+def p_estate_kev_pages():
+    """3.4.0 S6: after the job split a KEV match on a shared service (the FortiGate) is reported only by
+    the harness repo's estate watch. notify turned every page from the harness repo into a Teams post,
+    so the exploited FortiGate advisory paged nobody. It must reach the W-6 page rule."""
+    def go():
+        p = kev(check_id="estate-watch", dedup_key="estate-watch:cisa_kev:CVE-2018-13379:fortigate-vpn")
+        _, _, a, exc = send(tmp(), 1, [p], {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, workflow="estate-watch")
+        return a, exc
+    a, exc = _central(go)
+    return (exc is None and len(a.pages()) == 1), f"page rows {len(a.pages())}{f', {exc!r}' if exc else ''}"
+
+
+def p_est01_estate_pages():
+    """3.4.0 S6: EST-01-ESTATE's FAIL (estate KEV match the estate watch missed), from its result file
+    through payload_from_result, in the harness repo's estate-github run: one page row."""
+    def go():
+        from harnesslib.result import Result
+        reg = P.load_registry(H / "config" / "checks.yml")
+        cdef = next(c for c in reg.workflows["estate-github"] if c.id == "EST-01-ESTATE")
+        r = Result(check_id="EST-01-ESTATE", status="FAIL", reason="kev_match_not_recorded_by_watch", total=1,
+                   new_findings=1, detail="CVE-2018-13379 fortigate-vpn")
+        p = N.payload_from_result(r, "FAIL", cdef, "estate-github", None)
+        _, _, a, exc = send(tmp(), 1, [p], {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, workflow="estate-github")
+        return a, exc
+    a, exc = _central(go)
+    return (exc is None and len(a.pages()) == 1), f"page rows {len(a.pages())}{f', {exc!r}' if exc else ''}"
+
+
+def c_harness_repo_watch_no_page():
+    """Control: the same KEV match from the harness repo's own REPO watch still never pages (the product
+    repo that lists the component pages it); it goes to Teams."""
+    def go():
+        return send(tmp(), 1, [kev()], {"TEAMS_WEBHOOK_URL": TEAMS, **AZ}, workflow="repo-watch")
+    _, t, a, exc = _central(go)
+    return exc is None and a.pages() == [] and len(t.got) == 1, f"page rows {len(a.pages())}, Teams cards {len(t.got)}"
 
 
 # --------------------------------------------------------------------------- controls (OK on every tree)
@@ -491,8 +540,8 @@ def c_delivered_repeat():
 
 def c_nightly_fail_once():
     d = tmp()
-    _, t1, _, _ = send(d, 1, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, workflow="nightly-estate")
-    _, t2, _, _ = send(d, 2, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, workflow="nightly-estate")
+    _, t1, _, _ = send(d, 1, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, workflow="repo-nightly")
+    _, t2, _, _ = send(d, 2, [nightly_fail()], {"TEAMS_WEBHOOK_URL": TEAMS}, workflow="repo-nightly")
     return len(t1.got) == 1 and t2.got == [], f"cards {len(t1.got)} then {len(t2.got)}"
 
 
@@ -515,7 +564,7 @@ def c_est04_change_fails():
 def c_teams_alert_no_channel_nightly():
     """The same no-channel alert from the nightly keeps exit 0 (only the watch goes red, decision 11)."""
     d = tmp()
-    r, *_ = send(d, 1, [_teams_only(check_id="EST-02", source="EST-02", dedup_key="nightly-estate:EST-02")], {}, workflow="nightly-estate")
+    r, *_ = send(d, 1, [_teams_only(check_id="EST-02", source="EST-02", dedup_key="repo-nightly:EST-02")], {}, workflow="repo-nightly")
     return r.exit_code == 0, f"nightly notify exit {r.exit_code}"
 
 
@@ -532,9 +581,9 @@ PLANTS = [p_azure_503_then_204, p_no_token_then_token, p_upgrade_order, p_teams_
           p_bad_payload_midway, p_baseline_after_manifest_change, p_fortinet_baseline_tail, p_manifest_typo, p_decision_timestamp,
           p_est01_no_canary, p_est04_multi_vdom, p_est04_typo, p_heartbeat_config_error, p_result_step_crash, p_private_image,
           p_teams_alert_no_channel, p_decision_without_approver, p_decision_approver_is_owner, p_decision_no_expiry,
-          p_route_page_in_error_route]
+          p_route_page_in_error_route, p_estate_kev_pages, p_est01_estate_pages]
 CONTROLS = [c_delivered_repeat, c_nightly_fail_once, c_shipped_settings_load, c_est04_change_fails, c_est01_with_canary_passes,
-            c_teams_alert_no_channel_nightly]
+            c_teams_alert_no_channel_nightly, c_harness_repo_watch_no_page]
 
 bad = 0
 for f in PLANTS:

@@ -248,6 +248,24 @@ suites:
     - K2-sssd-not-entra-id
     - "control: K2-entra-id-product"
     - K2-vendor-service-overdue
+    - S3-estate-kev-once
+    - "control: S3-repo-kev-still-alerts"
+    - S3-estate-item-retired
+    - S3-fortios-version-missing
+    - S6-est01-estate-kev-unalerted
+    - "control: S6-est01-estate-alerted-passes"
+    - S6-est08-export-deleted
+    - "control: S6-est08-exports-in-place"
+    - S6-est09-component-unwatched
+    - "control: S6-est09-covered"
+    - S6-gh-org-new-owner
+    - "control: S6-gh-org-unchanged"
+    - S6-hx-release-unreviewed-tag
+    - "control: S6-hx-release-genuine"
+    - S6-aw-heartbeat-estate-missed
+    - "control: S6-aw-heartbeat-estate-fresh"
+    - S6-est04-enabled-in-product
+    - "control: S6-est04-disabled-in-product-loads"
   pipeline:
     - A01-keyfile-nel-name
     - A01-gitleaks-nel-name
@@ -332,12 +350,15 @@ suites:
     - decision_approver_is_owner
     - decision_no_expiry
     - route_page_in_error_route
+    - estate_kev_pages
+    - est01_estate_pages
     - 'control: delivered_repeat'
     - 'control: nightly_fail_once'
     - 'control: shipped_settings_load'
     - 'control: est04_change_fails'
     - 'control: est01_with_canary_passes'
     - 'control: teams_alert_no_channel_nightly'
+    - 'control: harness_repo_watch_no_page'
   azsetup:
     - P-E1
     - P-E2
