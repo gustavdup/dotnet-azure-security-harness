@@ -110,7 +110,7 @@ def test_header_links_to_the_other_two(key):
     assert [l["url"] for l in links] == [B.link_marker(k) for k in B.DASHBOARDS if k != key]
     nav = DASHES[key]["panels"][0]
     assert nav["type"] == "text" and all(B.link_marker(k) in nav["options"]["content"] for k in B.DASHBOARDS if k != key)
-    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     for k in B.DASHBOARDS:
         assert f"'{B.link_marker(k)}'" in bicep, k
 
@@ -190,14 +190,14 @@ def test_state_defaults_to_open_and_time_range_is_set():
 
 
 def test_no_hard_coded_workspace_or_subscription():
-    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     assert B.DEFAULT_SUBSCRIPTION in bicep and B.DEFAULT_WORKSPACE in bicep
     for f in FILES.values():
         text = f.read_text(encoding="utf-8")
         assert not re.search(r"/subscriptions/[0-9a-f]{8}", text, re.I)
         assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text, re.I)
         assert B.DEFAULT_SUBSCRIPTION in text and B.DEFAULT_WORKSPACE in text
-        assert f"loadJsonContent('{f.name}')" in bicep
+        assert f"loadJsonContent('../dashboards/{f.name}')" in bicep
 
 
 def test_every_query_goes_through_the_variables():
@@ -570,7 +570,7 @@ def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscriptio
     for const in ("AZURE_RESOURCE", "ALERTS_URL", "ACTIVITY_LOG_URL", "ENTRA_AUDIT_URL", "ALERT_HISTORY_URL"):
         assert getattr(B, const).startswith(f"https://portal.azure.com/#@{B.DEFAULT_TENANT}/"), const
     assert "$sub" in B.ALERTS_URL and "$sub" in B.ACTIVITY_LOG_URL
-    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     assert "'harness-default-tenant', tenantId" in bicep and bicep.count("'harness-default-tenant'") == 3
     # an alert row links to its own alert (the alert id), a rule row to its rule
     arg = by_title(ACTION, "Azure identity and control-plane alerts (30 days)")
@@ -583,7 +583,7 @@ def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscriptio
 
 def test_dashboard_resource_names_match_the_dashboard_files():
     assert B.DASHBOARDS["action"]["uid"] == "security-harness-action" and B.UID == "security-harness-action"
-    bicep = (GRAFANA / "dashboard.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     assert "param dashboardName string = 'security-harness-action'" in bicep
     assert "param healthDashboardName string = 'security-harness-health'" in bicep
     assert "param activityDashboardName string = 'security-harness-activity'" in bicep
