@@ -1221,8 +1221,12 @@ check. What holds:
   in any case or spacing (the policy job reads the title and body from the event payload file,
   never through the shell). Remove the marker; to write about one, leave out the brackets. Editing
   the title or body does not start a new gate run (the callers run on `opened`, `synchronize`,
-  `reopened` and `ready_for_review`), and the merge dialog can still edit the squash message, so
-  GH-GATEPROOF `main_commit_without_gate_run` stays the backstop.
+  `reopened` and `ready_for_review`): push a commit, or close and reopen the pull request
+  (re-running the jobs reads the old title and body again). A Dependabot pull request quotes
+  upstream release notes and commit lists: edit its body, then close and reopen it or comment
+  `@dependabot rebase` (`@dependabot recreate` writes the body again). The commits are read as raw
+  objects, so author, committer and co-author names count too. The merge dialog can still edit the
+  squash message, so GH-GATEPROOF `main_commit_without_gate_run` stays the backstop.
 
 <a id="trust-boundaries"></a>
 **How the verdict trusts the results.** Each check belongs to one job (`job:` in `checks.yml`).
