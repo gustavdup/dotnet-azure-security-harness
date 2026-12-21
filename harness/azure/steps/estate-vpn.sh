@@ -23,7 +23,7 @@
 #   VPN_FORWARDER_ASSOCIATED (recorded) the machine this step associated with the forwarder rule
 
 VPN_DEPLOYMENT=harness-estate-vpn
-vpn_paging_lib() { declare -F paging_py >/dev/null || . "$HERE/lib/paging.sh"; }   # lib/paging.sh (setup.sh sources it)
+vpn_paging_lib() { declare -F paging_py >/dev/null || { : "${HERE:=$ROOT/harness/azure}"; . "$HERE/lib/paging.sh"; }; }   # lib/paging.sh (setup.sh sources it)
 VPN_ASSOCIATION=harness-vpn-forwarder
 VPN_SUFFIXES="v0-vpn-source-silent v1-vpn-country-not-allowed v2-vpn-impossible-travel v3-vpn-repeated-failures v3b-vpn-success-after-failures v4-vpn-outside-work-hours v5-vpn-unmanaged-device v6-vpn-admin-user-signin v6b-firewall-admin-login-outside-countries"
 

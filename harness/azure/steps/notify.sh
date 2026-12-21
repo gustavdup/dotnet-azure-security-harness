@@ -28,6 +28,8 @@ placeholder_domains() {  # placeholder_domains "a@b,c@d": the placeholder domain
   printf '%s\n' "$1" | tr ',' '\n' | awk -F@ 'NF > 1 { d = tolower($NF)
     if (d ~ /(^|\.)(example|invalid|test|localhost)$/ || d ~ /(^|\.)example\.(com|net|org)$/) print d }' | sort -u
 }
+receiver_warn() { RECEIVER_WARNINGS="${RECEIVER_WARNINGS:+$RECEIVER_WARNINGS
+}$1"; }   # receiver_warn TEXT: one more warning line
 receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
   RECEIVER_PROBLEMS=""; RECEIVER_WARNINGS=""
   local bad
@@ -43,8 +45,7 @@ receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
    Set at least one on-call number in $CONFIG."
   fi
   if [ -z "$(call_voice)" ] && paging_has call; then
-    RECEIVER_WARNINGS="$RECEIVER_WARNINGS
-WARNING: alert-routes.yml has call-level items but no voice number (CALL_VOICE, PAGE_VOICE): they only text."
+    receiver_warn "WARNING: alert-routes.yml has call-level items but no voice number (CALL_VOICE, PAGE_VOICE): they only text."
   fi
   if [ -z "$(get EMAILS)" ] && [ "$(get USE_TEAMS)" != yes ]; then
     RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
@@ -52,8 +53,7 @@ WARNING: alert-routes.yml has call-level items but no voice number (CALL_VOICE, 
    open finding and source-silent alerts would reach nobody. Set EMAILS, or USE_TEAMS='yes'."
   fi
   if [ "$(get ESCALATION)" = yes ] && [ -z "$(get BACKUP_SMS)$(get BACKUP_VOICE)" ]; then
-    RECEIVER_WARNINGS="$RECEIVER_WARNINGS
-WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
+    receiver_warn "WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
    backup group $(get AG_BACKUP_NAME), which then holds only the same e-mail addresses. Set a backup number."
   fi
 }

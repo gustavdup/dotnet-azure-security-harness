@@ -75,18 +75,23 @@ paging_rule_level() {  # paging_rule_level ITEM: "text (ag-...-page-text)", the 
 paging_status() {  # status and doctor: the levels, who each reaches (counts), and the level each deployed paging rule has
   local f rc=0 rows
   paging_plan
-  f="$(mktemp)"; TMPFILES="${TMPFILES:-} $f"
-  {
-    printf '['
-    az monitor scheduled-query list $(S) -g "$RG" -o json 2>/dev/null | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin))[1:-1])' 2>/dev/null
-    printf ','
-    az monitor activity-log alert list $(S) -g "$RG" -o json 2>/dev/null | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin))[1:-1])' 2>/dev/null
-    printf ','
-    az monitor metrics alert list $(S) -g "$RG" -o json 2>/dev/null | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin))[1:-1])' 2>/dev/null
-    printf ']'
-  } | python3 -I -c 'import re,sys; t=sys.stdin.read(); t=re.sub(r",\s*(?=,|\])", "", re.sub(r"\[\s*,", "[", t)); print(t)' > "$f"
+  local a b c
+  f="$(mktemp)"; a="$(mktemp)"; b="$(mktemp)"; c="$(mktemp)"; TMPFILES="${TMPFILES:-} $f $a $b $c"
+  # Read only; a listing that fails counts as empty (status never stops on it).
+  az monitor scheduled-query list $(S) -g "$RG" -o json > "$a" 2>/dev/null || printf '[]' > "$a"
+  az monitor activity-log alert list $(S) -g "$RG" -o json > "$b" 2>/dev/null || printf '[]' > "$b"
+  az monitor metrics alert list $(S) -g "$RG" -o json > "$c" 2>/dev/null || printf '[]' > "$c"
+  python3 -I -c 'import json,sys
+out = []
+for n in sys.argv[2:]:
+    try:
+        v = json.load(open(n))
+    except ValueError:
+        v = []
+    out += v if isinstance(v, list) else []
+json.dump(out, open(sys.argv[1], "w"))' "$f" "$a" "$b" "$c" || printf '[]' > "$f"
   # shellcheck disable=SC2046
-  rows="$(paging_py --deployed "$f" "$STEM" "call=$(get AG_PAGE_NAME)" "text=$(paging_text_ag)" "notify=$(get AG_NOTIFY_NAME)" $(paging_sms_flag))" || rc=$?
+  rows="$(paging_py --deployed "$f" "$STEM" "call=$(get AG_PAGE_NAME)" "text=$(paging_text_ag)" "notify=$(get AG_NOTIFY_NAME)" $(paging_sms_flag) 2>/dev/null)" || rc=$?
   if [ -z "$rows" ]; then say "   Deployed paging rules: none found in $RG"; return 0; fi
   say "   Deployed paging rules (rule, item, level in alert-routes.yml, level deployed):"
   printf '%s\n' "$rows" | awk -F'\t' '{ printf "     %-58s %-5s %-6s %-6s %s\n", $1, $2, $3, $4, ($5 == "ok" ? "" : "MISMATCH: rerun the step of this rule") }'

@@ -67,14 +67,24 @@ def test_every_rule_reads_only_the_function():
 
 
 def test_page_and_notify_routing():
+    """3.4.0 (G12): a rule pages when its item is a wake_up item in alert-routes.yml (V-3b text, V-6b call
+    by default); the template takes the level map, it never says on its own whether it pages."""
+    import sys
+    sys.path.insert(0, str(ROOT / "harness" / "azure" / "lib"))
+    import paging_levels as PL
+    levels = PL.levels(PL.load())
+    assert {k: v for k, v in levels.items() if k.startswith("V-")} == {"V-3b": "text", "V-6b": "call"}
     for suffix, block in _rule_blocks().items():
-        page = re.search(r"page: (true|false)", block).group(1) == "true"
+        assert not re.search(r"\bpage: (true|false)", block), suffix
+        item = re.search(r"item: '([^']+)'", block).group(1)
+        page = item in levels
         assert page == (suffix in PAGE), suffix
         sev = int(re.search(r"severity: (\d)", block).group(1))
         assert (sev == 0) == page, suffix
     text = (ESTATE / "vpn.bicep").read_text()
-    assert "actionGroups: [ r.page ? agPage.id : agNotify.id ]" in text
+    assert "actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]" in text
     assert "existing = {\n  name: notifyActionGroupName" in text and "existing = {\n  name: pageActionGroupName" in text
+    assert "existing = {\n  name: pageTextActionGroupName" in text
 
 
 def test_every_token_is_replaced_in_bicep_and_in_vpn_kql():
