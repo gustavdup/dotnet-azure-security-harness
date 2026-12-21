@@ -18,8 +18,8 @@ _dspec = importlib.util.spec_from_file_location("dashboard_definition", AZURE / 
 DD = importlib.util.module_from_spec(_dspec)
 _dspec.loader.exec_module(DD)
 NAMES = {k: f"security-harness-{k}" for k in DD.KEYS}
-DEF_ARGS = {"tenant": "11111111-2222-3333-4444-555555555555", "subscription": "66666666-7777-8888-9999-000000000000",
-            "resource_group": "rg-x1", "workspace": "log-x1", "names": NAMES}
+DEF_ARGS = {"tenant": "tenant-x", "subscription": "sub-x",
+            "resource_group": "group-x", "workspace": "log-x1", "names": NAMES}
 
 FILES = {k: GRAFANA / d["file"] for k, d in B.DASHBOARDS.items()}
 DASHES = {k: json.loads(f.read_text(encoding="utf-8")) for k, f in FILES.items()}
@@ -185,10 +185,10 @@ def test_github_dashboards_get_their_definitions_with_every_marker_replaced():
         for other in B.DASHBOARDS:
             if other != k:
                 assert (f"https://portal.azure.com/#@{DEF_ARGS['tenant']}/resource/subscriptions/{DEF_ARGS['subscription']}"
-                        f"/resourceGroups/rg-x1/providers/Microsoft.Dashboard/dashboards/security-harness-{other}") in out, (k, other)
+                        f"/resourceGroups/group-x/providers/Microsoft.Dashboard/dashboards/security-harness-{other}") in out, (k, other)
     health = DD.definition(DASHES["health"], daily_watch=["Owner/Daily", "o/b"], estate_repo="Owner/Harness", **DEF_ARGS)
     assert health.count("dynamic(['Owner/Daily','o/b'])") == 3 and "'owner/harness'" in health
-    assert ("/subscriptions/66666666-7777-8888-9999-000000000000/resourceGroups/rg-x1/providers/"
+    assert ("/subscriptions/sub-x/resourceGroups/group-x/providers/"
             "Microsoft.OperationalInsights/workspaces/log-x1") in health
     empty = DD.definition(DASHES["health"], **DEF_ARGS)
     assert "dynamic([])" in empty and "'harness-" not in empty
@@ -206,7 +206,7 @@ def test_dashboard_definition_cli_writes_a_private_file(tmp_path):
     import sys
     out = tmp_path / "health.json"
     args = [sys.executable, "-I", str(AZURE / "lib" / "dashboard_definition.py"), str(out), str(FILES["health"]),
-            "--tenant", DEF_ARGS["tenant"], "--subscription", DEF_ARGS["subscription"], "--resource-group", "rg-x1",
+            "--tenant", DEF_ARGS["tenant"], "--subscription", DEF_ARGS["subscription"], "--resource-group", "group-x",
             "--workspace", "log-x1", "--daily-watch", "o/a,o/b", "--estate-repo", "o/h"]
     args += [x for k in DD.KEYS for x in ("--name", f"{k}={NAMES[k]}")]
     p = subprocess.run(args, capture_output=True, text=True)
