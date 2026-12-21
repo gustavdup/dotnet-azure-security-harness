@@ -19,6 +19,7 @@ load_config() {  # KEY='value' lines; never executed as shell code
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     k="${line%%=*}"; v="${line#*=}"
+    case " ${KEYS_SECRET:-} " in *" $k "*) die "$k must never be in $1 (a secret: set it in your own shell); remove the line" ;; esac
     case " $(echo $KEYS) " in *" $k "*) ;; *) continue ;; esac
     v="${v#\'}"; v="${v%\'}"; v="${v#\"}"; v="${v%\"}"
     put "$k" "$v"
@@ -154,6 +155,8 @@ ask_key() {  # ask_key KEY [DEFAULT]: ask with the question, pattern, help and d
   local k="$1" def
   if [ $# -ge 2 ]; then def="$2"; else def="$(kv KDEF "$k")"; fi
   case "$def" in =*) def="$(get "${def#=}")" ;; esac  # "=OTHER_KEY": the default is that key's value
+  local from; from="$(kv KFROM "$k")"                   # default_from: a bash function that looks it up
+  if [ $# -lt 2 ] && [ -z "$(get "$k")" ] && [ -n "$from" ]; then def="$("$from")"; fi
   ask "$k" "$(kv KQ "$k")" "$def" "$(kv KRE "$k")" "$(kv KHELP "$k")"
 }
 
@@ -162,7 +165,10 @@ ask_step_keys() {  # ask_step_keys STEP: every key of that step with ask=always 
   for k in $KEYS; do
     [ "$(kv KSTEP "$k")" = "$1" ] || continue
     w="$(kv KWHEN "$k")"   # "KEY=value": asked only when that key has that value (USES_FORTIGATE=yes)
-    if [ -n "$w" ] && [ "$(get "${w%%=*}")" != "${w#*=}" ]; then continue; fi
+    if [ -n "$w" ] && [ "$(get "${w%%=*}")" != "${w#*=}" ]; then
+      [ -n "$(get "$k")" ] || put "$k" "$(kv KDEF "$k")"   # a closed gate still writes the default
+      continue
+    fi
     a="$(kv KASK "$k")"
     if [ "$a" = always ] || { [ "$a" = advanced ] && [ "$ADVANCED" = 1 ]; }; then ask_key "$k"
     elif [ -z "$(get "$k")" ] && [ "$a" = advanced ]; then

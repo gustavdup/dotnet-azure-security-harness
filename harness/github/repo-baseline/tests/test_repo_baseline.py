@@ -254,10 +254,11 @@ class PayloadTests(unittest.TestCase):
         self.assertNotIn("advanced_security", body["security_and_analysis"])
 
     def test_fic_name_matches_setup_sh(self):
-        """repo-baseline oidc prints the credential name setup.sh creates (harness/azure/setup.sh fic_name)."""
+        """repo-baseline oidc prints the credential name setup.sh creates (harness/azure/lib, fic_name)."""
         import re as _re
         import subprocess
-        sh = (Path(__file__).resolve().parents[3] / "azure" / "setup.sh").read_text(encoding="utf-8")
+        azure = Path(__file__).resolve().parents[3] / "azure"   # 3.4.0: setup.sh helpers live in azure/lib/*.sh
+        sh = "\n".join(p.read_text(encoding="utf-8") for p in [azure / "setup.sh", *sorted((azure / "lib").glob("*.sh"))])
         fn = _re.search(r"^fic_name\(\) \{.*?^\}", sh, _re.S | _re.M).group(0)
         for owner, repo, env in (("acme", "app", "harness-main"), ("My.Org", "a.b_c", "prod"), ("o", "r" * 130, "e")):
             got = subprocess.run(["bash", "-c", fn + '\nfic_name "$1" "$2"', "x", f"{owner}/{repo}", env],

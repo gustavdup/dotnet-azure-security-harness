@@ -126,8 +126,8 @@ var_mask() { local v="$1"; [ "${#v}" -le 8 ] && printf '****' || printf '%s****'
 install_values() {  # this install's values, read only: VAL_<NAME>; empty when not known yet (a new install)
   VAL_AZURE_CLIENT_ID="${CLIENT_ID:-$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)}"
   VAL_AZURE_TENANT_ID="$(get TENANT_ID)"; VAL_AZURE_SUBSCRIPTION_ID="$SUB"
-  VAL_AZURE_MONITOR_DCR_ENDPOINT="${DCR_ENDPOINT:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)}"
-  VAL_AZURE_MONITOR_DCR_ID="${DCR_IMMUTABLE_ID:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_MONITOR_DCR_ENDPOINT="${DCR_ENDPOINT:-$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_MONITOR_DCR_ID="${DCR_IMMUTABLE_ID:-$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)}"
 }
 vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VAR_PROBLEMS (refusals)
   local v cur rc want state
@@ -170,11 +170,11 @@ stage_e2() {
 # ------------------------------------------------------------------------------------- schema level
 # HARNESS_AZURE_SCHEMA tells the workflows which HarnessResults_CL columns and RecordTypes this
 # install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
-# only from the deployed template's output, after harness-results deployed successfully, so a repo
+# only from the deployed template's output, after the core deployment deployed successfully, so a repo
 # never sends 3.2.0 rows to a 3.1.x table.
 SCHEMA_TARGET=3
-deployed_schema() {  # schemaVersion output of harness-results; 1 for a template from before 3.2.0
-  local v; v="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
+deployed_schema() {  # schemaVersion output of the core deployment; 1 for a template from before 3.2.0
+  local v; v="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
   case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
 }
 set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (3.3.0: 3) or more
@@ -182,7 +182,7 @@ set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema i
     if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
     else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
   else
-    say "   HARNESS_AZURE_SCHEMA not set on $1: harness-results is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/core/results.bicep first)"
+    say "   HARNESS_AZURE_SCHEMA not set on $1: the core deployment is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/core/results.bicep first)"
   fi
 }
 # Repos connected to this install: one federated credential per repo and environment on the
@@ -205,3 +205,16 @@ set_schema_other_repos() {  # every other repo with a credential on the identity
   for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || set_schema_var "$r"; done
 }
 
+
+# ------------------------------------------------------------------------------------- 3.4.0 shared values
+# Cross-step values (contract): the core step's deployment (CORE_DEPLOYMENT, from setup-questions.json)
+# carries the outputs dcrEndpoint, dcrImmutableId, dcrResourceId, schemaVersion; read them here.
+CORE_DEPLOYMENT="${SDEPLOY_core:-harness-core}"
+results_outputs() {  # DCR_ENDPOINT, DCR_IMMUTABLE_ID, DCR_RESOURCE_ID of the core deployment, or empty (moved from 3.3.1)
+  DCR_ENDPOINT="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)"
+  DCR_IMMUTABLE_ID="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)"
+  DCR_RESOURCE_ID="$(az deployment group show $(S) -g "$RG" -n "$CORE_DEPLOYMENT" --query properties.outputs.dcrResourceId.value -o tsv 2>/dev/null || true)"
+}
+default_github_repo() {  # default_from of GITHUB_REPO: the repo gh sees in this folder
+  gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true
+}

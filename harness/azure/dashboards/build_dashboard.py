@@ -12,11 +12,11 @@ This script is the only source: never edit the JSON files by hand. It writes (3.
                            open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
                            failed security updates, security pull requests waiting, expiring
                            suppressions; rows Advisories and Identity (Azure alerts)
-  harness-health.json    "Harness health" (security-harness-health): heartbeat per workflow and
+  health.json    "Harness health" (security-harness-health): heartbeat per workflow and
                            repo, collectors, checks in ERROR, delivery failures, harness version per
                            repo, settings drift, tokens, gates in warn mode, the harness's own alerts;
                            row Versions and updates
-  prs-and-actions.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
+  prs-actions.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
                            day, checks that block most, warnings over time, durations and estimated
                            minutes (per workflow and per gate mode), Dependabot pull requests opened
                            and merged
@@ -389,9 +389,9 @@ NAMED = ("| lookup kind=leftouter CheckNames on check_id\n"
 # that dashboard.bicep replaces with the portal URL of that dashboard (header links).
 DASHBOARDS = {
     "action": {"uid": "security-harness-action", "title": "Security harness: action needed", "file": "action-needed.json"},
-    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "harness-health.json"},
+    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "health.json"},
     "activity": {"uid": "security-harness-activity", "title": "Security harness: pull requests and Actions",
-                 "file": "prs-and-actions.json"},
+                 "file": "prs-actions.json"},
 }
 SHORT = {"action": "Action needed", "health": "Harness health", "activity": "Pull requests and Actions"}
 

@@ -1,11 +1,11 @@
 {
   "$schema": "./setup-questions.schema.json",
   "version": 1,
-  "about": "One definition of the Azure setup: steps, keys, questions and rule lists. setup.sh reads it at run time through lib/questions.py; the HTML guide and the Claude skill read it too. Edit here, then run: python3 harness/azure/lib/questions.py --write-example",
+  "about": "One definition of the Azure setup: steps, keys, settings and rule lists. setup.sh reads it at run time through lib/questions.py; the HTML guide and the Claude skill read it too. Edit here, then run: python3 harness/azure/lib/questions.py --write-example",
   "run_order": [
-    "env",
+    "core",
     "notify",
-    "logs",
+    "estate-logs",
     "github-alerts",
     "github-dashboards",
     "estate-alerts",
@@ -21,34 +21,56 @@
   ],
   "steps": [
     {
-      "id": "env",
+      "id": "core",
       "number": 1,
       "part": "core",
       "kind": "step",
       "optional": false,
-      "title": "Results pipeline and GitHub connection",
+      "title": "Core: results pipeline and GitHub connection",
       "what": "Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.",
       "needs": [],
       "roles": [
         "Owner on the resource group (Contributor on the subscription if the group is new)",
         "GitHub repo admin"
       ],
-      "deployment": "harness-results",
+      "deployment": "harness-core",
       "template_files": [
         "harness/azure/core/results.bicep"
       ],
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh plan env",
-        "apply": "harness/azure/setup.sh env",
+        "plan": "harness/azure/setup.sh plan core",
+        "apply": "harness/azure/setup.sh core",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Create the resource group and workspace (portal: Resource groups > Create; Log Analytics workspaces > Create).",
+          "az": "az group create -n <RESOURCE_GROUP> -l <LOCATION> && az monitor log-analytics workspace create -g <RESOURCE_GROUP> -n log-<stem>"
+        },
+        {
+          "text": "Create the identity GitHub signs in with and its federated credential for the repo's harness-main environment.",
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github"
+        },
+        {
+          "text": "Deploy the results table and data collection rule.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json"
+        },
+        {
+          "text": "Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
+          "az": "gh variable set AZURE_CLIENT_ID -R <GITHUB_REPO> -b <client id>"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Every harness job writes its results to this table through this data collection rule; GitHub signs in with this identity (no secret). Without it nothing reaches Azure."
     },
     {
       "id": "notify",
@@ -59,7 +81,7 @@
       "title": "Who gets alerts",
       "what": "Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
       "needs": [
-        "env"
+        "core"
       ],
       "roles": [
         "Owner on the resource group",
@@ -78,15 +100,24 @@
         "apply": "harness/azure/setup.sh notify",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Deploy the action groups and Logic Apps. Each new e-mail receiver must enter Azure's confirmation code within 30 minutes.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-notify -f harness/azure/notify/notify.bicep"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
         "Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup."
     },
     {
-      "id": "logs",
+      "id": "estate-logs",
       "number": 3,
       "part": "estate",
       "kind": "step",
@@ -94,7 +125,7 @@
       "title": "Azure and Entra logs into the workspace",
       "what": "Exports the subscription Activity Log and the Entra audit log to the workspace (one time).",
       "needs": [
-        "env"
+        "core"
       ],
       "roles": [
         "Monitoring Contributor or Owner on the subscription",
@@ -107,16 +138,29 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh plan logs",
-        "apply": "harness/azure/setup.sh logs",
+        "plan": "harness/azure/setup.sh plan estate-logs",
+        "apply": "harness/azure/setup.sh estate-logs",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Export the subscription Activity Log to the workspace (portal: Monitor > Activity log > Export Activity Logs).",
+          "az": "az deployment sub create -l <LOCATION> -f harness/azure/estate/activity-log.bicep"
+        },
+        {
+          "text": "Export the Entra audit log to the workspace (Entra admin center > Monitoring > Diagnostic settings; needs Security Administrator).",
+          "az": ""
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
         "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there)."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "The Azure and Entra alert rules and W-4 read the Activity Log and the Entra audit log from the workspace; they are not there unless exported."
     },
     {
       "id": "github-alerts",
@@ -127,7 +171,7 @@
       "title": "Harness alert rules",
       "what": "The alert rules on the harness's own rows (missed runs, failed verdicts, findings, overdue items) and W-4 (monitoring changed). Redeployed by every upgrade.",
       "needs": [
-        "env",
+        "core",
         "notify"
       ],
       "roles": [
@@ -144,11 +188,21 @@
         "apply": "harness/azure/setup.sh github-alerts",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Deploy the harness alert rules.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-alerts -f harness/azure/github/alerts.bicep"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "These rules page or notify when a harness job stops reporting, the main branch fails, a finding opens or an item is overdue, and W-4 when monitoring is changed."
     },
     {
       "id": "github-dashboards",
@@ -159,7 +213,7 @@
       "title": "GitHub dashboards",
       "what": "The dashboards Action needed, Harness health and Pull requests and Actions. Redeployed by every upgrade.",
       "needs": [
-        "env"
+        "core"
       ],
       "roles": [
         "Contributor on the resource group",
@@ -169,8 +223,8 @@
       "template_files": [
         "harness/azure/github/dashboards.bicep",
         "harness/azure/dashboards/action-needed.json",
-        "harness/azure/dashboards/harness-health.json",
-        "harness/azure/dashboards/prs-and-actions.json"
+        "harness/azure/dashboards/health.json",
+        "harness/azure/dashboards/prs-actions.json"
       ],
       "revision": 1,
       "template_hash": "",
@@ -179,9 +233,18 @@
         "apply": "harness/azure/setup.sh github-dashboards",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>"
+        }
+      ],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "One place to see what needs action, whether the harness itself is healthy, and how pull requests and Actions runs go."
     },
     {
       "id": "estate-alerts",
@@ -193,7 +256,7 @@
       "what": "Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.",
       "needs": [
         "notify",
-        "logs"
+        "estate-logs"
       ],
       "roles": [
         "Contributor on the resource group"
@@ -209,11 +272,20 @@
         "apply": "harness/azure/setup.sh estate-alerts",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Deploy the starter alert rules.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-alerts -f harness/azure/estate/alerts.bicep"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Starter rules for the changes an attacker makes first in Azure and Entra: privileged roles, app credentials, deploys outside the pipeline, Key Vault access. The team tunes and owns them."
     },
     {
       "id": "estate-dashboard",
@@ -224,7 +296,7 @@
       "title": "Azure and Entra dashboard",
       "what": "The Azure and Entra dashboard (alerts fired, Entra changes, control-plane changes, VPN sign-ins). The team owns it after install.",
       "needs": [
-        "env"
+        "core"
       ],
       "roles": [
         "Contributor on the resource group"
@@ -232,7 +304,7 @@
       "deployment": "harness-estate-dashboard",
       "template_files": [
         "harness/azure/estate/dashboard.bicep",
-        "harness/azure/dashboards/azure-and-entra.json"
+        "harness/azure/dashboards/azure-entra.json"
       ],
       "revision": 1,
       "template_hash": "",
@@ -241,9 +313,18 @@
         "apply": "harness/azure/setup.sh estate-dashboard",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Deploy the Azure and Entra dashboard.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep"
+        }
+      ],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "One place for the Azure and Entra alerts and changes, kept apart from the harness's own dashboards because the team owns it."
     },
     {
       "id": "estate-vpn",
@@ -273,22 +354,31 @@
         "apply": "harness/azure/setup.sh estate-vpn",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Deploy the VPN rules for the source in VPN_LOG_SOURCE (harness/azure/estate/VPN.md).",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-vpn -f harness/azure/estate/vpn.bicep"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
       ],
-      "pages_w4": true
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "VPN sign-ins from an unexpected country, impossible travel or password spraying are early signs of a stolen account."
     },
     {
-      "id": "estate-reader",
+      "id": "core-reader",
       "number": 9,
       "part": "core",
       "kind": "step",
       "optional": true,
-      "title": "Read-only estate identity (optional)",
+      "title": "Read-only identity for the estate jobs (optional, core part)",
       "what": "A second identity, read only, used by the estate jobs in ESTATE_REPO alone.",
       "needs": [
-        "env"
+        "core"
       ],
       "roles": [
         "Owner on the subscription (role assignments)",
@@ -299,13 +389,23 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh plan estate-reader",
-        "apply": "harness/azure/setup.sh estate-reader",
+        "plan": "harness/azure/setup.sh plan core-reader",
+        "apply": "harness/azure/setup.sh core-reader",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.",
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-estate-reader"
+        }
+      ],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "The estate jobs need to read Azure and Entra settings. A separate read-only identity, trusted only by the harness repo, keeps that read away from product repos."
     },
     {
       "id": "upgrade",
@@ -322,15 +422,20 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh upgrade --dry-run",
+        "plan": "harness/azure/setup.sh plan upgrade",
         "apply": "harness/azure/setup.sh upgrade",
-        "check": ""
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
       ],
-      "pages_w4": false
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "A harness release changes the harness rules and dashboards; upgrade brings them to the release without touching the team's part."
     },
     {
       "id": "add-repo",
@@ -347,13 +452,18 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh add-repo --dry-run",
-        "apply": "harness/azure/setup.sh add-repo",
-        "check": ""
+        "plan": "harness/azure/setup.sh plan add-repo OWNER/REPO",
+        "apply": "harness/azure/setup.sh add-repo OWNER/REPO",
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Each product repo signs in with its own federated credential and gets its own missed-run rules."
     },
     {
       "id": "migrate",
@@ -370,15 +480,19 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh migrate --dry-run",
+        "plan": "harness/azure/setup.sh plan migrate",
         "apply": "harness/azure/setup.sh migrate",
-        "check": ""
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
       ],
-      "pages_w4": false
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Installs from before 3.4.0 have no part tags; every 3.4.0 command needs them."
     },
     {
       "id": "teardown",
@@ -395,13 +509,18 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh teardown --dry-run",
-        "apply": "harness/azure/setup.sh teardown",
-        "check": ""
+        "plan": "harness/azure/setup.sh plan teardown github|harness|all",
+        "apply": "harness/azure/setup.sh teardown github|harness|all",
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Removes one part cleanly without touching the others."
     },
     {
       "id": "status",
@@ -418,13 +537,15 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh status --dry-run",
+        "plan": "",
         "apply": "harness/azure/setup.sh status",
         "check": ""
       },
       "by_hand": [],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [],
+      "why": "Shows what is installed, at which version, and what was changed outside setup."
     },
     {
       "id": "doctor",
@@ -441,13 +562,15 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh doctor --dry-run",
+        "plan": "",
         "apply": "harness/azure/setup.sh doctor",
         "check": ""
       },
       "by_hand": [],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [],
+      "why": "Finds missing tools, sign-in, providers and rights before a step fails half way."
     },
     {
       "id": "access",
@@ -464,19 +587,23 @@
       "revision": 1,
       "template_hash": "",
       "commands": {
-        "plan": "harness/azure/setup.sh access --dry-run",
-        "apply": "harness/azure/setup.sh access",
-        "check": ""
+        "plan": "",
+        "apply": "harness/azure/setup.sh access snapshot",
+        "check": "harness/azure/setup.sh access check"
       },
       "by_hand": [],
       "side_effects": [],
-      "pages_w4": false
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "Setup sometimes needs temporary rights; this shows which ones to remove afterwards."
     }
   ],
   "keys": [
     {
       "id": "SUBSCRIPTION_ID",
-      "step": "common",
+      "step": "place",
       "ask": "always",
       "question": "Subscription id",
       "help": "The current az subscription is offered; with --yes it must be set here.",
@@ -502,11 +629,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "TENANT_ID",
-      "step": "common",
+      "step": "place",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -528,11 +656,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "LOCATION",
-      "step": "common",
+      "step": "place",
       "ask": "always",
       "question": "Region for the new resource group (all resources)",
       "help": "Asked only when the resource group does not exist yet.",
@@ -555,11 +684,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "RESOURCE_GROUP",
-      "step": "common",
+      "step": "place",
       "ask": "always",
       "question": "Resource group (created if missing; every other name is derived from it)",
       "help": "",
@@ -584,11 +714,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "WORKSPACE_MODE",
-      "step": "common",
+      "step": "place",
       "ask": "advanced",
       "question": "new: create the group and workspace; existing: use WORKSPACE_ID",
       "help": "",
@@ -613,11 +744,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "WORKSPACE_NAME",
-      "step": "common",
+      "step": "place",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -644,11 +776,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "WORKSPACE_ID",
-      "step": "common",
+      "step": "place",
       "ask": "advanced",
       "question": "Existing workspace resource id",
       "help": "",
@@ -670,11 +803,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "RETENTION_DAYS",
-      "step": "env",
+      "step": "core",
       "ask": "advanced",
       "question": "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)",
       "help": "",
@@ -700,11 +834,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "HARNESS_TABLE_RETENTION_DAYS",
-      "step": "env",
+      "step": "core",
       "ask": "advanced",
       "question": "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)",
       "help": "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history.",
@@ -730,11 +865,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "HARNESS_ACTIVITY_RETENTION_DAYS",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "advanced",
       "question": "AzureActivity retention in days (empty: the workspace default)",
       "help": "",
@@ -760,7 +896,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "FREQUENCY_MINUTES",
@@ -789,7 +926,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "EMAILS",
@@ -822,7 +960,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "PAGE_SMS",
@@ -849,7 +988,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "PAGE_VOICE",
@@ -875,7 +1015,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "BACKUP_SMS",
@@ -904,7 +1045,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "BACKUP_VOICE",
@@ -931,7 +1073,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "USE_TEAMS",
@@ -960,7 +1103,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "PIPELINE_CALLER_IDS",
@@ -987,11 +1131,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "GITHUB_REPO",
-      "step": "env",
+      "step": "core",
       "ask": "always",
       "question": "GitHub repository (owner/name)",
       "help": "Offered: the repo gh sees in this folder.",
@@ -1014,20 +1159,22 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": "default_github_repo"
     },
     {
       "id": "DAILY_WATCH_REPOS",
-      "step": "env",
+      "step": "core",
       "ask": "advanced",
       "question": "Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)",
       "help": "",
-      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
       "saved": true,
       "valid": [
+        "",
         "a/b",
         "a/b,c/d"
       ],
@@ -1046,11 +1193,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "GITHUB_ENVIRONMENT",
-      "step": "env",
+      "step": "core",
       "ask": "advanced",
       "question": "GitHub environment the harness jobs use",
       "help": "",
@@ -1072,11 +1220,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "IDENTITY_NAME",
-      "step": "env",
+      "step": "core",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1098,11 +1247,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "DCR_NAME",
-      "step": "env",
+      "step": "core",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1124,7 +1274,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "AG_PAGE_NAME",
@@ -1150,7 +1301,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "AG_BACKUP_NAME",
@@ -1176,7 +1328,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "AG_NOTIFY_NAME",
@@ -1202,7 +1355,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "LOGIC_TEAMS_NAME",
@@ -1228,7 +1382,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "LOGIC_ESCALATION_NAME",
@@ -1254,7 +1409,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "RULE_NAMES",
@@ -1283,7 +1439,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "DASHBOARD_NAME",
@@ -1313,11 +1470,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ACTIVITY_LOG_EXPORT",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "advanced",
       "question": "Export the subscription Activity Log to the workspace",
       "help": "",
@@ -1339,11 +1497,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": "default_activity_log_export"
     },
     {
       "id": "ACTIVITY_LOG_SETTING",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1372,11 +1531,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ENTRA_EXPORT",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "advanced",
       "question": "Export Entra audit logs (needs Security Administrator or Global Administrator)",
       "help": "AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created.",
@@ -1398,11 +1558,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ENTRA_SETTING",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1424,11 +1585,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ACTIVITY_LOG_SETTING_CREATED",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1453,11 +1615,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ENTRA_SETTING_CREATED",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1479,11 +1642,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ENTRA_SIGNIN_LOGS",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "advanced",
       "question": "Also export SignInLogs (needs Entra ID P1 or P2, more ingestion cost)",
       "help": "",
@@ -1505,7 +1669,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESCALATION",
@@ -1531,7 +1696,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESCALATION_WAIT_MINUTES",
@@ -1558,7 +1724,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "MISSED_RUN_RULES",
@@ -1587,7 +1754,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "SECURITY_ALERT_RULES",
@@ -1616,7 +1784,8 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "RECOMMENDED",
@@ -1645,11 +1814,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ACTIVITY_LOG_IN_WORKSPACE",
-      "step": "logs",
+      "step": "estate-logs",
       "ask": "recorded",
       "question": "",
       "help": "Written by the logs step: yes when the subscription Activity Log reaches the workspace. github-alerts creates W-4 from this value.",
@@ -1675,14 +1845,15 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESTATE_PARTS",
-      "step": "estate-alerts",
+      "step": "common",
       "ask": "advanced",
-      "question": "Install the Azure and Entra part with `all` (all), or skip the steps logs, estate-alerts and estate-dashboard (none)",
-      "help": "",
+      "question": "Install the Azure and Entra starter rules and dashboard with `all` (all), or skip them (none)",
+      "help": "none skips only estate-alerts and estate-dashboard (another team owns those). estate-logs still runs: it has its own switches (ACTIVITY_LOG_EXPORT, ENTRA_EXPORT) and W-4 needs the Activity Log in the workspace.",
       "pattern": "^(all|none)$",
       "check_on_load": true,
       "default": "all",
@@ -1697,19 +1868,20 @@
       ],
       "example": "all",
       "comment": [
-        "# 3.4.0. all: `setup.sh` (all) also runs the Azure and Entra steps logs, estate-alerts and estate-dashboard.",
-        "# none: skip them (another team owns the Azure and Entra alerts)."
+        "# 3.4.0. all: `setup.sh` (all) also runs estate-alerts and estate-dashboard. none: skip those two",
+        "# (another team owns the Azure and Entra alerts); estate-logs still runs (its own switches below)."
       ],
       "targets": [
         {
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESTATE_REPO",
-      "step": "estate-reader",
+      "step": "core-reader",
       "ask": "advanced",
       "question": "Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)",
       "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).",
@@ -1734,11 +1906,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESTATE_ENVIRONMENT",
-      "step": "estate-reader",
+      "step": "core-reader",
       "ask": "advanced",
       "question": "GitHub environment of the estate jobs",
       "help": "",
@@ -1762,11 +1935,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "ESTATE_READER_IDENTITY_NAME",
-      "step": "estate-reader",
+      "step": "core-reader",
       "ask": "recorded",
       "question": "",
       "help": "",
@@ -1783,18 +1957,19 @@
       ],
       "example": "",
       "comment": [
-        "# Empty: id-<stem>-estate-reader (step estate-reader)."
+        "# Empty: id-<stem>-estate-reader (step core-reader)."
       ],
       "targets": [
         {
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "USES_FORTIGATE",
-      "step": "estate-vpn",
+      "step": "common",
       "ask": "always",
       "question": "Does the team run a FortiGate firewall or VPN?",
       "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.",
@@ -1820,11 +1995,12 @@
           "target": "setup.env"
         }
       ],
-      "when": ""
+      "when": "",
+      "default_from": ""
     },
     {
       "id": "FORTIGATE_OWNER",
-      "step": "estate-vpn",
+      "step": "common",
       "ask": "always",
       "question": "Who patches the FortiGate (team or person, as the advisory watch should name them)",
       "help": "Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.",
@@ -1854,14 +2030,15 @@
           "field": "owner"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "FORTIGATE_BACKUP_STORAGE_ACCOUNT",
-      "step": "estate-reader",
+      "step": "common",
       "ask": "advanced",
       "question": "Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)",
-      "help": "EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric > Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager's scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step estate-reader).",
+      "help": "EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric > Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager's scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step core-reader).",
       "pattern": "^$|^[a-z0-9]{3,24}$",
       "check_on_load": true,
       "default": "",
@@ -1888,30 +2065,38 @@
           "target": "estate.yml",
           "section": "fortigate_diff",
           "field": "storage_account"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "enabled",
+          "value_when_set": "true",
+          "value_when_empty": "false"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "FORTIGATE_BACKUP_CONTAINER",
-      "step": "estate-reader",
+      "step": "common",
       "ask": "advanced",
       "question": "Blob container of the FortiGate backups",
       "help": "",
       "pattern": "^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
       "check_on_load": true,
-      "default": "",
+      "default": "fortigate-backups",
       "sensitive": "no",
       "saved": true,
       "valid": [
         "",
-        "fortigate-config"
+        "fortigate-backups"
       ],
       "invalid": [
         "Fortigate",
         "a"
       ],
-      "example": "",
+      "example": "fortigate-backups",
       "comment": [
         "# Blob container of the backups (EST-04)."
       ],
@@ -1925,13 +2110,14 @@
           "field": "container"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
-      "id": "FORTIGATE_BACKUP_FOLDER",
-      "step": "estate-reader",
+      "id": "FORTIGATE_BACKUP_PREFIX",
+      "step": "common",
       "ask": "advanced",
-      "question": "Folder (blob prefix) of the backups inside the container (empty: the container root)",
+      "question": "Blob prefix (folder) of the backups inside the container (empty: the container root)",
       "help": "",
       "pattern": "^$|^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$",
       "check_on_load": true,
@@ -1948,7 +2134,7 @@
       ],
       "example": "",
       "comment": [
-        "# Folder (blob prefix) inside the container. Empty: the container root."
+        "# Blob prefix (folder) inside the container, estate.yml fortigate_diff.prefix. Empty: the container root."
       ],
       "targets": [
         {
@@ -1957,10 +2143,11 @@
         {
           "target": "estate.yml",
           "section": "fortigate_diff",
-          "field": "folder"
+          "field": "prefix"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "VPN_LOG_SOURCE",
@@ -1995,14 +2182,15 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "VPN_ENTRA_APP",
       "step": "estate-vpn",
       "ask": "advanced",
-      "question": "Entra enterprise app of the VPN (display name or application id), entra-signin only",
-      "help": "",
+      "question": "Entra enterprise app of the VPN (display name), entra-signin only",
+      "help": "entra-signin only. That source also needs ENTRA_SIGNIN_LOGS=yes (step estate-logs, Entra ID P1 or P2). The display name only: the rules filter on AppDisplayName.",
       "pattern": "^$|^[-A-Za-z0-9 ._()]{1,120}$",
       "check_on_load": true,
       "default": "",
@@ -2024,29 +2212,123 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
-      "id": "VPN_ALLOWED_COUNTRIES",
+      "id": "VPN_OPTIONAL_RULES",
       "step": "estate-vpn",
       "ask": "advanced",
-      "question": "Countries VPN sign-ins may come from (two-letter codes, comma separated)",
-      "help": "",
-      "pattern": "^$|^[A-Z]{2}(,[A-Z]{2})*$",
+      "question": "Rules that are off by default to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)",
+      "help": "V-4 and V-5 are off by default (noisy). unmanaged-device needs VPN_LOG_SOURCE=entra-signin.",
+      "pattern": "^$|^(out-of-hours|unmanaged-device)(,(out-of-hours|unmanaged-device))?$",
       "check_on_load": true,
       "default": "",
       "sensitive": "no",
       "saved": true,
       "valid": [
         "",
-        "ZA",
-        "ZA,GB"
+        "out-of-hours",
+        "out-of-hours,unmanaged-device"
       ],
       "invalid": [
-        "za",
-        "ZAF"
+        "other",
+        "out-of-hours,"
       ],
-      "example": "",
+      "example": "out-of-hours,unmanaged-device",
+      "comment": [
+        "# Off-by-default VPN rules to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_FORWARDER_MACHINE",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef",
+      "help": "The machine with Azure Monitor Agent that receives the FortiGate syslog (VPN.md).",
+      "pattern": "^$|^/subscriptions/[0-9a-fA-F-]+/resourceGroups/[A-Za-z0-9._()-]+/providers/(Microsoft\\.Compute/virtualMachines|Microsoft\\.HybridCompute/machines)/[A-Za-z0-9._-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1"
+      ],
+      "invalid": [
+        "fwd1",
+        "/subscriptions/x"
+      ],
+      "example": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1",
+      "comment": [
+        "# Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_FORWARDER_ASSOCIATED",
+      "step": "estate-vpn",
+      "ask": "recorded",
+      "question": "Machine estate-vpn associated with the forwarder rule (recorded by setup)",
+      "help": "Written by estate-vpn; teardown removes this association.",
+      "pattern": "^$|^/subscriptions/[0-9a-fA-F-]+/resourceGroups/[A-Za-z0-9._()-]+/providers/(Microsoft\\.Compute/virtualMachines|Microsoft\\.HybridCompute/machines)/[A-Za-z0-9._-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1"
+      ],
+      "invalid": [
+        "fwd1"
+      ],
+      "example": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1",
+      "comment": [
+        "# Recorded by estate-vpn: the machine associated with the forwarder rule. Do not edit."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_ALLOWED_COUNTRIES",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Countries VPN sign-ins may come from (country names as Azure writes them, comma separated)",
+      "help": "See the names in your data: HarnessSignin() | summarize count() by Country (VPN.md)",
+      "pattern": "^$|^[A-Za-z .()&-]+(,[A-Za-z .()&-]+)*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "United States",
+        "United States,Canada"
+      ],
+      "invalid": [
+        "US,",
+        "a\"b"
+      ],
+      "example": "United States",
       "comment": [
         "# Two-letter country codes, comma separated. A success from any other country sends an e-mail (V-1)."
       ],
@@ -2055,7 +2337,8 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "VPN_ADMIN_USERS",
@@ -2063,14 +2346,15 @@
       "ask": "advanced",
       "question": "VPN users whose every sign-in is reported (sign-in names, comma separated)",
       "help": "",
-      "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
+      "pattern": "^$|^[A-Za-z0-9._@-]+(,[A-Za-z0-9._@-]+)*$",
       "check_on_load": false,
       "default": "",
       "sensitive": "contact",
       "saved": true,
       "valid": [
         "",
-        "admin@example.invalid"
+        "admin@example.invalid",
+        "fwadmin"
       ],
       "invalid": [
         "a b"
@@ -2084,7 +2368,8 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "VPN_WORK_HOURS",
@@ -2114,7 +2399,8 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "VPN_UTC_OFFSET",
@@ -2145,12 +2431,13 @@
           "target": "setup.env"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "FORTIOS_VERSION",
-      "step": "estate-vpn",
-      "ask": "advanced",
+      "step": "common",
+      "ask": "always",
       "question": "Installed FortiOS version (optional; for example 7.4.5)",
       "help": "FortiGate GUI: Dashboard > Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.",
       "pattern": "^$|^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
@@ -2179,10 +2466,12 @@
         {
           "target": "stack-manifest",
           "component": "fortigate-vpn",
-          "field": "version"
+          "field": "version",
+          "empty_value": "unknown"
         }
       ],
-      "when": "USES_FORTIGATE=yes"
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
     },
     {
       "id": "TEAMS_WEBHOOK_URL",
@@ -2200,7 +2489,8 @@
       "example": "",
       "comment": [],
       "targets": [],
-      "when": ""
+      "when": "",
+      "default_from": ""
     }
   ],
   "rules": {
@@ -2261,7 +2551,7 @@
       "key": "health",
       "suffix": "health",
       "title": "Harness health",
-      "file": "harness/azure/dashboards/harness-health.json",
+      "file": "harness/azure/dashboards/health.json",
       "part": "github",
       "step": "github-dashboards"
     },
@@ -2269,7 +2559,7 @@
       "key": "prs-actions",
       "suffix": "prs-actions",
       "title": "Pull requests and Actions",
-      "file": "harness/azure/dashboards/prs-and-actions.json",
+      "file": "harness/azure/dashboards/prs-actions.json",
       "part": "github",
       "step": "github-dashboards"
     },
@@ -2277,30 +2567,9 @@
       "key": "azure-entra",
       "suffix": "azure-entra",
       "title": "Azure and Entra",
-      "file": "harness/azure/dashboards/azure-and-entra.json",
+      "file": "harness/azure/dashboards/azure-entra.json",
       "part": "estate",
       "step": "estate-dashboard"
-    }
-  ],
-  "questions": [
-    {
-      "id": "runs_fortigate",
-      "question": "Does the team run a FortiGate firewall?",
-      "answers": [
-        "yes",
-        "no"
-      ],
-      "default": "no",
-      "sets": {
-        "yes": {
-          "USES_FORTIGATE": "yes"
-        },
-        "no": {
-          "USES_FORTIGATE": "no"
-        }
-      },
-      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (advisories), EST-04 in estate.yml (configuration diff), and the estate-vpn step (VPN sign-in alerts).",
-      "note": "The same question as the key USES_FORTIGATE; kept for the guide's first page."
     }
   ],
   "targets": {

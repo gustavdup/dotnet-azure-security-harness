@@ -188,12 +188,15 @@ tags_cli() {  # tags_cli PART: "key=value ..." for az --tags
     estate) managed=team; stamp="harness-starter=$HARNESS_VERSION" ;;
     *) die "tags_cli: unknown part '$part' (core, github or estate)" ;;
   esac
+  [ -n "${STEM:-}" ] || die "tags_cli: no install stem yet (derive first)"
   printf 'workload=security-harness harness-install=%s harness-part=%s managed-by=%s %s' "$STEM" "$part" "$managed" "$stamp"
 }
 # Group V (binding): tags are set INSIDE the Bicep deployments (pass tags_json PART as the template's
 # tags parameter), never with a separate az tag update / Tags API call: a tags write also logs the
 # resource's own write and pages W-4. migrate therefore redeploys with the tags, it does not tag.
 tags_json() {  # tags_json PART: the same as a JSON object, for a Bicep tags parameter
-  # shellcheck disable=SC2046
-  python3 -I -c 'import json,sys; print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:]), sort_keys=True))' $(tags_cli "$1")
+  # Never put a function that can die inside $(...) used as an argument: its die only ends the subshell.
+  local t; t="$(tags_cli "$1")" || exit 1
+  # shellcheck disable=SC2086
+  python3 -I -c 'import json,sys; print(json.dumps(dict(a.split("=", 1) for a in sys.argv[1:]), sort_keys=True))' $t
 }

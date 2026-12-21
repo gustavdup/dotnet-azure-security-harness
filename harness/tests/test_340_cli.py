@@ -54,7 +54,7 @@ def test_removed_flags_are_refused_with_the_replacement_named(tmp_path, args, re
 
 @pytest.mark.parametrize("args, err", [
     (["nonsense"], "unknown command: nonsense"),
-    (["env", "extra"], "env takes no argument"),
+    (["core", "extra"], "core takes no argument"),
     (["teardown", "everything"], "teardown takes github, harness or all"),
     (["add-repo", "not-a-repo"], "add-repo takes OWNER/REPO"),
     (["access", "x"], "access takes snapshot or check"),
@@ -69,9 +69,8 @@ def test_bad_arguments_stop_with_status_2(tmp_path, args, err):
 
 
 def test_every_new_flag_parses(tmp_path):
-    p, _ = run(tmp_path, ["teardown", "--advanced", "--rule", "w1-privileged-role-added", "--replace", "--overwrite-drift",
-                          "--lower-retention", "--remove-stale-rules", "--keep-github", "--confirm-group", "rg-harness",
-                          "--snapshot", str(tmp_path / "s.json"), "--cleanup-records"])
+    p, _ = run(tmp_path, ["teardown", "--advanced", "--overwrite-drift",
+                          "--lower-retention", "--remove-stale-rules", "--keep-github", "--confirm-group", "rg-harness"])
     assert p.returncode == 0, p.stderr
 
 
@@ -80,16 +79,18 @@ def _normal(text, tmp_path):
 
 
 def test_bare_run_equals_all(tmp_path):
-    a, _ = run(tmp_path / "a", ["--dry-run"])
-    b, _ = run(tmp_path / "b", ["all", "--dry-run"])
+    order = QUESTIONS["run_order"]
+    a, _ = run(tmp_path / "a", ["--dry-run"], steps=fake_steps(order))
+    b, _ = run(tmp_path / "b", ["all", "--dry-run"], steps=fake_steps(order))
     assert a.returncode == b.returncode == 0, a.stderr + b.stderr
     assert "Dry run: nothing changed." in a.stdout
     assert _normal(a.stdout, tmp_path / "a") == _normal(b.stdout, tmp_path / "b")
 
 
 def test_plan_equals_dry_run(tmp_path):
-    a, ca = run(tmp_path / "a", ["plan"])
-    b, _ = run(tmp_path / "b", ["--dry-run"])
+    order = QUESTIONS["run_order"]
+    a, ca = run(tmp_path / "a", ["plan"], steps=fake_steps(order))
+    b, _ = run(tmp_path / "b", ["--dry-run"], steps=fake_steps(order))
     assert a.returncode == 0, a.stderr
     assert _normal(a.stdout, tmp_path / "a") == _normal(b.stdout, tmp_path / "b")
     assert writes(ca) == []
@@ -109,7 +110,7 @@ def _unbuilt():
     for f in (AZURE / "steps").glob("*.sh"):
         built |= set(re.findall(r"^step_([a-z_]+)_apply\(\)", f.read_text(), re.M))
     return [s["id"] for s in QUESTIONS["steps"] if s["kind"] == "step" and s["id"].replace("-", "_") not in built
-            and s["id"] != "github-dashboards"]
+            ]
 
 
 def test_an_unbuilt_step_stops_and_changes_nothing(tmp_path):
@@ -117,7 +118,7 @@ def test_an_unbuilt_step_stops_and_changes_nothing(tmp_path):
     if not todo:
         pytest.skip("every step is built")
     p, calls = run(tmp_path, [todo[0]])
-    assert p.returncode == 1 and "is not built yet" in p.stderr, p.stderr
+    assert p.returncode == 1 and "not built yet" in p.stderr, p.stderr
     assert writes(calls) == []
 
 
@@ -140,18 +141,18 @@ def fake_steps(ids, installed=None):
 
 
 def test_a_step_run_alone_stops_with_the_step_to_run_first(tmp_path):
-    p, _ = run(tmp_path, ["notify"], steps=fake_steps(["env", "notify"], installed=set()))
+    p, _ = run(tmp_path, ["notify"], steps=fake_steps(["core", "notify"], installed=set()))
     assert p.returncode == 1, p.stdout + p.stderr
-    assert "notify needs step env first: harness/azure/setup.sh env" in p.stdout
+    assert "notify needs step core first: harness/azure/setup.sh core" in p.stdout
     assert "APPLY" not in p.stdout
 
 
 def test_a_step_runs_when_its_needs_are_installed(tmp_path):
-    p, _ = run(tmp_path, ["notify"], steps=fake_steps(["env", "notify"], installed={"env"}))
+    p, _ = run(tmp_path, ["notify"], steps=fake_steps(["core", "notify"], installed={"core"}))
     assert p.returncode == 0, p.stdout + p.stderr
     out = p.stdout
     assert out.index("PLAN notify") < out.index("APPLY notify") < out.index("CHECK notify")
-    assert "APPLY env" not in out
+    assert "APPLY core" not in out
 
 
 def test_all_runs_every_step_in_run_order_after_one_plan(tmp_path):
@@ -169,17 +170,18 @@ def test_all_skips_the_azure_and_entra_steps_with_estate_parts_none(tmp_path):
     p, _ = run(tmp_path, ["--dry-run"], steps=fake_steps(order), cfg_over={"ESTATE_PARTS": "none"})
     assert p.returncode == 0, p.stderr
     plans = re.findall(r"^PLAN (\S+)", p.stdout, re.M)
-    estate = {s["id"] for s in QUESTIONS["steps"] if s["part"] == "estate"}
-    assert plans == [s for s in order if s not in estate]
+    assert plans == [s for s in order if s not in ("estate-alerts", "estate-dashboard")]   # estate-logs stays (W-4 needs it)
     assert "APPLY" not in p.stdout and "Dry run: nothing changed." in p.stdout
 
 
 def test_a_refused_line_stops_before_any_apply(tmp_path):
-    steps = fake_steps(["env"])
-    steps["env.sh"] += 'step_env_plan() { say "PLAN env"; refuse "something is wrong"; }\n'
-    p, _ = run(tmp_path, ["env"], steps=steps)
+    steps = fake_steps(["core"])
+    steps["core.sh"] += 'step_core_plan() { say "PLAN core"; refuse "something is wrong"; }\n'
+    p, _ = run(tmp_path, ["core"], steps=steps)
     assert p.returncode == 1 and "REFUSED:" in p.stdout and "something is wrong" in p.stdout
-    assert "APPLY env" not in p.stdout
+    assert "APPLY core" not in p.stdout
+    p, _ = run(tmp_path / "dry", ["plan", "core"], steps=steps)
+    assert p.returncode == 3 and "REFUSED:" in p.stdout, "a refused dry run exits 3"
 
 
 def test_step_files_define_functions_only():
@@ -228,8 +230,84 @@ for p in core github estate; do echo "$p: $(tags_cli $p)"; done
 
 def test_a_failing_apply_stops_the_run(tmp_path):
     """set -e holds inside a step: a failed command in apply stops setup (no "a && b || c" in dispatch)."""
-    steps = fake_steps(["env"])
-    steps["env.sh"] += 'step_env_apply() { say "APPLY env"; false; say "AFTER"; }\n'
-    p, _ = run(tmp_path, ["env"], steps=steps)
-    assert p.returncode != 0 and "APPLY env" in p.stdout
+    steps = fake_steps(["core"])
+    steps["core.sh"] += 'step_core_apply() { say "APPLY core"; false; say "AFTER"; }\n'
+    p, _ = run(tmp_path, ["core"], steps=steps)
+    assert p.returncode != 0 and "APPLY core" in p.stdout
     assert "AFTER" not in p.stdout and "not built yet" not in p.stderr
+
+
+def test_all_with_some_steps_unbuilt_stops_and_lists_them(tmp_path):
+    """No fallback to the 3.3.1 flow: all needs every step of run_order built."""
+    p, calls = run(tmp_path, ["--dry-run"], steps=fake_steps(["core"]))
+    assert p.returncode == 1 and "not built yet" in p.stderr and "notify" in p.stderr, p.stderr
+    assert writes(calls) == [] and "PLAN" not in p.stdout
+
+
+def test_a_need_without_a_deployment_and_no_installed_function_stops(tmp_path):
+    """estate-logs has no deployment: a step that needs it cannot run until step_estate_logs_installed exists."""
+    steps = fake_steps(["estate-alerts"])
+    p, _ = run(tmp_path, ["estate-alerts", "--dry-run"], steps=steps)
+    assert p.returncode == 1 and "no deployment and no step_estate_logs_installed" in p.stderr, p.stdout + p.stderr
+
+
+def test_a_need_defaults_to_its_deployment_record(tmp_path):
+    """notify needs core: without step_core_installed the core deployment record decides (stub: not found)."""
+    steps = fake_steps(["notify"])
+    p, calls = run(tmp_path, ["notify", "--dry-run"], steps=steps)
+    shows = [c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["deployment", "group", "show"] and "harness-core" in c["argv"]]
+    assert shows, "the core deployment record was not read"
+
+
+def test_estate_parts_none_skips_only_alerts_and_dashboard(tmp_path):
+    order = QUESTIONS["run_order"]
+    p, _ = run(tmp_path, ["--dry-run"], steps=fake_steps(order), cfg_over={"ESTATE_PARTS": "none"})
+    assert "skipped: estate-alerts, estate-dashboard (ESTATE_PARTS=none)" in p.stdout
+    assert "PLAN estate-logs" in p.stdout
+
+
+def test_fortigate_question_is_part_of_the_first_install(tmp_path):
+    order = QUESTIONS["run_order"]
+    p, _ = run(tmp_path, [], steps=fake_steps(order), cfg_over={"USES_FORTIGATE": "yes", "FORTIOS_VERSION": "7.4.5",
+                                                                  "FORTIGATE_OWNER": "Network team"})
+    assert p.returncode == 0, p.stderr
+    assert "Next (FortiGate): harness/azure/setup.sh estate-vpn" in p.stdout
+
+
+def test_tags_json_fails_loudly(tmp_path):
+    for setup in ("STEM=harness-x", ""):
+        script = f"""
+set -euo pipefail
+HARNESS_VERSION=3.4.0; {setup}
+say() {{ printf '%s\\n' "$*"; }}; die() {{ echo "die: $*" >&2; exit 1; }}
+. "{AZURE}/lib/names.sh"
+tags_json {"bogus" if setup else "core"}
+"""
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert p.returncode != 0 and "{}" not in p.stdout, (setup, p.stdout, p.stderr)
+
+
+def test_plan_takes_a_command_and_its_target(tmp_path):
+    p, _ = run(tmp_path, ["plan", "add-repo", "o/r"])
+    assert p.returncode != 2, p.stderr
+
+
+def test_a_secret_in_the_answers_file_stops(tmp_path):
+    p, _ = run(tmp_path, ["teardown"], cfg_over={"TEAMS_WEBHOOK_URL": "x"})
+    assert p.returncode == 0   # teardown without a target reads no file
+    p, _ = run(tmp_path / "b", ["core", "--dry-run"], steps=fake_steps(["core"]), cfg_over={"TEAMS_WEBHOOK_URL": "x"})
+    assert p.returncode == 1 and "TEAMS_WEBHOOK_URL must never be in" in p.stderr
+
+
+def test_step_scoped_flags_are_refused_elsewhere(tmp_path):
+    for argv in (["all", "--rule", "w1-x"], ["core", "--replace"], ["status", "--confirm-group", "rg-harness"],
+                 ["core", "--snapshot", "s.json"], ["status", "--cleanup-records"], ["core", "--keep-github"]):
+        p, _ = run(tmp_path / argv[1].strip("-"), argv)
+        assert p.returncode == 2 and "applies only to" in p.stderr, (argv, p.stderr)
+
+
+def test_step_scoped_flags_parse_on_their_command(tmp_path):
+    for argv in (["estate-alerts", "--rule", "w1-x"], ["estate-dashboard", "--replace"], ["migrate", "--cleanup-records"],
+                 ["status", "--snapshot", "s.json"]):
+        p, _ = run(tmp_path / argv[1].strip("-"), argv)
+        assert p.returncode != 2, (argv, p.stderr)
