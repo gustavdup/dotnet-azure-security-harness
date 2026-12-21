@@ -37,9 +37,9 @@ param workspaceName string
 @allowed([ 'none', 'entra-signin', 'fortigate-syslog' ])
 param source string = 'none'
 
-@description('fortigate-syslog only: the table the forwarder writes. CommonSecurityLog (CEF, the default) or Syslog (plain syslog). VERIFY (plan 2.10, group V): if CommonSecurityLog does not accept rows from the agent in a workspace without Microsoft Sentinel, use Syslog. Must match vpn-forwarder.bicep.')
-@allowed([ 'CommonSecurityLog', 'Syslog' ])
-param forwarderTable string = 'CommonSecurityLog'
+@description('fortigate-syslog only: the table the forwarder writes. Syslog (plain syslog, the default) or CommonSecurityLog (CEF). CommonSecurityLog exists only in a workspace with Microsoft Sentinel on it (checked in 3.4.0, group V: SolutionNotActive otherwise). Must match vpn-forwarder.bicep.')
+@allowed([ 'Syslog', 'CommonSecurityLog' ])
+param forwarderTable string = 'Syslog'
 
 @description('entra-signin only: display name of the VPN enterprise app in Entra (gallery name "FortiGate SSL VPN"). Empty: every Entra sign-in, Service entra (TODO row 19).')
 param vpnEntraApp string = ''
