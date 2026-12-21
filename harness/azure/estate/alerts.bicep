@@ -6,7 +6,7 @@
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
 //   - scheduled query rules (every evaluationFrequencyMinutes) on AuditLogs (W-1, W-2, N-4, N-8) and
-//     AzureActivity (W-3, N-5, N-6), each to the page or the notify action group;
+//     AzureActivity (W-3, role assignments, N-6), each to the page or the notify action group;
 //   - W-4c, an Activity Log alert (free) on a write or delete of the subscription export to this
 //     workspace (activityExportName), to the page group;
 //   - on request only (onlyRules): W-4b and W-4c silent, the 48-hour source-silent rules;

@@ -170,18 +170,18 @@ step_estate_alerts_plan() {
   local up; up="$(estate_alerts_user_params)"
   if [ -n "$up" ]; then
     local bad
-    bad="$(python3 -I - "$up" "$ROOT/harness/azure/estate/alerts.bicep" <<'PY'
-import json, re, sys
-try:
-    p = json.load(open(sys.argv[1])).get("parameters") or {}
-except Exception as e:
-    print(f"not valid JSON ({e})"); sys.exit(0)
-known = set(re.findall(r"^param (\w+) ", open(sys.argv[2]).read(), re.M))
-bad = sorted(set(p) - known)
-if bad:
-    print("parameters the template does not have: " + ", ".join(bad))
-PY
-)"
+    bad="$(python3 -I - "$up" "$ROOT/harness/azure/estate/alerts.bicep" <<-'PY'
+	import json, re, sys
+	try:
+	    p = json.load(open(sys.argv[1])).get("parameters") or {}
+	except Exception as e:
+	    print(f"not valid JSON ({e})"); sys.exit(0)
+	known = set(re.findall(r"^param (\w+) ", open(sys.argv[2]).read(), re.M))
+	bad = sorted(set(p) - known)
+	if bad:
+	    print("parameters the template does not have: " + ", ".join(bad))
+	PY
+    )"
     [ -z "$bad" ] || refuse "harness/azure/estate/alerts.parameters.json: $bad (copy alerts.parameters.example.json of this release)"
   fi
 }
@@ -197,20 +197,20 @@ step_estate_alerts_apply() {
   P_WS="$WS" P_STEM="$STEM" P_STYLE="$(get RULE_NAMES)" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
   P_TAGS="$tags" P_ONLY="$only" P_EXPORT="$ESTATE_EXPORT" P_ENTRA="$ESTATE_ENTRA" P_ACT="$ESTATE_ACT" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_CALLERS="$(get PIPELINE_CALLER_IDS)" P_LOC="$LOC" \
-  python3 -I - "$pf" <<'PY'
-import json, os, sys
-E = os.environ
-p = {
-    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"], "ruleNameStyle": E["P_STYLE"] or "caf",
-    "pageActionGroupName": E["P_AG_PAGE"], "notifyActionGroupName": E["P_AG_NOTIFY"],
-    "tags": json.loads(E["P_TAGS"]), "onlyRules": json.loads(E["P_ONLY"]), "activityExportName": E["P_EXPORT"],
-    "enableEntraRules": E["P_ENTRA"] == "yes", "enableActivityRules": E["P_ACT"] == "yes",
-    "evaluationFrequencyMinutes": int(E["P_FREQ"] or 15),
-    "pipelineCallerIds": [x.strip() for x in E["P_CALLERS"].split(",") if x.strip()],
-}
-json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
-PY
+  python3 -I - "$pf" <<-'PY'
+	import json, os, sys
+	E = os.environ
+	p = {
+	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"], "ruleNameStyle": E["P_STYLE"] or "caf",
+	    "pageActionGroupName": E["P_AG_PAGE"], "notifyActionGroupName": E["P_AG_NOTIFY"],
+	    "tags": json.loads(E["P_TAGS"]), "onlyRules": json.loads(E["P_ONLY"]), "activityExportName": E["P_EXPORT"],
+	    "enableEntraRules": E["P_ENTRA"] == "yes", "enableActivityRules": E["P_ACT"] == "yes",
+	    "evaluationFrequencyMinutes": int(E["P_FREQ"] or 15),
+	    "pipelineCallerIds": [x.strip() for x in E["P_CALLERS"].split(",") if x.strip()],
+	}
+	json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+	           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
+	PY
   up="$(estate_alerts_user_params)"
   step "Azure and Entra alert rules: $ESTATE_RULES"
   if [ -n "$up" ]; then

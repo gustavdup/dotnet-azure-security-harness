@@ -93,22 +93,22 @@ step_estate_logs_apply() {
       az rest --method get --url "$ENTRA_URL" -o json > "$cur" 2>/dev/null \
         || die "B2: could not read Entra setting $ENTRA_NAME before changing it; nothing changed"
     else printf '{}' > "$cur"; fi
-    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" "$cur" > "$body" <<'PY'
-import json, sys
-cur = json.load(open(sys.argv[3])) or {}
-# Every property of the existing setting goes back (3.3.0 final, R3-17): the PUT replaces the whole
-# setting, so an event hub or storage destination left out of the body would be removed.
-props = dict(cur.get("properties") or {})
-logs = {l["category"]: dict(l) for l in props.get("logs") or [] if l.get("category")}
-logs.setdefault("AuditLogs", {"category": "AuditLogs"})["enabled"] = True
-if sys.argv[2] == "yes":
-    logs.setdefault("SignInLogs", {"category": "SignInLogs"})["enabled"] = True
-else:
-    logs.setdefault("SignInLogs", {"category": "SignInLogs", "enabled": False})
-props["workspaceId"] = sys.argv[1]
-props["logs"] = list(logs.values())
-print(json.dumps({"properties": props}))
-PY
+    python3 -I - "$WS_ID" "$(get ENTRA_SIGNIN_LOGS)" "$cur" > "$body" <<-'PY'
+	import json, sys
+	cur = json.load(open(sys.argv[3])) or {}
+	# Every property of the existing setting goes back (3.3.0 final, R3-17): the PUT replaces the whole
+	# setting, so an event hub or storage destination left out of the body would be removed.
+	props = dict(cur.get("properties") or {})
+	logs = {l["category"]: dict(l) for l in props.get("logs") or [] if l.get("category")}
+	logs.setdefault("AuditLogs", {"category": "AuditLogs"})["enabled"] = True
+	if sys.argv[2] == "yes":
+	    logs.setdefault("SignInLogs", {"category": "SignInLogs"})["enabled"] = True
+	else:
+	    logs.setdefault("SignInLogs", {"category": "SignInLogs", "enabled": False})
+	props["workspaceId"] = sys.argv[1]
+	props["logs"] = list(logs.values())
+	print(json.dumps({"properties": props}))
+	PY
     if ! az rest --method put --url "$ENTRA_URL" --body @"$body" --query name -o tsv; then
       say "   Entra export failed. Needs Security Administrator or Global Administrator. SignInLogs need Entra ID P1."
       say "   Portal: Entra admin centre > Monitoring and health > Diagnostic settings (harness/docs/SETUP-GUIDE.md 2.3)."
