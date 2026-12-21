@@ -114,10 +114,9 @@ def _unbuilt():
 
 
 def test_an_unbuilt_step_stops_and_changes_nothing(tmp_path):
-    todo = _unbuilt()
-    if not todo:
-        pytest.skip("every step is built")
-    p, calls = run(tmp_path, [todo[0]])
+    """Every step is built in 3.4.0, so the sandbox makes one unbuilt: its file defines no apply."""
+    assert _unbuilt() == [], _unbuilt()
+    p, calls = run(tmp_path, ["notify"], steps={"notify.sh": 'step_notify_plan() { say "PLAN notify"; }\n'})
     assert p.returncode == 1 and "not built yet" in p.stderr, p.stderr
     assert writes(calls) == []
 

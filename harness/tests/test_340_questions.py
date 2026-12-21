@@ -25,9 +25,59 @@ def test_the_file_is_valid_and_the_example_is_the_generator_output():
     assert (AZURE / "setup.env.example").read_text() == q("--example").stdout
 
 
-def test_schema_file_matches_when_jsonschema_is_available():
-    js = pytest.importorskip("jsonschema")
-    js.validate(DOC, json.loads((AZURE / "setup-questions.schema.json").read_text()))
+def _schema_problems(node, schema, where="$"):
+    """The keywords setup-questions.schema.json uses (type, required, properties, additionalProperties,
+    items, enum, pattern, minLength, minimum), checked without the jsonschema package (never a skip)."""
+    out = []
+    types = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "number": (int, float)}
+    want = schema.get("type")
+    if want:
+        allowed = want if isinstance(want, list) else [want]
+        ok = any(isinstance(node, types[t]) and not (t in ("integer", "number") and isinstance(node, bool)) for t in allowed)
+        if not ok:
+            return [f"{where}: not {want}"]
+    if "enum" in schema and node not in schema["enum"]:
+        out.append(f"{where}: {node!r} not in {schema['enum']}")
+    if isinstance(node, str):
+        if "pattern" in schema and not re.search(schema["pattern"], node):
+            out.append(f"{where}: {node!r} does not match {schema['pattern']}")
+        if len(node) < schema.get("minLength", 0):
+            out.append(f"{where}: shorter than {schema['minLength']}")
+    if isinstance(node, (int, float)) and "minimum" in schema and node < schema["minimum"]:
+        out.append(f"{where}: below {schema['minimum']}")
+    if isinstance(node, dict):
+        props = schema.get("properties", {})
+        out += [f"{where}: missing {k}" for k in schema.get("required", []) if k not in node]
+        for k, v in node.items():
+            if k in props:
+                out += _schema_problems(v, props[k], f"{where}.{k}")
+            elif schema.get("additionalProperties") is False:
+                out.append(f"{where}: unknown key {k}")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                out += _schema_problems(v, schema["additionalProperties"], f"{where}.{k}")
+    if isinstance(node, list) and isinstance(schema.get("items"), dict):
+        for i, v in enumerate(node):
+            out += _schema_problems(v, schema["items"], f"{where}[{i}]")
+    return out
+
+
+def test_the_file_matches_its_schema():
+    schema = json.loads((AZURE / "setup-questions.schema.json").read_text())
+    assert _schema_problems(DOC, schema) == []
+    try:
+        import jsonschema  # noqa: PLC0415  (when installed, the full validator agrees)
+    except ImportError:
+        return
+    jsonschema.validate(DOC, schema)
+
+
+def test_the_schema_check_sees_a_broken_file():
+    schema = json.loads((AZURE / "setup-questions.schema.json").read_text())
+    bad = json.loads(json.dumps(DOC))
+    del bad["run_order"]
+    bad["steps"][0]["id"] = 7
+    problems = _schema_problems(bad, schema)
+    assert any("missing run_order" in x for x in problems) and any("steps[0].id" in x for x in problems), problems
 
 
 @pytest.mark.parametrize("kid", sorted(KEYS))
