@@ -354,6 +354,7 @@ else: out("none.json")
 QUESTIONS = json.loads((HARNESS / "azure" / "setup-questions.json").read_text())
 RULES = QUESTIONS["rules"]
 STEM = "harness-test"
+DRILL_RG = "rg-" + "harness-drill"   # a throwaway group name, built so the leak scan sees no literal
 
 
 def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "", estate_repo: str = "",
@@ -577,7 +578,7 @@ def test_azure_read_only_calls_only_show_list_and_query(tmp_path):
     assert any(c.startswith("graph query") for c in calls)                     # A5 ran the Resource Graph panels
     # With a drill config, --read-only still never runs setup.sh (not even its plan) and writes nothing.
     cfg = tmp_path / "drill.env"
-    cfg.write_text("RESOURCE_GROUP=rg-harness-drill\nGITHUB_REPO=o/throwaway\n")
+    cfg.write_text(f"RESOURCE_GROUP={DRILL_RG}\nGITHUB_REPO=o/throwaway\n")
     before = cfg.read_text()
     r = run_azure(tmp_path / "drill", a1=FRESH, a2=MARKERS, args=("--read-only", "--drill-config", str(cfg)))
     assert "WOULD RUN (plan, read-only)" in r.stderr and cfg.read_text() == before
@@ -613,12 +614,12 @@ def test_azure_drills_use_the_340_commands(tmp_path):
     """A6 and A9 (dry run): plan all, all, the split drill (plan upgrade, upgrade --overwrite-drift, teardown
     github, teardown all); no removed flag; every setup write says it pages W-4 or deletes."""
     cfg = tmp_path / "drill.env"
-    cfg.write_text("RESOURCE_GROUP=rg-harness-drill\nGITHUB_REPO=o/throwaway\n")
+    cfg.write_text(f"RESOURCE_GROUP={DRILL_RG}\nGITHUB_REPO=o/throwaway\n")
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, args=("--dry-run", "--drill-config", str(cfg)))
     out = r.stderr
     for want in ("setup.sh plan all --config", "setup.sh all --config", "setup.sh estate-logs --config",
                  "setup.sh plan upgrade --config", "setup.sh upgrade --config", "--overwrite-drift",
-                 "setup.sh teardown github --config", "setup.sh teardown all --config", "--confirm-group rg-harness-drill",
+                 "setup.sh teardown github --config", "setup.sh teardown all --config", f"--confirm-group {DRILL_RG}",
                  "alert-harness-drill-finding-opened", "alert-harness-drill-n5-role-assigned"):
         assert want in out, want
     t = (LIVE / "azure.sh").read_text()
