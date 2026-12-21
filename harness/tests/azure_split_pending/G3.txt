@@ -22,3 +22,4 @@ test_331_R_alert_rules.py::test_teams_runs_failed_pages_and_has_both_names  G3: 
 test_331_R_alert_rules.py::test_escalation_skips_an_alert_that_resolved_unacknowledged  G3: the escalation Logic App moved to notify/notify.bicep (G1); owner G6
 test_layout.py::test_bicep_names_default_to_the_old_literals  G3: no compatibility (owner, 21 Dec): estate/alerts.bicep has no action group or Logic App and ruleNameStyle defaults to caf; owner G5 rewrites or deletes
 test_340_cli.py::test_a_need_without_a_deployment_and_no_installed_function_stops  G3: estate-logs now defines step_estate_logs_installed; owner G0 points the example at core-reader (until S4 builds it) or deletes it
+test_fix330_F_setup.py::test_legacy_rule_list_names_every_rule_the_templates_create  G3: the escalation rule (and its legacy name) moved to notify/notify.bicep (G1); owner G0 drops LEGACY_RULES (no compatibility) or reads notify.bicep

@@ -537,4 +537,4 @@ def test_team_folder_says_upgrades_never_touch_it_and_how_to_add_a_rule():
     est = (ESTATE / "README.md").read_text()
     assert "Harness upgrades never touch this part" in est and "team-azure-alerts/" in est and "--rule NAME" in est
     for f in (readme, ex, est):
-        assert "—" not in f
+        assert chr(0x2014) not in f
