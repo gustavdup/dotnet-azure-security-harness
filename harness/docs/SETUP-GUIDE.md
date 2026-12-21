@@ -193,7 +193,15 @@ each product repo read access to them under "Manage Actions access", as for the 
    required: without it HX-POLICY blocks every pull request. Fill it in now, keeping each
    component's `kev_canary` and `match.kev_product_patterns` from the template (EST-01 is ERROR
    `kev_canary_missing` when no component has a `kev_canary`; an unknown key is a configuration
-   error).
+   error). Two optional keys per component (3.3.1): `managed_by: vendor` marks a service the vendor
+   runs and patches (Entra ID, the App Service platform, Azure SQL, Key Vault): its advisories are
+   listed as informational, with no due date and no alert, unless the advisory is in CISA KEV (it
+   pages as before) or MSRC says customer action is required. `scope: estate` marks a shared cloud
+   or network component: one repo, the estate owner (`estate_owner_repo` in the harness's advisory
+   watch `config.yml`; empty means the harness repo), tracks its advisories for the whole estate,
+   and every other repo alerts only its KEV matches. Leave both out for the app's own code (.NET
+   runtime, ABP): the defaults are `team` and `repo`. 3.3.0 refuses both keys, so add them in the
+   same pull request that moves the callers to 3.3.1.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
@@ -784,7 +792,9 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   arrive (the exports can take a few hours), and resolve themselves. They wait 48 hours by default
   (3.3.0): a small tenant can go a day without a directory event and a quiet subscription a day or
   two without an Activity Log entry. 48 hours is the most, not 7 days, because Azure limits a log
-  alert's window to 2 days.
+  alert's window to 2 days. In a quiet tenant W-4b and W-4c fire after 48 hours with the export
+  intact (3.3.1): check the diagnostic setting; if it exists and sends to the workspace, close the
+  alert. A real fix is planned for 3.4.0.
 - The missed-run rules fire once on a new install, because no workflow has sent a row yet. They
   resolve themselves when the first nightly and watch rows arrive. To avoid that, set
   `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes,
@@ -1725,7 +1735,7 @@ the baseline and names them in one post. What it does send one by one is every K
 paging match (about 21 FortiOS KEV pages if you run FortiGate and uncommented it in the manifest), because a baseline never
 absorbs those. That is by design: read each one (W-6 in `harness/README.md#alert-routes`). If a
 component in `.harness/stack-manifest.yml` is not something you run, remove it; the matches stop
-with it.
+with it. Its open items are sent once as Resolved on the next run (3.3.1).
 
 ### 7.7 "Final verdict" fails with "missing result"
 
