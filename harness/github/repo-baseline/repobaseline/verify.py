@@ -439,6 +439,20 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     for name, want in P.harness_variables(cfg, ctx).items():
         r = runner.get(f"{base}/actions/variables/{name}")
         k, w = classify(r, admin)
+        if name == P.GATE_BRANCHES:
+            # 3.4.0: where the full gate runs; every other pull request gets the light gate. Branch
+            # names are case sensitive; not set reads as main; the default branch is always full.
+            unset = P.GATE_BRANCHES_UNSET
+            if k in ("ok", "absent"):
+                raw = str((r.data or {}).get("value", "")) if k == "ok" else ""
+                have = ",".join(C.gate_branch_patterns(raw)) or (unset if not raw.strip() else raw.strip())
+                shown = f"{name}={have}" if k == "ok" else f"not set (the gate reads it as {unset})"
+                rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
+                                shown + "; full gate on these and the default branch, light gate elsewhere"
+                                + ("" if have == want else f" (want {want})")))
+            else:
+                rows.append(Row(f"variables.{name}", ERROR, w))
+            continue
         if k == "ok":
             have = str((r.data or {}).get("value", "")).strip().lower()
             rows.append(Row(f"variables.{name}", PASS if have == want else FAIL,
