@@ -126,16 +126,18 @@ def test_pending_retry_from_an_older_harness_is_a_final_failure(config_dir, tmp_
 
 def test_dashboards_have_no_display_map():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("bd", HARNESS / "azure" / "grafana" / "build_dashboard.py")
+    spec = importlib.util.spec_from_file_location("bd", HARNESS / "azure" / "dashboards" / "build_dashboard.py")
     bd = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     assert not hasattr(bd, "DISPLAY")
     assert [k for k, o in bd.STATUS_MAPPINGS[0]["options"].items() if "text" in o] == ["BASELINE"]   # PR 2: "baseline recorded"
-    for f in (HARNESS / "azure" / "grafana").glob("dashboard-*.json"):
+    dashes = list((HARNESS / "azure" / "dashboards").glob("*.json"))
+    assert len(dashes) >= 3
+    for f in dashes:
         assert "INFRA" not in f.read_text() and "stored as" not in f.read_text()
 
 
 def test_azure_schema_level_is_3_in_template_and_setup():
-    assert "output schemaVersion int = 3" in (HARNESS / "azure" / "results" / "main.bicep").read_text()
+    assert "output schemaVersion int = 3" in (HARNESS / "azure" / "core" / "results.bicep").read_text()
     assert "\nSCHEMA_TARGET=3\n" in (HARNESS / "azure" / "setup.sh").read_text()
     assert N.MIN_SCHEMA == 3

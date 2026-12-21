@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ALERTS = ROOT / "harness" / "azure" / "alerts"
+ALERTS = ROOT / "harness" / "azure" / "estate"
 KQL = ROOT / "harness" / "validate" / "live" / "rules_kql.py"
 
 
@@ -23,7 +23,7 @@ def _kql():
 
 
 def test_silent_hours_stay_within_the_alert_scan_limit():
-    text = (ALERTS / "main.bicep").read_text()
+    text = (ALERTS / "alerts.bicep").read_text()
     for param in ("auditLogsSilentHours", "activityLogSilentHours"):
         m = re.search(rf"@maxValue\((\d+)\)\nparam {param} int = (\d+)", text)
         assert m, param

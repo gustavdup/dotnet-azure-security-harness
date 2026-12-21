@@ -1,4 +1,4 @@
-"""v3.3.0 fix bucket F, dashboards (harness/azure/grafana/build_dashboard.py and its JSON).
+"""v3.3.0 fix bucket F, dashboards (harness/azure/dashboards/build_dashboard.py and its JSON).
 
 M13: the open-work tiles built on a check's rows (EST-07 for Dependabot alerts, the pull request
 collector) never read a quiet 0 while their source is in ERROR or stale: the query turns Value
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-GRAFANA = Path(__file__).resolve().parents[1] / "azure" / "grafana"
+GRAFANA = Path(__file__).resolve().parents[1] / "azure" / "dashboards"
 spec = importlib.util.spec_from_file_location("build_dashboard_f", GRAFANA / "build_dashboard.py")
 B = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(B)

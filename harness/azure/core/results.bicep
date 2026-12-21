@@ -1,19 +1,19 @@
 // Harness results in Azure Monitor: the HarnessResults_CL table, a Direct-kind data collection
 // rule (no data collection endpoint needed; VERIFY in the target region), the Monitoring Metrics
 // Publisher role on that DCR for the harness identity, the three harness dashboards (Azure Monitor
-// dashboards with Grafana, module ../grafana/dashboard.bicep), and alert rules on the harness rows
+// dashboards with Grafana, module ../github/dashboards.bicep), and alert rules on the harness rows
 // (wake-up item W-6, verdict failed on main, the missed-run alerts and, from 3.2.0, open critical or
 // high findings and overdue items).
 //
 // Deploy into the resource group that holds the Log Analytics workspace. harness/azure/setup.sh
 // does it for you; by hand (copy the example parameters first, never edit the committed file):
-//   cp harness/azure/results/main.parameters.example.json ~/harness.parameters.json
-//   az deployment group create --subscription <sub> -g <rg> -f harness/azure/results/main.bicep -p @$HOME/harness.parameters.json
+//   cp harness/azure/core/results.parameters.example.json ~/harness.parameters.json
+//   az deployment group create --subscription <sub> -g <rg> -f harness/azure/core/results.bicep -p @$HOME/harness.parameters.json
 // Nothing here is deployed by GitHub Actions.
 
 targetScope = 'resourceGroup'
 
-@description('Name of the existing Log Analytics workspace (same one harness/azure/alerts/ sends to).')
+@description('Name of the existing Log Analytics workspace (same one harness/azure/estate/ sends to).')
 param workspaceName string
 
 @description('Region for the DCR, dashboard and alert rules. Must match the workspace region.')
@@ -22,10 +22,10 @@ param location string = resourceGroup().location
 @description('Principal (object) id of the user-assigned managed identity that GitHub Actions logs in as. Empty: no role assignment.')
 param harnessPrincipalId string = ''
 
-@description('Resource id of ag-harness-page (from harness/azure/alerts/). Empty: the W-6 page rule is not created.')
+@description('Resource id of ag-harness-page (from harness/azure/estate/). Empty: the W-6 page rule is not created.')
 param pageActionGroupId string = ''
 
-@description('Resource id of ag-harness-notify (from harness/azure/alerts/). Empty: the notify rules are not created.')
+@description('Resource id of ag-harness-notify (from harness/azure/estate/). Empty: the notify rules are not created.')
 param notifyActionGroupId string = ''
 
 @description('Days HarnessResults_CL rows stay queryable (interactive retention, table level; also its total retention). The first 31 days are included in the ingestion price; each GB kept longer costs about USD 0.10 a month (VERIFY for your region). Harness rows are small: well under 1 GB a year per repo.')
@@ -44,7 +44,7 @@ param evaluationFrequencyMinutes int = 5
 
 // Names and tags: the defaults are the names of installs from before 3.2.0, so a deploy by hand
 // without these parameters keeps an existing install's resources. setup.sh passes derived names for
-// a new install (see harness/azure/alerts/main.bicep).
+// a new install (see harness/azure/estate/alerts.bicep).
 @description('Stem of this install, e.g. harness-app (derived rule names, harness-install tag).')
 param installStem string = 'harness'
 
@@ -283,7 +283,7 @@ resource publisher 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!e
 }
 
 // Needs the Microsoft.Dashboard resource provider registered in the subscription (setup.sh does it).
-module dashboard '../grafana/dashboard.bicep' = {
+module dashboard '../github/dashboards.bicep' = {
   name: 'harness-dashboard'
   params: {
     workspaceName: workspaceName
@@ -345,7 +345,7 @@ var overdueBase = '${tableName} | where TimeGenerated > ago(2d) and isnotempty(d
 // kept when that is older than the repo's limit in hours. Each rule ends with a TimeGenerated
 // column, which a log alert split by a dimension may bin on.
 // 3.3.1 (AZ-8): a run counts only when its overall is PASS, FAIL or BASELINE, as the dashboards'
-// "Late workflows" and Heartbeat (grafana/build_dashboard.py COMPLETED). A nightly or watch that
+// "Late workflows" and Heartbeat (dashboards/build_dashboard.py COMPLETED). A nightly or watch that
 // ends in ERROR every run is late, not run: an expired reader token alerts once its limit is past,
 // instead of one finding-opened alert on the first night and silence after.
 var completed = '("PASS", "FAIL", "BASELINE")'

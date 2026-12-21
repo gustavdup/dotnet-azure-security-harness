@@ -16,8 +16,8 @@ node_modules/
 # Azure deployment answers and parameters with real ids, phone numbers or e-mail addresses
 # (copy the committed *.example files; harness/azure/setup.sh writes setup.env here)
 harness/azure/setup.env
-harness/azure/results/main.parameters.json
-harness/azure/alerts/main.parameters.json
+harness/azure/core/results.parameters.json
+harness/azure/estate/alerts.parameters.json
 # Local repo-baseline output
 harness/github/repo-baseline/out/
 

@@ -17,8 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 AZ = ROOT / "harness" / "azure"
-RESULTS = AZ / "results" / "main.bicep"
-ALERTS = AZ / "alerts" / "main.bicep"
+RESULTS = AZ / "core" / "results.bicep"
+ALERTS = AZ / "estate" / "alerts.bicep"
 
 
 def _load(name: str, path: Path):
@@ -86,7 +86,7 @@ def test_escalation_skips_an_alert_that_resolved_unacknowledged():
 
 def test_missed_run_rules_count_only_completed_runs_as_the_dashboards():
     src = RESULTS.read_text()
-    G = _load("build_dashboard_grafana_r", AZ / "grafana" / "build_dashboard.py")
+    G = _load("build_dashboard_grafana_r", AZ / "dashboards" / "build_dashboard.py")
     completed = re.search(r"var completed = '(.*)'\n", src).group(1)
     assert completed == G.COMPLETED                      # one definition of a completed run
     for suffix in ("advisory-watch-missed", "nightly-check-missed"):

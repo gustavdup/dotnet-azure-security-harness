@@ -1,6 +1,6 @@
-"""The Grafana dashboards (harness/azure/grafana): three generated files current, valid, portable;
+"""The Grafana dashboards (harness/azure/dashboards): three generated files current, valid, portable;
 every query passes the offline syntax check and uses only columns that
-harness/azure/results/main.bicep declares; panel ids unique; header links on each."""
+harness/azure/core/results.bicep declares; panel ids unique; header links on each."""
 import importlib.util
 import json
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 AZURE = Path(__file__).resolve().parents[1] / "azure"
-GRAFANA = AZURE / "grafana"
+GRAFANA = AZURE / "dashboards"
 spec = importlib.util.spec_from_file_location("build_dashboard", GRAFANA / "build_dashboard.py")
 B = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(B)
@@ -20,7 +20,7 @@ ACTION, HEALTH, ACTIVITY = DASHES["action"], DASHES["health"], DASHES["activity"
 
 
 def schema_columns() -> set[str]:
-    bicep = (AZURE / "results" / "main.bicep").read_text(encoding="utf-8")
+    bicep = (AZURE / "core" / "results.bicep").read_text(encoding="utf-8")
     block = bicep[bicep.index("var columns = ["):bicep.index("resource workspace")]
     return set(re.findall(r"name: '(\w+)'", block))
 
@@ -78,7 +78,7 @@ def column_refs(kql: str) -> set[str]:
 
 def test_generated_files_are_current():
     for k, dash in B.build_all().items():
-        assert dash == DASHES[k], f"{k}: run python3 harness/azure/grafana/build_dashboard.py"
+        assert dash == DASHES[k], f"{k}: run python3 harness/azure/dashboards/build_dashboard.py"
     assert not (GRAFANA / "dashboard.json").exists(), "the single dashboard.json of 3.3.0 and earlier is replaced"
 
 

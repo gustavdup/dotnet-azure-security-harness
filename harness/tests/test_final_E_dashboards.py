@@ -27,13 +27,13 @@ AZ = ROOT / "harness" / "azure"
 sys.path.insert(0, str(ROOT / "harness" / "report"))
 import build_dashboard as H  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("build_dashboard_grafana_e", AZ / "grafana" / "build_dashboard.py")
+spec = importlib.util.spec_from_file_location("build_dashboard_grafana_e", AZ / "dashboards" / "build_dashboard.py")
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-RESULTS = AZ / "results" / "main.bicep"
-ALERTS = AZ / "alerts" / "main.bicep"
+RESULTS = AZ / "core" / "results.bicep"
+ALERTS = AZ / "estate" / "alerts.bicep"
 
 
 def _rule(src: str, suffix: str) -> str:
@@ -143,9 +143,9 @@ def test_daily_watch_repos_get_30_hours_in_grafana():
     for title in ("Late workflows", "Heartbeat: latest run and last success per workflow and repo"):
         q = _q("health", title)
         assert "iff(repo in~ (dynamic(['harness-daily-watch-repos'])), 30, 10)" in q, title
-    health = (AZ / "grafana" / "dashboard-health.json").read_text()
+    health = (AZ / "dashboards" / "harness-health.json").read_text()
     assert health.count("dynamic(['harness-daily-watch-repos'])") == 3
-    bicep = (AZ / "grafana" / "dashboard.bicep").read_text()
+    bicep = (AZ / "dashboards" / "dashboard.bicep").read_text()
     assert bicep.count("dailyWatchMarker, dailyWatchKql)") == 3
     assert "var dailyWatchMarker = '\\'harness-daily-watch-repos\\''" in bicep
 
@@ -161,7 +161,7 @@ def test_committed_dashboards_are_the_generator_output():
     built = G.build_all()
     assert set(built) == set(G.DASHBOARDS)
     for key, dash in built.items():
-        f = AZ / "grafana" / G.DASHBOARDS[key]["file"]
+        f = AZ / "dashboards" / G.DASHBOARDS[key]["file"]
         assert json.loads(f.read_text()) == dash, f.name
 
 

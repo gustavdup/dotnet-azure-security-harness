@@ -1,7 +1,7 @@
 # Nightly estate check settings (harness/README.md#what-runs-when, as changed on 14 Dec 2026).
 #
 # Identity and Azure control-plane monitoring (Entra diff, RBAC diff, Key Vault and identity
-# inventory, deploy outside the pipeline) moved out of GitHub Actions into harness/azure/alerts/
+# inventory, deploy outside the pipeline) moved out of GitHub Actions into harness/azure/estate/
 # (Azure-native, near real time). GitHub holds no directory-read identity.
 #
 # Optional modules report NOT_CONFIGURED (STATUS=NOT_RUN REASON=not_configured) when `enabled`

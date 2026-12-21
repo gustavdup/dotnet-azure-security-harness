@@ -173,7 +173,7 @@ def test_a_credential_with_the_subject_keeps_its_name(tmp_path):
 def test_only_missed_run_rules_says_it_redeploys_the_whole_results_template(tmp_path):
     p, calls, _ = _run(tmp_path, ["--only", "missed-run-rules", "--dry-run"], SELECTED, ("branch:main",))
     assert p.returncode == 0, p.stderr[-2000:]
-    assert "redeploys the whole harness/azure/results/main.bicep" in p.stdout
+    assert "redeploys the whole harness/azure/core/results.bicep" in p.stdout
     assert "table, DCR and dashboard unchanged" not in p.stdout
 
 

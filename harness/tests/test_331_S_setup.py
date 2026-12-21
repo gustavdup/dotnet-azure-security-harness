@@ -9,7 +9,7 @@ AZ-5 / decision 10: no single-resource name adoption for an install from before 
 AZ-6: a re-run with ESCALATION=yes never deploys the page group without the escalation receiver.
 Item 4: dashboards <name>-action, <name>-health, <name>-activity (default security-harness-*).
 Item 5: teardown deletes this install's harness-activity-log-<rg>-<ws> / harness-entra-<rg>-<ws>.
-Item 17: --add-repo redeploys harness/azure/results so the missed-run rules list the new repo.
+Item 17: --add-repo redeploys harness/azure/core/results.bicep so the missed-run rules list the new repo.
 Item 18: stage A retries a failed Azure call once."""
 from __future__ import annotations
 

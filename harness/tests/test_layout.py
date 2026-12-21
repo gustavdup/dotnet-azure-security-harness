@@ -35,7 +35,7 @@ def test_paths_named_in_workflows_scripts_and_config_exist():
             if line.lstrip().startswith("#"):
                 continue
             for p in PATH_RX.findall(line):
-                if any(x in p for x in ("harness-out", "harness/azure/setup.env", "main.parameters.json", "harness/SOURCE")):
+                if any(x in p for x in ("harness-out", "harness/azure/setup.env", ".parameters.json", "harness/SOURCE")):
                     continue
                 if not (ROOT / p).exists():
                     missing.append(f"{src.relative_to(ROOT)}: {p}")
@@ -79,9 +79,9 @@ def test_alert_rules_keep_security_owners_after_the_harness_catch_all():
     lines = [ln.split(" #", 1)[0].split() for ln in (ROOT / ".github/CODEOWNERS").read_text().splitlines()
              if ln.strip() and not ln.startswith("#")]
     order = [ln[0] for ln in lines]
-    assert order.index("/harness/azure/alerts/") > order.index("/harness/")  # later lines win
+    assert order.index("/harness/azure/estate/") > order.index("/harness/")  # later lines win
     owners = dict((ln[0], ln[1:]) for ln in lines)
-    for path in ("/harness/azure/alerts/", "/harness/**/*.baseline.json", "/.github/", "/.harness/"):
+    for path in ("/harness/azure/estate/", "/harness/**/*.baseline.json", "/.github/", "/.harness/"):
         assert owners[path] and all(o.startswith("@") and "CHANGE-ME" not in o for o in owners[path]), path
 
 
@@ -252,7 +252,7 @@ def test_setup_add_repo_touches_only_the_credential_github_and_the_results_rules
     assert "--name github-owner-second-harness-main" in calls and "--identity-name id-harness-github" in calls
     for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert f"gh variable set {v} --repo owner/second" in calls
-    # 3.3.1 (item 17): harness/azure/results only, so the missed-run rules list the new repo.
+    # 3.3.1 (item 17): harness/azure/core/results.bicep only, so the missed-run rules list the new repo.
     creates = _deploys(calls)
     assert len(creates) == 1 and "-n harness-results" in creates[0], creates
     assert "deployment sub create" not in calls and "identity create" not in calls
@@ -345,7 +345,7 @@ def test_setup_sets_the_schema_variable_after_the_results_deploy(tmp_path):
 
 
 def test_results_template_declares_schema_3():
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     for col in ("event", "pr_number", "duration_s", "conclusion", "age_days", "kev", "fix_version", "pr_state", "due",
                 "warnings", "package", "ecosystem", "ghsa", "cve", "dependency_scope", "update_error", "issue_number",
                 "workflow_file", "attempt", "update_group"):
@@ -537,8 +537,8 @@ def test_setup_teardown_selects_by_tag_and_old_names(tmp_path):
 
 def test_bicep_names_default_to_the_old_literals():
     """A deploy by hand without the new parameters must not recreate an existing install."""
-    alerts = (ROOT / "harness" / "azure" / "alerts" / "main.bicep").read_text()
-    results = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    alerts = (ROOT / "harness" / "azure" / "estate" / "alerts.bicep").read_text()
+    results = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     for p in ("param ruleNameStyle string = 'legacy'", "param pageActionGroupName string = 'ag-harness-page'",
               "param teamsLogicAppName string = 'la-harness-teams'", "param escalationLogicAppName string = 'la-harness-escalation'"):
         assert p in alerts, p

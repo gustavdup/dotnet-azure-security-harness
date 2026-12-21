@@ -23,7 +23,7 @@ and all the docs. The version is one line in `harness/VERSION`; every change get
   copies them to ghcr.io. `harness/images/<tool>/Dockerfile`: one digest pin per scanner.
 - `harness/github/pr-gate/<ID>-<slug>/`: files one check owns. `harness/github/advisory-watch/`
   and `harness/github/repo-baseline/`: vendored tools, each with its own `tests/`.
-- `harness/azure/`: `setup.sh`, `alerts/`, `results/`, `grafana/` (three dashboards).
+- `harness/azure/`: `setup.sh`, `lib/` (shared helpers), `steps/` (one file per setup command), `core/` (results table and DCR), `notify/` (action groups, Logic Apps), `github/` (harness rules and the GitHub dashboards), `estate/` (Azure and Entra starter kit, team-owned), `dashboards/` (dashboard generator and JSON).
 - `harness/tests/`: pytest suite. `harness/validate/`: `release-suite.sh`, `docs_check.py`,
   `plants/` (planted scenarios), `live/` (drills against test repos), `run-local.sh`.
 - `harness/docs/`: SETUP-GUIDE, CHECKS, TESTING, TO-CONFIGURE, TO-TEST, SELF-IMPROVEMENT,
@@ -52,7 +52,7 @@ Python 3.12. Once: `python3.12 -m venv .venv && . .venv/bin/activate && pip inst
   approved. Never add that marker file to a repo yourself; the owner does.
   How to run the drills: `harness/docs/TESTING.md`.
 - Generated files, never edit by hand: the check tables (`python -m harnesslib.checktable`, with
-  `PYTHONPATH=harness/lib`), the dashboard JSON (`harness/azure/grafana/build_dashboard.py`), the
+  `PYTHONPATH=harness/lib`), the dashboard JSON (`harness/azure/dashboards/build_dashboard.py`), the
   repo-baseline samples (`python3.12 harness/github/repo-baseline/make_samples.py`; `--check` to compare).
 
 ## Release flow

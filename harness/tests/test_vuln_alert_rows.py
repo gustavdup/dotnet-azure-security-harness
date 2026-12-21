@@ -28,7 +28,7 @@ def _report(now, gq=None, kev=None):
 
 
 def _bicep_columns():
-    text = (Path(__file__).parents[1] / "azure" / "results" / "main.bicep").read_text(encoding="utf-8")
+    text = (Path(__file__).parents[1] / "azure" / "core" / "results.bicep").read_text(encoding="utf-8")
     import re
     return set(re.findall(r"\{ name: '([A-Za-z_]+)', type: '", text))
 
@@ -117,7 +117,7 @@ def test_schema_2_sends_one_row_per_alert(tmp_path, monkeypatch):
 
 
 def _overdue_base(table: list[dict], now: datetime) -> list[tuple[str, str]]:
-    """Python copy of overdueBase in harness/azure/results/main.bicep:
+    """Python copy of overdueBase in harness/azure/core/results.bicep:
       where TimeGenerated > ago(2d) and isnotempty(dedup_key) and isnotnull(due)
       | extend ingested = ingestion_time(), overdue_when_sent = due < TimeGenerated
       | summarize arg_max(TimeGenerated, state, due, ...), first_overdue = minif(ingested, overdue_when_sent)

@@ -2,8 +2,8 @@
 # 14 Dec 2026). Used by:
 #   - harness/lib/harnesslib/notify.py (GitHub side): the `github` section decides page / teams / summary;
 #   - harness/github/advisory-watch: the `advisory_watch` section decides when a match pages;
-#   - harness/azure/alerts/ (Azure side): each rule there names its item id below and its action group;
-#   - harness/README.md and harness/azure/alerts/README.md: the same list, with owner and first step.
+#   - harness/azure/estate/ (Azure side): each rule there names its item id below and its action group;
+#   - harness/README.md and harness/azure/estate/README.md: the same list, with owner and first step.
 # Changing a route is a reviewed change (CODEOWNERS).
 version: 1
 

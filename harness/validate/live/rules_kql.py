@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Planted rows through the alert rules of a tree's results/main.bicep, run read-only on a Log
+"""Planted rows through the alert rules of a tree's core/results.bicep, run read-only on a Log
 Analytics workspace (ported from the bucket E plants and their KQL fixtures). The table is shadowed
 by a datatable of planted rows, so nothing is written and the workspace's own rows are not read.
 ingestion_time() becomes TimeGenerated (a datatable has no ingestion time).
@@ -33,8 +33,8 @@ ALERT_SCAN_HOURS = 48
 
 class Tree:
     def __init__(self, root, ws, sub, expected=(), daily=()):
-        self.src = open(f"{root}/harness/azure/results/main.bicep").read()
-        self.alerts = open(f"{root}/harness/azure/alerts/main.bicep").read()
+        self.src = open(f"{root}/harness/azure/core/results.bicep").read()
+        self.alerts = open(f"{root}/harness/azure/estate/alerts.bicep").read()
         self.cols = re.findall(r"\{ name: '(\w+)', type: '(\w+)' \}", self.src.split("var columns = [")[1].split("\n]")[0])
         self.ws, self.sub = ws, sub
         self.expected, self.daily = list(expected), list(daily)
@@ -64,7 +64,7 @@ class Tree:
         return out
 
     def _silent_rules(self):
-        """W-4b and W-4c from alerts/main.bicep, the hours at their parameter defaults."""
+        """W-4b and W-4c from estate/alerts.bicep, the hours at their parameter defaults."""
         block = self.alerts.split("var silentRules = [")[1].split("\n]")[0]
         out = {}
         for m in re.finditer(r"suffix: '([^']+)'.*?query: '(.*?)'\n", block, re.S):

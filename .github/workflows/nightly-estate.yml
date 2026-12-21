@@ -17,7 +17,7 @@
 #                 reader token expiry
 #
 # Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
-# pipeline) is NOT here: it runs Azure-native from harness/azure/alerts/, so GitHub never holds a
+# pipeline) is NOT here: it runs Azure-native from harness/azure/estate/, so GitHub never holds a
 # directory-read identity.
 #
 # Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot

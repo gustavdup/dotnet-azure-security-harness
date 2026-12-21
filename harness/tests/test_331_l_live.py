@@ -347,7 +347,7 @@ else: out("none.json")
 def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "") -> list[dict]:
     import re as _re
     out = []
-    for f in ("results/main.bicep", "alerts/main.bicep"):
+    for f in ("core/results.bicep", "estate/alerts.bicep"):
         for legacy, suffix in _re.findall(r"legacy: '([^']+)'\s*\n\s*suffix: '([^']+)'", (HARNESS / "azure" / f).read_text()):
             q = "HarnessResults_CL"
             if suffix in ("advisory-watch-missed", "nightly-check-missed"):

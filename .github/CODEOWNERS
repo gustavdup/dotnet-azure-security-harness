@@ -23,6 +23,6 @@
 /fixture-app/infra/                      @gustavdup  # TEST REPO
 /examples/                               @gustavdup  # TEST REPO
 # Azure alert rules (Entra and control-plane). Must stay after /harness/ (later lines win).
-/harness/azure/alerts/                   @gustavdup  # TEST REPO
+/harness/azure/estate/                   @gustavdup  # TEST REPO
 # Role assignment scripts, if present (see harness/README.md#reading-the-results)
 /**/assign-roles-*.sh                    @gustavdup  # TEST REPO

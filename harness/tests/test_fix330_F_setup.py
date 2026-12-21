@@ -341,7 +341,7 @@ def test_legacy_rule_list_names_every_rule_the_templates_create():
     text = (ROOT / "harness/azure/setup.sh").read_text()
     listed = set(re.search(r'LEGACY_RULES="([^"]*)"', text).group(1).split())
     want = set()
-    for f in ("harness/azure/results/main.bicep", "harness/azure/alerts/main.bicep"):
+    for f in ("harness/azure/core/results.bicep", "harness/azure/estate/alerts.bicep"):
         b = (ROOT / f).read_text()
         want |= set(re.findall(r"legacy: '([a-z0-9-]+)'", b)) | set(re.findall(r"legacyNames \? '([a-z0-9-]+)'", b))
     assert "harness-gate-result-missing" in want and "harness-escalate-to-backup" in want

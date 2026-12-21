@@ -10,7 +10,7 @@
 #                                               no questions); changes no rule, action group or GitHub setting
 #   harness/azure/setup.sh --only missed-run-rules
 #                                               turn on the four missed-run rules (after SETUP-GUIDE 2.11 passes):
-#                                               redeploys the whole harness/azure/results template (table, DCR,
+#                                               redeploys the whole harness/azure/core/results.bicep template (table, DCR,
 #                                               dashboards and every harness rule at this version), saves
 #                                               MISSED_RUN_RULES=yes
 #   harness/azure/setup.sh --adopt              existing install (before 3.2.0): read the names in the resource
@@ -23,7 +23,7 @@
 #   harness/azure/setup.sh --add-repo OWNER/REPO
 #                                               connect one more repo to this install: a federated credential on
 #                                               the existing identity, the GitHub environment and the five
-#                                               variables, then harness/azure/results is redeployed so the
+#                                               variables, then harness/azure/core/results.bicep is redeployed so the
 #                                               missed-run rules list the new repo (needs setup.env)
 #
 # Alert receivers (3.3.1): the page group needs an SMS or voice number (PAGE_SMS, PAGE_VOICE) and the
@@ -209,7 +209,7 @@ collect() {
         "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history."
     ask USE_TEAMS "Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)" "no" "$yesno"
     ask PIPELINE_CALLER_IDS "Deploy pipeline identities for W-3 (object or app ids, comma separated)" "" '^$|^[-0-9a-fA-F,]+$' \
-        "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/alerts/README.md."
+        "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md."
     ask ACTIVITY_LOG_EXPORT "Export the subscription Activity Log to the workspace" "$act_default" "$yesno"
     ask ENTRA_EXPORT "Export Entra audit logs (needs Security Administrator or Global Administrator)" "yes" "$yesno" \
         "AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created."
@@ -720,7 +720,7 @@ plan() {
  A  Resource group $RG ($LOC$( [ -n "$RG_EXISTS" ] && echo ', exists' || echo ', new')) and workspace $WS, $(get RETENTION_DAYS) days default retention$( [ "$(get WORKSPACE_MODE)" = existing ] && echo ' (existing workspace, kept)')
  B1 Activity Log export to the workspace (subscription diagnostic setting $ACT_NAME): $(b_text "$ACT_FOREIGN" ACTIVITY_LOG_EXPORT "the Activity Log" "")
  B2 Entra export, diagnostic setting $ENTRA_NAME: $(b_text "$ENTRA_FOREIGN" ENTRA_EXPORT AuditLogs " (AuditLogs$( [ "$(get ENTRA_SIGNIN_LOGS)" = yes ] && echo ', SignInLogs'); categories already on stay on)")
- C  harness/azure/alerts/main.bicep: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME),
+ C  harness/azure/estate/alerts.bicep: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME),
     rules every $(get FREQUENCY_MINUTES) minutes: Entra (W-1, W-2, N-4, N-8): $ENTRA_RULES$( [ -n "$ENTRA_SOURCE" ] && echo " (the workspace already receives AuditLogs from setting $ENTRA_SOURCE)"), AzureActivity (W-3, W-4, N-5, N-6): $ACTIVITY_RULES$( [ -n "$ACTIVITY_SOURCE" ] && [ "$(get ACTIVITY_LOG_EXPORT)" = no ] && echo " (the workspace already receives the Activity Log from setting $ACTIVITY_SOURCE)"),
     Teams Logic App: $(get USE_TEAMS)
       e-mail: $(mask "$(get EMAILS)")   page SMS: $(mask "$(get PAGE_SMS)")   page voice: $(mask "$(get PAGE_VOICE)")
@@ -728,7 +728,7 @@ plan() {
  E0 GitHub $(env_text) (before E1)
  E1 Managed identity $ID_NAME and its federated credential for environment $ENVN of $REPO
     (subject read from GitHub: $(oidc_subject 2>/dev/null || echo '(could not read)'))
- D  harness/azure/results/main.bicep: table HarnessResults_CL (schema $SCHEMA_TARGET, kept $TABLE_DAYS days), DCR $DCR_NAME, Grafana dashboards
+ D  harness/azure/core/results.bicep: table HarnessResults_CL (schema $SCHEMA_TARGET, kept $TABLE_DAYS days), DCR $DCR_NAME, Grafana dashboards
     "$DASHBOARD", "$DASH_HEALTH", "$DASH_ACTIVITY" (Azure Monitor dashboards with Grafana, free), harness rules (missed-run rules on: $(get MISSED_RUN_RULES);
     open critical or high finding or scheduled check in ERROR, overdue item, overdue KEV item: $(get SECURITY_ALERT_RULES)), Monitoring Metrics Publisher for $ID_NAME on the DCR only
     missed-run rules per repo, expected repos: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(watch once a day: $(get DAILY_WATCH_REPOS))")
@@ -823,7 +823,7 @@ stage_b() {
   elif [ "$(get ACTIVITY_LOG_EXPORT)" = yes ]; then
     step "B1 Activity Log export"
     local had; had="$(export_target "$SUB_EXPORTS" "$ACT_NAME")"
-    az deployment sub create $(S) -n "$ACT_NAME" -l "$LOC" -f "$ROOT/harness/azure/alerts/activity-log.bicep" \
+    az deployment sub create $(S) -n "$ACT_NAME" -l "$LOC" -f "$ROOT/harness/azure/estate/activity-log.bicep" \
       -p workspaceId="$WS_ID" settingName="$ACT_NAME" --query properties.provisioningState -o tsv
     # Recorded so teardown deletes only an export this install created (3.3.0, I12).
     [ -n "$had" ] || { put ACTIVITY_LOG_SETTING_CREATED yes; save_config; }
@@ -929,7 +929,7 @@ escalation_notice() {  # on exit: a run that stopped while the escalation receiv
 stage_c() {  # $1 = escalation yes|no
   step "C  action groups and identity rules$( [ "$1" = yes ] && echo ', escalation Logic App')"
   local pf; pf="$(monitoring_params "$1")"; TMPFILES="$TMPFILES $pf"
-  az deployment group create $(S) -g "$RG" -n harness-monitoring -f "$ROOT/harness/azure/alerts/main.bicep" \
+  az deployment group create $(S) -g "$RG" -n harness-monitoring -f "$ROOT/harness/azure/estate/alerts.bicep" \
     -p @"$pf" --query properties.provisioningState -o tsv
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)"
   NOTIFY_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.notifyActionGroupId.value -o tsv)"
@@ -997,9 +997,9 @@ dashboard_urls() {
 }
 
 stage_dashboard() {  # --only dashboard: the three dashboards on their own, nothing else
-  step "D  Grafana dashboards $DASHBOARD, $DASH_HEALTH, $DASH_ACTIVITY (harness/azure/grafana/dashboard.bicep)"
+  step "D  Grafana dashboards $DASHBOARD, $DASH_HEALTH, $DASH_ACTIVITY (harness/azure/github/dashboards.bicep)"
   register_dashboard_provider
-  az deployment group create $(S) -g "$RG" -n harness-dashboard -f "$ROOT/harness/azure/grafana/dashboard.bicep" \
+  az deployment group create $(S) -g "$RG" -n harness-dashboard -f "$ROOT/harness/azure/github/dashboards.bicep" \
     -p workspaceName="$WS" dashboardName="$DASHBOARD" healthDashboardName="$DASH_HEALTH" activityDashboardName="$DASH_ACTIVITY" \
     -p "dailyWatchRepos=$(csv_json "$(get DAILY_WATCH_REPOS)")" \
     -p "tags={\"workload\": \"security-harness\", \"harness-install\": \"$STEM\", \"managed-by\": \"harness-setup\"}" \
@@ -1020,7 +1020,7 @@ stage_d() {
   say "   Monitoring Metrics Publisher for $ID_NAME on $DCR_NAME"
 }
 
-deploy_results() {  # harness/azure/results/main.bicep, alerts to the action groups of harness-monitoring
+deploy_results() {  # harness/azure/core/results.bicep, alerts to the action groups of harness-monitoring
   local pf; pf="$(mktemp)"; TMPFILES="$TMPFILES $pf"
   P_WS="$WS" P_LOC="$LOC" P_PAGE="${PAGE_AG:-}" P_NOTIFY="${NOTIFY_AG:-}" P_RET="$(get HARNESS_TABLE_RETENTION_DAYS)" P_RET_DEFAULT="$(table_days_default)" \
   P_ACT_RET="$(get HARNESS_ACTIVITY_RETENTION_DAYS)" P_SEC="$(get SECURITY_ALERT_RULES)" \
@@ -1042,7 +1042,7 @@ p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "harnessPrincipalId": "
 json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
            "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
 PY
-  az deployment group create $(S) -g "$RG" -n harness-results -f "$ROOT/harness/azure/results/main.bicep" -p @"$pf" \
+  az deployment group create $(S) -g "$RG" -n harness-results -f "$ROOT/harness/azure/core/results.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv
 }
 
@@ -1187,7 +1187,7 @@ set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema i
     if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
     else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
   else
-    say "   HARNESS_AZURE_SCHEMA not set on $1: harness-results is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/results first)"
+    say "   HARNESS_AZURE_SCHEMA not set on $1: harness-results is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/core/results.bicep first)"
   fi
 }
 # Repos connected to this install: one federated credential per repo and environment on the
@@ -1240,10 +1240,10 @@ add_repo() {
     $(oidc_subject 2>/dev/null || echo '(could not read)'))
  E2 GitHub $REPO: variables $VAR_TEXT (the same values as the first repo),
     HARNESS_AZURE_SCHEMA: $( [ "$SCHEMA_LEVEL" -ge "$SCHEMA_TARGET" ] && echo "$SCHEMA_LEVEL" || echo "not set (harness-results is at schema $SCHEMA_LEVEL)")
- D  harness/azure/results/main.bicep redeployed so the missed-run rules list $REPO (expected repos:
+ D  harness/azure/core/results.bicep redeployed so the missed-run rules list $REPO (expected repos:
     $( { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++' | tr '\n' ' ')). This also brings the table, DCR $DCR_NAME,
     the dashboards and every harness rule to this version (the same deploy as --only missed-run-rules).
- Not changed: the action groups, the identity rules (harness/azure/alerts), and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
+ Not changed: the action groups, the identity rules (harness/azure/estate), and $CONFIG (GITHUB_REPO stays $(get GITHUB_REPO)).
  Side effect: rule W-4 (page) reports the new federated credential and the rule writes once (a new
  credential on the GitHub identity is one way to write rows as the harness). Tell the on-call person first.
 PLAN
@@ -1257,7 +1257,7 @@ PLAN
   env_guard
   step "E1 federated credential"
   add_fic
-  step "D  harness/azure/results (missed-run rules now list $REPO)"
+  step "D  harness/azure/core/results.bicep (missed-run rules now list $REPO)"
   deploy_results
   SCHEMA_LEVEL="$(deployed_schema)"
   stage_e2
@@ -1266,10 +1266,10 @@ PLAN
 }
 
 only_missed_run_rules() {
-  # Redeploys harness/azure/results/main.bicep with the missed-run rules on. It writes alert rules,
+  # Redeploys harness/azure/core/results.bicep with the missed-run rules on. It writes alert rules,
   # so this install's W-4 pages once: tell the on-call person first.
   step "Plan: turn on the missed-run rules ($(rule_name harness-watch-missed advisory-watch-missed), $(rule_name harness-nightly-missed nightly-check-missed), $(rule_name harness-gate-result-missing main-verdict-missing), $(rule_name harness-collector-missed collector-missed)) in $RG"
-  say "   redeploys the whole harness/azure/results/main.bicep: the table schema, the DCR, the three dashboards and"
+  say "   redeploys the whole harness/azure/core/results.bicep: the table schema, the DCR, the three dashboards and"
   say "   every harness rule are brought to this version (on an older install that is the schema $SCHEMA_TARGET upgrade),"
   say "   then HARNESS_AZURE_SCHEMA is set on the connected repos. No action group or identity rule changes. W-4 pages once"
   PAGE_AG="$(az deployment group show $(S) -g "$RG" -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv 2>/dev/null || true)"

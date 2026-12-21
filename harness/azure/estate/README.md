@@ -1,4 +1,4 @@
-# Azure alert rules (harness/azure/alerts): Azure-native identity and control-plane alerting
+# Azure alert rules (harness/azure/estate): Azure-native identity and control-plane alerting
 
 This package is **not** run by GitHub Actions. You deploy it once into Azure, and Azure Monitor
 runs the rules every `evaluationFrequencyMinutes` (5, 10 or 15; 15 is the cheaper choice). It replaces the identity and control-plane parts of the old
@@ -53,7 +53,7 @@ Why it is in Azure and not in GitHub:
 | `main.bicep` | Resource group of the workspace | Action groups, alert rules, optional Teams Logic App, optional escalation Logic App, optional App Insights tests |
 | `modules/` | | Role assignments used by `main.bicep` |
 | `harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep` | | Guidance for `infra/`: basic-auth publishing off |
-| `main.parameters.example.json` | | Example parameters. Copy, fill in, keep out of git if it holds phone numbers. |
+| `alerts.parameters.example.json` | | Example parameters. Copy, fill in, keep out of git if it holds phone numbers. |
 
 Deployment steps, roles and checks are in `harness/docs/SETUP-GUIDE.md` section 2.
 
@@ -106,7 +106,7 @@ Entra and Activity Log rows can arrive minutes after the event. Each rule looks 
 are stateless, so a row ingested in the overlap of two runs alerts twice, by design: a second
 alert for the same event is cheaper than a missed one.
 
-**Missed-run rules** (in `harness/azure/results`, hourly, stateful) are per repo (3.3.0): one
+**Missed-run rules** (in `harness/azure/core/results.bicep`, hourly, stateful) are per repo (3.3.0): one
 alert per repo whose advisory watch has not completed a run for 10 hours (30 for a repo in
 `DAILY_WATCH_REPOS`, the harness repo itself) or whose nightly has not completed one for 26 hours,
 resolved by itself when the next run completes. Since 3.3.1 a run counts only when it completed
@@ -206,5 +206,5 @@ updates it); build from that file rather than pulling an untagged image:
 ```sh
 docker build -t harness-azure-cli harness/images/azure-cli
 docker run --rm -v "$PWD":/w -w /w harness-azure-cli sh -c \
-  'az bicep install && for f in harness/azure/alerts/*.bicep harness/azure/alerts/modules/*.bicep harness/azure/results/main.bicep harness/azure/grafana/dashboard.bicep harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep; do az bicep build -f "$f" --stdout >/dev/null && az bicep lint -f "$f"; done'
+  'az bicep install && for f in harness/azure/estate/*.bicep harness/azure/notify/modules/*.bicep harness/azure/core/results.bicep harness/azure/github/dashboards.bicep harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep; do az bicep build -f "$f" --stdout >/dev/null && az bicep lint -f "$f"; done'
 ```

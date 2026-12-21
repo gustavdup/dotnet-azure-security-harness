@@ -4,19 +4,19 @@
 Azure Monitor dashboards with Grafana are the free Grafana dashboards built into the Azure portal
 (Monitor > Dashboards with Grafana), not Azure Managed Grafana. Each dashboard is an Azure resource
 (Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds the JSON), deployed by
-harness/azure/grafana/dashboard.bicep. The same files can be imported by hand (New > Import).
+harness/azure/github/dashboards.bicep. The same files can be imported by hand (New > Import).
 
 This script is the only source: never edit the JSON files by hand. It writes (3.3.0):
 
-  dashboard-action.json    "Action needed" (resource security-harness-action):
+  action-needed.json    "Action needed" (resource security-harness-action):
                            open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
                            failed security updates, security pull requests waiting, expiring
                            suppressions; rows Advisories and Identity (Azure alerts)
-  dashboard-health.json    "Harness health" (security-harness-health): heartbeat per workflow and
+  harness-health.json    "Harness health" (security-harness-health): heartbeat per workflow and
                            repo, collectors, checks in ERROR, delivery failures, harness version per
                            repo, settings drift, tokens, gates in warn mode, the harness's own alerts;
                            row Versions and updates
-  dashboard-activity.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
+  prs-and-actions.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
                            day, checks that block most, warnings over time, durations and estimated
                            minutes (per workflow and per gate mode), Dependabot pull requests opened
                            and merged
@@ -37,13 +37,13 @@ Sources, all in the same Log Analytics workspace unless noted:
     nightly collectors in harnesslib/collect.py: security_pr, workflow_run, pr_run, pr_check,
     inbox_snapshot). Column names: alert_title (the payload's title) and latest_version, because
     Azure custom tables reserve 'title' and 'latest';
-  - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/alerts/;
-  - Azure Resource Graph (alertsmanagementresources): alerts fired by the Azure alert rules (harness/azure/alerts),
+  - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/estate/;
+  - Azure Resource Graph (alertsmanagementresources): alerts fired by the Azure alert rules (harness/azure/estate),
     last 30 days, for the Identity row.
 
-Run after changing a panel:  python3 harness/azure/grafana/build_dashboard.py
+Run after changing a panel:  python3 harness/azure/dashboards/build_dashboard.py
 (needs harness/requirements.txt installed: check titles come from checks.yml through harnesslib.policy)
-Check every query:           python3 harness/azure/grafana/build_dashboard.py --queries
+Check every query:           python3 harness/azure/dashboards/build_dashboard.py --queries
 (prints each query with the Grafana macros and default variable values filled in, as JSON lines,
 after an offline syntax check: balanced brackets and strings, known operators after each pipe, no
 macro left; exit 1 on an error. kind 'la' runs with az monitor log-analytics query, kind 'arg' with
@@ -388,10 +388,10 @@ NAMED = ("| lookup kind=leftouter CheckNames on check_id\n"
 # The three dashboards: uid (also the default resource name), title, output file, and the marker
 # that dashboard.bicep replaces with the portal URL of that dashboard (header links).
 DASHBOARDS = {
-    "action": {"uid": "security-harness-action", "title": "Security harness: action needed", "file": "dashboard-action.json"},
-    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "dashboard-health.json"},
+    "action": {"uid": "security-harness-action", "title": "Security harness: action needed", "file": "action-needed.json"},
+    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "harness-health.json"},
     "activity": {"uid": "security-harness-activity", "title": "Security harness: pull requests and Actions",
-                 "file": "dashboard-activity.json"},
+                 "file": "prs-and-actions.json"},
 }
 SHORT = {"action": "Action needed", "health": "Harness health", "activity": "Pull requests and Actions"}
 
@@ -789,7 +789,7 @@ prs
 
 # ---------------------------------------------------------------------------------------------- Harness health
 
-# Columns added to HarnessResults_CL in 3.3.0 (results/main.bicep).
+# Columns added to HarnessResults_CL in 3.3.0 (core/results.bicep).
 SCHEMA_330 = ("started_at", "opened_at", "merged_at", "pr_status", "head_branch", "billable_minutes", "row_count")
 
 HEALTH_TILES = [
@@ -1180,7 +1180,7 @@ ADVISORIES = [
 # ---------------------------------------------------------------------------------------------- Identity
 
 IDENTITY = [
-    text("About these alerts", "Fired by the Azure Monitor alert rules in `harness/azure/alerts/` on Entra audit logs and "
+    text("About these alerts", "Fired by the Azure Monitor alert rules in `harness/azure/estate/` on Entra audit logs and "
          "the Activity Log (separate from GitHub). Acknowledge a page in **Azure Monitor > Alerts** (Change state) or "
          "the Azure mobile app; the escalation Logic App pages the backup when nobody does. Alert history keeps 30 "
          "days. Delivery of an SMS or voice call to a handset is not confirmed anywhere (VERIFY).", pos(0, 0, 24, 3)),
@@ -1442,7 +1442,7 @@ def build(key: str = "action", layout_kind: str | None = None) -> dict:
         "title": d["title"],
         "uid": d["uid"],
         "description": f"{SHORT[key]}: GitHub Actions results (HarnessResults_CL) and Azure alerts. "
-                       "Generated by harness/azure/grafana/build_dashboard.py.",
+                       "Generated by harness/azure/dashboards/build_dashboard.py.",
         "tags": ["security-harness"],
         "editable": True,
         "graphTooltip": 1,
