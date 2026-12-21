@@ -5,17 +5,17 @@
 #
 # Commands (and flags) in any order. No command means "all".
 #   all                     first install: every step in run order, one plan, one "yes"
-#   plan [STEP|all|upgrade] the plan only, nothing changed (the same as COMMAND --dry-run)
-#   env                     core: group, workspace, identity, results table and DCR, GitHub variables
+#   plan [COMMAND [TARGET]] the plan only, nothing changed (the same as COMMAND --dry-run); exit 3 when refused
+#   core                    core: group, workspace, identity, results table and DCR, GitHub variables
 #   notify                  core: action groups, Teams and escalation Logic Apps, paging-health alerts
-#   logs                    Azure and Entra: Activity Log and Entra audit exports (one time)
+#   estate-logs             Azure and Entra: Activity Log and Entra audit exports (one time)
 #   github-alerts           harness alert rules (redeployed by every upgrade)
 #   github-dashboards       the dashboards Action needed, Harness health, Pull requests and Actions
 #   estate-alerts           Azure and Entra starter alert rules (team-owned after install)
 #   estate-dashboard        the Azure and Entra dashboard (team-owned after install)
 #   estate-vpn              optional: VPN sign-in alerts from VPN_LOG_SOURCE
-#   estate-reader           optional: the read-only estate identity for ESTATE_REPO
-#   upgrade                 github-alerts and github-dashboards; env or notify too when their revision rose
+#   core-reader             optional: the read-only identity of the estate jobs in ESTATE_REPO
+#   upgrade                 github-alerts and github-dashboards; core or notify too when their revision rose
 #   add-repo OWNER/REPO     connect one more repo (federated credential, environment, variables)
 #   migrate                 once, 3.3.x to 3.4.0: tag every resource with its part
 #   teardown github|harness|all   remove a part (asks for the resource group name); bare: deletes nothing
@@ -59,7 +59,7 @@
 # Rights per step: setup-questions.json "roles" (harness/azure/setup.sh doctor shows them). The whole run
 # (all) needs Owner on the subscription (role assignments at subscription scope for the escalation Logic
 # App, the Activity Log export, and on the DCR), plus
-# Security Administrator or Global Administrator in Entra ID for the Entra export (step logs).
+# Security Administrator or Global Administrator in Entra ID for the Entra export (step estate-logs).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,13 +68,13 @@ CONFIG="$HERE/setup.env"
 HARNESS_VERSION="$( { tr -d '[:space:]' < "$ROOT/harness/VERSION"; } 2>/dev/null || echo unknown)"
 YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
 ADVANCED=0; RULES_ONLY=""; REPLACE=0; OVERWRITE_DRIFT=0; SNAPSHOT=""; CLEANUP_RECORDS=0
-COMMAND=""; TARGET=""
+COMMAND=""; TARGET=""; PLAN_OF=""
 
 usage() { sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 removed() { echo "$1 was removed in 3.4.0: $2" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --config) CONFIG="$2"; CONFIG_GIVEN=1; shift 2 ;;
+    --config) CONFIG="${2:-}"; [ -n "$CONFIG" ] || { echo "--config takes FILE" >&2; exit 2; }; CONFIG_GIVEN=1; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --advanced) ADVANCED=1; shift ;;
@@ -100,19 +100,33 @@ while [ $# -gt 0 ]; do
     -h|--help) usage 0 ;;
     -*) echo "unknown option: $1" >&2; usage 2 ;;
     *) if [ -z "$COMMAND" ]; then COMMAND="$1"
+       elif [ "$COMMAND" = plan ] && [ -z "$PLAN_OF" ]; then PLAN_OF="$1"   # plan COMMAND [TARGET]
        elif [ -z "$TARGET" ]; then TARGET="$1"
        else echo "unexpected argument: $1" >&2; exit 2; fi
        shift ;;
   esac
 done
 COMMAND="${COMMAND:-all}"
-if [ "$COMMAND" = plan ]; then DRY=1; COMMAND="${TARGET:-all}"; TARGET=""; fi
+if [ "$COMMAND" = plan ]; then DRY=1; COMMAND="${PLAN_OF:-all}"; fi
+only_for() {  # only_for FLAG SET COMMAND...: a step-scoped flag given to another command is refused
+  local flag="$1" set="$2" c; shift 2
+  [ "$set" != "" ] && [ "$set" != 0 ] || return 0
+  for c in "$@"; do [ "$COMMAND" != "$c" ] || return 0; done
+  echo "$flag applies only to: $* (not $COMMAND)" >&2; exit 2
+}
+only_for --rule "$RULES_ONLY" estate-alerts github-alerts
+only_for --replace "$REPLACE" github-dashboards estate-dashboard upgrade
+only_for --confirm-group "${CONFIRM_GROUP:-}" teardown
+only_for --keep-github "${KEEP_GITHUB:-0}" teardown
+only_for --snapshot "$SNAPSHOT" status migrate
+only_for --cleanup-records "$CLEANUP_RECORDS" migrate
 
-for f in common names exports github legacy; do
+for f in common names exports github; do
   # shellcheck source=/dev/null
   . "$HERE/lib/$f.sh"
 done
-for t in az gh python3; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed (see harness/docs/SETUP-GUIDE.md 0.4)"; done
+# Only python3 up front: each step names the tools it needs (setup-questions.json "tools"); doctor reports them.
+command -v python3 >/dev/null 2>&1 || die "python3 is not installed (see harness/docs/SETUP-GUIDE.md 0.4)"
 QUESTIONS_BASH="$(python3 -I "$HERE/lib/questions.py" --bash)" || die "harness/azure/setup-questions.json is not valid (python3 -I harness/azure/lib/questions.py --check)"
 eval "$QUESTIONS_BASH"
 # shellcheck source=/dev/null
@@ -124,5 +138,5 @@ for f in "$HERE"/steps/*.sh; do
 done
 
 TMPFILES=""
-trap 'rc=$?; rm -f $TMPFILES; [ "$rc" = 0 ] || escalation_notice; exit $rc' EXIT
+trap 'rc=$?; rm -f $TMPFILES; exit $rc' EXIT
 dispatch "$COMMAND" "$TARGET"

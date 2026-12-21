@@ -132,7 +132,7 @@ step_estate_vpn_plan() {
   say " rules           9 deployed (alert-$STEM-v*), $n on: ${on:-none}"
   say " routing         V-3b and V-6b page; the others e-mail (notify group)"
   if [ "$src" = entra-signin ] && [ "$(get ENTRA_SIGNIN_LOGS)" != yes ]; then
-    vpn_refuse "entra-signin needs SigninLogs in the workspace: set ENTRA_SIGNIN_LOGS='yes' and run 'setup.sh logs' first (needs Entra ID P1; VPN.md 'Do we have Entra ID P1?')."
+    vpn_refuse "entra-signin needs SigninLogs in the workspace: set ENTRA_SIGNIN_LOGS='yes' and run 'setup.sh estate-logs' first (needs Entra ID P1; VPN.md 'Do we have Entra ID P1?')."
   fi
   if vpn_forwarder "$src"; then
     say " forwarder rule  $(vpn_dcr_name) (table $(vpn_table "$src"); keeps VPN, user and system events only)"

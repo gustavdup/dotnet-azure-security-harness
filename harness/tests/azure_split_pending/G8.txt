@@ -1,3 +1,0 @@
-# Pending G0's setup-questions.json changes for the VPN kit (b340-notes-G8.md, "For G0"). Owner: G0 (or the coordinator).
-test_340_questions.py::test_every_key_the_setup_code_names_is_in_the_json_and_the_reverse  G0: add VPN_FORWARDER_MACHINE, VPN_FORWARDER_ASSOCIATED (and VPN_OPTIONAL_RULES) to setup-questions.json
-test_340_vpn.py::test_vpn_keys_survive_save_and_load_with_the_real_config_code  G0: VPN_OPTIONAL_RULES, VPN_FORWARDER_MACHINE, VPN_FORWARDER_ASSOCIATED missing from setup-questions.json; VPN_ALLOWED_COUNTRIES pattern must take country names

@@ -1,8 +1,7 @@
-# stack-manifest.yml for the harness repo itself (3.3.1, K2). Before 3.3.1 the harness repo ran its
-# advisory watch and EST-01 against the harness example (harness/github/advisory-watch/stack-manifest.yml,
-# which stays as the full example and the tests' stack). This copy is the example without the
-# FortiGate: the team does not run one. Add it back (from the example or
-# harness/templates/settings/stack-manifest.yml) with the real FortiOS version if that changes.
+# stack-manifest.yml for the harness repo itself. The advisory watch and EST-01 of the harness repo read
+# this file (before 3.3.1 they read harness/github/advisory-watch/stack-manifest.yml, which stays as
+# the full example and the tests' stack). The team runs a FortiGate and patches FortiOS itself, so
+# fortigate-vpn is listed (managed_by: team, scope: estate); set its version to the installed FortiOS.
 # The harness repo is the estate owner by default (config.yml estate_owner_repo empty), so the
 # scope: estate components below are tracked here, once for the estate.
 #
@@ -149,6 +148,25 @@ components:
       products: [Microsoft Entra ID, Azure Active Directory]
       product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
       keywords: ["Entra ID", "Azure AD", "Azure Active Directory"]
+
+  - id: fortigate-vpn
+    name: FortiGate firewall and SSL VPN (FortiOS)
+    vendor: Fortinet
+    product: FortiOS
+    version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
+    internet_facing: true
+    owner: "<network-owner>"
+    managed_by: team
+    scope: estate
+    kev_canary: [CVE-2018-13379]   # KEV "FortiOS" SSL VPN path traversal
+    match:
+      vendors: [Fortinet]
+      products: [FortiOS, FortiGate]
+      product_patterns: ['\bFortiOS\b']   # also catches KEV "FortiOS and FortiProxy"
+      kev_product_patterns: ['\bFortiGate\b']
+      cpe: ["fortinet:fortios"]
+      # "SSL-VPN" alone matched SonicWall entries in the smoke run, so it is not a keyword.
+      keywords: ["FortiOS", "FortiGate"]
 
   - id: github-actions
     name: GitHub Actions (hosted runners, workflows)

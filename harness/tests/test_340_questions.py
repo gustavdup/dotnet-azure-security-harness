@@ -76,19 +76,19 @@ def test_owner_decisions_are_in_the_keys():
     for src in ("entra-signin", "fortigate-syslog"):
         assert re.search(KEYS["VPN_LOG_SOURCE"]["pattern"], src)
     assert "Dashboard > Status" in KEYS["FORTIOS_VERSION"]["help"] and re.search(KEYS["FORTIOS_VERSION"]["pattern"], "")  # D11 optional
-    assert KEYS["ESTATE_REPO"]["step"] == "estate-reader"
+    assert KEYS["ESTATE_REPO"]["step"] == "core-reader"
     assert "one-time confirmation code" in KEYS["EMAILS"]["help"] and "30 minutes" in KEYS["EMAILS"]["help"]   # group V
-    assert KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["step"] == "logs" and KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["ask"] == "recorded"
+    assert KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["step"] == "estate-logs" and KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["ask"] == "recorded"
 
 
 def test_steps_run_order_and_needs():
     ids = [s["id"] for s in DOC["steps"]]
-    assert DOC["run_order"] == ["env", "notify", "logs", "github-alerts", "github-dashboards", "estate-alerts", "estate-dashboard"]  # D2
-    for s in ("estate-vpn", "estate-reader", "upgrade", "add-repo", "migrate", "teardown", "status", "doctor", "access"):
+    assert DOC["run_order"] == ["core", "notify", "estate-logs", "github-alerts", "github-dashboards", "estate-alerts", "estate-dashboard"]  # D2
+    for s in ("estate-vpn", "core-reader", "upgrade", "add-repo", "migrate", "teardown", "status", "doctor", "access"):
         assert s in ids
     parts = {s["id"]: s["part"] for s in DOC["steps"]}
-    assert parts["env"] == parts["notify"] == "core" and parts["github-alerts"] == parts["github-dashboards"] == "github"
-    assert {parts[s] for s in ("logs", "estate-alerts", "estate-dashboard", "estate-vpn")} == {"estate"}
+    assert parts["core"] == parts["notify"] == parts["core-reader"] == "core" and parts["github-alerts"] == parts["github-dashboards"] == "github"
+    assert {parts[s] for s in ("estate-logs", "estate-alerts", "estate-dashboard", "estate-vpn")} == {"estate"}
 
 
 def test_steps_that_write_w4_resources_say_they_page():
@@ -127,7 +127,7 @@ def test_bash_output_is_eval_safe_and_complete():
     assert r.returncode == 0, r.stderr
     keys, order, re_dash, needs = r.stdout.splitlines()[:4]
     assert "TEAMS_WEBHOOK_URL" not in keys.split() and "ESTATE_REPO" in keys.split()
-    assert order.split() == DOC["run_order"] and re_dash == KEYS["DASHBOARD_NAME"]["pattern"] and needs == "env notify"
+    assert order.split() == DOC["run_order"] and re_dash == KEYS["DASHBOARD_NAME"]["pattern"] and needs == "core notify"
 
 
 def test_revision_hashes_are_current_at_release():
@@ -166,15 +166,29 @@ def test_a_broken_file_is_refused(tmp_path, monkeypatch):
 def test_fortigate_onboarding_keys_are_gated_and_name_where_they_go():
     """Owner (21 Dec): FortiGate settings are part of onboarding, asked only for a team that runs one."""
     assert KEYS["USES_FORTIGATE"]["ask"] == "always" and KEYS["USES_FORTIGATE"]["default"] == "no"
+    assert KEYS["USES_FORTIGATE"]["step"] == "common"          # asked in every first install
+    for kid in ("FORTIOS_VERSION", "FORTIGATE_OWNER"):
+        assert KEYS[kid]["step"] == "common" and KEYS[kid]["ask"] == "always"
     for kid in ("FORTIOS_VERSION", "FORTIGATE_OWNER", "FORTIGATE_BACKUP_STORAGE_ACCOUNT", "FORTIGATE_BACKUP_CONTAINER",
-                "FORTIGATE_BACKUP_FOLDER", "VPN_LOG_SOURCE", "VPN_ALLOWED_COUNTRIES"):
+                "FORTIGATE_BACKUP_PREFIX", "VPN_LOG_SOURCE", "VPN_ALLOWED_COUNTRIES"):
         assert KEYS[kid]["when"] == "USES_FORTIGATE=yes", kid
     where = {k: {t["target"] for t in KEYS[k]["targets"]} for k in KEYS}
     assert "stack-manifest" in where["FORTIOS_VERSION"] and "stack-manifest" in where["FORTIGATE_OWNER"]
-    for k in ("FORTIGATE_BACKUP_STORAGE_ACCOUNT", "FORTIGATE_BACKUP_CONTAINER", "FORTIGATE_BACKUP_FOLDER"):
+    for k in ("FORTIGATE_BACKUP_STORAGE_ACCOUNT", "FORTIGATE_BACKUP_CONTAINER", "FORTIGATE_BACKUP_PREFIX"):
         assert "estate.yml" in where[k]
+    # the field names estate.yml already uses (harness/config/estate.yml fortigate_diff)
+    import yaml
+    est = yaml.safe_load((ROOT / "harness" / "config" / "estate.yml").read_text())
+    fd = next(v for k, v in est.items() if k == "fortigate_diff") if "fortigate_diff" in est else None
+    fields = {t["field"] for k in KEYS.values() for t in k["targets"] if t.get("section") == "fortigate_diff"}
+    if fd is not None:
+        assert fields <= set(fd), fields - set(fd)
+    assert "enabled" in fields and KEYS["FORTIGATE_BACKUP_CONTAINER"]["default"] == "fortigate-backups"
+    v = next(t for t in KEYS["FORTIOS_VERSION"]["targets"] if t["target"] == "stack-manifest")
+    assert v["empty_value"] == "unknown"
     assert "automation stitch" in KEYS["FORTIGATE_BACKUP_STORAGE_ACCOUNT"]["help"]
     assert set(DOC["targets"]) == {"setup.env", "stack-manifest", "estate.yml"}
+    assert "questions" not in DOC   # one definition per question: the keys
     for k in DOC["keys"]:
         assert k["targets"] or not k["saved"], k["id"]
 
@@ -192,4 +206,46 @@ echo "VPN=[$(get VPN_LOG_SOURCE)]"
 """
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert ("VPN=[none]" in r.stdout) is asked and ("VPN=[]" in r.stdout) is (not asked)
+    assert "VPN=[none]" in r.stdout   # asked when open; a closed gate still writes the default
+
+
+@pytest.mark.parametrize("kid", sorted(k for k, v in KEYS.items() if v["ask"] in ("always", "advanced")))
+def test_every_asked_default_matches_its_pattern(kid):
+    k = KEYS[kid]
+    d = k["default"]
+    if d.startswith("="):
+        d = KEYS[d[1:]]["default"]
+    if d == "" and (k["step"] == "place" or k["default_from"]):
+        return   # placement keys and looked-up defaults: no fixed default, an answer is required
+    assert re.search(k["pattern"], d), (kid, d)
+
+
+def test_every_step_has_why_by_hand_and_tools():
+    for s in DOC["steps"]:
+        assert s["why"], s["id"]
+        if s["kind"] == "step":
+            assert s["by_hand"] and all(b["text"] for b in s["by_hand"]), s["id"]
+        assert set(s["tools"]) <= {"az", "gh"}
+
+
+def test_command_strings_name_their_target():
+    C = {s["id"]: s["commands"] for s in DOC["steps"]}
+    assert "OWNER/REPO" in C["add-repo"]["apply"] and "github|harness|all" in C["teardown"]["apply"]
+    assert C["access"]["apply"].endswith("access snapshot") and C["access"]["check"].endswith("access check")
+    for s in DOC["steps"]:
+        if s["id"] in ("upgrade", "migrate"):
+            assert s["pages_w4"]
+        for v in s["commands"].values():
+            assert not v or v.startswith("harness/azure/setup.sh ")
+
+
+def test_step_names_folder_and_deployment_agree():
+    S = {s["id"]: s for s in DOC["steps"]}
+    assert S["core"]["deployment"] == "harness-core" and S["core"]["template_files"][0].startswith("harness/azure/core/")
+    for s in DOC["steps"]:
+        if s["kind"] == "step" and s["part"] in ("github", "estate"):
+            assert s["id"].startswith(s["part"] + "-"), s["id"]
+        if s["deployment"]:
+            assert s["deployment"] == "harness-" + s["id"], s["id"]
+    for d in DOC["dashboards"]:
+        assert d["file"].endswith("/" + d["key"] + ".json")

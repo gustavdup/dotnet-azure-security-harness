@@ -55,9 +55,9 @@ Entra sends `SigninLogs` to a workspace only with Entra ID P1 or P2. Any of thes
   `az rest --method get --url https://graph.microsoft.com/v1.0/subscribedSkus --query "value[].skuPartNumber" -o tsv`.
   `AAD_PREMIUM` is P1, `AAD_PREMIUM_P2` is P2; bundles such as `SPB`, `SPE_E3`, `SPE_E5`, `EMS`
   and `EMSPREMIUM` include P1.
-- The `logs` step itself: with `ENTRA_SIGNIN_LOGS='yes'` on a Free tenant, Azure refuses the export.
+- The `estate-logs` step itself: with `ENTRA_SIGNIN_LOGS='yes'` on a Free tenant, Azure refuses the export.
 
-Both yes: set `VPN_LOG_SOURCE='entra-signin'`, `ENTRA_SIGNIN_LOGS='yes'`, run `setup.sh logs`, then
+Both yes: set `VPN_LOG_SOURCE='entra-signin'`, `ENTRA_SIGNIN_LOGS='yes'`, run `setup.sh estate-logs`, then
 `setup.sh estate-vpn`. Either no: use the forwarder.
 
 Also note the FortiOS version (the advisory watch uses it, decision D11): FortiGate GUI,

@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Sourced by harness/azure/setup.sh (3.4.0). The 3.3.1 full run, kept while the 3.4.0 steps are built: each step group moves its part into steps/<id>.sh; G10 deletes this file.
+# NOT sourced (3.4.0: no fallback to the 3.3.1 flow). The 3.3.1 full run, kept only as the source each
+# step group ports from into steps/<id>.sh. G10 deletes this file.
 # Moved from setup.sh byte for byte unless a comment says otherwise; no code runs at source time
 # except plain assignments.
 

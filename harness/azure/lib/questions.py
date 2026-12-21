@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Reads harness/azure/setup-questions.json, the one definition of the Azure setup's steps, keys,
-questions and rule lists (3.4.0, decision D13), and emits what each consumer needs:
+settings and rule lists (3.4.0, decision D13), and emits what each consumer needs:
 
   questions.py --bash               shell assignments for setup.sh (eval'd once at start; bash 3.2 safe)
   questions.py --example            the text of setup.env.example
@@ -28,9 +28,9 @@ ASK = ("always", "advanced", "never", "recorded")
 SENSITIVE = ("no", "contact", "secret")
 PARTS = ("core", "github", "estate", "")
 KEY_FIELDS = ("id", "step", "ask", "question", "help", "pattern", "check_on_load", "default", "sensitive", "saved",
-              "valid", "invalid", "example", "comment", "targets", "when")
-STEP_FIELDS = ("id", "number", "part", "kind", "optional", "title", "what", "needs", "roles", "deployment",
-               "template_files", "revision", "template_hash", "commands", "by_hand", "side_effects")
+              "valid", "invalid", "example", "comment", "targets", "when", "default_from")
+STEP_FIELDS = ("id", "number", "part", "kind", "optional", "title", "what", "why", "needs", "roles", "deployment",
+               "template_files", "revision", "template_hash", "commands", "by_hand", "side_effects", "pages_w4", "tools")
 
 
 def load(path: Path = FILE) -> dict:
@@ -57,6 +57,8 @@ def problems(doc: dict) -> list[str]:
         for n in s.get("needs") or []:
             if n not in ids:
                 out.append(f"step {s['id']}: needs unknown step {n}")
+        if s.get("kind") == "step" and not (s.get("why") and s.get("by_hand")):
+            out.append(f"step {s.get('id')}: why and by_hand are needed (the guide's do-it-myself path)")
         if not re.fullmatch(r"[a-z][a-z-]*", s.get("id") or ""):
             out.append(f"step id {s.get('id')!r}: lower case letters and '-' only")
     for r in doc.get("run_order") or []:
@@ -66,7 +68,7 @@ def problems(doc: dict) -> list[str]:
     kids = [k.get("id") for k in keys]
     if len(kids) != len(set(kids)):
         out.append("duplicate key id")
-    step_ids = set(ids) | {"common"}
+    step_ids = set(ids) | {"common", "place"}   # place: subscription, group, region, workspace (collect_place)
     for k in keys:
         kid = k.get("id")
         miss = [f for f in KEY_FIELDS if f not in k]
@@ -140,7 +142,7 @@ def bash(doc: dict) -> str:
         i = k["id"]
         lines += [f"KRE_{i}={sq(k['pattern'])}", f"KQ_{i}={sq(k['question'])}", f"KHELP_{i}={sq(k['help'])}",
                   f"KDEF_{i}={sq(k['default'])}", f"KSTEP_{i}={sq(k['step'])}", f"KASK_{i}={sq(k['ask'])}",
-                  f"KWHEN_{i}={sq(k['when'])}"]
+                  f"KWHEN_{i}={sq(k['when'])}", f"KFROM_{i}={sq(k['default_from'])}"]
     steps = doc["steps"]
     lines += [f"STEPS_RUN_ORDER={sq(' '.join(doc['run_order']))}",
               f"STEPS_ALL={sq(' '.join(s['id'] for s in steps if s['kind'] == 'step'))}",
@@ -151,7 +153,7 @@ def bash(doc: dict) -> str:
         lines += [f"SPART_{f}={sq(s['part'])}", f"SNEEDS_{f}={sq(' '.join(s['needs']))}", f"SDEPLOY_{f}={sq(s['deployment'])}",
                   f"SREV_{f}={sq(s['revision'])}", f"STITLE_{f}={sq(s['title'])}", f"SWHAT_{f}={sq(s['what'])}",
                   f"SPAGES_{f}={sq('yes' if s.get('pages_w4') else 'no')}",
-                  f"SSIDE_{f}={sq(chr(10).join(s['side_effects']))}"]
+                  f"SSIDE_{f}={sq(chr(10).join(s['side_effects']))}", f"STOOLS_{f}={sq(' '.join(s['tools']))}"]
     for part, names in doc["rules"].items():
         lines.append(f"RULES_{part.upper()}={sq(' '.join(names))}")
     for d in doc["dashboards"]:

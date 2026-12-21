@@ -1,0 +1,6 @@
+# Pending for G6 (split from G0 commit 2: dispatcher, lib/ split, removed flags, D1 names). Strict xfail:
+# G6 deletes a line when it ports or deletes the test.
+test_fix330_F_alert_rules.py::test_setup_counts_and_retires_the_silent_rules  G6: reads setup.sh as text; use test_fix330_F_setup.setup_text()
+# Added by G0 commit 3 (no fallback to the 3.3.1 flow).
+test_layout.py::test_setup_cost_counts_only_the_rules_it_deploys  G6: runs the 3.3.1 full flow (rule set); port to github-alerts
+test_layout.py::test_setup_removes_rules_that_can_never_fire  G6: runs the 3.3.1 full flow (rule set); port to github-alerts
