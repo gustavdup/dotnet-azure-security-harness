@@ -25,13 +25,21 @@ def ago(**kw):
     return (NOW - timedelta(**kw)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# A log search alert scans at most 2 days, even when its query says ago(7d) (Azure Monitor, "Create
+# log search alert rules", Override query time range). A datatable is not clipped, so the source
+# shims below drop older rows themselves: a plant must not pass here and fire live (3.3.1, K3).
+ALERT_SCAN_HOURS = 48
+
+
 class Tree:
     def __init__(self, root, ws, sub, expected=(), daily=()):
         self.src = open(f"{root}/harness/azure/results/main.bicep").read()
+        self.alerts = open(f"{root}/harness/azure/alerts/main.bicep").read()
         self.cols = re.findall(r"\{ name: '(\w+)', type: '(\w+)' \}", self.src.split("var columns = [")[1].split("\n]")[0])
         self.ws, self.sub = ws, sub
         self.expected, self.daily = list(expected), list(daily)
         self.rules = self._rules()
+        self.rules.update(self._silent_rules())
 
     def _sub(self, q):
         table, freq, overlap = "HarnessResults_CL", 15, 5
@@ -55,6 +63,22 @@ class Tree:
             out[m.group(1)] = self._sub(m.group(2))
         return out
 
+    def _silent_rules(self):
+        """W-4b and W-4c from alerts/main.bicep, the hours at their parameter defaults."""
+        block = self.alerts.split("var silentRules = [")[1].split("\n]")[0]
+        out = {}
+        for m in re.finditer(r"suffix: '([^']+)'.*?query: '(.*?)'\n", block, re.S):
+            q = re.sub(r"\$\{(\w+)\}", lambda x: re.search(rf"param {x.group(1)} int = (\d+)", self.alerts).group(1), m.group(2))
+            assert "${" not in q, q
+            out[m.group(1)] = q
+        return out
+
+    @staticmethod
+    def source_shim(table, hours_ago):
+        """`let <table>` with one row per age in hours; rows the live rule cannot see are dropped."""
+        seen = [h for h in hours_ago if h <= ALERT_SCAN_HOURS]
+        return f"let {table} = datatable(TimeGenerated:datetime)[{', '.join(f'datetime({ago(hours=h)})' for h in seen)}];\n"
+
     def shim(self, rows):
         head = ", ".join(f"{n}:{KT[t]}" for n, t in self.cols)
 
@@ -65,8 +89,8 @@ class Tree:
         body = ", ".join(", ".join(lit(r.get(n), t) for n, t in self.cols) for r in rows)
         return f"let HarnessResults_CL = datatable({head})[{body}];\n"
 
-    def run(self, rule, rows):
-        q = self.shim(rows) + self.rules[rule]
+    def run(self, rule, rows, prefix=None):
+        q = (self.shim(rows) if prefix is None else prefix) + self.rules[rule]
         p = subprocess.run(["az", "monitor", "log-analytics", "query", "--subscription", self.sub, "-w", self.ws,
                             "--analytics-query", q, "-o", "json"], capture_output=True, text=True)
         if p.returncode != 0:
@@ -123,6 +147,20 @@ def main() -> int:
           [("o/a", "workflow_run"), ("o/b", "security_pr"), ("o/b", "workflow_run")])
     judge("C-R2 control: every marker PASS or WARN (partial run) within 26 h", "collector-missed",
           fresh + [marker(r, s, 3, o) for r in ("o/a", "o/b") for s, o in (("security_pr", "PASS"), ("workflow_run", "WARN"))], [])
+
+    # 3.3.1 (K3): W-4b and W-4c. The live rule sees 48 hours at most, so a row 30 h old keeps it
+    # quiet and a row 3 or 8 days old does not: a tenant quiet for more than 2 days alerts. That is
+    # the known false alarm; telling quiet from a broken export needs a heartbeat (README).
+    for rule, table, item in (("w4b-entra-audit-log-silent", "AuditLogs", "W-4b"),
+                              ("w4c-activity-log-silent", "AzureActivity", "W-4c")):
+        for name, ages, fires in ((f"P-K3 {item}: last {table} row 8 days ago (export gone)", [192], True),
+                                  (f"C-K3 {item} control: a {table} row 30 h ago, no alert", [30, 200], False)):
+            r = t.run(rule, [], prefix=t.source_shim(table, ages))
+            if isinstance(r, str):
+                rows.append((name, "ERROR", r))
+                continue
+            ok = (len(r) == 1) if fires else (r == [])
+            rows.append((name, ("BLOCKED" if ok else "BYPASSED") if fires else ("OK" if ok else "WRONG"), f"rows: {r}"[:300]))
 
     for row in rows:
         print("\t".join(row))
