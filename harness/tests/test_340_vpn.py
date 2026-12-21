@@ -419,3 +419,29 @@ def test_no_dashes_in_g8_files():
     for f in FILES:
         text = f.read_text()
         assert "\u2014" not in text and "\u2013" not in text, f
+
+
+def test_vpn_keys_survive_save_and_load_with_the_real_config_code(tmp_path):
+    """The forwarder association must be remembered, or a later switch cannot remove it. Needs the
+    keys in setup-questions.json (G0's file): pending until then (azure_split_pending/G8.txt)."""
+    vm = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd-1"
+    azure = ROOT / "harness" / "azure"
+    script = f'''
+set -euo pipefail
+YES=1; DRY=0; CONFIG_GIVEN=1
+eval "$(python3 '{azure}/lib/questions.py' --bash)"
+source '{azure}/lib/common.sh'
+CONFIG='{tmp_path}/setup.env'
+put VPN_LOG_SOURCE fortigate-syslog; put VPN_FORWARDER_MACHINE '{vm}'; put VPN_FORWARDER_ASSOCIATED '{vm}'
+put VPN_OPTIONAL_RULES out-of-hours; put VPN_ALLOWED_COUNTRIES 'United States'
+save_config
+unset CFG_VPN_LOG_SOURCE CFG_VPN_FORWARDER_MACHINE CFG_VPN_FORWARDER_ASSOCIATED CFG_VPN_OPTIONAL_RULES CFG_VPN_ALLOWED_COUNTRIES
+load_config "$CONFIG"
+for k in VPN_LOG_SOURCE VPN_FORWARDER_MACHINE VPN_FORWARDER_ASSOCIATED VPN_OPTIONAL_RULES VPN_ALLOWED_COUNTRIES; do
+  printf '%s=%s\\n' "$k" "$(get "$k")"
+done
+'''
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert f"VPN_FORWARDER_ASSOCIATED={vm}" in p.stdout and f"VPN_FORWARDER_MACHINE={vm}" in p.stdout
+    assert "VPN_OPTIONAL_RULES=out-of-hours" in p.stdout and "VPN_ALLOWED_COUNTRIES=United States" in p.stdout
