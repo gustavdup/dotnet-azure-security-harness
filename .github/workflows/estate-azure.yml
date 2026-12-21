@@ -112,9 +112,9 @@ jobs:
       - name: EST-05 deployed runtime and hash (optional)
         if: always()
         env:
-          # Deployments read on the repos in estate.yml repos:, under the name the harness readers
-          # take first (whitespace removed); the job token reads only this repo.
-          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_DEPLOYMENTS_TOKEN }}
+          # Deployments read on the repos in estate.yml repos:, under its own name (the name
+          # harnesslib.tokens reads for EST-05, whitespace removed); the job token reads only this repo.
+          ESTATE_DEPLOYMENTS_TOKEN: ${{ secrets.ESTATE_DEPLOYMENTS_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib estate EST-05
       - name: EST-08 log exports in place and sending

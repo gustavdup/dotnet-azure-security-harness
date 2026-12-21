@@ -589,7 +589,7 @@ same names); it stops and names it.
 | `ADVISORY_WATCH_HEARTBEAT_URL` | `harness-main` | Heartbeat of the repo watch | Optional |
 | `BASELINE_TOKEN` | `harness-main` (or a repo secret) | The nightly's reader token: GH-BASELINE, GH-ACCESS, EST-07 | Recommended (without it parts show ERROR) |
 | `ESTATE_READER_TOKEN` | `harness-main` | A separate token for the alerts read (EST-07) | Optional |
-| `ESTATE_GITHUB_TOKEN` | Harness repo | GH-ORG and EST-09 | For those checks |
+| `ESTATE_GITHUB_TOKEN` | Environment `harness-main`, harness repo | GH-ORG and EST-09 | For those checks |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Environment `harness-estate`, harness repo | EST-05 (Deployments: read) | For EST-05 |
 | `ESTATE_GITHUB_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-github` | Optional |
 | `ESTATE_AZURE_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-azure` | Optional |

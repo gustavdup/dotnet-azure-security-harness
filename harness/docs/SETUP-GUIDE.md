@@ -1376,8 +1376,8 @@ the `estate-jobs-missed` rule at the next `github-alerts` or `upgrade`.
   (or a custom role with `microsoft.aadiam/diagnosticSettings/read`), and removes the elevation.
   Setup never assigns it under `--yes`. Until it exists, EST-08 reports its Entra half as
   NOT_CONFIGURED with this fix, never FAIL.
-- Set the secret `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` (EST-05) and the repo
-  secret `ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09): Appendix B.
+- Set the secret `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` (EST-05) and the secret
+  `ESTATE_GITHUB_TOKEN` on environment `harness-main` (GH-ORG, EST-09): Appendix B.
 
 **Check:** the step ends with an access check: every role it added with its scope (OK or MISSING),
 roles it did not add (EXTRA), the Entra role (OK or WARN), and the temporary rights to remove.
@@ -2103,7 +2103,7 @@ Part 5, Fire drill
 | `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`, `ESTATE_WATCH_HEARTBEAT_URL` | Secrets | Harness repo | Optional | `estate-github`, `estate-azure`, `estate-watch` (one each, so one job's ping never keeps another's monitor green) | `https://heartbeat.uptimerobot.com/...` |
 | `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
-| `ESTATE_GITHUB_TOKEN` | Secret | Harness repo | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
+| `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 

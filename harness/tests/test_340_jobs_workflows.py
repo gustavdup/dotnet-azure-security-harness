@@ -159,15 +159,16 @@ def test_every_job_with_an_oidc_token_names_its_environment(name):
 
 
 def test_estate_secrets_reach_only_the_steps_that_need_them():
-    """The estate tokens go to one or two steps each, under the reader name harnesslib takes first
-    (ESTATE_READER_TOKEN); the harness repo's own per-repo reader secrets never reach an estate job."""
+    """The estate tokens go to one or two steps each, under their own name (the name harnesslib.tokens
+    reads for those checks); the harness repo's own per-repo reader secrets never reach an estate job."""
     seen = {}
     for name in ESTATE + REPO_JOBS:
         for jid, s in _all_steps(name):
             for secret in ("ESTATE_GITHUB_TOKEN", "ESTATE_DEPLOYMENTS_TOKEN"):
                 if f"secrets.{secret}" in yaml.safe_dump(s):
                     seen.setdefault(secret, []).append((name, jid, s.get("name")))
-                    assert s["env"]["ESTATE_READER_TOKEN"] == f"${{{{ secrets.{secret} }}}}"
+                    assert s["env"][secret] == f"${{{{ secrets.{secret} }}}}"
+                    assert "ESTATE_READER_TOKEN" not in s["env"]
     assert sorted(seen["ESTATE_GITHUB_TOKEN"]) == [
         ("estate-github.yml", "estate", "EST-09 every estate component a product repo lists is in this repo's manifest"),
         ("estate-github.yml", "estate", "GH-ORG organisation members, owners, settings and apps")]
@@ -416,3 +417,29 @@ def test_harness_repo_estate_settings_hold_the_estate_sections():
     assert exports == {"subscription_setting": "", "entra_max_silent_days": 7, "activity_max_silent_days": 3}
     assert data["fortigate_diff"]["enabled"] is False and data["deployed_runtime"]["enabled"] is False
     assert data["fortigate_diff"]["approved_changes_dir"] == ".harness/fortigate-approved-changes"
+
+
+def test_every_estate_token_step_reaches_its_check_through_tokens_pick():
+    """The workflow env names and harnesslib.tokens.ORDER can never drift apart again (3.4.0 B1): for
+    each step that gets an estate secret, the step's env (with a fake value per secret and the job
+    token) goes through tokens.pick for the check the step runs, and pick must choose the secret,
+    not the job token."""
+    import sys
+    sys.path.insert(0, str(ROOT / "harness" / "lib"))
+    from harnesslib import tokens
+    seen = set()
+    for name in ESTATE:
+        for jid, s in _all_steps(name):
+            env = s.get("env") or {}
+            secrets = {k: v for k, v in env.items() if "secrets.ESTATE_" in str(v) and "TOKEN" in str(v)}
+            if not secrets:
+                continue
+            check = s["name"].split()[0]
+            assert check in tokens.ORDER, f"{name} step {s['name']!r}: {check} has no token order"
+            fake = {k: f"value-of-{k}" for k in secrets}
+            fake["GH_API_TOKEN"] = "the-job-token"
+            picked, tok = tokens.pick(fake, check)
+            assert picked != tokens.JOB_TOKEN, f"{name} {check}: env {sorted(secrets)} is never read (order {tokens.ORDER[check]})"
+            assert tok == f"value-of-{picked}"
+            seen.add(check)
+    assert seen == {"GH-ORG", "EST-09", "EST-05"}

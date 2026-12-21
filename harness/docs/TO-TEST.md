@@ -54,6 +54,7 @@ Updated for 3.4.0 (December 2026). The 3.4.0 split was proven read-only by group
 | 33 | **`HarnessSignin()` created before the VPN rules** | A rule saved in the same deployment as the function it calls can fail on a fresh workspace if the function has not propagated | On a new workspace: `setup.sh estate-vpn` once; if a rule fails, re-run and record the wait needed |
 | 34 | **A fresh 3.4.0 install** (`setup.sh plan all`, `all`) | Unit tests and dry runs; the live fresh install is part of the release work | `setup.sh doctor`, `plan all`, `all`, `status`; then `harness/validate/live/azure.sh --read-only --expect-estate --estate-repo OWNER/HARNESS` passes A8 and A3 |
 | 35 | **The local setup guide and the Claude skill end to end** | Built and unit tested; not used by a new person on a fresh install | Set up a throwaway group once with `harness/setup-guide/index.html` and once with `/harness-setup`; note every unclear step |
+| 36 | **FortiGate administrator login address (V-6b)** | The parser takes the address from `remip`, then `srcip`, then `ui="https(...)"` per the FortiOS log reference; no real FortiGate line was read | On the team's FortiGate: log in to the admin GUI from an allowed country, then `HarnessSignin() | where Service == "firewall-admin" | take 5` shows `SrcIp` and `Country`; run `vpn_kql.py` (P-V6b-RAW and C-V6b-RAW) on the live workspace |
 
 ## Proven since the first list
 

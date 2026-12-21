@@ -226,7 +226,8 @@ def rule_plants():
 
 
 def parser_plants():
-    """(name, source, forwarder table, app, shim, expected rows as (User, Result, Service)) for each parser."""
+    """(name, source, forwarder table, app, shim, expected rows as (User, Result, Service[, SrcIp])) for each
+    parser. A 4-tuple also checks the address the parser took (the FortiGate legs)."""
     t = ago(minutes=5)
     sig_cols = [("TimeGenerated", "datetime"), ("UserPrincipalName", "string"), ("IPAddress", "string"),
                 ("ResultType", "string"), ("ResultDescription", "string"), ("AppDisplayName", "string"),
@@ -265,8 +266,14 @@ def parser_plants():
            'level="information" action="tunnel-up" tunneltype="ssl-tunnel" remip=198.51.100.95 user="Alice" msg="SSL tunnel established"'),
         sl('logid="0101039426" type="event" subtype="vpn" action="ssl-login-fail" remip=203.0.113.95 user="bob" '
            'reason="sslvpn_login_permission_denied" msg="SSL user failed to logged in"'),
-        sl('logid="0100032002" type="event" subtype="system" action="login" status="failed" user="fwadmin" '
-           'srcip=203.0.113.96 remip=203.0.113.96 reason="passwd_invalid" msg="Administrator fwadmin login failed"'),
+        # FortiOS administrator login (32002): srcip= and ui="https(<address>)", no remip (FortiOS log reference).
+        sl('date=2026-01-01 time=10:01:00 devname="fw-1" devid="FGT00TEST" logid="0100032002" type="event" subtype="system" '
+           'level="alert" vd="root" logdesc="Admin login failed" sn="0" user="fwadmin" ui="https(203.0.113.96)" '
+           'method="https" srcip=203.0.113.96 dstip=192.0.2.1 action="login" status="failed" reason="passwd_invalid" '
+           'msg="Administrator fwadmin login failed from https(203.0.113.96) because of invalid password"'),
+        # The same without srcip: the address comes from ui=.
+        sl('logid="0100032001" type="event" subtype="system" level="information" user="fwadmin2" ui="ssh(203.0.113.97)" '
+           'method="ssh" action="login" status="success" msg="Administrator fwadmin2 logged in successfully from ssh(203.0.113.97)"'),
         sl('logid="0100040704" type="event" subtype="system" action="perf-stats" msg="Performance statistics"'),
         sl('logid="0000000013" type="traffic" subtype="forward" action="accept" srcip=192.0.2.6'),
     ]
@@ -280,11 +287,46 @@ def parser_plants():
           ("d@example.com", "success", "entra")]),
         ("PARSE-F1 FortiGate CEF (CommonSecurityLog)", "fortigate-syslog", "CommonSecurityLog", "",
          f"let CommonSecurityLog = {datatable(cef_cols, cef_rows)};\n",
-         [("alice", "success", "vpn"), ("bob", "failure", "vpn"), ("fwadmin", "success", "firewall-admin"), ("", "info", "heartbeat")]),
+         [("alice", "success", "vpn", "198.51.100.90"), ("bob", "failure", "vpn", "203.0.113.90"),
+          ("fwadmin", "success", "firewall-admin", "203.0.113.91"), ("", "info", "heartbeat", "")]),
         ("PARSE-F2 FortiGate plain syslog (Syslog)", "fortigate-syslog", "Syslog", "",
          f"let Syslog = {datatable(sl_cols, sl_rows)};\n",
-         [("alice", "success", "vpn"), ("bob", "failure", "vpn"), ("fwadmin", "failure", "firewall-admin"), ("", "info", "heartbeat")]),
+         [("alice", "success", "vpn", "198.51.100.95"), ("bob", "failure", "vpn", "203.0.113.95"),
+          ("fwadmin", "failure", "firewall-admin", "203.0.113.96"), ("fwadmin2", "success", "firewall-admin", "203.0.113.97"),
+          ("", "info", "heartbeat", "")]),
         ("PARSE-N1 source none: the stub returns no rows", "none", "CommonSecurityLog", "", "", []),
+    ]
+
+
+SYSLOG_COLS = [("TimeGenerated", "datetime"), ("SyslogMessage", "string")]
+ABROAD_PUBLIC_IP = "193.0.6.139"
+ALLOWED_PUBLIC_IP = "8.8.8.8"
+
+
+def admin_login_line(addr, status="success"):
+    """A FortiOS administrator login (32001 success / 32002 failure) as the FortiGate sends it over
+    syslog: the address is in srcip= and ui="https(...)", there is no remip."""
+    logid, level = ("0100032001", "information") if status == "success" else ("0100032002", "alert")
+    return (f'date=2026-01-01 time=10:02:00 devname="fw-1" devid="FGT00TEST" logid="{logid}" type="event" '
+            f'subtype="system" level="{level}" vd="root" logdesc="Admin login {"successful" if status == "success" else "failed"}" '
+            f'sn="0" user="fwadmin" ui="https({addr})" method="https" srcip={addr} dstip=192.0.2.1 action="login" '
+            f'status="{status}" msg="Administrator fwadmin logged in successfully from https({addr})"')
+
+
+def chain_plants():
+    """(name, forwarder table, Syslog rows, rule suffix, fires): raw syslog lines through the parser
+    into a rule. V-6b needs the country of the address, so the parser must find it in an admin login."""
+    t = ago(minutes=3)
+    row = lambda m: dict(TimeGenerated=t, SyslogMessage=m)  # noqa: E731
+    return [
+        # Documentation ranges (203.0.113.0/24) have no country in geo_info_from_ip_address, so these use
+        # well-known public service addresses: RIPE NCC (Netherlands) and Google DNS (United States,
+        # the allowed country in SETTINGS). If the workspace's geo data places them elsewhere, the
+        # result is WRONG/BYPASSED with the rows printed, never a silent pass.
+        ("P-V6b-RAW FortiGate admin login line from abroad (srcip, ui) pages", "Syslog",
+         [row(admin_login_line(ABROAD_PUBLIC_IP))], "v6b-firewall-admin-login-outside-countries", True),
+        ("C-V6b-RAW control: admin login line from an allowed country", "Syslog",
+         [row(admin_login_line(ALLOWED_PUBLIC_IP))], "v6b-firewall-admin-login-outside-countries", False),
     ]
 
 
@@ -318,8 +360,19 @@ def main() -> int:
         if isinstance(r, str):
             out.append((name, "ERROR", r))
             continue
-        got = sorted((x.get("User", ""), x.get("Result"), x.get("Service")) for x in r)
+        width = max((len(w) for w in want), default=3)
+        got = sorted((x.get("User", ""), x.get("Result"), x.get("Service"), x.get("SrcIp") or "")[:width] for x in r)
         out.append((name, "OK" if got == sorted(want) else "WRONG", f"got {got}"[:300]))
+    for name, tbl, rows, rule, fires in chain_plants():
+        # The raw FortiGate line goes through the real parser into the real rule (the parser takes the
+        # address, the rule needs its country).
+        r = t.query(f"let Syslog = {datatable(SYSLOG_COLS, rows)};\n"
+                    f"let HarnessSignin = () {{ {t.parser('fortigate-syslog', tbl)} }};\n" + t.rules[rule])
+        if isinstance(r, str):
+            out.append((name, "ERROR", r))
+            continue
+        ok = bool(r) if fires else r == []
+        out.append((name, ("BLOCKED" if ok else "BYPASSED") if fires else ("OK" if ok else "WRONG"), f"rows: {r}"[:300]))
     for row in out:
         print("\t".join(row))
     return 0 if all(s in ("BLOCKED", "OK") for _, s, _ in out) else 1
