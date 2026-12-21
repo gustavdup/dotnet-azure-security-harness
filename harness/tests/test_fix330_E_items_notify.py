@@ -28,7 +28,7 @@ def _notify(tmp_path, monkeypatch, body, schema="3"):
     for k in ("AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID", "AZURE_MONITOR_TOKEN", "TEAMS_WEBHOOK_URL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("HARNESS_AZURE_SCHEMA", schema)
-    code = cli.main(["notify", "--workflow", "advisory-watch", "--event", "schedule", "--archive", str(arch),
+    code = cli.main(["notify", "--workflow", "repo-watch", "--event", "schedule", "--archive", str(arch),
                      "--state", str(tmp_path / "state.json")])
     rec = arch / "records.jsonl"
     rows = [json.loads(x) for x in rec.read_text().splitlines()] if rec.exists() else []

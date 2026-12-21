@@ -182,7 +182,7 @@ prevent_self_review = false  # TEST REPO: only one reviewer exists
 wait_timer = 0
 
 [environments.harness-main]
-# Harness: scheduled and main-only jobs (notify, advisory-watch, nightly-estate). Holds the
+# Harness: scheduled and main-only jobs (notify, repo-watch, repo-nightly). Holds the
 # harness secrets and is the OIDC subject for the Azure Monitor identity. Main only, no
 # reviewers (scheduled runs cannot wait for a person).
 deploy_from = "default_branch"

@@ -15,6 +15,7 @@ live/azure.sh --read-only).
   P-U1 upgrade, estate rules installed               BYPASSED: an estate write BLOCKED: only the github part (and core,
                                                                                 notify when their revision rose)
   P-T1 teardown github, estate rule installed        BYPASSED: estate deleted  BLOCKED: estate rule kept
+       (STUB_RESOURCES rows: name|type|id|harness-install|harness-part, as steps/teardown.sh reads them)
 A step or command the tree does not build yet reports NOT_BUILT. A missing, skipped or NOT_BUILT result
 is never PASS: the script exits 1 unless every plant is BLOCKED and every control OK."""
 import re
@@ -178,7 +179,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # P-T1 (3.4.0, plan 2.6): teardown github keeps the estate part (an estate rule tagged harness-part=estate).
     p, calls, _ = S._run(d / "t1", ["teardown", "github", "--confirm-group", "rg-harness"], S.SELECTED,
-                         stub_env={"STUB_RESOURCES": estate_res + "|estate"})
+                         stub_env={"STUB_RESOURCES": estate_res + "|harness|estate"})  # install, part
     dels = [c for c in calls if c["tool"] == "az" and "delete" in c["argv"][:4] and any(ESTATE_RULE in x for x in c["argv"])]
     if not_built(p):
         record("P-T1", "NOT_BUILT", "command teardown is not built in this tree")

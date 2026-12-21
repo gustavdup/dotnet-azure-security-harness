@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by harness/azure/setup.sh (3.4.0). Activity Log and Entra exports (diagnostic settings) and the stale-rules guard.
+# Sourced by harness/azure/setup.sh (3.4.0). Activity Log and Entra exports (diagnostic settings) and the shared stale-rules helpers.
 # Moved from setup.sh byte for byte unless a comment says otherwise; no code runs at source time
 # except plain assignments.
 
@@ -136,60 +136,21 @@ resolve_exports() {
   # Another harness install in this subscription: its W-4 (subscription-wide AzureActivity, sev 0,
   # pages) fires when this deploy writes diagnostic settings, alert rules or action groups.
   OTHER_W4="$(other_w4)"
-  # Rules at the chosen frequency: W-6 and verdict failed on main (plus the open-finding rule); the 4 Entra rules (W-1, W-2, N-4,
-  # N-8) with the Entra export; the 4 AzureActivity rules (W-3, W-4, N-5, N-6) when the workspace
-  # receives the Activity Log; the escalation rule. Plus the four hourly missed-run rules at USD 0.50
-  # (advisory watch, nightly, a push to main with no gate result, a collector that sent no PASS marker) when they are on (otherwise they
-  # are created disabled and not counted).
-  nrules=$(( 2 + $( [ "$(get ESCALATION)" = yes ] && echo 1 || echo 0 ) + $( [ "$ENTRA_RULES" = yes ] && echo 4 || echo 0 ) \
-    + $( [ "$ACTIVITY_RULES" = yes ] && echo 4 || echo 0 ) ))
-  nmissed=$( [ "$(get MISSED_RUN_RULES)" = yes ] && echo 4 || echo 0 )
-  # 3.3.0 (I14): W-4b (no AuditLogs) and W-4c (no Activity Log) for 48 hours by default, hourly, with
-  # the Entra and the Activity Log rules.
-  nsilent=$(( $( [ "$ENTRA_RULES" = yes ] && echo 1 || echo 0 ) + $( [ "$ACTIVITY_RULES" = yes ] && echo 1 || echo 0 ) ))
-  # Security rules (3.2.0): the open-finding rule at the chosen frequency, two hourly overdue rules.
-  nsec=0; [ "$(get SECURITY_ALERT_RULES)" = yes ] && { nrules=$((nrules + 1)); nsec=2; }
-  TABLE_DAYS="$(get HARNESS_TABLE_RETENTION_DAYS)"; TABLE_DAYS="${TABLE_DAYS:-$(table_days_default)}"
-  case "$(get FREQUENCY_MINUTES)" in 5) per=1.50 ;; 10) per=1.00 ;; *) per=0.50 ;; esac
-  stale_rules
 }
 
 # Rules that can never fire are not deployed, and incremental deployments never delete them. When
-# such rules exist, an earlier run had the source: W-3, W-4, W-4c, N-5, N-6 the Activity Log, W-1,
-# W-2, W-4b, N-4, N-8 AuditLogs. That the source no longer reaches the workspace is exactly what
-# W-4c and W-4b report, so a routine re-run must not delete the detector (3.3.1, AZ-4): the plan is
-# refused and names the fix (restore the export) or the override, --remove-stale-rules, which
-# deletes them. Only when the settings could be read: an unreadable listing keeps them.
-stale_rules() {
-  STALE_IDS=""; STALE_NAMES=""; STALE_KEPT=""; STALE_PROBLEMS=""
-  local spec
-  if [ "$ACTIVITY_RULES" = no ]; then
-    if [ "$SUB_READ" = yes ]; then
-      FOUND_IDS=""; FOUND_NAMES=""
-      for spec in harness-w3-app-change-outside-pipeline:w3-app-changed-outside-pipeline harness-w4-diagnostic-settings-changed:w4-monitoring-changed \
-                  harness-n5-role-assignment:n5-role-assigned harness-n6-key-vault-access:n6-key-vault-access-changed \
-                  harness-w4c-activity-log-silent:w4c-activity-log-silent; do stale_one "$spec"; done
-      stale_family "the Activity Log no longer reaches $WS (no subscription diagnostic setting sends it there)" \
-        "ACTIVITY_LOG_EXPORT='yes', or restore the setting that sent it"
-    else STALE_KEPT="$STALE_KEPT W-3 W-4 W-4c N-5 N-6"; fi
-  fi
-  if [ "$ENTRA_RULES" = no ]; then
-    if [ "$ENTRA_READ" = yes ]; then
-      FOUND_IDS=""; FOUND_NAMES=""
-      for spec in harness-w1-priv-role-added:w1-privileged-role-added harness-w2-sp-credential-added:w2-app-credential-added \
-                  harness-n4-new-user-or-guest:n4-user-or-guest-added harness-n8-app-or-consent:n8-app-or-consent-added \
-                  harness-w4b-audit-logs-silent:w4b-entra-audit-log-silent; do stale_one "$spec"; done
-      stale_family "AuditLogs no longer reach $WS (no Entra diagnostic setting sends them there)" \
-        "ENTRA_EXPORT='yes', or restore the setting that sent them"
-    else STALE_KEPT="$STALE_KEPT W-1 W-2 W-4b N-4 N-8"; fi
-  fi
-}
-stale_one() {  # stale_one LEGACY:SUFFIX: the rule under either name, if it exists in the group
+# such rules exist, an earlier run had the source. That the source no longer reaches the workspace is
+# exactly what W-4c and W-4b report, so a routine re-run must not delete the detector (3.3.1, AZ-4):
+# the plan is refused and names the fix (restore the export) or the override, --remove-stale-rules.
+# 3.4.0: the guard is split by part. The Azure and Entra rules are checked by estate-alerts
+# (estate_stale_rules), W-4 by github-alerts (github_alerts_stale); the helpers below are shared.
+stale_one() {  # stale_one [OLD:]SUFFIX: the rule alert-<stem>-SUFFIX, if it exists in the group
+  # 3.4.0 (D5, no compatibility): only this install's name; the part before ":" (the name an install
+  # from before 3.2.0 used) is ignored.
   local n id
-  for n in "${1%%:*}" "alert-$STEM-${1#*:}"; do
-    id="$(printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "$n")" -v t="$(lc "$T_RULE")" 'tolower($1) == n && tolower($2) == t {print $3; exit}')"
-    [ -n "$id" ] && { FOUND_IDS="$FOUND_IDS $id"; FOUND_NAMES="$FOUND_NAMES $n"; }
-  done
+  n="alert-$STEM-${1#*:}"
+  id="$(printf '%s\n' "$RG_RESOURCES" | awk -F'\t' -v n="$(lc "$n")" -v t="$(lc "$T_RULE")" 'tolower($1) == n && tolower($2) == t {print $3; exit}')"
+  if [ -n "$id" ]; then FOUND_IDS="$FOUND_IDS $id"; FOUND_NAMES="$FOUND_NAMES $n"; fi
   return 0
 }
 stale_family() {  # stale_family WHAT FIX: the rules found by stale_one are deleted (override) or refused
@@ -211,10 +172,10 @@ stage_remove_stale() {
 }
 
 
-# Resource groups of other harness installs in this subscription (their W-4, old or new name). Moved from 3.3.1.
+# Resource groups of other harness installs in this subscription (their W-4). Moved from 3.3.1.
 other_w4() {
   az resource list $(S) --resource-type Microsoft.Insights/scheduledQueryRules \
-    --query "[?(name=='harness-w4-diagnostic-settings-changed' || ends_with(name, '-w4-monitoring-changed')) && resourceGroup!='$(get RESOURCE_GROUP)'].resourceGroup" \
+    --query "[?ends_with(name, '-w4-monitoring-changed') && resourceGroup!='$(get RESOURCE_GROUP)'].resourceGroup" \
     -o tsv 2>/dev/null | sort -u | tr '\n' ' ' || true
 }
 default_activity_log_export() {  # default_from of ACTIVITY_LOG_EXPORT: no when another install's W-4 watches this subscription

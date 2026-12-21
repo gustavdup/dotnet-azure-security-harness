@@ -143,6 +143,6 @@ step_core_check() {
   local v; v="$(var_get "$REPO" AZURE_MONITOR_DCR_ID)" || die "check: AZURE_MONITOR_DCR_ID on $REPO could not be read"
   [ "$v" = "$DCR_IMMUTABLE_ID" ] || die "check: AZURE_MONITOR_DCR_ID on $REPO is not this install's DCR"
   say "   core: DCR $DCR_NAME, variables on $REPO set (schema $(deployed_schema))"
-  say "   Next: run the nightly on $REPO (Actions > nightly-estate > Run workflow), then check its rows"
+  say "   Next: run the nightly on $REPO (Actions > Repo nightly check > Run workflow), then check its rows"
   say "   (harness/docs/SETUP-GUIDE.md 2.11)."
 }

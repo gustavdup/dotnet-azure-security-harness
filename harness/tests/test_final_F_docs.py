@@ -83,8 +83,8 @@ def _upload_names() -> set[str]:
 
 def test_every_run_archive_name_in_the_docs_is_uploaded():
     names = _upload_names()
-    assert {"harness-run-pr-gate-<run id>", "harness-run-nightly-estate-<run id>-<attempt>",
-            "harness-run-advisory-watch-<run id>-<attempt>"} <= names, names
+    assert {"harness-run-pr-gate-<run id>", "harness-run-repo-nightly-<run id>-<attempt>",
+            "harness-run-repo-watch-<run id>-<attempt>"} <= names, names
     bad = []
     for rel, text in _docs_text().items():
         for m in re.finditer(RUN_NAME, text):

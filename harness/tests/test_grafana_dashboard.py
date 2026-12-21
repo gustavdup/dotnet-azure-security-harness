@@ -689,7 +689,11 @@ def test_the_identity_row_moved_to_azure_and_entra_and_action_needed_links_there
         titles = {p["title"] for p in panels_of(DASHES[k])}
         assert not moved & titles and "Azure identity and control-plane alerts (30 days)" not in titles, k
         raw = json.dumps(DASHES[k])
-        assert "AuditLogs" not in raw and "AzureActivity" not in raw and "HarnessSignin" not in raw, k
+        assert "AuditLogs" not in raw and "HarnessSignin" not in raw, k
+        # AzureActivity only in Harness health's two change tables (who changed the harness's resources)
+        users = {p["title"] for p in panels_of(DASHES[k]) if "AzureActivity" in json.dumps(p.get("targets", []))}
+        assert users == ({"Harness resources: last change", "Recent changes to harness resources (30 d)"}
+                         if k == "health" else set()), (k, users)
     assert moved <= {p["title"] for p in panels_of(AZ_ENTRA)}
     row = [p for p in ACTION["panels"] if p["type"] != "row"]
     link = by_title(ACTION, "Azure and Entra dashboard")
@@ -796,14 +800,31 @@ def test_azure_and_entra_is_part_estate_and_reads_no_repo_variable():
     assert AZ_ENTRA["description"].startswith("Azure and Entra: ")
 
 
-def test_harness_health_lists_who_last_changed_the_harness_resources():
-    """D9 (G2's spec): a Resource Graph table of the core and GitHub parts' resources and their last change."""
-    p = by_title(HEALTH, "Harness resources: last change")
-    q = _q(p)
-    assert q.startswith("resources\n") and 'tostring(tags["harness-part"]) in ("core", "github")' in q
-    assert "systemData.lastModifiedBy" in q and "systemData.lastModifiedAt" in q and "estate" not in q
-    assert p["targets"][0]["subscriptions"] == ["$sub"]
-    assert "--overwrite-drift" in p["description"]
+def test_harness_health_lists_who_last_changed_the_harness_resources_from_the_activity_log():
+    """D9 (owner): Resource Graph has no systemData for action groups, metric alerts, Logic Apps, the
+    identity or the workspace (G6, live), so both tables read AzureActivity of the harness's resource
+    group (the group of the Workspace variable)."""
+    last = by_title(HEALTH, "Harness resources: last change")
+    recent = by_title(HEALTH, "Recent changes to harness resources (30 d)")
+    for p in (last, recent):
+        q = p["targets"][0]["azureLogAnalytics"]["query"]
+        assert p["targets"][0]["azureLogAnalytics"]["dashboardTime"] is False and "systemData" not in q
+        assert q.startswith(B.HARNESS_CHANGES) and B.ACTIVITY_NONE_ROW in q
+        assert 'extract(@"(?i)/resourceGroups/([^/]+)", 1, "$workspace")' in q and "tolower(ResourceGroup) == harnessGroup" in q
+        # the table may not be in the workspace yet (no Activity Log export): the query still runs
+        assert f"union isfuzzy=true {B.ACTIVITY_EMPTY}, (AzureActivity" in q
+        assert 'ActivityStatusValue in~ ("Success", "Succeeded")' in q
+        assert 'endswith "/write" or OperationNameValue endswith "/delete"' in q
+        cols = output_columns(q)
+        assert {"Name", "Changed by", "Operation", "Changed at", "link_resource"} <= cols, cols
+    assert B.ACTIVITY_NONE == "Activity Log export not set up: run harness/azure/setup.sh estate-logs"
+    assert "by Resource" in _q(last) and "| where TimeGenerated > ago(30d)" in _q(recent)
+    assert "--overwrite-drift" in last["description"]
+    # a tags write that repeats a resource write of the same operation is dropped; a tags write alone stays
+    q = B.HARNESS_CHANGES
+    assert "join kind=leftanti resourceWrites on Resource, CorrelationId" in q
+    assert 'replace_regex(tolower(_ResourceId), @"/providers/microsoft[.]resources/tags/default$", "")' in q
+    assert f'union (changes | where OperationNameValue !~ "{B.TAGS_WRITE}"), tagsAlone' in q
 
 
 def test_harness_owned_alerts_are_on_harness_health_and_estate_alerts_on_azure_and_entra():
