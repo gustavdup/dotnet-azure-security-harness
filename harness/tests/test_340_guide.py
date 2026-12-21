@@ -421,6 +421,16 @@ def test_progress_writer_refuses_private_or_unknown_values(isolated, args):
     assert not f.exists() or "example.invalid" not in f.read_text(encoding="utf-8")
 
 
+def test_progress_writer_takes_the_portal_links_setup_sh_prints(isolated):
+    f = isolated
+    url = ("https://portal.azure.com/#@00000000-0000-0000-0000-000000000000/resource/subscriptions/"
+           "00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Dashboard/"
+           "dashboards/security-harness-action-needed")
+    assert progress.main(["--file", str(f), "link", "Action needed", url]) == 0
+    written = progress.read(f)["links"][0]["url"]
+    assert written.startswith("https://portal.azure.com/#resource/subscriptions/") and "@" not in written
+
+
 def test_progress_writer_refuses_unknown_fields(isolated):
     for bad in ({"emails": "x"}, {"steps": {"env": {"state": "done", "value": "x"}}},
                 {"links": [{"label": "a", "url": "https://github.com/x", "extra": 1}]},

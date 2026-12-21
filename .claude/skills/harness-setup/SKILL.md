@@ -33,8 +33,8 @@ Read `harness/azure/setup-questions.json` at the start. It is the only source of
 steps) and of the settings (key, step, ask, question, help, pattern, default, example, sensitive).
 Ask settings with the `question` and `help` text from that file, check answers with its `pattern`
 (the whole answer must match), and never invent a question of your own. A default of `=OTHER_KEY`
-means "the same as OTHER_KEY". Run the step commands exactly as its `commands` give them; add
-only `--yes` to an `apply` command, after the person's yes in the chat (there is no terminal for
+means "the same as OTHER_KEY". Run the step commands exactly as its `commands` give them, with
+`--config harness/azure/setup.env` added when they name no file; add `--yes` to an `apply` command, after the person's yes in the chat (there is no terminal for
 setup.sh to ask in).
 
 Keep the guide in step: after every action below, run

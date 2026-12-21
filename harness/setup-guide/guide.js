@@ -71,7 +71,7 @@
      out: setup.sh derives or records them. */
   function buildEnv(data, values, version) {
     var lines = [
-      "# harness/azure/setup.env, written by the local setup guide (harness " + (version || "") + ").",
+      "# harness/azure/setup.env, written by the local setup guide.",
       "# Keep it out of git (it is ignored) and readable only by you: chmod 600 harness/azure/setup.env",
       "# Never put a secret here. TEAMS_WEBHOOK_URL is set in your own shell only."
     ];
@@ -281,7 +281,7 @@
 
     function refreshOutputs() {
       var v = values();
-      var env = buildEnv(data, v, document.body.getAttribute("data-version") || "");
+      var env = buildEnv(data, v, "");
       document.getElementById("env-preview").textContent = env.text;
       document.getElementById("env-errors").innerHTML = env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
@@ -404,10 +404,10 @@
     });
 
     document.getElementById("env-copy").addEventListener("click", function (e) {
-      copyText(buildEnv(data, values(), document.body.getAttribute("data-version") || "").text, e.target);
+      copyText(buildEnv(data, values(), "").text, e.target);
     });
     document.getElementById("env-download").addEventListener("click", function () {
-      var blob = new Blob([buildEnv(data, values(), document.body.getAttribute("data-version") || "").text], { type: "text/plain" });
+      var blob = new Blob([buildEnv(data, values(), "").text], { type: "text/plain" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "setup.env";

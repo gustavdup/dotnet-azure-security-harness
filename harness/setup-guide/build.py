@@ -23,7 +23,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 QUESTIONS = REPO / "harness" / "azure" / "setup-questions.json"
-VERSION = REPO / "harness" / "VERSION"
 OUT = HERE / "index.html"
 
 PART_LABEL = {
@@ -183,9 +182,10 @@ def answers_of(q: dict) -> list[tuple[str, str]]:
 def question_html(q: dict) -> str:
     name = "q-" + q["id"]
     default = str(q.get("default", ""))
+    mark = ' data-default="yes"'
     radios = "".join(
         f'<label><input type="radio" name="{esc(name)}" value="{esc(v)}" data-question="{esc(q["id"])}"'
-        f'{" data-default=\"yes\"" if v == default else ""}> {esc(label)}</label>'
+        f'{mark if v == default else ""}> {esc(label)}</label>'
         for v, label in answers_of(q)
     )
     help_html = f'<div class="help">{esc(q.get("help"))}</div>' if q.get("help") else ""
@@ -306,7 +306,6 @@ def render(questions_path: Path = QUESTIONS) -> str:
     keys = data.get("keys") or []
     questions = data.get("questions") or []
     titles = {s["id"]: s.get("title") or s["id"] for s in steps}
-    version = VERSION.read_text(encoding="utf-8").strip() if VERSION.exists() else ""
     js = (HERE / "guide.js").read_text(encoding="utf-8")
     css = (HERE / "guide.css").read_text(encoding="utf-8")
     csp = (
@@ -322,7 +321,6 @@ def render(questions_path: Path = QUESTIONS) -> str:
     for name, value in (
         ("CSP", csp),
         ("CSS", css.rstrip("\n")),
-        ("VERSION", esc(version)),
         ("STEP_COUNT", str(len([s for s in steps if not s.get("optional")]))),
         ("NAV_HTML", nav_html(steps)),
         ("COMMON_HTML", common),
@@ -331,7 +329,6 @@ def render(questions_path: Path = QUESTIONS) -> str:
         ("DATA_JSON", data_json),
     ):
         page = page.replace("{{" + name + "}}", value)
-    page = page.replace("<body>", f'<body data-version="{esc(version)}">', 1)
     # The script last: its text is what the CSP hash covers.
     return page.replace("{{JS}}", js)
 

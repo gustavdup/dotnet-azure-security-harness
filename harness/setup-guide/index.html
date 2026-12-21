@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <!-- Source of harness/setup-guide/index.html. Edit this file, guide.css, guide.js or
-     harness/azure/setup-questions.json, then run: python3 harness/setup-guide/build.py -->
+     harness/azure/setup-questions.json, then run: python3 harness/setup-guide/build.py
+     (the page does not name the harness version, so a release bump does not change it) -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-r2DxzIHRfgrklml6LnxkIt+8leYlgyqWlMWV1yfCf/A=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kdKdoyOQqnG9fALRR7SNJiP8ekpO7VKYC67B8nEa+w0=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Security harness: Azure setup guide</title>
@@ -239,11 +240,11 @@ ul.plain li { margin: 3px 0; }
 }
 </style>
 </head>
-<body data-version="3.3.1">
+<body>
 <div class="layout">
 <nav class="steps" aria-label="Setup steps">
   <h1>Azure setup guide</h1>
-  <p class="sub">Security harness 3.3.1. Works offline: nothing on this page is sent anywhere.</p>
+  <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
   <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
   <div class="progresstext" id="progress-text">0 of 7 steps done</div>
   <ol>
@@ -2418,7 +2419,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
      out: setup.sh derives or records them. */
   function buildEnv(data, values, version) {
     var lines = [
-      "# harness/azure/setup.env, written by the local setup guide (harness " + (version || "") + ").",
+      "# harness/azure/setup.env, written by the local setup guide.",
       "# Keep it out of git (it is ignored) and readable only by you: chmod 600 harness/azure/setup.env",
       "# Never put a secret here. TEAMS_WEBHOOK_URL is set in your own shell only."
     ];
@@ -2628,7 +2629,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
 
     function refreshOutputs() {
       var v = values();
-      var env = buildEnv(data, v, document.body.getAttribute("data-version") || "");
+      var env = buildEnv(data, v, "");
       document.getElementById("env-preview").textContent = env.text;
       document.getElementById("env-errors").innerHTML = env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
@@ -2751,10 +2752,10 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
     });
 
     document.getElementById("env-copy").addEventListener("click", function (e) {
-      copyText(buildEnv(data, values(), document.body.getAttribute("data-version") || "").text, e.target);
+      copyText(buildEnv(data, values(), "").text, e.target);
     });
     document.getElementById("env-download").addEventListener("click", function () {
-      var blob = new Blob([buildEnv(data, values(), document.body.getAttribute("data-version") || "").text], { type: "text/plain" });
+      var blob = new Blob([buildEnv(data, values(), "").text], { type: "text/plain" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "setup.env";

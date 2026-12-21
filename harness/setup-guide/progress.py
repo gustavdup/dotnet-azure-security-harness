@@ -139,7 +139,10 @@ def validate(progress: dict, contacts: list[str] | None = None) -> dict:
     for link in progress.get("links") or []:
         if not isinstance(link, dict) or set(link) - LINK_KEYS:
             raise Refused("a link has only a label and a url.")
-        url = clean_text(link.get("url", ""), "link", contacts, allow_link=True)
+        # setup.sh prints portal links as https://portal.azure.com/#@<tenant>/resource/...: drop the
+        # tenant part (the portal uses the signed-in tenant), which also keeps "@" out of the file.
+        url = re.sub(r"^(https://portal\.azure\.com/#)@[^/]+/", r"\1", str(link.get("url", "")))
+        url = clean_text(url, "link", contacts, allow_link=True)
         if not url.startswith(LINK_PREFIXES) or any(ch in url for ch in " \"'<>"):
             raise Refused("links must start with " + " or ".join(LINK_PREFIXES) + ".")
         out["links"].append({"label": clean_text(link.get("label", ""), "link label", contacts), "url": url})
