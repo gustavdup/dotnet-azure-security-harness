@@ -905,9 +905,9 @@ first.
 | `--yes` | No questions (answers from the file), no confirmation |
 | `--dry-run` | Show the plan, change nothing |
 | `--advanced` | Ask every setting, not only the required ones |
-| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (add a new one, or reset one) |
+| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (add a new one, or reset one); `web-tests`: the W-5 web tests and their alerts |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule or dashboard that was changed outside setup (2.16) |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group that was changed outside setup, or one whose drift record is missing (2.16) |
 | `--lower-retention` | Allow a retention below the current one (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting alert rules whose log source no longer reaches the workspace |
 | `--keep-github`, `--confirm-group NAME` | `teardown`: keep the GitHub variables and environment; the group name typed, with `--yes` |
@@ -1434,15 +1434,16 @@ deployed for real, so 3.4.0 has no `migrate` command). Install 3.4.0 fresh into 
 
 ### 2.16 Drift: a harness rule or dashboard changed in the portal
 
-If someone changed a harness rule or dashboard (core or github part) outside setup, the plan stops
+If someone changed a harness rule, dashboard or action group (core or github part) outside setup, the plan stops
 with a DRIFT table (what changed, field by field: for example `enabled: true -> false`, `query
 changed`, `panels removed: Late workflows`) and writes `drift-report-<stem>-<step>.html` next to
 `setup.env`: open it in a browser (a local file, no script, no network; action group receivers are
 never shown). To keep a change, copy the rule into your own template (`harness/azure/estate/README.md`,
 `team-azure-alerts/`), then run again with `--overwrite-drift`, which sets the harness's version
 back. A harness resource deleted outside setup is listed and created again. The baseline is a
-deployment record per step (`harness-github-alerts-drift`, `harness-github-dashboards-drift`),
-written after each apply; writing it never pages. Harness health shows who last changed each
+deployment record per step (`harness-github-alerts-drift`, `harness-github-dashboards-drift`,
+`harness-notify-drift`), written after each apply; writing it never pages. A deployed step without
+its record is refused until `--overwrite-drift`. Azure's e-mail confirmation status is not drift. Harness health shows who last changed each
 harness resource ("Harness resources: last change"). The Azure and Entra part is the team's: a
 change there is never drift, and `status` lists the edited starter rules.
 
@@ -1917,10 +1918,8 @@ Without Azure: change the UptimeRobot SMS contact.
 2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
    and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c),
    `setup.sh estate-vpn` (V-3b, V-6b). A rule step refuses while the text group does not exist:
-   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take their level
-   only when the starter kit is first deployed: after that change their action group in the portal,
-   or redeploy `harness/azure/estate/alerts.bicep` by hand with the team's parameters file and
-   `pageLevels` from `python3 harness/azure/lib/paging_levels.py --json` (no setup command yet).
+   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take a new level with
+   `setup.sh estate-alerts --rule web-tests` (needs the team's `harness/azure/estate/alerts.parameters.json`).
 3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
    difference.
 ### 6.5 Where results live

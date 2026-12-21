@@ -79,7 +79,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --advanced) ADVANCED=1; shift ;;
     --rule) RULES_ONLY="${2:-}"
-      printf '%s\n' "$RULES_ONLY" | grep -Eq '^[a-z0-9-]+(,[a-z0-9-]+)*$' || { echo "--rule takes NAME[,NAME] (rule suffixes, see setup-questions.json rules)" >&2; exit 2; }
+      [[ "$RULES_ONLY" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { echo "--rule takes NAME[,NAME] (rule suffixes, see setup-questions.json rules)" >&2; exit 2; }
       shift 2 ;;
     --replace) REPLACE=1; shift ;;
     --overwrite-drift) OVERWRITE_DRIFT=1; shift ;;

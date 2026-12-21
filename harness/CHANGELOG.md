@@ -786,6 +786,33 @@ From the 3.3.0 review fixes (planned as 3.3.1):
   `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
   plant is judged by the verdict's own clock.
 
+- **3.4.0 review fixes.**
+  - The estate jobs read their tokens under the names `tokens.pick` asks for:
+    `ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (EST-05), both secrets of
+    the job's environment. A test drives the workflow's env names through `tokens.pick`.
+  - V-6b (FortiGate admin login from abroad) reads the address from `remip`, else `srcip`, else the
+    address in `ui=` (`ui="https(203.0.113.9)"`): FortiOS admin login lines have no `remip`, so V-6b
+    never fired on a real FortiGate. The live check runs a raw admin login line through the parser.
+  - `estate-jobs-missed` is deployed on a default install: an empty `ESTATE_REPO` means
+    `GITHUB_REPO`, and setup records the value it used.
+  - A "Branch verdict" run (pull request into a `HARNESS_GATE_BRANCHES` branch) shows as OTHER BASE
+    on the dashboards, never as MISSING or a pass, and is left out of "Blocked runs". GH-GATEPROOF
+    looks past up to 4 newer Branch verdict runs for the Final verdict.
+  - `paging_levels.py --check` refuses a wake-up item no Azure rule follows (a typo) and a missing
+    default item, instead of letting the rule notify. The tests pin the defaults of the shipped
+    template only, so a team changes a level by pull request.
+  - Drift covers the action groups of `notify` (Azure's e-mail confirmation status is ignored). A
+    deployed step whose drift record is missing is refused until `--overwrite-drift`.
+  - Teardown keeps the workspace and action groups while an Activity Log or Entra export still sends
+    to them, and keeps the data collection rule while escalation is on.
+  - `setup.sh estate-alerts --rule web-tests` redeploys the W-5 web tests at a new paging level.
+  - `setup.sh doctor` shows `HARNESS_GATE_BRANCHES`, secret scanning push protection and the
+    pre-commit hook (informational).
+  - Fix hints, check texts and the guide name the current step commands (`core-reader`,
+    `estate-logs`); a test checks every `setup.sh <step>` in the docs and configs.
+  - `setup-job.sh` checks image and environment lines with here-strings, not pipes: under pipefail
+    an early `grep -q` match could make a bad line pass (shellcheck SC2337).
+
 ## 3.3.0 (16 Dec 2026)
 
 **One release: solid, readable, watched, and reviewed end to end.** 3.3.0 holds what was planned as

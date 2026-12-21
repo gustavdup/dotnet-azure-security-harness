@@ -76,9 +76,14 @@ os.execv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "az-base"), ["
 
 
 def run(tmp_path, args, env_state=SELECTED, policies=("branch:main",), cfg_over=None, stub_env=None, repo_vars=None,
-        steps=None, use_teams="no", url=None, trace=False, yes=True):
+        steps=None, use_teams="no", url=None, trace=False, yes=True, notify_record=True):
     script, cfg, stub, bin_ = S._sandbox(tmp_path, env_state, policies, use_teams, wrap_all=trace, cfg_over=cfg_over,
                                          repo_vars=repo_vars)
+    if notify_record:
+        # The shim treats harness-notify as deployed; a real earlier notify apply left its drift record
+        # (3.4.0 review S4). This one names no live group, so the plan finds no change to refuse.
+        (stub / "record-harness-notify-drift.json").write_text(json.dumps(
+            {"resources": {"ag-harness-earlier": {"kind": "action group", "fields": {}}}}))
     (bin_ / "az-base").write_text(S.AZ)
     (bin_ / "az").write_text(SHIM)
     for f in ("az", "az-base"):
@@ -662,3 +667,14 @@ def test_every_taggable_resource_in_core_and_notify_carries_the_tags():
             assert re.search(r"^  tags: (tags|agTags)$", b, re.M), f"{rel}: {m.group(1)} has no tags"
         assert found, rel
     assert "param tags object" in _text("notify/notify.bicep") and "param tags object" in _text("core/results.bicep")
+
+
+def test_a_deployed_notify_without_its_drift_record_is_refused_until_overwrite_drift(tmp_path):
+    """3.4.0 review S4/S5: notify records its action groups after apply. A deployed notify without that record
+    (deleted, or its write failed) is refused, since a portal change would be overwritten unseen."""
+    p, calls, _, _ = run(tmp_path / "a", ["notify"], notify_record=False)
+    assert p.returncode != 0 and "drift record harness-notify-drift is missing" in p.stdout
+    assert not [c for c in calls if c["tool"] == "az" and "create" in c["argv"] and "harness-notify" in c["argv"]]
+    p, calls, _, _ = run(tmp_path / "b", ["--overwrite-drift", "notify"], notify_record=False)
+    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
+    assert [c for c in calls if c["tool"] == "az" and "harness-notify-drift" in c["argv"] and "create" in c["argv"]]

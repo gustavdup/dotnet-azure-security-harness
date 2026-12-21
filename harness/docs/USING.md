@@ -734,9 +734,9 @@ read-only commands change nothing.
 | `--yes` | No questions, no confirmation (answers from the file) |
 | `--dry-run` | Show the plan, change nothing |
 | `--advanced` | Ask every setting |
-| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules |
+| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (`web-tests`: the W-5 web tests) |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule or dashboard changed in the portal |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group changed in the portal |
 | `--lower-retention` | Allow a lower retention (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting rules whose log source no longer reaches the workspace |
 | `--keep-github` | `teardown`: keep the GitHub variables and environment |
