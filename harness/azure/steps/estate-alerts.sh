@@ -124,6 +124,7 @@ step_estate_alerts_plan() {
       if ! estate_rule_known "$r"; then refuse "--rule $r is not a starter rule of the Azure and Entra part (names: $RULES_ESTATE $RULES_ESTATE_ON_REQUEST)"; fi
     done
   fi
+  paging_check || true
   estate_alerts_sources
   estate_stale_rules
   # The rules this run deploys: the starter kit, or exactly --rule; each only when its source reaches the workspace.
@@ -142,10 +143,11 @@ step_estate_alerts_plan() {
   local per n=0
   case "$(get FREQUENCY_MINUTES)" in 5) per=1.50 ;; 10) per=1.00 ;; *) per=0.50 ;; esac
   say " harness/azure/estate/alerts.bicep, deployment $ESTATE_ALERTS_DEPLOYMENT$( [ -n "$RULES_ONLY" ] && echo " (--rule: exactly these, nothing else)")"
-  say "    rules every $(get FREQUENCY_MINUTES) minutes, named alert-$STEM-<rule>, to action groups $(get AG_PAGE_NAME) (page) and $(get AG_NOTIFY_NAME) (notify):"
+  say "    rules every $(get FREQUENCY_MINUTES) minutes, named alert-$STEM-<rule>, each to the group of its alert-routes.yml level:"
+  say "    W-1 $(paging_rule_level W-1), W-2 $(paging_rule_level W-2), W-3 $(paging_rule_level W-3), W-4c $(paging_rule_level W-4c), W-5 $(paging_rule_level W-5), the others notify ($(get AG_NOTIFY_NAME)):"
   for r in $ESTATE_RULES; do
     case "$r" in
-      w4c-activity-export-changed) say "      $r (Activity Log alert, free, page: watches subscription setting $ESTATE_EXPORT)" ;;
+      w4c-activity-export-changed) say "      $r (Activity Log alert, free, $(paging_rule_level W-4c): watches subscription setting $ESTATE_EXPORT)" ;;
       w4b-*|w4c-activity-log-silent) say "      $r (hourly, notify)"; n=$((n + 1)) ;;
       *) say "      $r"; n=$((n + 1)) ;;
     esac
@@ -194,7 +196,9 @@ step_estate_alerts_apply() {
   only='[]'
   if [ -n "$RULES_ONLY" ]; then only="$(csv_json "$RULES_ONLY")"; fi
   pf="$(mktemp)"; chmod 600 "$pf"; TMPFILES="$TMPFILES $pf"
+  paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   P_WS="$WS" P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
+  P_AG_TEXT="$(paging_text_ag)" P_LEVELS="$(paging_levels_json)" \
   P_TAGS="$tags" P_ONLY="$only" P_EXPORT="$ESTATE_EXPORT" P_ENTRA="$ESTATE_ENTRA" P_ACT="$ESTATE_ACT" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_CALLERS="$(get PIPELINE_CALLER_IDS)" P_LOC="$LOC" \
   python3 -I - "$pf" <<-'PY'
@@ -203,6 +207,7 @@ step_estate_alerts_apply() {
 	p = {
 	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"],
 	    "pageActionGroupName": E["P_AG_PAGE"], "notifyActionGroupName": E["P_AG_NOTIFY"],
+	    "pageTextActionGroupName": E["P_AG_TEXT"], "pageLevels": json.loads(E["P_LEVELS"]),
 	    "tags": json.loads(E["P_TAGS"]), "onlyRules": json.loads(E["P_ONLY"]), "activityExportName": E["P_EXPORT"],
 	    "enableEntraRules": E["P_ENTRA"] == "yes", "enableActivityRules": E["P_ACT"] == "yes",
 	    "evaluationFrequencyMinutes": int(E["P_FREQ"] or 15),

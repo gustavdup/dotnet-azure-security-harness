@@ -1,5 +1,6 @@
-// Who gets alerts (step notify, deployment harness-notify, part core): the three action groups
-// (page, page backup, notify), the optional Teams Logic App (common alert schema -> Adaptive Card),
+// Who gets alerts (step notify, deployment harness-notify, part core): the action groups of the three
+// paging levels of harness/config/alert-routes.yml (call: page; text: page-text, only with SMS
+// numbers; notify) and the page backup, the optional Teams Logic App (common alert schema -> Adaptive Card),
 // the optional escalation Logic App (unacknowledged page -> backup) with its two role assignments,
 // and the alerts that watch the paging path itself (decision D3): page-not-acknowledged,
 // teams-run-failed, escalation-run-failed. Every other rule file finds the action groups by name
@@ -21,11 +22,14 @@ param location string = resourceGroup().location
 
 // ---- receivers --------------------------------------------------------------------------------
 
-@description('People paged for the wake-up list: [{ name, countryCode, phoneNumber }]. countryCode without +, e.g. "1" (your country code).')
+@description('SMS receivers of the call level (page group): [{ name, countryCode, phoneNumber }]. countryCode without +, e.g. "1" (your country code). setup.sh: CALL_SMS, else PAGE_SMS.')
 param pageSmsReceivers array = []
 
-@description('Voice call receivers for the wake-up list: [{ name, countryCode, phoneNumber }].')
+@description('Voice call receivers of the call level (page group): [{ name, countryCode, phoneNumber }]. setup.sh: CALL_VOICE, else PAGE_VOICE.')
 param pageVoiceReceivers array = []
+
+@description('SMS receivers of the text level (page-text group, no call): [{ name, countryCode, phoneNumber }]. setup.sh: TEXT_SMS, else PAGE_SMS. Empty: the page-text group is not created and setup routes text-level items to the page group.')
+param pageTextSmsReceivers array = []
 
 @description('Backup on-call SMS receivers, paged only by the escalation Logic App: [{ name, countryCode, phoneNumber }].')
 param backupSmsReceivers array = []
@@ -69,12 +73,15 @@ param harnessDcrResourceId string = ''
 param installStem string
 
 param pageActionGroupName string
+param pageTextActionGroupName string
 param backupActionGroupName string
 param notifyActionGroupName string
 
 @description('Short names shown in SMS and e-mail (at most 12 characters).')
 @maxLength(12)
 param pageActionGroupShortName string = 'HarnessPage'
+@maxLength(12)
+param pageTextActionGroupShortName string = 'HarnessText'
 @maxLength(12)
 param backupActionGroupShortName string = 'HarnessBkup'
 @maxLength(12)
@@ -498,6 +505,26 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
   }
 }
 
+// The text level (3.4.0): SMS and e-mail, no voice call. The same e-mail, Teams and escalation receivers
+// as the page group, so an unacknowledged text page escalates to the backup like a call page.
+resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' = if (!empty(pageTextSmsReceivers)) {
+  name: pageTextActionGroupName
+  location: 'global'
+  tags: agTags
+  properties: {
+    groupShortName: pageTextActionGroupShortName
+    enabled: true
+    smsReceivers: [for r in pageTextSmsReceivers: {
+      name: r.name
+      countryCode: r.countryCode
+      phoneNumber: r.phoneNumber
+    }]
+    emailReceivers: emails
+    webhookReceivers: teamsWebhookReceivers
+    logicAppReceivers: concat(teamsLogicReceivers, escalationReceivers)
+  }
+}
+
 resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: backupActionGroupName
   location: 'global'
@@ -654,6 +681,8 @@ resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if
 
 output pageActionGroupId string = agPage.id
 output notifyActionGroupId string = agNotify.id
+@description('Empty when the page-text group is not created (no text SMS number): text-level items then page through the page group.')
+output pageTextActionGroupId string = empty(pageTextSmsReceivers) ? '' : agPageText.id
 output backupActionGroupId string = agBackup.id
 output escalationPrincipalId string = enableEscalation ? escalation!.identity.principalId : ''
 

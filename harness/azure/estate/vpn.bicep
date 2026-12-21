@@ -12,7 +12,8 @@
 // the FortiGate) or has nothing to compare with (V-1 and V-6b need allowed countries, V-6 needs admin
 // users) is deployed disabled. A disabled log alert rule costs nothing.
 //
-// Routing: e-mail (notify group) unless marked page. Page: V-3b and V-6b (plan 2.10, decision D10).
+// Routing: by the item's level in harness/config/alert-routes.yml (3.4.0): V-3b text and V-6b call by
+// default (plan 2.10, decision D10), every other item e-mail (notify group).
 //
 // Build only here: az bicep build -f harness/azure/estate/vpn.bicep
 
@@ -107,8 +108,14 @@ param installStem string = 'harness'
 @description('Existing notify (e-mail) action group, deployed by the notify step.')
 param notifyActionGroupName string = 'ag-harness-notify'
 
-@description('Existing page action group, deployed by the notify step.')
+@description('Existing page action group (call level: voice, SMS and e-mail), deployed by the notify step.')
 param pageActionGroupName string = 'ag-harness-page'
+
+@description('Existing page-text action group (text level: SMS and e-mail), deployed by the notify step. setup.sh passes the page group when the install has no text SMS number.')
+param pageTextActionGroupName string = 'ag-harness-page-text'
+
+@description('Paging level of each alert-routes.yml wake_up item, call or text (setup.sh: python3 harness/azure/lib/paging_levels.py --json). A rule whose item is not in it goes to the notify group.')
+param pageLevels object
 
 @description('Tags on every rule (setup.sh passes the estate part tags).')
 param tags object = {
@@ -143,7 +150,6 @@ var rules = [
     item: 'V-0'
     display: 'VPN: no sign-in log rows for ${silentHours} hours, the log source may be broken (V-0)'
     severity: 2
-    page: false
     enabled: on
     frequency: source == 'fortigate-syslog' ? 'PT15M' : 'PT1H'
     window: source == 'fortigate-syslog' ? 'PT2H' : 'P2D'
@@ -160,7 +166,6 @@ HarnessSignin()
     item: 'V-1'
     display: 'VPN: successful sign-in from a country outside the allowed list (V-1)'
     severity: 2
-    page: false
     enabled: on && !empty(allowedCountries)
     frequency: frequency
     window: 'PT2H'
@@ -178,7 +183,6 @@ HarnessSignin()
     item: 'V-2'
     display: 'VPN: one user signed in from two countries within ${travelHours} hours (V-2)'
     severity: 2
-    page: false
     enabled: on
     frequency: frequency
     window: 'PT${travelHours + 1}H'
@@ -197,7 +201,6 @@ HarnessSignin()
     item: 'V-3'
     display: 'VPN: repeated failed sign-ins for one user, or a password spray from one address (V-3)'
     severity: 2
-    page: false
     enabled: on
     frequency: frequency
     window: 'PT1H'
@@ -220,7 +223,6 @@ union
     item: 'V-3b'
     display: 'VPN: successful sign-in right after a burst of failures (V-3b, page)'
     severity: 0
-    page: true
     enabled: on
     frequency: frequency
     window: 'PT2H'
@@ -242,7 +244,6 @@ union
     item: 'V-4'
     display: 'VPN: successful sign-in outside working hours (V-4)'
     severity: 3
-    page: false
     enabled: on && enableOutOfHours
     frequency: frequency
     window: 'PT2H'
@@ -262,7 +263,6 @@ HarnessSignin()
     item: 'V-5'
     display: 'VPN: sign-in from a device that is not managed or compliant (V-5)'
     severity: 3
-    page: false
     enabled: source == 'entra-signin' && enableUnmanagedDevice
     frequency: frequency
     window: 'PT2H'
@@ -280,7 +280,6 @@ HarnessSignin()
     item: 'V-6'
     display: 'VPN: sign-in by an administrator account (V-6)'
     severity: 2
-    page: false
     enabled: on && !empty(adminUsers)
     frequency: frequency
     window: 'PT2H'
@@ -298,7 +297,6 @@ HarnessSignin()
     item: 'V-6b'
     display: 'VPN: FortiGate administrator login from outside the allowed countries (V-6b, page)'
     severity: 0
-    page: true
     enabled: source == 'fortigate-syslog' && !empty(allowedCountries)
     frequency: frequency
     window: 'PT2H'
@@ -345,6 +343,18 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: pageActionGroupName
 }
 
+resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: pageTextActionGroupName
+}
+
+// The action group of each level (3.4.0): pageLevels (alert-routes.yml) says call or text, every other
+// item is notify. No rule says on its own whether it pages.
+var levelGroup = {
+  call: agPage.id
+  text: agPageText.id
+  notify: agNotify.id
+}
+
 resource vpnRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: {
   name: '${rulePrefix}-${r.suffix}'
   location: location
@@ -376,7 +386,7 @@ resource vpnRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = 
     }
     autoMitigate: r.stateful
     actions: {
-      actionGroups: [ r.page ? agPage.id : agNotify.id ]
+      actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]
     }
   }
 }]

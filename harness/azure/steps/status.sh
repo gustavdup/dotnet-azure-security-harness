@@ -139,6 +139,10 @@ cmd_status() {
   if [ "$(status_step_state github-dashboards)" = installed ]; then drift_plan github-dashboards dashboard; fi
   if [ -n "$REFUSED" ]; then say "   The next upgrade refuses until the drift is kept or set back:$REFUSED"; fi
 
+  say ""
+  say "Paging levels (who each level reaches, as counts; no number is printed):"
+  paging_status
+
   status_credentials
   status_dashboards "$gh_dash" "$est_dash"
   status_reader
@@ -232,6 +236,13 @@ cmd_doctor() {
   say ""
   say "Steps this account can run (resource group ${rg:-not chosen yet}):"
   printf '%s\n' "$roles" | DOC="$HERE/setup-questions.json" SUBID="$sub" RGN="$rg" ESC="$(get ESCALATION)" python3 -I "$HERE/lib/snapshot.py" doctor
+  say ""
+  say "Paging levels (harness/config/alert-routes.yml; who each level reaches, as counts):"
+  if paging_py --check >/dev/null 2>&1; then
+    [ -f "$CONFIG" ] && paging_plan || say "   valid ($(paging_py --table | awk -F'\t' '$2 == "call"' | wc -l | tr -d ' ') call, $(paging_py --table | awk -F'\t' '$2 == "text"' | wc -l | tr -d ' ') text)"
+  else
+    say "   NOT valid: $(paging_py --check 2>&1 | head -3 | tr '\n' ' ')"; problems=$((problems + 1))
+  fi
   say ""
   if [ "$problems" = 0 ]; then say "doctor: no problem found. For a step marked MISSING, ask an admin for that role on that scope (temporary)."
   else say "doctor: $problems problem(s) above; fix them before any step."; return 1; fi

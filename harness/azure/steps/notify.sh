@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Step notify (3.4.0, part core): harness/azure/notify/notify.bicep (deployment harness-notify): the
-# three action groups, the optional Teams and escalation Logic Apps (with the escalation's two role
+# action groups of the paging levels (lib/paging.sh: call = page group, text = page-text group, only
+# with an SMS number, notify) and the backup, the optional Teams and escalation Logic Apps (with the escalation's two role
 # assignments) and the alerts that watch the paging path itself (D3: page-not-acknowledged,
 # teams-run-failed, escalation-run-failed). Needs step core (the escalation writes to the harness DCR).
 # Contract in steps/_registry.sh. Installed: the default (deployment harness-notify Succeeded).
@@ -35,10 +36,15 @@ receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
     RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
    EMAILS holds a placeholder address (at $bad), which nobody receives: set the real addresses in $CONFIG."
   fi
-  if [ -z "$(get PAGE_SMS)$(get PAGE_VOICE)" ]; then
+  if [ -z "$(call_sms)$(call_voice)" ]; then
     RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
-   The page group $(get AG_PAGE_NAME) has no SMS or voice number (PAGE_SMS, PAGE_VOICE): its alerts (W-1 to W-6,
-   overdue KEV) would wake nobody. Set at least one on-call number in $CONFIG."
+   The page group $(get AG_PAGE_NAME) has no SMS or voice number (CALL_SMS, CALL_VOICE, or PAGE_SMS, PAGE_VOICE): its
+   alerts (call-level wake-up items, text items without a text number, teams-run-failed) would wake nobody.
+   Set at least one on-call number in $CONFIG."
+  fi
+  if [ -z "$(call_voice)" ] && paging_has call; then
+    RECEIVER_WARNINGS="$RECEIVER_WARNINGS
+WARNING: alert-routes.yml has call-level items but no voice number (CALL_VOICE, PAGE_VOICE): they only text."
   fi
   if [ -z "$(get EMAILS)" ] && [ "$(get USE_TEAMS)" != yes ]; then
     RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
@@ -46,7 +52,8 @@ receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
    open finding and source-silent alerts would reach nobody. Set EMAILS, or USE_TEAMS='yes'."
   fi
   if [ "$(get ESCALATION)" = yes ] && [ -z "$(get BACKUP_SMS)$(get BACKUP_VOICE)" ]; then
-    RECEIVER_WARNINGS="WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
+    RECEIVER_WARNINGS="$RECEIVER_WARNINGS
+WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
    backup group $(get AG_BACKUP_NAME), which then holds only the same e-mail addresses. Set a backup number."
   fi
 }
@@ -62,6 +69,8 @@ notify_webhook() {  # the Teams webhook URL: from TEAMS_WEBHOOK_URL, else asked 
 
 step_notify_ask() {
   ask_step_keys notify
+  # Voice numbers matter only when an alert-routes.yml item rings (level call): asked then, else optional.
+  if [ "$ADVANCED" != 1 ] && paging_has call; then ask_key PAGE_VOICE; fi
   put_default ESCALATION_WAIT_MINUTES 15
   notify_webhook
 }
@@ -81,9 +90,12 @@ notify_new_emails() {  # NOTIFY_NEW_EMAILS: the EMAILS addresses not on the page
 notify_frequency() { local f; f="$(get FREQUENCY_MINUTES)"; case "$f" in 5|10|15) printf '%s' "$f" ;; *) printf 15 ;; esac; }
 
 step_notify_plan() {
+  paging_check || true
   receiver_check
   other_w4_warning
-  local new n esc_text teams_text
+  local new n esc_text teams_text text_text
+  if paging_text_group; then text_text="$(get AG_PAGE_TEXT_NAME) (text: SMS, e-mail, no call)"
+  else text_text="no $(get AG_PAGE_TEXT_NAME) (no text SMS number: text-level items page through $(get AG_PAGE_NAME))"; fi
   notify_new_emails
   new="$NOTIFY_NEW_EMAILS"
   n="$(printf '%s\n' "$new" | awk 'NF' | wc -l | tr -d ' ')"
@@ -97,13 +109,15 @@ step_notify_plan() {
   fi
   cat <<-EOF
 	 harness/azure/notify/notify.bicep (deployment $(kv SDEPLOY notify), revision $(kv SREV notify)):
-	    action groups $(get AG_PAGE_NAME) (page: SMS, voice, e-mail), $(get AG_BACKUP_NAME) (backup), $(get AG_NOTIFY_NAME) (notify: e-mail, Teams)
-	      e-mail: $(mask "$(get EMAILS)")   page SMS: $(mask "$(get PAGE_SMS)")   page voice: $(mask "$(get PAGE_VOICE)")
+	    action groups $(get AG_PAGE_NAME) (call: voice, SMS, e-mail), $text_text,
+	      $(get AG_BACKUP_NAME) (backup), $(get AG_NOTIFY_NAME) (notify: e-mail, Teams)
+	      e-mail: $(mask "$(get EMAILS)")   call SMS: $(mask "$(call_sms)")   call voice: $(mask "$(call_voice)")   text SMS: $(mask "$(text_sms)")
 	      backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
 	    Teams: $teams_text
 	    Escalation: $esc_text
 	 Each action group is a full PUT: receivers not in $CONFIG are removed from it.
 	EOF
+  paging_plan
   if [ "$n" -gt 0 ]; then
     say " NEW e-mail receivers ($n): $(mask "$(printf '%s' "$new" | tr '\n' ',' | sed 's/,$//')")"
     say "    Azure sends each one an e-mail with a one-time confirmation code. It must be entered within 30 minutes,"
@@ -133,10 +147,10 @@ step_notify_plan() {
 }
 
 notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mode 600); the webhook URL comes from the environment
-  P_EMAILS="$(get EMAILS)" P_PAGE_SMS="$(get PAGE_SMS)" P_PAGE_VOICE="$(get PAGE_VOICE)" P_BACKUP_SMS="$(get BACKUP_SMS)" \
+  P_EMAILS="$(get EMAILS)" P_PAGE_SMS="$(call_sms)" P_PAGE_VOICE="$(call_voice)" P_TEXT_SMS="$(text_sms)" P_BACKUP_SMS="$(get BACKUP_SMS)" \
   P_BACKUP_VOICE="$(get BACKUP_VOICE)" P_TEAMS="$(get USE_TEAMS)" P_WAIT="$(get ESCALATION_WAIT_MINUTES)" P_FREQ="$(notify_frequency)" \
   P_WS="$WS" P_LOC="$LOC" P_ESC="$(get ESCALATION)" P_DCR_EP="${DCR_ENDPOINT:-}" P_DCR_IMM="${DCR_IMMUTABLE_ID:-}" P_DCR_ID="${DCR_RESOURCE_ID:-}" \
-  P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_BACKUP="$(get AG_BACKUP_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
+  P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_TEXT="$(get AG_PAGE_TEXT_NAME)" P_AG_BACKUP="$(get AG_BACKUP_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
   P_LA_TEAMS="$(get LOGIC_TEAMS_NAME)" P_LA_ESC="$LA_ESC" P_TAGS="$2" P_HASH="$3" P_REV="$(kv SREV notify)" \
   python3 -I - "$1" <<-'PY'
 	import json, os, sys
@@ -149,6 +163,7 @@ notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mod
 	p = {
 	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"],
 	    "pageSmsReceivers": phones(E["P_PAGE_SMS"], "page-sms"), "pageVoiceReceivers": phones(E["P_PAGE_VOICE"], "page-voice"),
+	    "pageTextSmsReceivers": phones(E["P_TEXT_SMS"], "text-sms"),
 	    "backupSmsReceivers": phones(E["P_BACKUP_SMS"], "backup-sms"), "backupVoiceReceivers": phones(E["P_BACKUP_VOICE"], "backup-voice"),
 	    "emailReceivers": [{"name": f"email-{i+1}", "emailAddress": e} for i, e in enumerate(csv(E["P_EMAILS"]))],
 	    "useTeamsLogicApp": E["P_TEAMS"] == "yes",
@@ -156,7 +171,7 @@ notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mod
 	    "harnessDcrEndpoint": E["P_DCR_EP"] if esc else "", "harnessDcrImmutableId": E["P_DCR_IMM"] if esc else "",
 	    "harnessDcrResourceId": E["P_DCR_ID"] if esc else "",
 	    "evaluationFrequencyMinutes": int(E["P_FREQ"]),
-	    "pageActionGroupName": E["P_AG_PAGE"], "backupActionGroupName": E["P_AG_BACKUP"], "notifyActionGroupName": E["P_AG_NOTIFY"],
+	    "pageActionGroupName": E["P_AG_PAGE"], "pageTextActionGroupName": E["P_AG_TEXT"], "backupActionGroupName": E["P_AG_BACKUP"], "notifyActionGroupName": E["P_AG_NOTIFY"],
 	    "teamsLogicAppName": E["P_LA_TEAMS"], "escalationLogicAppName": E["P_LA_ESC"],
 	    "tags": json.loads(E["P_TAGS"]), "actionGroupHash": E["P_HASH"], "stepRevision": int(E["P_REV"] or 0),
 	}
@@ -168,6 +183,7 @@ notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mod
 }
 
 step_notify_apply() {
+  paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
     die "USE_TEAMS='yes' but no TEAMS_WEBHOOK_URL: an empty URL would silently drop the Teams receiver; nothing deployed"
   fi
@@ -191,9 +207,10 @@ step_notify_apply() {
 }
 
 step_notify_check() {
-  local g
-  for g in "$(get AG_PAGE_NAME)" "$(get AG_BACKUP_NAME)" "$(get AG_NOTIFY_NAME)"; do
+  local g text=""
+  if paging_text_group; then text="$(get AG_PAGE_TEXT_NAME)"; fi
+  for g in "$(get AG_PAGE_NAME)" $text "$(get AG_BACKUP_NAME)" "$(get AG_NOTIFY_NAME)"; do
     az monitor action-group show $(S) -g "$RG" -n "$g" --query name -o tsv >/dev/null || die "check: action group $g not found in $RG"
   done
-  say "   notify: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME)$( [ "$(get ESCALATION)" = yes ] && echo ", escalation on")"
+  say "   notify: action groups $(get AG_PAGE_NAME) (call), ${text:+$text (text), }$(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME)$( [ "$(get ESCALATION)" = yes ] && echo ", escalation on")$( [ -z "$text" ] && echo "; no text group (no text SMS number): text pages as call")"
 }

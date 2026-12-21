@@ -65,6 +65,7 @@ resolve_names() {  # sets the name keys that setup.env does not have; never chan
   pick_name IDENTITY_NAME "id-$STEM-github"
   pick_name DCR_NAME "dcr-$STEM-results"
   pick_name AG_PAGE_NAME "ag-$STEM-page"
+  pick_name AG_PAGE_TEXT_NAME "ag-$STEM-page-text"
   pick_name AG_BACKUP_NAME "ag-$STEM-page-backup"
   pick_name AG_NOTIFY_NAME "ag-$STEM-notify"
   pick_name LOGIC_TEAMS_NAME "logic-$STEM-teams"
@@ -83,9 +84,9 @@ src_of() { printf '%s\n' $NAME_SRC | awk -F= -v k="$1" '$1 == k {print $2; exit}
 print_names() {
   say " Names (resource group $RG, stem $STEM; setup.env: from the answers file, new: derived by this run):"
   local k label
-  for k in WORKSPACE_NAME IDENTITY_NAME DCR_NAME AG_PAGE_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME; do
+  for k in WORKSPACE_NAME IDENTITY_NAME DCR_NAME AG_PAGE_NAME AG_PAGE_TEXT_NAME AG_BACKUP_NAME AG_NOTIFY_NAME LOGIC_TEAMS_NAME LOGIC_ESCALATION_NAME DASHBOARD_NAME; do
     case "$k" in WORKSPACE_NAME) label=workspace ;; IDENTITY_NAME) label=identity ;; DCR_NAME) label="data collection rule" ;;
-      AG_PAGE_NAME) label="action group, page" ;; AG_BACKUP_NAME) label="action group, backup" ;; AG_NOTIFY_NAME) label="action group, notify" ;;
+      AG_PAGE_NAME) label="action group, call" ;; AG_PAGE_TEXT_NAME) label="action group, text" ;; AG_BACKUP_NAME) label="action group, backup" ;; AG_NOTIFY_NAME) label="action group, notify" ;;
       LOGIC_TEAMS_NAME) label="Logic App, Teams" ;; LOGIC_ESCALATION_NAME) label="Logic App, escalation" ;; DASHBOARD_NAME) label=dashboards ;; esac
     if [ "$k" = DASHBOARD_NAME ]; then printf '    %-24s %-44s %s\n' "$label" "$DASH_ACTION_NEEDED, -health, -prs-actions, -azure-entra" "$(src_of "$k")"
     else printf '    %-24s %-44s %s\n' "$label" "$(get "$k")" "$(src_of "$k")"; fi

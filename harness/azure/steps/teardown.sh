@@ -45,7 +45,7 @@ teardown_names() {  # teardown_names PART: the exact names (lower case) this ins
     core)
       for r in $RULES_CORE; do out="$out alert-$STEM-$r"; done
       [ "$(get WORKSPACE_MODE)" = existing ] || out="$out $WS"
-      out="$out $ID_NAME $DCR_NAME $(get AG_PAGE_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME)"
+      out="$out $ID_NAME $DCR_NAME $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME)"
       out="$out $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(teardown_reader_name)" ;;
     estate)
       for r in $RULES_ESTATE $RULES_ESTATE_ON_REQUEST $RULES_VPN; do out="$out alert-$STEM-$r"; done
@@ -64,7 +64,7 @@ teardown_read() {  # teardown_read TARGET: TD_ROWS (the selection), TD_GROUP (de
   gtags="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.\"harness-install\"]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
   TD_ROWS="$(printf '%s\n' "$rows" | TD_STEM="$STEM" TD_PARTS="$(teardown_parts "$t")" TD_WSMODE="$(get WORKSPACE_MODE)" \
     TD_GITHUB="$(teardown_names github)" TD_CORE="$(teardown_names core)" TD_ESTATE="$(teardown_names estate)" \
-    TD_HOLD="$(lc "$WS $(get AG_PAGE_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
+    TD_HOLD="$(lc "$WS $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
     python3 -I "$HERE/lib/snapshot.py" teardown-select)"
   TD_GROUP=keep
   TD_GROUP_WHY=""

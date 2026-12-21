@@ -68,8 +68,10 @@ step_github_alerts_plan() {
   [ -z "$RULES_ONLY" ] || refuse "github-alerts: --rule applies to the team's starter rules (estate-alerts); the harness rules are always deployed together"
   local missed sec estate names
   missed="$(gpart_get MISSED_RUN_RULES)"; sec="$(gpart_get SECURITY_ALERT_RULES)"; estate="$(get ESTATE_REPO)"
+  paging_check || true
   names="$(github_alerts_names)"
-  say "   harness/azure/github/alerts.bicep -> $(printf '%s\n' "$names" | grep -c .) rules alert-$STEM-<name>, to $(get AG_PAGE_NAME) (page) or $(get AG_NOTIFY_NAME) (notify), every $(gpart_get FREQUENCY_MINUTES) minutes or hourly:"
+  say "   harness/azure/github/alerts.bicep -> $(printf '%s\n' "$names" | grep -c .) rules alert-$STEM-<name>, every $(gpart_get FREQUENCY_MINUTES) minutes or hourly, each to the group of its"
+  say "   alert-routes.yml level: W-6 (and the overdue KEV rule) $(paging_rule_level W-6), W-4 $(paging_rule_level W-4), the others notify ($(get AG_NOTIFY_NAME)):"
   say "     $(printf '%s\n' "$names" | sed "s/^alert-$STEM-//" | tr '\n' ' ')"
   say "   W-4 (monitoring changed, page): $GA_W4_TEXT"
   say "   Missed-run rules: $( [ "$missed" = yes ] && echo on || echo 'created disabled (MISSED_RUN_RULES=no)'); repos expected to report: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(repo watch once a day: $(get DAILY_WATCH_REPOS))")"
@@ -91,7 +93,8 @@ github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 60
   local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
   local tags; tags="$(tags_json github)" || exit 1
   python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" "installStem=$STEM" \
-    "pageActionGroupName=$(get AG_PAGE_NAME)" "notifyActionGroupName=$(get AG_NOTIFY_NAME)" \
+    "pageActionGroupName=$(get AG_PAGE_NAME)" "pageTextActionGroupName=$(paging_text_ag)" "notifyActionGroupName=$(get AG_NOTIFY_NAME)" \
+    "pageLevels:json=$(paging_levels_json)" \
     "evaluationFrequencyMinutes:int=$(gpart_get FREQUENCY_MINUTES)" "missedRunRulesEnabled:bool=$(gpart_get MISSED_RUN_RULES)" \
     "securityRulesEnabled:bool=$(gpart_get SECURITY_ALERT_RULES)" "activityRulesEnabled:bool=$GA_W4" \
     "expectedRepos:csv=$(expected_repos | tr '\n' ',')" "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" \
@@ -104,6 +107,7 @@ step_github_alerts_apply() {
   # estate-logs may have recorded ACTIVITY_LOG_IN_WORKSPACE earlier in this run: decide W-4 again.
   github_alerts_w4
   [ "$GA_W4" != later ] || GA_W4=no
+  paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   local pf; pf="$(github_alerts_params)"
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_alerts" -f "$HERE/github/alerts.bicep" -p @"$pf" \
     --query properties.provisioningState -o tsv

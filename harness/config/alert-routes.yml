@@ -8,56 +8,76 @@
 # Changing a route is a reviewed change (CODEOWNERS).
 version: 1
 
-# Wake-up list: routed to ag-<stem>-page (SMS and voice), at any hour. With the optional
-# escalation Logic App, an alert not Acknowledged or Closed within 15 minutes pages the backup.
+# Wake-up list: pages at any hour. Each item has a paging level (3.4.0), the harness default below;
+# the team changes one by a reviewed pull request, then reruns the step that deploys its rule
+# (harness/README.md#alert-routes, table "Paging levels"):
+#   level: call   voice call, SMS and e-mail: action group ag-<stem>-page
+#   level: text   SMS and e-mail, no call: action group ag-<stem>-page-text (without on-call SMS
+#                 numbers that group is not created and text items page as call)
+# Every not_wake_up item below is level notify: Teams and e-mail on ag-<stem>-notify, working hours.
+# Moving an item between the lists changes its rule's action group too. With the optional escalation
+# Logic App, a call or text page not Acknowledged or Closed within 15 minutes pages the backup.
+# GitHub-side pages (notify step route page: advisory-watch KEV, EST-01, EST-07, the estate watch)
+# reach a phone only through the W-6 rule, so W-6's level is their level; the overdue KEV rule
+# (exploited-vulnerability-overdue) follows W-6 too. Read by harness/azure/lib/paging_levels.py at
+# deploy (setup.sh github-alerts, estate-alerts, estate-vpn) and checked by the notify step.
 wake_up:
   - id: W-1
+    level: call
     name: "Privileged directory role added (Global Admin, Privileged Role Admin, User Admin, Application Admin, ...)"
     source: "Azure alert rule w1-privileged-role-added (Azure and Entra part)"
     owner: "[Entra admin]"
     first_step: "Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident."
   - id: W-2
+    level: call
     name: "Credential, secret or certificate added to a service principal or app registration"
     source: "Azure alert rule w2-app-credential-added (Azure and Entra part)"
     owner: "[Entra admin]"
     first_step: "Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal."
   - id: W-3
+    level: text
     name: "App Service or Function deploy or configuration change by a non-pipeline identity (P-4)"
     source: "Azure alert rule w3-app-changed-outside-pipeline (Azure and Entra part)"
     owner: "[Dev lead]"
     first_step: "Record the app's deployment details before changing anything, then redeploy the approved package and rotate the app's credentials."
   - id: W-4
+    level: text
     name: "Diagnostic settings or monitoring changed or deleted (monitoring being blinded); a Tags API write too. A harness setup run pages it once, by design (the plan says so)"
     source: "Azure alert rule w4-monitoring-changed (github part)"
     owner: "[Security owner]"
     first_step: "If nobody ran setup: restore it with harness/azure/setup.sh, then find who changed it. Treat as an incident until explained."
   - id: W-4c
+    level: call
     name: "The subscription's Activity Log export written or deleted (3.4.0: an Activity Log alert, fires within minutes even when the export is gone)"
     source: "Azure Activity Log alert w4c-activity-export-changed (Azure and Entra part)"
     owner: "[Security owner]"
     first_step: "Check the export still sends to the workspace (setup.sh estate-logs restores it), find who changed it in the Activity Log. Treat as an incident until explained."
   - id: W-5
+    level: text
     name: "Production down for 5 minutes or more (P-1)"
     source: "UptimeRobot SMS, or the App Insights availability test fallback"
     owner: "[On call]"
     first_step: "Check the last deployment. Roll back if it is recent."
   - id: W-6
+    level: text
     name: "KEV match on a component we run or ship (for example the FortiGate, or an app package with a Dependabot alert) (P-6)"
     source: "advisory-watch and nightly EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
     owner: "[Network owner] for Fortinet, else [Security owner]"
     first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
   - id: V-3b
+    level: text
     name: "VPN: a successful sign-in right after a burst of failures (optional VPN kit)"
     source: "Azure alert rule v3b-vpn-success-after-failures (Azure and Entra part)"
     owner: "[Network owner]"
     first_step: "Treat the account as compromised until the user confirms: disable it, revoke sessions, check what it reached."
   - id: V-6b
+    level: call
     name: "VPN: a FortiGate administrator login from outside the allowed countries (optional VPN kit, fortigate-syslog or fortigate-cef)"
     source: "Azure alert rule v6b-firewall-admin-login-outside-countries (Azure and Entra part)"
     owner: "[Network owner]"
     first_step: "Treat the firewall as compromised until explained: check the admin session, change the admin password, review the configuration diff (EST-04)."
 
-# Not wake-up: Teams (and e-mail on ag-<stem>-notify) in working hours.
+# Not wake-up (level notify): Teams (and e-mail on ag-<stem>-notify) in working hours.
 not_wake_up:
   - { id: N-1, name: "PR gate failure, including a secret in a PR", owner: "PR author, [Security owner] for secrets", first_step: "The author is awake. A secret found in CI is leaked: rotate it the same day, then remove it." }
   - { id: N-2, name: "Nightly FAIL or ERROR", owner: "Check owner (checks.yml)", first_step: "Read the check's response card in harness/README.md." }
