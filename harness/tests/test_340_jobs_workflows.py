@@ -409,7 +409,10 @@ def test_harness_repo_estate_settings_hold_the_estate_sections():
     assert data["repos"] == []
     assert data["estate_watch_heartbeat"] == {"workflow_file": "estate-watch.yml", "max_hours_since_success": 10}
     assert (WF / data["estate_watch_heartbeat"]["workflow_file"]).is_file()
-    assert data["log_exports"] == {"workspace": "", "subscription_setting": "", "entra_max_silent_days": 7,
-                                   "activity_max_silent_days": 3}
+    # the workspace is this install's (empty until one exists): a full workspace resource id
+    exports = dict(data["log_exports"])
+    assert re.fullmatch(r"(/subscriptions/[0-9a-f-]{36}/resourceGroups/[\w.-]+/providers/"
+                        r"Microsoft\.OperationalInsights/workspaces/[\w-]+)?", exports.pop("workspace"))
+    assert exports == {"subscription_setting": "", "entra_max_silent_days": 7, "activity_max_silent_days": 3}
     assert data["fortigate_diff"]["enabled"] is False and data["deployed_runtime"]["enabled"] is False
     assert data["fortigate_diff"]["approved_changes_dir"] == ".harness/fortigate-approved-changes"

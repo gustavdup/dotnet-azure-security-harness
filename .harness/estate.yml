@@ -75,7 +75,7 @@ estate_watch_heartbeat:               # AW-HEARTBEAT-ESTATE (estate-github.yml)
 log_exports:                          # EST-08 (estate-azure.yml)
   # The Log Analytics workspace the Entra and Activity Log diagnostic settings must send to (its
   # full resource id, the workspace of this install). Empty: EST-08 is NOT_CONFIGURED, never PASS.
-  workspace: ""
+  workspace: "/subscriptions/9ca8e064-713f-47fd-bfa9-b8e5fb285025/resourceGroups/rg-harness-340/providers/Microsoft.OperationalInsights/workspaces/log-harness-340"
   subscription_setting: ""            # the Activity Log diagnostic setting's name; empty: any setting that sends to the workspace
   entra_max_silent_days: 7            # no SigninLogs or AuditLogs row for longer: FAIL
   activity_max_silent_days: 3         # no AzureActivity row for longer: FAIL
