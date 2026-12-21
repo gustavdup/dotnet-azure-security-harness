@@ -575,6 +575,15 @@ def test_azure_read_only_calls_only_show_list_and_query(tmp_path):
         assert not (write_verbs & set(words)), c
         assert any(v in words for v in ("show", "list", "query")), c
     assert any(c.startswith("graph query") for c in calls)                     # A5 ran the Resource Graph panels
+    # With a drill config, --read-only still never runs setup.sh (not even its plan) and writes nothing.
+    cfg = tmp_path / "drill.env"
+    cfg.write_text("RESOURCE_GROUP=rg-harness-drill\nGITHUB_REPO=o/throwaway\n")
+    before = cfg.read_text()
+    r = run_azure(tmp_path / "drill", a1=FRESH, a2=MARKERS, args=("--read-only", "--drill-config", str(cfg)))
+    assert "WOULD RUN (plan, read-only)" in r.stderr and cfg.read_text() == before
+    for c in [c for c in (tmp_path / "drill" / "canned" / "calls.txt").read_text().splitlines() if c]:
+        words = [w for w in c.split() if not w.startswith("-")][:5]
+        assert not (write_verbs & set(words)) and any(v in words for v in ("show", "list", "query")), c
     assert any("deployment group show" in c and "harness-github-alerts-drift" in c for c in calls)
 
 

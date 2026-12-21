@@ -192,7 +192,9 @@ else
   DRG=$(sed -n 's/^RESOURCE_GROUP=//p' "$DRILL" | tr -d "\"'")
   DREPO=$(sed -n 's/^GITHUB_REPO=//p' "$DRILL" | tr -d "\"'")
   [ -n "$DRG" ] && [ "$DRG" != "$RG" ] || { echo "the drill config must name its own resource group, not $RG" >&2; exit 2; }
-  ro "$SETUP" plan all --config "$DRILL"
+  # The drill runs setup.sh only in execute mode (even a plan reads the drill config and may save answers):
+  # --read-only never runs setup.sh.
+  if [ "$MODE" = execute ]; then "$SETUP" plan all --config "$DRILL"; else log "WOULD RUN (plan, read-only): $SETUP plan all --config $DRILL"; fi
   # setup.sh also writes the GitHub environment and AZURE_* variables on GITHUB_REPO of the drill
   # config: that must be a throwaway repo, never one whose install is in use.
   rw "create the throwaway install in $DRG (about USD 0.25 a day), point the GitHub variables of $DREPO at it; pages the drill contact once through W-4" \
@@ -204,8 +206,8 @@ else
   manual "A6 Teams: blocked until a Teams channel is connected (TO-TEST 6); with one, fail a check on main and see the post, then fix it and see RESOLVED"
 
   # A9 the split drill (plan 4.2): upgrade and teardown touch only their part.
-  # Rule names: alert-<stem>-<suffix>, the stem as setup.sh derives it from the group (rg-<stem>).
-  DSTEM=${DRG#rg-}
+  # Rule names: alert-<stem>-<suffix>, the stem exactly as setup.sh derives it (lib/names.sh install_stem).
+  DSTEM=$(bash -c '. "$1"; install_stem "$2" "$3"' _ "$ROOT/harness/azure/lib/names.sh" "$SUB" "$DRG") || DSTEM=${DRG#rg-}
   GRULE="alert-$DSTEM-finding-opened"; ERULE="alert-$DSTEM-n5-role-assigned"; URULE="alert-$DSTEM-drill-untagged"
   rw "A9 disable the github rule $GRULE in $DRG (drift; pages W-4)" \
      az monitor scheduled-query update --subscription "$SUB" -g "$DRG" -n "$GRULE" --disabled true
