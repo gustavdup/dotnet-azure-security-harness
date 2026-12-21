@@ -125,6 +125,76 @@ if s.startswith("resource list"):
 out("")
 '''
 
+# 3.4.0 (G2): what the GitHub part reads back. A deployment of github/alerts.bicep leaves the rules its
+# parameters ask for, a deployment of github/dashboards.bicep three small dashboards, a -drift deployment
+# keeps its baseline; installed steps come from STUB_INSTALLED, stepRevision from STUB_REV_<deployment>
+# (each only when set, so other tests keep the base stub's answers).
+_GITHUB_PART = r'''
+def _arg(name):
+    return a[a.index(name) + 1] if name in a else ""
+def _pfile():
+    for i, x in enumerate(a):
+        if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
+            return json.load(open(a[i + 1][1:]))["parameters"]
+    return {}
+_rules = os.path.join(d, "rules.json")
+_name = _arg("-n")
+if s.startswith("deployment group create") and _name.endswith("-drift"):
+    json.dump(_pfile()["baseline"]["value"], open(os.path.join(d, "record-" + _name + ".json"), "w"))
+    out("Succeeded")
+if s.startswith("deployment group create") and _name == "harness-github-alerts":
+    p = {k: v["value"] for k, v in _pfile().items()}
+    have = {r["name"]: r for r in (json.load(open(_rules)) if os.path.exists(_rules) else [])}
+    for suffix in json.loads(os.environ.get("STUB_RULES_GITHUB") or __RULES_GITHUB__):
+        if suffix == "w4-monitoring-changed" and not p["activityRulesEnabled"]:
+            continue
+        if suffix == "estate-jobs-missed" and not p["estateRepo"]:
+            continue
+        if suffix in ("finding-opened", "item-overdue", "exploited-vulnerability-overdue") and not p["securityRulesEnabled"]:
+            continue
+        n = "alert-%s-%s" % (p["installStem"], suffix)
+        have[n] = {"name": n, "displayName": "Security harness: " + suffix, "enabled": True, "severity": 2,
+                   "evaluationFrequency": "PT1H", "windowSize": "P2D", "autoMitigate": False,
+                   "criteria": {"allOf": [{"query": "HarnessResults_CL\n| where x == 1\n| " + suffix, "operator": "GreaterThan", "threshold": 0}]},
+                   "actions": {"actionGroups": ["/subscriptions/x/resourceGroups/rg-harness/providers/microsoft.insights/actionGroups/" + p["notifyActionGroupName"]]},
+                   "scopes": ["/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/" + p["workspaceName"]],
+                   "tags": p["tags"]}
+    json.dump(list(have.values()), open(_rules, "w"))
+    out("Succeeded")
+if s.startswith("deployment group create") and _name == "harness-github-dashboards":
+    p = {k: v["value"] for k, v in _pfile().items()}
+    for key in ("actionNeededDashboardName", "healthDashboardName", "prsActionsDashboardName"):
+        data = {"title": key, "version": 1, "panels": [{"title": "Heartbeat", "type": "table"}, {"title": "Late workflows", "type": "table"}]}
+        json.dump({"properties": {"serializedData": json.dumps(data)}}, open(os.path.join(d, "dash-" + p[key] + ".json"), "w"))
+    out("Succeeded")
+if s.startswith("deployment group show") and _name.endswith("-drift"):
+    f = os.path.join(d, "record-" + _name + ".json")
+    if not os.path.exists(f):
+        print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
+    out(open(f).read())
+if s.startswith("deployment group show") and "stepRevision" in q and "STUB_REV_" + _name.replace("-", "_") in os.environ:
+    out(os.environ.get("STUB_REV_" + _name.replace("-", "_"), ""))
+if s.startswith("deployment group show") and q == "properties.provisioningState" and "STUB_INSTALLED" in os.environ:
+    if _name in os.environ["STUB_INSTALLED"].split(","):
+        out("Succeeded")
+    print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
+if s.startswith("monitor scheduled-query list") and (os.path.exists(_rules) or "STUB_RULES_GITHUB" in os.environ):
+    rules = json.load(open(_rules)) if os.path.exists(_rules) else []
+    out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
+if s.startswith("resource show") and "dashboardDefinitions" in s:
+    name = _arg("--ids").split("/dashboards/")[1].split("/")[0]
+    f = os.path.join(d, "dash-" + name + ".json")
+    if not os.path.exists(f):
+        print("ERROR: (ResourceNotFound) The Resource was not found.", file=sys.stderr); sys.exit(3)
+    out(open(f).read())
+if s.startswith("resource show") and "Microsoft.Dashboard/dashboards" in a:
+    out(_name if os.path.exists(os.path.join(d, "dash-" + _name + ".json")) else "")
+if s.startswith("provider show") and os.environ.get("STUB_PROVIDER"):
+    out(os.environ["STUB_PROVIDER"])
+'''
+_RULES_GITHUB = json.loads((ROOT / "harness" / "azure" / "setup-questions.json").read_text())["rules"]["github"]
+AZ = AZ.replace('if s.startswith("account show"):', _GITHUB_PART.replace("__RULES_GITHUB__", repr(json.dumps(_RULES_GITHUB))) + 'if s.startswith("account show"):', 1)
+
 GH = r'''#!/usr/bin/env python3
 import json, os, sys
 a = sys.argv[1:]
