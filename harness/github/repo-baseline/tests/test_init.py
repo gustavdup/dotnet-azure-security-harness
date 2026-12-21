@@ -294,7 +294,9 @@ class CliTests(unittest.TestCase):
                 code, _ = I.run("acme", "app", Path(d), ".harness", TEMPLATE, Fake(routes), answers(), True)
             self.assertEqual(code, 0)
             gate = (wf / "pr-gate.yml").read_text()
-            self.assertEqual(gate.count("branches: [master]  # your default branch"), 2)
+            # 3.4.0: pull_request has no branch filter (the light check runs on every pull request);
+            # only the push line names the default branch.
+            self.assertEqual(gate.count("branches: [master]  # your default branch"), 1)
             self.assertNotIn("branches: [main]", gate + (wf / "codeql.yml").read_text())
             self.assertIn("dependabot-auto-merge.yml", out.getvalue())     # not copied yet: told what to set
             # Idempotent, and a repo on main keeps main.
