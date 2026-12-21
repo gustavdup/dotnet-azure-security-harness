@@ -53,7 +53,7 @@ def resolve(cfg: dict, owner: str, repo: str, runner) -> tuple[Context, PL.Exist
     if ctx.visibility != cfg["expected_visibility"]:
         problems.append(f"repo visibility is {ctx.visibility}, config expects {cfg['expected_visibility']}")
     ex = PL.Existing()
-    for name in P.HARNESS_VARIABLES.values():
+    for name in P.VARIABLE_NAMES:
         v = runner.get(f"{base}/actions/variables/{name}")
         if v.ok:
             ex.variables[name] = str((v.data or {}).get("value", ""))

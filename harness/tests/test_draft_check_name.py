@@ -29,7 +29,9 @@ PRGATE = ROOT / ".github" / "workflows" / "pr-gate.yml"
 LIB = ROOT / "harness" / "lib"
 SRC = "example-owner/dotnet-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
-DRAFT_EXPR = "${{ inputs.draft-quick-checks && github.event_name == 'pull_request' && github.event.pull_request.draft }}"
+# 3.4.0: light (a draft, or a base branch outside HARNESS_GATE_BRANCHES) comes from the mode job; a
+# failed mode job is full mode, where the skipped jobs' missing results block.
+DRAFT_EXPR = "${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}"
 NAME_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
 REQUIRED = "Final verdict"
 DRAFT_NAME = "Draft verdict"

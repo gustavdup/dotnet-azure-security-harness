@@ -45,6 +45,9 @@ EXIT_BASELINE = 5
 # other job's checks show "not run: draft".
 DRAFT_JOBS = frozenset({"secrets", "semgrep", "policy"})
 DRAFT_REASON = "draft"
+# 3.4.0: a light run (base branch outside HARNESS_GATE_BRANCHES) takes the draft path; its skipped
+# checks say why.
+LIGHT_REASON = "light (base branch not in HARNESS_GATE_BRANCHES)"
 POLICY_CHECK = "HX-POLICY"
 RESULTS_CHECK = "HX-RESULTS"
 MAX_REPORT_FINDINGS = 30
@@ -199,6 +202,7 @@ def aggregate(
     central_dir: Path | None = None,
     digests: dict[str, str] | None = None,
     draft: bool = False,
+    light: bool = False,
 ) -> Verdict:
     """config_dir: the product settings (rollout, suppressions, owners); a file missing there is
     read from central_dir, the harness's own config. checks.yml is read from central_dir only."""
@@ -272,7 +276,7 @@ def aggregate(
         outcome, reason = _classify(r, c, gate, today, registry.skip_allowlist)
         if draft and workflow == "pr-gate" and r is None and owners.get(c.id) not in DRAFT_JOBS:
             # Skipped on purpose in a draft: shown as not run, never as PASS (the overall is DRAFT).
-            outcome, reason = "NOT_RUN", DRAFT_REASON
+            outcome, reason = "NOT_RUN", LIGHT_REASON if light else DRAFT_REASON
         if r is None and owners.get(c.id) in rejected:
             # Its job's results were refused (HX-RESULTS): say so, not just "missing". Never a pass,
             # whatever the gate's rollout mode, and no findings are read from that job.

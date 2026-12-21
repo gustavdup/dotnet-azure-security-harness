@@ -13,6 +13,10 @@ is `draft-fail`.
     python -m harnesslib.draftstatus --verdict harness-out/archive/verdict.json --exit "$VERDICT_EXIT"
 
 prints `result=...`, `problems=N` and `message=...` lines for $GITHUB_OUTPUT.
+
+3.4.0: a light run (a pull request into a base branch outside HARNESS_GATE_BRANCHES) takes the same
+path with `--reason "light: base <branch> not in HARNESS_GATE_BRANCHES"`: the message starts with
+that reason and its next step names the variable, not ready for review.
 """
 from __future__ import annotations
 
@@ -27,10 +31,16 @@ DRAFT_CHECK_NAME = "Draft verdict"
 FINAL_CHECK_NAME = "Final verdict"  # the required check
 NEXT_STEP = ("The full security checks run when you mark this pull request ready for review (gh pr ready). "
              "Merging needs the full checks.")
+LIGHT_NEXT_STEP = ("The full security checks run on pull requests into the default branch and the branches in "
+                   "the repo variable HARNESS_GATE_BRANCHES.")
 
 
-def status(verdict: dict | None, exit_code: int) -> tuple[str, int, str]:
-    """(result, problems, message) for a draft run."""
+def status(verdict: dict | None, exit_code: int, reason: str = "") -> tuple[str, int, str]:
+    """(result, problems, message) for a draft run, or a light run when reason is given."""
+    if reason:
+        result, problems, message = status(verdict, exit_code)
+        body = message.removeprefix("Draft: ").removesuffix(NEXT_STEP).strip()
+        return result, problems, f"{reason}: {body} {LIGHT_NEXT_STEP}"
     if not isinstance(verdict, dict):
         return "draft-fail", 1, f"Draft: the quick checks did not finish, see below. {NEXT_STEP}"
     rows = [r for r in verdict.get("rows") or [] if isinstance(r, dict)]
@@ -54,12 +64,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="harnesslib.draftstatus")
     ap.add_argument("--verdict", required=True, type=Path)
     ap.add_argument("--exit", dest="exit_code", default="3")
+    ap.add_argument("--reason", default="", help="3.4.0 light run: the gate mode job's reason")
     a = ap.parse_args(argv)
     try:
         code = int(a.exit_code)
     except ValueError:
         code = 3
-    result, problems, message = status(_load(a.verdict), code)
+    reason = " ".join(a.reason.split())[:200]
+    result, problems, message = status(_load(a.verdict), code, reason)
     message = " ".join(message.split())  # one line: it goes into $GITHUB_OUTPUT and an annotation
     print(f"result={result}")
     print(f"problems={problems}")

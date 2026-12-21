@@ -79,6 +79,10 @@ DEFAULTS: dict = {
     "harness_variables": {
         "secret_protection": "auto",
         "code_security": "auto",
+        # 3.4.0: HARNESS_GATE_BRANCHES, the base branches whose pull requests get the full gate.
+        # Every other pull request gets the light gate (the quick checks a draft runs). The default
+        # branch always gets the full gate, listed or not.
+        "gate_branches": "main",
     },
     "security": {
         "dependabot_alerts": True,
@@ -175,6 +179,17 @@ ENV_DEFAULTS: dict = {
     "wait_timer": 0,
 }
 
+
+
+GATE_BRANCH_RE = re.compile(r"[A-Za-z0-9._/*?+-]+")
+
+
+def gate_branch_patterns(value: str) -> list[str]:
+    """HARNESS_GATE_BRANCHES patterns, in order; [] when any is not a plain branch glob."""
+    pats = [p for p in re.split(r"[\s,]+", value or "") if p]
+    if not pats or any(not GATE_BRANCH_RE.fullmatch(p) for p in pats):
+        return []
+    return pats
 
 def _merge(base: dict, override: dict) -> dict:
     out = copy.deepcopy(base)
@@ -299,6 +314,10 @@ def validate(cfg: dict) -> None:
     for k in ("secret_protection", "code_security"):
         if cfg["harness_variables"][k] not in ("auto", True, False):
             errors.append(f"harness_variables.{k} must be \"auto\", true or false")
+    gb = cfg["harness_variables"]["gate_branches"]
+    if not isinstance(gb, str) or not gate_branch_patterns(gb):
+        errors.append("harness_variables.gate_branches must be a comma separated list of branch names or globs "
+                      "(for example \"main, feature/**\"), no ! patterns")
     for k in ("allow_auto_merge", "delete_branch_on_merge"):
         if not isinstance(cfg["repo"][k], bool):
             errors.append(f"repo.{k} must be true or false")

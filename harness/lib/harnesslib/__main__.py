@@ -1583,7 +1583,7 @@ def cmd_aggregate(a):
     if moved:
         print(f"::warning title=rollout.yml::{moved}")
     v = A.aggregate(Path(a.results), SETTINGS, a.workflow, a.event, tiers, now=now, repo_root=REPO, central_dir=CENTRAL,
-                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft)
+                    findings_dir=Path(a.findings) if a.findings else FINDINGS, digests=digests, draft=a.draft, light=a.draft and a.light)
     v.generated_at = real_now.strftime("%Y-%m-%dT%H:%M:%SZ")
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -1953,6 +1953,8 @@ def main(argv=None) -> int:
                    help="JOB=VALUE, once per job, from that job's results-digest output: its artifact must match it")
     s.add_argument("--draft", action="store_true", help="3.2.1: a draft pull request (from the event payload): only the "
                    "quick-check jobs ran; the others show not run: draft and the verdict is never a pass")
+    s.add_argument("--light", action="store_true", help="3.4.0: with --draft, a light run (base branch not in "
+                   "HARNESS_GATE_BRANCHES): the skipped checks say so")
     s.add_argument("--no-step-summary", action="store_true", help="do not append the report to the job summary "
                    "(pr-gate: verdict-output writes the fix-it summary with the report under it)")
     s.add_argument("--base-ref", default="", help="pull request base commit: today's date with its rollout.yml offset "
