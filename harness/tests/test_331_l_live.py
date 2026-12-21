@@ -678,7 +678,7 @@ def test_panel_queries_puts_the_workspace_resource_id_into_the_queries():
     spec = importlib.util.spec_from_file_location("panel_queries", LIVE / "panel_queries.py")
     pq = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pq)
-    wid = "/subscriptions/S/resourceGroups/rg-x/providers/Microsoft.OperationalInsights/workspaces/law"
+    wid = "/subscriptions/S/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law"
     q = 'print rg = extract(@"(?i)/resourceGroups/([^/]+)", 1, "$workspace") | where x == "${workspace}"'
     assert pq.plain(q, 7, "S", wid) == q.replace("${workspace}", wid).replace("$workspace", wid)
     assert pq.plain(q, 7, "S") == q                       # no id given: unchanged
