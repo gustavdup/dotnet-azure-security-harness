@@ -91,22 +91,26 @@ can still deploy them: `setup.sh estate-alerts --rule w4b-entra-audit-log-silent
 
 Source of truth for owners and first steps: `harness/config/alert-routes.yml`. Rule names are
 `alert-<stem>-<rule>` (for example `alert-harness-app-w1-privileged-role-added`); the action groups
-are the harness's (`ag-<stem>-page`, `ag-<stem>-notify`, part core, step `notify`). Every rule's
-display name reads "Security harness: <what happened> (<code>)", with ", page" for the wake-up items.
+are the harness's (part core, step `notify`). Each rule sends to the group of its item's paging
+level in `alert-routes.yml` (3.4.0, harness/README.md "Paging levels"): call `ag-<stem>-page` (voice,
+SMS, e-mail), text `ag-<stem>-page-text` (SMS, e-mail), notify `ag-<stem>-notify`. The column below
+gives the default level; setup passes the levels at deploy, so change the file, not the template.
+Every rule's display name reads "Security harness: <what happened> (<code>)", with ", page" for the
+wake-up items.
 
-| Rule (`alert-<stem>-...`) | Item | Table | Severity | Action group | Owner | Response card |
+| Rule (`alert-<stem>-...`) | Item | Table | Severity | Level (default) | Owner | Response card |
 | --- | --- | --- | --- | --- | --- | --- |
-| `w1-privileged-role-added` | W-1 | AuditLogs | 0 | page | [Entra admin] | Ask the actor to confirm now. Unconfirmed: remove the role, revoke sessions, incident. |
-| `w2-app-credential-added` | W-2 | AuditLogs | 0 | page | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review that principal's sign-ins. |
-| `w3-app-changed-outside-pipeline` | W-3 | AzureActivity | 0 | page | [Dev lead] | Record the deployment details first, redeploy the approved package, rotate the app's credentials. |
-| `w4c-activity-export-changed` (Activity Log alert) | W-4c | Activity Log (subscription) | 0 | page | [Security owner] | The subscription export was changed or deleted: check it still sends to the workspace with every category on, restore it (`setup.sh estate-logs`), find who changed it. Expected once during a setup or teardown run. |
+| `w1-privileged-role-added` | W-1 | AuditLogs | 0 | call | [Entra admin] | Ask the actor to confirm now. Unconfirmed: remove the role, revoke sessions, incident. |
+| `w2-app-credential-added` | W-2 | AuditLogs | 0 | call | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review that principal's sign-ins. |
+| `w3-app-changed-outside-pipeline` | W-3 | AzureActivity | 0 | text | [Dev lead] | Record the deployment details first, redeploy the approved package, rotate the app's credentials. |
+| `w4c-activity-export-changed` (Activity Log alert) | W-4c | Activity Log (subscription) | 0 | call | [Security owner] | The subscription export was changed or deleted: check it still sends to the workspace with every category on, restore it (`setup.sh estate-logs`), find who changed it. Expected once during a setup or teardown run. |
 | `w4b-entra-audit-log-silent` (on request, hourly, stateful) | W-4b | AuditLogs | 1 | notify | [Security owner] | No AuditLogs for 48 hours: check the Entra diagnostic setting (deleted, redirected, AuditLogs off), restore it, find who changed it. Setting intact: a quiet tenant, close the alert (see above). |
-| `w4c-activity-log-silent` (on request, hourly, stateful) | W-4c | AzureActivity | 1 | notify | [Security owner] | No Activity Log for 48 hours: check the subscription diagnostic setting, restore it, find who changed it. Setting intact: a quiet subscription, close the alert. |
+| `w4c-activity-log-silent` (on request, hourly, stateful) | W-4c-silent | AzureActivity | 1 | notify | [Security owner] | No Activity Log for 48 hours: check the subscription diagnostic setting, restore it, find who changed it. Setting intact: a quiet subscription, close the alert. |
 | `n4-user-or-guest-added` | N-4 | AuditLogs | 2 | notify | [Entra admin] | Confirm with the inviter the same working day. |
 | `n5-role-assigned` | N-5, N-8 | AzureActivity | 2 | notify | [Entra admin] | Confirm with the actor; remove if not approved. |
 | `n6-key-vault-access-changed` | N-6 | AzureActivity | 1 | notify | [Security owner] | Confirm with the actor the same day; revert if not approved. |
 | `n8-app-or-consent-added` | N-8 | AuditLogs | 2 | notify | [Entra admin] | Confirm with the actor the same working day. |
-| `w5-site-down-<name>` (optional web test) | W-5 | App Insights | 0 | page | [On call] | Check the last deployment; roll back if recent. |
+| `w5-site-down-<name>` (optional web test) | W-5 | App Insights | 0 | text | [On call] | Check the last deployment; roll back if recent. |
 | `n3-exposed-<name>` (optional web test) | N-3 | App Insights | 2 | notify | [Dev lead] | Turn the feature off in app settings, find the change that enabled it. |
 
 The harness's own rules (missed runs, failed verdicts, findings, overdue items, W-6, and the

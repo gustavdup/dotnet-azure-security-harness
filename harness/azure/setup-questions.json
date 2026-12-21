@@ -271,7 +271,7 @@
         "harness/azure/estate/alerts.bicep"
       ],
       "revision": 2,
-      "template_hash": "b899df03c6c754af",
+      "template_hash": "a85dd0962cc3db39",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",

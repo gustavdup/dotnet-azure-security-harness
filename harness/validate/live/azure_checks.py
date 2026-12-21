@@ -195,6 +195,31 @@ def a2(a, d: Path) -> None:
 
 # ------------------------------------------------------------------------------------------- A3
 
+def paging_levels(np_: dict, rules: list, metric: list, actlog: list, groups: list) -> None:
+    lib = AZ / "lib" / "paging_levels.py"
+    stem, call, text, notify = (np_.get(k) for k in ("installStem", "pageActionGroupName", "pageTextActionGroupName",
+                                                       "notifyActionGroupName"))
+    if not (lib.exists() and stem and call and notify):
+        print("note: A3 paging levels: not checked (the harness-notify parameters cannot be read)")
+        return
+    sys.path.insert(0, str(lib.parent))
+    import paging_levels as PL  # noqa: PLC0415
+    doc = PL.load()
+    bad = PL.problems(doc)
+    if bad:
+        print(f"FAIL\tA3 paging levels: harness/config/alert-routes.yml: {bad[0]}")
+        return
+    names = {str(g.get("name") or "").lower() for g in groups}
+    has_text = bool(text) and str(text).lower() in names
+    print(f"PASS\tA3 paging levels: page-text group {text} present" if has_text else
+          f"note: A3 paging levels: no page-text group {text or ''} (no text SMS number): text items page as call")
+    rows = PL.deployed(list(rules) + list(metric) + list(actlog), stem,
+                       {"call": call, "text": text if has_text else call, "notify": notify}, PL.levels(doc, has_text))
+    for name, item, want, got, ok in rows:
+        print(f"PASS\tA3 paging levels: {name} ({item}) at {want}" if ok else
+              f"FAIL\tA3 paging levels: {name} ({item}) sends to {got}, alert-routes.yml says {want} (rerun the step of this rule)")
+
+
 def a3(a, d: Path) -> None:
     rules, metric, groups, actlog = (items(d, n) for n in ("rules.json", "metric.json", "groups.json", "actlog.json"))
     deps = deployments(d)
@@ -287,6 +312,10 @@ def a3(a, d: Path) -> None:
             print(f"FAIL\tA3 core: action group {g.get('name')} has no receivers: its alerts reach nobody")
         else:
             print(f"PASS\tA3 core: action group {g.get('name')}: {n} receivers")
+
+    # 3.4.0 paging levels: every deployed rule that follows a wake_up item sends to the group of its
+    # level in harness/config/alert-routes.yml (call: page, text: page-text, else notify)
+    paging_levels(np_, rules, metric, actlog, groups)
 
     # estate part: team-owned, present or absent (FAIL only with --expect-estate)
     def absent(what):

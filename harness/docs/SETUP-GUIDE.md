@@ -930,8 +930,16 @@ no escalation, the Azure and Entra part installed. `--advanced` asks each of the
 its help text and its check come from `setup-questions.json`; `setup.env.example` is generated from
 it.
 
-Setup refuses an install that would alert nobody: the page group needs `PAGE_SMS` or `PAGE_VOICE`
-(an e-mail wakes nobody), the notify group needs `EMAILS` unless `USE_TEAMS='yes'`, and a
+**Paging levels (3.4.0).** Each wake-up item in `harness/config/alert-routes.yml` pages at level
+`call` (voice, SMS and e-mail, `ag-<stem>-page`) or `text` (SMS and e-mail, `ag-<stem>-page-text`);
+everything else is `notify` (README "Paging levels" has the defaults). `PAGE_SMS` is the on-call SMS
+number of every level; the voice number (`PAGE_VOICE`) is asked only when some item is at level
+call. A team whose levels reach different people sets `CALL_VOICE`, `CALL_SMS` or `TEXT_SMS`
+(`--advanced`); each is empty by default and then uses `PAGE_VOICE` or `PAGE_SMS`. With no text SMS
+number the text group is not created and text items page as call; the plan says so.
+
+Setup refuses an install that would alert nobody: the page group needs a number (`CALL_SMS`,
+`CALL_VOICE`, or `PAGE_SMS`, `PAGE_VOICE`; an e-mail wakes nobody), the notify group needs `EMAILS` unless `USE_TEAMS='yes'`, and a
 placeholder address (`example.com`, `*.invalid`, `*.test`) is refused. With answers in a file, a
 plan asks nothing; the same happens whenever stdin is not a terminal. A required answer that is
 missing stops the run with the key to set.
@@ -1058,8 +1066,9 @@ $PRINCIPAL_ID --all -o table` shows one row, Monitoring Metrics Publisher on the
 
 ### 2.4 Step notify: who gets alerts
 
-**What:** three action groups (`ag-<stem>-page`: SMS and voice to the on-call person;
-`ag-<stem>-page-backup`; `ag-<stem>-notify`: e-mail, and Teams), the optional Teams Logic App
+**What:** the action groups of the paging levels (`ag-<stem>-page`, level call: voice, SMS and
+e-mail; `ag-<stem>-page-text`, level text: SMS and e-mail, created only with a text SMS number;
+`ag-<stem>-notify`, level notify: e-mail and Teams) and `ag-<stem>-page-backup`, the optional Teams Logic App
 (2.13), the optional escalation Logic App, and the alerts on the paging path itself:
 page-not-acknowledged, teams-run-failed and escalation-run-failed
 (`harness/azure/notify/notify.bicep`, deployment `harness-notify`). Every other rule finds the action
@@ -1895,7 +1904,7 @@ extension per gate.
 
 ### 6.4 Rotate the on-call person
 
-1. Change `PAGE_SMS`, `PAGE_VOICE`, `BACKUP_SMS`, `BACKUP_VOICE` or `EMAILS` in
+1. Change `PAGE_SMS`, `PAGE_VOICE`, `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS`, `BACKUP_SMS`, `BACKUP_VOICE` or `EMAILS` in
    `harness/azure/setup.env` (or answer the questions again), then run
    `harness/azure/setup.sh plan notify` and `harness/azure/setup.sh notify` (2.4). Only the notify
    step runs: no rule is rewritten. It pages once through W-4 (action groups are written): tell the
@@ -1907,6 +1916,17 @@ extension per gate.
 
 Without Azure: change the UptimeRobot SMS contact.
 
+
+### 6.4b Change the paging level of an alert
+
+1. Edit `level:` (call or text) of the item in `harness/config/alert-routes.yml`, or move the item
+   between `wake_up` and `not_wake_up` (notify), in a pull request; CODEOWNERS reviews it.
+2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
+   and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c; the web tests
+   of W-5 with the starter kit), `setup.sh estate-vpn` (V-3b, V-6b). The first text item needs
+   `setup.sh notify` once if the text group does not exist yet. Each run pages once through W-4.
+3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
+   difference.
 ### 6.5 Where results live
 
 | What | Where | Kept |

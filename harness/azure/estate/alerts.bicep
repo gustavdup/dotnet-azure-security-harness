@@ -380,7 +380,7 @@ var silentRules = [
   }
   {
     suffix: 'w4c-activity-log-silent'
-    item: 'W-4c'
+    item: 'W-4c-silent'
     entra: false
     display: 'Security harness: no Activity Log for ${activityLogSilentHours} hours, the subscription export may be gone (W-4c)'
     query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(${activityLogSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
@@ -416,8 +416,7 @@ resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
     }
     autoMitigate: true
     actions: {
-      // W-4c silent is its own not_wake_up item (W-4c-silent), not W-4c export changed.
-      actionGroups: [ levelGroup[pageLevels[?(r.item == 'W-4c' ? 'W-4c-silent' : r.item)] ?? 'notify'] ]
+      actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]
     }
   }
 }]

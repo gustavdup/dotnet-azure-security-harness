@@ -668,25 +668,52 @@ The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml
 repo). This table is a copy for reading; the
 file wins if they differ.
 
-### Wake-up list (the page action group, `ag-<stem>-page`: SMS and voice, any hour)
+<a id="paging-levels"></a>
+
+### Paging levels (3.4.0)
+
+Each wake-up item has a level in `alert-routes.yml` (`level: call` or `level: text`); every not
+wake-up item is notify. The levels below are the harness defaults. The team changes one by a
+reviewed pull request to `alert-routes.yml` (CODEOWNERS), then reruns the step that deploys the
+item's rule (`setup.sh github-alerts` for W-4 and W-6, `setup.sh estate-alerts --rule NAME` for W-1
+to W-3, W-4c and W-5, `setup.sh estate-vpn` for V-3b and V-6b). `setup.sh status` shows the level
+each deployed rule has and flags one that differs from the file.
+
+| Level | What it does | Action group | Who (setup.env, optional per level) | Default items |
+| --- | --- | --- | --- | --- |
+| call | Voice call, SMS and e-mail, any hour | `ag-<stem>-page` | `CALL_VOICE`, `CALL_SMS` (empty: `PAGE_VOICE`, `PAGE_SMS`) | W-1, W-2, W-4c, V-6b |
+| text | SMS and e-mail, no call, any hour | `ag-<stem>-page-text` | `TEXT_SMS` (empty: `PAGE_SMS`) | W-3, W-4, W-5, W-6, V-3b |
+| notify | Teams and e-mail, working hours | `ag-<stem>-notify` | `EMAILS`, Teams | every not wake-up item |
+
+- With no text SMS number (`TEXT_SMS` and `PAGE_SMS` empty) the text group is not created and
+  text items page as call; the plan and `status` say so. Voice numbers are asked only when some item
+  is at level call.
+- Escalation (backup, `page-not-acknowledged`) covers both call and text: both groups call the
+  escalation Logic App.
+- GitHub-side pages (route `page`) reach a phone only through the W-6 rule, so they have W-6's level;
+  the overdue KEV rule (`exploited-vulnerability-overdue`) follows W-6 too. `teams-run-failed` (the
+  paging path's own health) always uses the call group.
+- An unknown level, or a wake-up item without a level, fails the setup plan and the notify step.
+
+### Wake-up list (levels call and text, any hour)
 
 **Acknowledge within 15 minutes or it escalates to the backup.** Acknowledge in the Azure portal
 (Monitor > Alerts > the alert > Change state > Acknowledged) or in the Azure mobile app. This
 only works when the escalation Logic App is deployed. **Without Azure there is no SMS, no voice
 and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be watching Teams.
 
-| Id | What | Source | Owner | First step |
-| --- | --- | --- | --- | --- |
-| W-1 | Privileged directory role added | Azure alert rule `alert-<stem>-w1-privileged-role-added` (Azure and Entra part) | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
-| W-2 | Credential, secret or certificate added to a service principal or app | `alert-<stem>-w2-app-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
-| W-3 | App Service or Function deploy or config change by a non-pipeline identity | `alert-<stem>-w3-app-changed-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
-| W-4 | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
-| W-4c | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
-| W-5 | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | advisory-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
-| V-3b, V-6b | VPN: a successful sign-in right after a failure burst; a FortiGate administrator login from outside the allowed countries (optional VPN kit, `setup.sh estate-vpn`) | `alert-<stem>-v3b-vpn-success-after-failures`, `alert-<stem>-v6b-firewall-admin-login-outside-countries` | [Network owner] | Treat the account as compromised until the user confirms: disable it, revoke sessions, check what it reached. `harness/azure/estate/VPN.md` |
+| Id | Level | What | Source | Owner | First step |
+| --- | --- | --- | --- | --- | --- |
+| W-1 | call | Privileged directory role added | Azure alert rule `alert-<stem>-w1-privileged-role-added` (Azure and Entra part) | [Entra admin] | Ask the actor in the audit log to confirm now. Unconfirmed: remove the role, revoke sessions, treat as an incident. |
+| W-2 | call | Credential, secret or certificate added to a service principal or app | `alert-<stem>-w2-app-credential-added` | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review sign-ins for that principal. |
+| W-3 | text | App Service or Function deploy or config change by a non-pipeline identity | `alert-<stem>-w3-app-changed-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
+| W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
+| W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
+| W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
+| W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | advisory-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| V-3b, V-6b | text, call | VPN: a successful sign-in right after a failure burst; a FortiGate administrator login from outside the allowed countries (optional VPN kit, `setup.sh estate-vpn`) | `alert-<stem>-v3b-vpn-success-after-failures`, `alert-<stem>-v6b-firewall-admin-login-outside-countries` | [Network owner] | Treat the account as compromised until the user confirms: disable it, revoke sessions, check what it reached. `harness/azure/estate/VPN.md` |
 
-### Not wake-up (Teams and e-mail, working hours)
+### Not wake-up (level notify: Teams and e-mail, working hours)
 
 | Id | What | Owner | First step |
 | --- | --- | --- | --- |
@@ -717,8 +744,9 @@ The notify step (`harnesslib notify`) sends each alert to one route:
   hours (`advisory_watch.notify_when` in `alert-routes.yml`, the one place since 3.3.0). "Open"
   means no decision in `<settings>/advisory-decisions.yml` (see the advisory watch README).
   Teams post marked `[PAGE]` plus a `HarnessResults_CL` row; the Azure rule
-  `alert-<stem>-w6-exploited-vulnerability` turns that row into an SMS and voice page through
-  `ag-<stem>-page` (with escalation).
+  `alert-<stem>-w6-exploited-vulnerability` turns that row into a page at W-6's level (text by
+  default: SMS and e-mail through `ag-<stem>-page-text`; call: voice too, `ag-<stem>-page`), with
+  escalation.
 - `teams`: Teams post plus a `HarnessResults_CL` row.
 - `summary`: job summary, run archive and `HarnessResults_CL` only.
 

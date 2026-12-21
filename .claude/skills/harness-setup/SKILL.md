@@ -70,6 +70,13 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    never asked: see step 6.
    Keys with a `when` (for example `USES_FORTIGATE=yes`) are asked only when that holds: ask
    whether the team runs a FortiGate once, and skip every FortiGate and VPN key on no.
+   **Paging levels (3.4.0).** Each wake-up item in `harness/config/alert-routes.yml` pages at
+   `level: call` (voice, SMS, e-mail) or `level: text` (SMS, e-mail); the rest is notify. Ask
+   `PAGE_SMS` (every level's SMS number) always; ask `PAGE_VOICE` only when
+   `python3 -I harness/azure/lib/paging_levels.py --has call` exits 0. Ask `CALL_VOICE`, `CALL_SMS`
+   and `TEXT_SMS` only when the person says different people should get calls and texts; empty
+   means "same as PAGE_VOICE / PAGE_SMS". Changing a level is a pull request to `alert-routes.yml`
+   (README "Paging levels"), then a rerun of the rule's step; never edit the rule templates for it.
    **Answers that belong in other files.** A key whose `targets` name a file other than
    `setup.env` (the top-level `targets` give the path: the stack manifest and estate.yml in the
    harness repo) is also written there:

@@ -97,6 +97,9 @@ def deployed(rules: list[dict], stem: str, groups: dict[str, str], lv: dict[str,
 
 def _scalar(v: str) -> str:
     v = v.strip()
+    q = re.match(r"""^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')""", v)
+    if q:
+        v = q.group(1)   # a quoted value; anything after it is a comment
     if v[:1] == '"' and v[-1:] == '"' and len(v) >= 2:
         return bytes(v[1:-1], "utf-8").decode("unicode_escape")
     if v[:1] == "'" and v[-1:] == "'" and len(v) >= 2:

@@ -360,13 +360,13 @@ harness/azure/setup.sh doctor</div>
 
 <section class="card" id="step-notify">
   <h2><span class="num">2</span> Who gets alerts <span class="badge">Core</span><span class="badge state" id="state-notify">not started</span></h2>
-  <p class="lead">Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.</p>
-  <p class="why">Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup.</p>
+  <p class="lead">The action groups of the paging levels (call: page; text: page-text, SMS only; notify) and the backup, the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.</p>
+  <p class="why">Alerts need someone to reach: the call level (page group: voice, SMS, e-mail), the text level (page-text group: SMS, e-mail), the notify group (e-mail or Teams) and an optional escalation to a backup. The level of each alert is set in harness/config/alert-routes.yml.</p>
   <dl class="meta"><dt>Command</dt><dd><code>notify</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; Owner on the subscription only with ESCALATION=yes</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
   <div class="warnbox" data-pages="notify"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.</div><div class="warnbox" data-email-confirm="notify"><strong>E-mail receivers must confirm.</strong> Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers.</div>
   <h3>Settings for this step</h3><div class="field"><label for="f-EMAILS">Alert e-mail addresses, comma separated (all three action groups)<span class="key">EMAILS</span></label><input type="text" id="f-EMAILS" data-key="EMAILS" value="" placeholder="security-owner@example.invalid" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.</div><div class="err" id="err-EMAILS"></div></div>
-<div class="field"><label for="f-PAGE_SMS">On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)<span class="key">PAGE_SMS</span></label><input type="text" id="f-PAGE_SMS" data-key="PAGE_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.</div><div class="err" id="err-PAGE_SMS"></div></div>
-<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PAGE_VOICE">On-call voice numbers (same format)<span class="key">PAGE_VOICE</span></label><input type="text" id="f-PAGE_VOICE" data-key="PAGE_VOICE" value="" placeholder="empty: the same as PAGE_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-PAGE_VOICE"></div></div><div class="field"><label for="f-BACKUP_SMS">Backup SMS numbers (paged by the escalation only)<span class="key">BACKUP_SMS</span></label><input type="text" id="f-BACKUP_SMS" data-key="BACKUP_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_SMS"></div></div><div class="field"><label for="f-BACKUP_VOICE">Backup voice numbers<span class="key">BACKUP_VOICE</span></label><input type="text" id="f-BACKUP_VOICE" data-key="BACKUP_VOICE" value="" placeholder="empty: the same as BACKUP_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_VOICE"></div></div><div class="field"><label for="f-USE_TEAMS">Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)<span class="key">USE_TEAMS</span></label><select id="f-USE_TEAMS" data-key="USE_TEAMS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-USE_TEAMS"></div></div><div class="field"><label for="f-ESCALATION">Deploy the escalation Logic App (page the backup when nobody acknowledges)<span class="key">ESCALATION</span></label><select id="f-ESCALATION" data-key="ESCALATION" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ESCALATION"></div></div><div class="field"><label for="f-ESCALATION_WAIT_MINUTES">Minutes to wait for an acknowledgement<span class="key">ESCALATION_WAIT_MINUTES</span></label><input type="text" id="f-ESCALATION_WAIT_MINUTES" data-key="ESCALATION_WAIT_MINUTES" value="15" placeholder="15" spellcheck="false" autocomplete="off"><div class="err" id="err-ESCALATION_WAIT_MINUTES"></div></div></details>
+<div class="field"><label for="f-PAGE_SMS">On-call SMS numbers for every paging level, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)<span class="key">PAGE_SMS</span></label><input type="text" id="f-PAGE_SMS" data-key="PAGE_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number. The default for CALL_SMS and TEXT_SMS (who each level texts).</div><div class="err" id="err-PAGE_SMS"></div></div>
+<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PAGE_VOICE">On-call voice numbers for call-level alerts (same format)<span class="key">PAGE_VOICE</span></label><input type="text" id="f-PAGE_VOICE" data-key="PAGE_VOICE" value="" placeholder="empty: the same as PAGE_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Asked when an alert-routes.yml wake-up item has level call (otherwise optional). The default for CALL_VOICE.</div><div class="err" id="err-PAGE_VOICE"></div></div><div class="field"><label for="f-CALL_VOICE">Who the call level rings (voice numbers, same format; empty: PAGE_VOICE)<span class="key">CALL_VOICE</span></label><input type="text" id="f-CALL_VOICE" data-key="CALL_VOICE" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_VOICE.</div><div class="err" id="err-CALL_VOICE"></div></div><div class="field"><label for="f-CALL_SMS">Who the call level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">CALL_SMS</span></label><input type="text" id="f-CALL_SMS" data-key="CALL_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_SMS.</div><div class="err" id="err-CALL_SMS"></div></div><div class="field"><label for="f-TEXT_SMS">Who the text level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">TEXT_SMS</span></label><input type="text" id="f-TEXT_SMS" data-key="TEXT_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Empty here and in PAGE_SMS: the page-text group is not created and text-level alerts page as call.</div><div class="err" id="err-TEXT_SMS"></div></div><div class="field"><label for="f-BACKUP_SMS">Backup SMS numbers (paged by the escalation only)<span class="key">BACKUP_SMS</span></label><input type="text" id="f-BACKUP_SMS" data-key="BACKUP_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_SMS"></div></div><div class="field"><label for="f-BACKUP_VOICE">Backup voice numbers<span class="key">BACKUP_VOICE</span></label><input type="text" id="f-BACKUP_VOICE" data-key="BACKUP_VOICE" value="" placeholder="empty: the same as BACKUP_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_VOICE"></div></div><div class="field"><label for="f-USE_TEAMS">Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)<span class="key">USE_TEAMS</span></label><select id="f-USE_TEAMS" data-key="USE_TEAMS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-USE_TEAMS"></div></div><div class="field"><label for="f-ESCALATION">Deploy the escalation Logic App (page the backup when nobody acknowledges)<span class="key">ESCALATION</span></label><select id="f-ESCALATION" data-key="ESCALATION" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ESCALATION"></div></div><div class="field"><label for="f-ESCALATION_WAIT_MINUTES">Minutes to wait for an acknowledgement<span class="key">ESCALATION_WAIT_MINUTES</span></label><input type="text" id="f-ESCALATION_WAIT_MINUTES" data-key="ESCALATION_WAIT_MINUTES" value="15" placeholder="15" spellcheck="false" autocomplete="off"><div class="err" id="err-ESCALATION_WAIT_MINUTES"></div></div></details>
 <div class="field secret"><strong>TEAMS_WEBHOOK_URL</strong> (<code>TEAMS_WEBHOOK_URL</code>) is a secret. This page has no field for it and setup.env never holds it. Set it in your own shell just before you run the step, without it landing in your shell history:<div class="cmdbox">read -rs TEAMS_WEBHOOK_URL &amp;&amp; export TEAMS_WEBHOOK_URL</div>A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.</div>
   <div class="tabs" role="tablist" data-step="notify">
     <button type="button" role="tab" data-path="self" aria-controls="self-notify">I do it myself</button>
@@ -637,7 +637,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "kind": "step",
       "optional": false,
       "title": "Who gets alerts",
-      "what": "Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
+      "what": "The action groups of the paging levels (call: page; text: page-text, SMS only; notify) and the backup, the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
       "needs": [
         "core"
       ],
@@ -651,8 +651,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "harness/azure/notify/modules/dcr-role.bicep",
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
-      "revision": 1,
-      "template_hash": "c03b6937d94288c4",
+      "revision": 2,
+      "template_hash": "52c24939a43baeed",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -672,7 +672,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "tools": [
         "az"
       ],
-      "why": "Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup."
+      "why": "Alerts need someone to reach: the call level (page group: voice, SMS, e-mail), the text level (page-text group: SMS, e-mail), the notify group (e-mail or Teams) and an optional escalation to a backup. The level of each alert is set in harness/config/alert-routes.yml."
     },
     {
       "id": "estate-logs",
@@ -743,8 +743,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "template_files": [
         "harness/azure/github/alerts.bicep"
       ],
-      "revision": 1,
-      "template_hash": "c3a1e6757540b795",
+      "revision": 2,
+      "template_hash": "c47e17d27ac9dc36",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -828,8 +828,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 1,
-      "template_hash": "55165d708902ea29",
+      "revision": 2,
+      "template_hash": "b899df03c6c754af",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -910,8 +910,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 1,
-      "template_hash": "1496039d1c0743da",
+      "revision": 2,
+      "template_hash": "dbdbc40cfe3b28eb",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -1509,10 +1509,12 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       ],
       "example": "security-owner@example.invalid",
       "comment": [
-        "# Alert receivers. setup.sh refuses an install that would alert nobody (3.3.1): PAGE_SMS or PAGE_VOICE",
-        "# needs at least one on-call number (the page group: e-mail alone wakes nobody), and EMAILS needs an",
-        "# address unless USE_TEAMS='yes' (the notify group). The address below is a placeholder, which",
-        "# setup.sh also refuses: replace it."
+        "# Alert receivers. Paging levels (harness/config/alert-routes.yml, level call or text per wake-up item):",
+        "# call rings CALL_VOICE and texts CALL_SMS (action group ag-<stem>-page), text texts TEXT_SMS (ag-<stem>-page-text),",
+        "# notify reaches EMAILS and Teams. Each of CALL_VOICE, CALL_SMS and TEXT_SMS is optional: empty, it uses PAGE_VOICE",
+        "# or PAGE_SMS, so a small team answers PAGE_SMS (and PAGE_VOICE) once. setup.sh refuses an install that would",
+        "# alert nobody (3.3.1): the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
+        "# The address below is a placeholder, which setup.sh also refuses: replace it."
       ],
       "targets": [
         {
@@ -1526,8 +1528,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "id": "PAGE_SMS",
       "step": "notify",
       "ask": "always",
-      "question": "On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
-      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.",
+      "question": "On-call SMS numbers for every paging level, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
+      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number. The default for CALL_SMS and TEXT_SMS (who each level texts).",
       "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
       "check_on_load": false,
       "default": "",
@@ -1554,8 +1556,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "id": "PAGE_VOICE",
       "step": "notify",
       "ask": "advanced",
-      "question": "On-call voice numbers (same format)",
-      "help": "",
+      "question": "On-call voice numbers for call-level alerts (same format)",
+      "help": "Asked when an alert-routes.yml wake-up item has level call (otherwise optional). The default for CALL_VOICE.",
       "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
       "check_on_load": false,
       "default": "=PAGE_SMS",
@@ -1567,6 +1569,93 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "invalid": [
         "x"
       ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": "",
+      "note": "asked when any alert-routes.yml wake_up item has level call"
+    },
+    {
+      "id": "CALL_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the call level rings (voice numbers, same format; empty: PAGE_VOICE)",
+      "help": "Optional. Only for a team whose call-level receivers differ from PAGE_VOICE.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_VOICE",
+      "example": "",
+      "comment": [
+        "# Recipients per paging level (optional; empty uses PAGE_VOICE or PAGE_SMS)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "CALL_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the call level texts (SMS numbers, same format; empty: PAGE_SMS)",
+      "help": "Optional. Only for a team whose call-level receivers differ from PAGE_SMS.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_SMS",
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "TEXT_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the text level texts (SMS numbers, same format; empty: PAGE_SMS)",
+      "help": "Optional. Empty here and in PAGE_SMS: the page-text group is not created and text-level alerts page as call.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_SMS",
       "example": "",
       "comment": [],
       "targets": [
@@ -1849,6 +1938,33 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "saved": true,
       "valid": [
         "ag-harness-330-page"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "AG_PAGE_TEXT_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page-text"
       ],
       "invalid": [
         "a b"

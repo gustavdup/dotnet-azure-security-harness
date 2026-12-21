@@ -116,6 +116,16 @@ resource group, and an old shape is refused with a message that says what to wri
   tool (no Gitleaks: a warning and the commit goes through; `--no-verify` works), it warns loudly
   when it could not check, and a finding always blocks. `verify` reports `local.githooks`
   (informational).
+- **Three paging levels, chosen per alert.** Each wake-up item in `alert-routes.yml` has
+  `level: call` (voice, SMS and e-mail, `ag-<stem>-page`: W-1, W-2, W-4c, V-6b by default) or
+  `level: text` (SMS and e-mail, no call, new `ag-<stem>-page-text`: W-3, W-4, W-5, W-6, V-3b); every
+  other item is notify. The rule templates no longer say whether they page: setup passes the levels
+  from `alert-routes.yml` at deploy, so the team changes a level by a reviewed pull request and a
+  rerun of the rule's step. GitHub-side pages and the overdue KEV rule follow W-6. Escalation covers
+  call and text. Who each level reaches: `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS` (optional, default
+  `PAGE_VOICE`, `PAGE_SMS`); with no text SMS number the text group is not created and text pages as
+  call. Voice numbers are asked only when an item is at call. A missing or unknown level fails the
+  plan and the notify step. `status`, `doctor` and the live check show each paging rule's level.
 
 ### Security fixes
 
