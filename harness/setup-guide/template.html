@@ -1,6 +1,7 @@
 <!DOCTYPE html>
-<!-- Source of harness/setup-guide/index.html. Edit this file, guide.css, guide.js or
-     harness/azure/setup-questions.json, then run: python3 harness/setup-guide/build.py
+<!-- Source of harness/setup-guide/index.html, the Setup and usage guide. Edit this file, guide.css,
+     guide.js, harness/azure/setup-questions.json, harness/docs/USING.md, harness/docs/SETUP-GUIDE.md
+     or harness/docs/CHECKS.md (generated), then run: python3 harness/setup-guide/build.py
      (the page does not name the harness version, so a release bump does not change it) -->
 <html lang="en">
 <head>
@@ -8,16 +9,25 @@
 <meta http-equiv="Content-Security-Policy" content="{{CSP}}">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Security harness: Azure setup guide</title>
+<title>Security harness: Setup and usage guide</title>
 <style>
 {{CSS}}
 </style>
 </head>
 <body>
 <div class="layout">
-<nav class="steps" aria-label="Setup steps">
-  <h1>Azure setup guide</h1>
+<nav class="steps" aria-label="Guide contents">
+  <h1>Setup and usage guide</h1>
   <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
+  <h2 class="navgroup">Start here</h2>
+  <ol>
+    <li><a href="#welcome" data-nav="welcome">What this guide covers</a></li>
+  </ol>
+  <h2 class="navgroup">How to use the harness</h2>
+  <ol class="docnav">
+{{USE_NAV}}
+  </ol>
+  <h2 class="navgroup">Azure setup, step by step</h2>
   <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
   <div class="progresstext" id="progress-text">0 of {{STEP_COUNT}} steps done</div>
   <ol>
@@ -26,9 +36,39 @@
     <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
     <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
   </ol>
+  <h2 class="navgroup">Setup guide, full text</h2>
+  <ol class="docnav">
+{{SETUP_DOC_NAV}}
+  </ol>
+  <h2 class="navgroup">Checks reference</h2>
+  <ol class="docnav">
+{{CHECKS_NAV}}
+  </ol>
 </nav>
 <main>
 <div class="live" id="live" role="status" aria-live="polite"></div>
+
+<section class="card" id="welcome">
+  <h2>Setup and usage guide</h2>
+  <p class="lead">One guide for everyone who works with the security harness: developers opening pull requests,
+  the person on call, the people who install and upgrade it.</p>
+  <ul class="plain">
+    <li><strong>How to use the harness:</strong> what happens on a pull request, reading the verdict, fixing a finding,
+      suppressions, the nightly and watch jobs, alerts and pages, the dashboards, every setting, recommended setups,
+      installing and updating, Dependabot, FortiGate, paid GitHub features, troubleshooting and the glossary.
+      Start at <a href="#use-top">How to use the harness</a>.</li>
+    <li><strong>Azure setup, step by step:</strong> fill in your answers, then run each step yourself or let Claude
+      run it with your yes. Start at <a href="#start">Before you start</a>.</li>
+    <li><strong>Setup guide, full text:</strong> every setup step for GitHub and Azure in order, with the reasons.</li>
+    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.</li>
+  </ul>
+  <p class="note">In Claude Code, <code>/harness-setup</code> runs the setup with you, and answers "how do I ..." questions
+  from this same guide. Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
+  <code>harness/docs/CHECKS.md</code> and <code>harness/azure/setup-questions.json</code>; a test fails when this page
+  is out of date or misses a workflow, setting, step, check or rule.</p>
+</section>
+
+{{USE_HTML}}
 
 <section class="card" id="start">
   <h2><span class="num">0</span> Before you start</h2>
@@ -167,6 +207,10 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   <h3>Claude's log</h3>
   <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
 </section>
+
+{{SETUP_DOC_HTML}}
+
+{{CHECKS_HTML}}
 </main>
 </div>
 <script type="application/json" id="setup-data">{{DATA_JSON}}</script>
