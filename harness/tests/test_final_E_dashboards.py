@@ -31,9 +31,23 @@ spec = importlib.util.spec_from_file_location("build_dashboard_grafana_e", AZ / 
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
 
+from test_fix330_F_setup import setup_text  # noqa: E402
+
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-RESULTS = AZ / "core" / "results.bicep"
-ALERTS = AZ / "estate" / "alerts.bicep"
+# 3.4.0: the rules move between templates (core/results.bicep -> github/alerts.bicep, the paging path
+# estate/alerts.bicep -> notify/notify.bicep). The rule texts are checked wherever they now live.
+HARNESS_RULE_FILES = (AZ / "core" / "results.bicep", AZ / "github" / "alerts.bicep")
+PAGING_FILES = (AZ / "estate" / "alerts.bicep", AZ / "notify" / "notify.bicep")
+
+
+def _src(files) -> str:
+    return "\n".join(f.read_text() for f in files if f.exists())
+
+
+def _file_with(files, text: str) -> str:
+    found = [f.read_text() for f in files if f.exists() and text in f.read_text()]
+    assert len(found) == 1, (text, len(found))
+    return found[0]
 
 
 def _rule(src: str, suffix: str) -> str:
@@ -151,7 +165,7 @@ def test_daily_watch_repos_get_30_hours_in_grafana():
 
 
 def test_open_page_alerts_reads_the_newest_row_over_every_route():
-    q = _q("action", "Open page alerts")
+    q = _q("action-needed", "Open page alerts")
     assert 'route == "page"\n' not in q.split("summarize", 1)[0]
     assert 'summarize arg_max(TimeGenerated, state), paged = countif(route == "page") by dedup_key' in q
     assert 'where paged > 0 and state == "Open"' in q
@@ -168,7 +182,7 @@ def test_committed_dashboards_are_the_generator_output():
 # ------------------------------------------------------------------------------------------- rule texts
 
 def test_missed_run_rules_are_per_repo_with_a_two_day_window():
-    src = RESULTS.read_text()
+    src = _src(HARNESS_RULE_FILES)
     for suffix, wf in (("advisory-watch-missed", "advisory-watch"), ("nightly-check-missed", "nightly-estate")):
         r = _rule(src, suffix)
         assert "window: 'P2D'" in r and "byRepo: true" in r and "stateful: true" in r
@@ -184,7 +198,7 @@ def test_missed_run_rules_are_per_repo_with_a_two_day_window():
 
 
 def test_finding_opened_takes_a_scheduled_check_in_error():
-    r = _rule(RESULTS.read_text(), "finding-opened")
+    r = _rule(_src(HARNESS_RULE_FILES), "finding-opened")
     assert '(severity in ("critical", "high") and status == "FAIL") or status == "ERROR"' in r
     assert 'route == "teams" and workflow != "pr-gate"' in r
     # Bucket D's one-off watch notices are ERROR alerts with an empty state: only an Open alert fires.
@@ -192,29 +206,30 @@ def test_finding_opened_takes_a_scheduled_check_in_error():
 
 
 def test_main_verdict_missing_covers_one_missed_collector_night():
-    r = _rule(RESULTS.read_text(), "main-verdict-missing")
+    r = _rule(_src(HARNESS_RULE_FILES), "main-verdict-missing")
     assert "started_at > ago(47h)" in r and "window: 'P2D'" in r
 
 
 def test_stale_schema_comments_are_gone():
-    src = RESULTS.read_text()
+    src = _src(HARNESS_RULE_FILES)
     assert "the schema level stays 2" not in src and "every 4 hours (finding issues" not in src
-    assert "(schema 2," not in (AZ / "setup.sh").read_text()
+    assert "(schema 2," not in setup_text()
 
 
 def test_escalation_wait_runs_after_every_status_and_failed_runs_page_the_backup():
-    src = ALERTS.read_text()
+    src = _file_with(PAGING_FILES, "resource escalationFailedAlert ")
     assert "Record_pending: [ 'Succeeded', 'Failed', 'TimedOut', 'Skipped' ]" in src
     m = re.search(r"resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@[^']+' = if \(enableEscalation\) \{(.*?)\n\}", src, re.S)
     assert m
     body = m.group(1)
     assert "metricName: 'RunsFailed'" in body and "scopes: [ escalation.id ]" in body
     assert "actionGroupId: agBackup.id" in body and "tags: tags" in body
-    assert "harness-escalation-run-failed" in (AZ / "setup.sh").read_text()
+    rules = json.loads((AZ / "setup-questions.json").read_text())["rules"]
+    assert "escalation-run-failed" in rules["core"]
 
 
 def test_silent_source_windows_are_parameters_within_azures_limit():
-    src = ALERTS.read_text()
+    src = _file_with((AZ / "estate" / "alerts.bicep",), "var silentRules = [")
     for p in ("auditLogsSilentHours", "activityLogSilentHours"):
         assert re.search(rf"@minValue\(24\)\n@maxValue\(48\)\nparam {p} int = 48", src), p
         assert f"ago(${{{p}}}h)" in src
