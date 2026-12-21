@@ -184,7 +184,7 @@ def test_committed_dashboards_are_the_generator_output():
 def test_missed_run_rules_are_per_repo_with_a_two_day_window():
     # 3.4.0 (G2): the harness rules live in github/alerts.bicep and read the workflow keys repo-watch, repo-nightly.
     src = (AZ / "github" / "alerts.bicep").read_text()
-    for suffix, wf in (("advisory-watch-missed", "repo-watch"), ("nightly-check-missed", "repo-nightly")):
+    for suffix, wf in (("repo-watch-missed", "repo-watch"), ("repo-nightly-missed", "repo-nightly")):
         r = _rule(src, suffix)
         assert "window: 'P2D'" in r and "dimension: 'repo'" in r and "stateful: true" in r
         q = re.search(r"query: '(.*)'\n", r).group(1)
@@ -192,8 +192,8 @@ def test_missed_run_rules_are_per_repo_with_a_two_day_window():
         assert "by repo = tolower(repo)" in q and "max(newest) by repo" in q and "dynamic(${expectedList})" in q
         assert q.endswith("| extend TimeGenerated = now()")
         assert not re.search(r"\blast\s*=", q)              # a reserved word in KQL
-    assert "dailyList" in _rule(src, "advisory-watch-missed") and "30, 10" in _rule(src, "advisory-watch-missed")
-    assert "max_hours = 26" in _rule(src, "nightly-check-missed")
+    assert "dailyList" in _rule(src, "repo-watch-missed") and "30, 10" in _rule(src, "repo-watch-missed")
+    assert "max_hours = 26" in _rule(src, "repo-nightly-missed")
     assert "name: r.dimension" in src and "values: [ '*' ]" in src
     assert "param expectedRepos array = []" in src and "param dailyWatchRepos array = []" in src
 

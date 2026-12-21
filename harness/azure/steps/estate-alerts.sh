@@ -194,14 +194,14 @@ step_estate_alerts_apply() {
   only='[]'
   if [ -n "$RULES_ONLY" ]; then only="$(csv_json "$RULES_ONLY")"; fi
   pf="$(mktemp)"; chmod 600 "$pf"; TMPFILES="$TMPFILES $pf"
-  P_WS="$WS" P_STEM="$STEM" P_STYLE=caf P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
+  P_WS="$WS" P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
   P_TAGS="$tags" P_ONLY="$only" P_EXPORT="$ESTATE_EXPORT" P_ENTRA="$ESTATE_ENTRA" P_ACT="$ESTATE_ACT" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_CALLERS="$(get PIPELINE_CALLER_IDS)" P_LOC="$LOC" \
   python3 -I - "$pf" <<-'PY'
 	import json, os, sys
 	E = os.environ
 	p = {
-	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"], "ruleNameStyle": E["P_STYLE"] or "caf",
+	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"],
 	    "pageActionGroupName": E["P_AG_PAGE"], "notifyActionGroupName": E["P_AG_NOTIFY"],
 	    "tags": json.loads(E["P_TAGS"]), "onlyRules": json.loads(E["P_ONLY"]), "activityExportName": E["P_EXPORT"],
 	    "enableEntraRules": E["P_ENTRA"] == "yes", "enableActivityRules": E["P_ACT"] == "yes",

@@ -1,4 +1,0 @@
-# Pending for G4 (Dashboards). Strict xfail: whoever makes a listed test pass deletes its line in the
-# same change. The four 3.3.1 setup.sh dashboard tests were deleted (coverage moved to the steps that
-# deploy and tear down: G2 test_340_steps.py, G3 test_340_estate.py, G5 test_340_teardown.py).
-# These wait for the Bicep side of the dashboard renames (naming-340 section 3; b340-notes-G4.md):

@@ -1,5 +1,0 @@
-# Pending for G3 (G0 commit 3: no fallback to the 3.3.1 flow). Strict xfail.
-# The 14 tests below run the 3.3.1 full flow; G3 ported each to the estate steps (the new test is named).
-# They stay listed until their file's owner (G5) deletes the old test: the old file is not G3's.
-# Old tests G3 breaks by cutting estate/alerts.bicep to the starter rules (owners named):
-test_340_cli.py::test_a_need_without_a_deployment_and_no_installed_function_stops  G3: estate-logs now defines step_estate_logs_installed; owner G0 points the example at core-reader (until S4 builds it) or deletes it

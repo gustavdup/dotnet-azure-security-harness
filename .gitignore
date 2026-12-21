@@ -15,7 +15,7 @@ node_modules/
 
 # Azure deployment answers and parameters with real ids, phone numbers or e-mail addresses
 # (copy the committed *.example files; harness/azure/setup.sh writes setup.env here). The
-# setup reports (drift, access, migrate) are listed in harness/azure/.gitignore.
+# setup reports (drift, access) are listed in harness/azure/.gitignore.
 harness/azure/setup.env
 harness/azure/core/results.parameters.json
 harness/azure/estate/alerts.parameters.json

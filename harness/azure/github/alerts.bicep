@@ -121,7 +121,7 @@ var rules = [
   {
     // repo-watch: every 4 hours in a product repo (limit 10 hours), once a day in a repo listed in
     // dailyWatchRepos (30 hours).
-    suffix: 'advisory-watch-missed'
+    suffix: 'repo-watch-missed'
     item: 'missed run'
     display: 'Security harness: repo advisories watch has not completed a run (PASS, FAIL or BASELINE) for 10 hours'
     severity: 2
@@ -135,7 +135,7 @@ var rules = [
     deploy: true
   }
   {
-    suffix: 'nightly-check-missed'
+    suffix: 'repo-nightly-missed'
     item: 'missed run'
     display: 'Security harness: repo nightly check has not completed a run (PASS, FAIL or BASELINE) for 26 hours'
     severity: 2
@@ -287,7 +287,7 @@ AzureActivity
     // hours (nightly), estate-watch 10 hours (every 4 hours). A job with no row in 2 days is reported
     // too (the expected list is the three keys). An estate-azure run whose Azure read login fails still
     // sends rows, with overall ERROR, so it counts as missed after 26 hours: a broken Azure read is
-    // visible. The harness repo's own repo watch (daily) stays in advisory-watch-missed.
+    // visible. The harness repo's own repo watch (daily) stays in repo-watch-missed.
     suffix: 'estate-jobs-missed'
     item: 'missed run'
     display: 'Security harness: an estate job (estate-github, estate-azure, estate-watch) has not completed a run in time'

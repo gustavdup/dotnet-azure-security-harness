@@ -321,7 +321,7 @@ def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=Fa
         f"EMAILS='{MAIL}'", f"PAGE_SMS='{SMS}'", f"USE_TEAMS='{use_teams}'", f"GITHUB_REPO='{REPO}'", "GITHUB_ENVIRONMENT='harness-main'",
         "ACTIVITY_LOG_EXPORT='no'", "ENTRA_EXPORT='no'", "ENTRA_SIGNIN_LOGS='no'", "ESCALATION='no'",
         "ESCALATION_WAIT_MINUTES='15'", "MISSED_RUN_RULES='yes'", "SECURITY_ALERT_RULES='yes'", "RECOMMENDED='yes'",
-        "RULE_NAMES='caf'", "DASHBOARD_NAME='security-harness'"]) + "\n")
+        "DASHBOARD_NAME='security-harness'"]) + "\n")
     if cfg_over:
         lines = [l for l in cfg.read_text().splitlines() if l.split("=", 1)[0] not in cfg_over]
         cfg.write_text("\n".join(lines + [f"{k}='{v}'" for k, v in cfg_over.items() if v is not None]) + "\n")

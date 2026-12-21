@@ -5,8 +5,8 @@
 #        [--azure-config FILE] [--dry-run | --read-only | --execute]
 #     Follows "Upgrading from ..." in harness/CHANGELOG.md for the release: plan the ruleset,
 #     open the upgrade pull request (callers from the templates, pinned to RELEASE-SHA), apply the
-#     ruleset, the Azure upgrade (3.4.0: `setup.sh migrate` once when the install's resources carry no
-#     harness-part tag, then `setup.sh upgrade`), then the smoke checks (T3 D01, D02, D11; T4 --read-only).
+#     ruleset, the Azure upgrade (`setup.sh plan upgrade`, then `setup.sh upgrade`; an install from
+#     before 3.4.0 has no upgrade path and is reported, install fresh), then the smoke checks (T3 D01, D02, D11; T4 --read-only).
 #   harness/validate/live/upgrade.sh fresh --repo OWNER/NEW-TEST-REPO --to X.Y.Z --sha RELEASE-SHA
 #        --azure-config FILE [--dry-run | --read-only | --execute]
 #     A first install into an empty test repo and a new resource group, from SETUP-GUIDE only;
@@ -93,30 +93,26 @@ else
   if [ -z "$AZ" ]; then
     log "U7 Azure: no --azure-config; the Azure upgrade not run"
   else
-    # 3.4.0: an install from before 3.4.0 (no harness-part tag on its resources) is migrated once first;
-    # every step refuses until then. migrate and upgrade redeploy with the tags inside Bicep (group V).
+    # 3.4.0 has no migration: an install from before 3.4.0 (resources with harness-install and no
+    # harness-part tag) is not upgraded; install 3.4.0 fresh into a new group (upgrade.sh fresh).
     AZRG=$(sed -n "s/^RESOURCE_GROUP=//p" "$AZ" | tr -d "\"'")
     AZSUB=$(sed -n "s/^SUBSCRIPTION_ID=//p" "$AZ" | tr -d "\"'")
+    OLD_INSTALL=no
     if [ "$MODE" = dry-run ]; then
-      log "WOULD RUN (read-only): az resource list -g $AZRG (any resource with harness-install and no harness-part: migrate first)"
-      NEED_MIGRATE=unknown
+      log "WOULD RUN (read-only): az resource list -g $AZRG (any resource with harness-install and no harness-part: install from before 3.4.0)"
     elif az resource list ${AZSUB:+--subscription "$AZSUB"} -g "$AZRG" -o json 2>/dev/null | python3 -c '
 import json, sys
 rs = json.load(sys.stdin)
 sys.exit(0 if any("harness-install" in (r.get("tags") or {}) and "harness-part" not in (r.get("tags") or {}) for r in rs) else 1)'; then
-      NEED_MIGRATE=yes
+      OLD_INSTALL=yes
+    fi
+    if [ "$OLD_INSTALL" = yes ]; then
+      result FAIL "U7 Azure: $AZRG holds an install from before 3.4.0, which has no upgrade path: install 3.4.0 fresh (upgrade.sh fresh)"
     else
-      NEED_MIGRATE=no
+      ro "$SETUP" plan upgrade --config "$AZ"
+      rw "upgrade the Azure install of $AZ (github-alerts, github-dashboards; core or notify when their revision rose; pages the on-call owner once through W-4)" \
+         "$SETUP" upgrade --config "$AZ" --yes
     fi
-    log "U7 Azure: migrate needed: $NEED_MIGRATE"
-    if [ "$NEED_MIGRATE" != no ]; then
-      ro "$SETUP" plan migrate --config "$AZ"
-      rw "migrate the Azure install of $AZ to 3.4.0 parts (redeploys with tags; pages the on-call owner once through W-4)" \
-         "$SETUP" migrate --config "$AZ" --yes
-    fi
-    ro "$SETUP" plan upgrade --config "$AZ"
-    rw "upgrade the Azure install of $AZ (github-alerts, github-dashboards; core or notify when their revision rose; pages the on-call owner once through W-4)" \
-       "$SETUP" upgrade --config "$AZ" --yes
   fi
 fi
 

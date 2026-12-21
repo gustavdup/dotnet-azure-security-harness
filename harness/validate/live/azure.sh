@@ -160,7 +160,9 @@ if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): panel_queries.py --wo
     SKIP=(--skip azure-entra); log "A5 note: Azure and Entra dashboard not deployed (no harness-estate-dashboard): its panels are not run"
     [ -n "$EXPECT_ESTATE" ] && result FAIL "A5 Azure and Entra dashboard not deployed (--expect-estate): setup.sh estate-dashboard"
   fi
-  python3 "$HERE/panel_queries.py" --workspace-id "$WSID" --subscription "$SUB" ${SKIP[@]+"${SKIP[@]}"} > "$LOG.panels"; code=$?
+  WSRID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.OperationalInsights/workspaces/$LAW"
+  python3 "$HERE/panel_queries.py" --workspace-id "$WSID" --subscription "$SUB" --workspace-resource-id "$WSRID" \
+    ${SKIP[@]+"${SKIP[@]}"} > "$LOG.panels"; code=$?
   log "panels: $(cut -f3 "$LOG.panels" | sort | uniq -c | tr -s ' \n' ' ')"
   awk -F'\t' '$3 == "ERROR" || $3 == "LINKS" {print "  " $1 ": " $2 ": " $4}' "$LOG.panels" | head -5 >&2
   if [ "$code" = 0 ]; then result PASS "A5 every panel query ran"; else
