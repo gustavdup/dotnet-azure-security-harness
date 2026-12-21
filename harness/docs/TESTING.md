@@ -121,8 +121,9 @@ terminal before each step that changes GitHub or Azure or posts anything).
 
 The simulated product repo is built from this tree every run: `fixture-app/`, the settings
 templates as `.harness/`, the caller templates pinned to a placeholder, the Dependabot template.
-Dates in a scenario's `.harness` files move with the run date, so windows and suppression caps
-stay valid. A scenario that cannot run is ERROR and fails the suite; a scenario the manifest does
+Dates in a scenario's `.harness` files move with the run date (UTC), in the base commit and the
+pull request alike, so windows and suppression caps stay valid and a pull request changes only what
+its plant changes. A scenario that cannot run is ERROR and fails the suite; a scenario the manifest does
 not list fails it too.
 
 Only the product's own `.harness` dates move. Dates in the tree's own settings (for example the

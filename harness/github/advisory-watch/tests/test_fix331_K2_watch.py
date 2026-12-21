@@ -266,6 +266,8 @@ def test_shipped_manifests_mark_vendor_and_estate_components(path: Path):
     assert any(c.kev_canary for c in comps.values())
 
 
-def test_the_harness_repo_manifest_has_no_fortigate():
-    comps = {c.id for c in load_manifest(REPO / ".harness" / "stack-manifest.yml")}
-    assert "fortigate-vpn" not in comps and "entra-id" in comps
+def test_the_harness_repo_manifest_keeps_the_fortigate_as_a_team_estate_component():
+    comps = {c.id: c for c in load_manifest(REPO / ".harness" / "stack-manifest.yml")}
+    assert "entra-id" in comps and "fortigate-vpn" in comps
+    fg = comps["fortigate-vpn"]
+    assert fg.scope == "estate" and fg.managed_by == "team"

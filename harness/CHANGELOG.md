@@ -54,6 +54,16 @@ that says what to write instead.
   file.
 - **WF-01 `wf-settings-dir`.** A gate caller that passes a `settings-dir` other than the base
   commit's callers fails (locked). The settings folder then changes only by an administrator merge.
+- **WF-01 `skip_ci_marker`.** The gate blocks a pull request whose title, body or any commit message
+  holds a GitHub skip-CI marker (the bracketed skip ci, ci skip, no ci, skip actions and actions skip
+  forms, or a `skip-checks: true` trailer), in any case or spacing. A squash merge's message is built
+  from them, and GitHub then runs no workflow on the merge commit (seen on 16 Dec 2026; GH-GATEPROOF
+  caught it the next night). Locked: it always blocks. The policy job reads the title and body from
+  the event payload file, never through the shell. Rule `wf-skip-ci-marker`, with a fix hint. Limits:
+  the callers do not run on `edited`, so a title or body edited after the last gate run is checked at
+  the next push or re-run; the merge dialog lets the merger edit the squash message, which no
+  pull request check can see (GH-GATEPROOF `main_commit_without_gate_run` is the backstop); a marker
+  in the head commit itself makes GitHub start no run at all, so the required check stays pending.
 - **NuGet Audit cannot be pointed at nothing.** A NuGet.Config whose audit sources leave out
   nuget.org, or whose package sources are cleared to feeds without nuget.org and have no audit
   source, fails HX-SUPPRESS, and PR-01 is ERROR `nuget_audit_no_vulnerability_source`, never a pass.
@@ -218,6 +228,10 @@ below cover them in order.
 18. **GH-GATEPROOF FAILs for up to two nights after the upgrade** on merges made with the old caller
     (see step 9).
 19. **A settings folder that is a symlink** (or holds one) is a configuration error on a pull request.
+20. **Skip-CI markers block (WF-01 `skip_ci_marker`).** Do not write a bracketed skip-CI marker in a
+    pull request title, body or commit message, including the upgrade pull request.
+21. **Stack manifest keys `managed_by` and `scope` are refused by 3.3.0** (unknown keys are a
+    configuration error). See upgrade step 10.
 
 ### Upgrading from 3.3.0
 
@@ -320,7 +334,17 @@ pull request), then these.
    - the first advisory-watch run after the upgrade tracks open items again with a new due time;
    - a pull request that changes `app.yml` scope keys, the dated baselines or the `rollout.yml` offset
      shows a warning, and the change applies from the next pull request.
-10. **Rollback (GitHub side).** Re-apply the 3.3.0 baseline with the 3.3.0 tool and revert the upgrade
+10. **Stack manifest keys (advisory watch).** In a product repo's `.harness/stack-manifest.yml`, add
+    the new optional keys only in the same pull request that moves the callers to 3.3.1, or after:
+    `managed_by: vendor` on services the vendor runs (Entra ID, App Service, Azure SQL, Key Vault) and
+    `scope: estate` on shared cloud and network components (Azure Functions, App Service, Azure SQL,
+    Key Vault, Entra ID, FortiGate, GitHub Actions). Leave both off the app's own code (.NET runtime,
+    ABP); the defaults are `team` and `repo`. Then expect, on the first 3.3.1 run: open vendor-managed
+    items (for example Entra ID, App Service) and open estate items that the estate owner repo tracks
+    are sent once as Resolved with the reason, and each feed reads its long history once, as on any
+    manifest change. Dedup keys do not change. The harness repo is the estate owner by default
+    (`estate_owner_repo` in `harness/github/advisory-watch/config.yml`, empty).
+11. **Rollback (GitHub side).** Re-apply the 3.3.0 baseline with the 3.3.0 tool and revert the upgrade
     pull request. There is no tested rollback of the Azure deployment.
 
 ### Other changes
@@ -431,6 +455,46 @@ pull request), then these.
   in fresh per-run files (no longer `$LOG.branches` and `$LOG.prs`, which a reused `LOG` path could
   fill with an earlier run's names), deletes only `drill/*-<stamp>` branches of this run, and refuses
   to delete the repo's default branch.
+
+- **Advisory watch matches on what the feed names.** A match is made on the affected product,
+  package, CPE, repo or channel the feed names, never on free text when the feed names one.
+  CVE-2026-146567 (SSSD on Azure Linux) no longer matches component entra-id because its title says
+  "Entra ID". Keyword matches remain only for an advisory that names nothing affected (a Fortinet
+  item without CSAF products, a dotnet issue without a channel label). A KEV "Multiple Products"
+  entry from another vendor that mentions FortiOS no longer makes a low keyword match.
+- **Stack manifest key `managed_by: vendor`** for services the vendor runs and patches (Entra ID,
+  the App Service platform, Azure SQL, Key Vault in the template). Their advisories are listed as
+  informational (severity info, summary route): no due date, never overdue, no Teams post, no
+  finding-opened alert. A KEV advisory still pages, and an MSRC advisory with "Customer Action
+  Required: Yes" is still a tracked finding. A vendor-reported "exploited" that is not in KEV stays
+  informational.
+- **Stack manifest key `scope: estate`** for shared cloud and network components. Each advisory on
+  one is tracked once, by the estate owner repo (`estate_owner_repo` in
+  `harness/github/advisory-watch/config.yml`; empty, the default, means the harness repo). Other
+  repos skip the non-KEV matches; KEV matches still alert and page in every repo that lists the
+  component.
+- **Items a repo no longer tracks are closed.** An open item whose component was removed from the
+  manifest, is now vendor-managed with no customer action, or is an estate component in a repo that
+  is not the estate owner is sent once as Resolved with its existing due and the reason, then
+  dropped. KEV items are never dropped this way.
+- **The harness repo has its own `.harness/stack-manifest.yml`** (the example, with the FortiGate
+  kept as `managed_by: team`, `scope: estate`, and the other keys set).
+  `harness/github/advisory-watch/stack-manifest.yml` stays the full example and the tests' stack.
+  The stack manifest template marks entra-id, app-service, azure-sql and key-vault
+  `managed_by: vendor`, and every cloud and network component `scope: estate`.
+- **Azure alerts: W-4b and W-4c in a quiet tenant.** The README now says that W-4b (no Entra AuditLogs)
+  and W-4c (no Activity Log) fire in a tenant or subscription that is quiet for more than 2 days,
+  with the export intact, and how to check the diagnostic setting before closing the alert. Azure
+  clips every log alert query to 2 days, so a longer window is not possible as a rule. A real fix
+  (a heartbeat or a check of the diagnostic setting) is planned for 3.4.0. Live check A7 runs planted
+  rows through W-4b and W-4c, clipped to the 2 days the live rule sees.
+- **Version tests follow the pins.** `harness/tests/test_versions.py` read semgrep 1.188.0, gitleaks
+  8.30.1 and .NET SDK 10.0.406 as fixed values, so a Dependabot scanner bump failed the self-test. The
+  tests now read the pinned versions from the Dockerfiles and `global.json` and build the newer
+  releases from them.
+- **T2 plants no longer depend on the run date or hour.** `y-checkov-first-baseline-ok` and
+  `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
+  plant is judged by the verdict's own clock.
 
 ## 3.3.0 (16 Dec 2026)
 
@@ -883,7 +947,7 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    - a draft pull request shows "Draft verdict" with "Final verdict" expected; `gh pr ready` runs
      the full gate;
    - Azure rows stored before the upgrade keep `INFRA` until they age out.
-10. **Rollback (GitHub side).** Re-apply the 3.2.1 baseline (`["verdict"]`) with the 3.2.1 tool and
+11. **Rollback (GitHub side).** Re-apply the 3.2.1 baseline (`["verdict"]`) with the 3.2.1 tool and
     revert the upgrade pull request. There is no tested rollback of the Azure schema.
 
 For the harness repo itself also: create the `harness-release` environment (repo-baseline does,
