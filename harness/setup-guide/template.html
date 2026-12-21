@@ -89,6 +89,14 @@ harness/azure/setup.sh doctor</div>
       <li>Or in the FortiGate CLI: <code>get system status</code> (the first line names the version).</li>
       <li>Not known yet: leave it empty. The advisory watch then matches every FortiOS advisory until it is set.</li>
     </ul>
+    <h4>Scheduled FortiGate configuration backups (for the nightly configuration diff, EST-04)</h4>
+    <ul class="plain">
+      <li>EST-04 compares the two newest configuration backups in an Azure Storage container every night.
+        FortiOS cannot write to Azure Storage itself: schedule a backup on the FortiGate (an automation stitch
+        with a schedule trigger, or FortiManager's scheduled backups) to a host that copies the file into the
+        container, for example with azcopy.</li>
+      <li>Leave the storage account empty to keep EST-04 off; set it later and paste the new settings.</li>
+    </ul>
   </div>
 </section>
 
@@ -129,6 +137,13 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 chmod 600 harness/azure/setup.env
 harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+
+  <div id="targets-block">
+  <h3>FortiGate settings for the harness repo</h3>
+  <p>These answers belong in the harness repo's own settings, which change by pull request.
+  Paste each snippet into the file it names (or let Claude make the change and open the pull request after your yes).</p>
+  <div id="targets"></div>
+  </div>
 
   <h3>2. Your dashboards</h3>
   <p class="note">Links use your subscription, resource group and dashboard name above. They work once the dashboard steps are done.</p>

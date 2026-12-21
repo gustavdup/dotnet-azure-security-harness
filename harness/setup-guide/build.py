@@ -138,8 +138,9 @@ def field_html(key: dict) -> str:
             f'placeholder="{esc(ph)}" spellcheck="false"{extra}>'
         )
     help_html = f'<div class="help">{esc(help_text)}</div>' if help_text else ""
+    when = f' data-when="{esc(key["when"])}"' if key.get("when") else ""
     return (
-        f'<div class="field"><label for="f-{esc(kid)}">{esc(label)}<span class="key">{esc(kid)}</span></label>'
+        f'<div class="field"{when}><label for="f-{esc(kid)}">{esc(label)}<span class="key">{esc(kid)}</span></label>'
         f'{control}{help_html}<div class="err" id="err-{esc(kid)}"></div></div>'
     )
 

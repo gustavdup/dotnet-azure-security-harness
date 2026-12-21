@@ -106,6 +106,64 @@
     return scope || "";
   }
 
+  /* "KEY=value": the condition under which a key is asked. */
+  function whenMet(when, values) {
+    if (!when) { return true; }
+    var i = when.indexOf("=");
+    return (values[when.slice(0, i)] || "") === when.slice(i + 1);
+  }
+
+  function yamlStr(v) {
+    return '"' + String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  /* Snippets for the answers whose targets are files other than setup.env (stack manifest,
+     estate.yml), grouped per file and section. */
+  function targetSnippets(data, values) {
+    var files = data.targets || {};
+    var groups = {};
+    var order = [];
+    (data.keys || []).forEach(function (k) {
+      if (!whenMet(k.when, values)) { return; }
+      (k.targets || []).forEach(function (t) {
+        if (t.target === "setup.env") { return; }
+        var gid = t.target + "|" + (t.component || t.section || "");
+        if (!groups[gid]) {
+          groups[gid] = { target: t.target, component: t.component, section: t.section, fields: [] };
+          order.push(gid);
+        }
+        var v = values[k.id] !== undefined ? values[k.id] : (k.default || "");
+        groups[gid].fields.push({ field: t.field, value: v, key: k.id });
+      });
+    });
+    return order.map(function (gid) {
+      var g = groups[gid];
+      var f = files[g.target] || {};
+      var lines = [];
+      if (g.component) {
+        lines.push("# " + (f.file || g.target) + ": the component with id " + g.component +
+          " (copy the whole block from harness/templates/settings/stack-manifest.yml if it is not there), then set:");
+        lines.push("  - id: " + g.component);
+        g.fields.forEach(function (x) {
+          if (x.field === "version" && x.value === "") {
+            lines.push("    version: unknown        # not known yet: every FortiOS advisory is matched");
+          } else {
+            lines.push("    " + x.field + ": " + yamlStr(x.value));
+          }
+        });
+      } else {
+        lines.push("# " + (f.file || g.target) + ", section " + g.section + ":");
+        lines.push(g.section + ":");
+        var on = g.fields.some(function (x) { return x.field === "storage_account" && x.value !== ""; });
+        if (g.section === "fortigate_diff") {
+          lines.push("  enabled: " + (on ? "true" : "false") + (on ? "" : "        # no storage account yet: EST-04 stays off"));
+        }
+        g.fields.forEach(function (x) { lines.push("  " + x.field + ": " + yamlStr(x.value)); });
+      }
+      return { target: g.target, file: f.file || g.target, what: f.what || "", text: lines.join("\n") };
+    });
+  }
+
   function removeCommand(role, values) {
     var s = scopeOf(role.scope, values);
     if (s.charAt(0) !== "/") {
@@ -181,7 +239,7 @@
   }
 
   var Guide = {
-    validate: validate, installSteps: installSteps, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    validate: validate, installSteps: installSteps, whenMet: whenMet, targetSnippets: targetSnippets, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
     dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
   };
 
@@ -285,6 +343,15 @@
       document.getElementById("env-preview").textContent = env.text;
       document.getElementById("env-errors").innerHTML = env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
+        el.hidden = !whenMet(el.getAttribute("data-when"), v);
+      });
+      var snippets = targetSnippets(data, v);
+      document.getElementById("targets-block").hidden = !snippets.length;
+      document.getElementById("targets").innerHTML = snippets.map(function (t) {
+        return '<p class="note">' + esc(t.file) + (t.what ? ": " + esc(t.what) : "") + "</p>" +
+          '<div class="cmdbox"><span class="label">Paste into ' + esc(t.file) + "</span>" + esc(t.text) + "</div>";
+      }).join("");
       var dl = document.getElementById("dashboard-links");
       var links = dashboardLinks(v, data);
       dl.innerHTML = links.length

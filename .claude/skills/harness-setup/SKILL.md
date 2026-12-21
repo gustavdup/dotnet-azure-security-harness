@@ -69,6 +69,20 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    never asked: see step 6. The guide-only `questions` (for example whether the team runs a
    FortiGate) are asked once and set the keys their answers list; a key set to `(ask)` is then
    asked with its own question.
+   Keys with a `when` (for example `USES_FORTIGATE=yes`) are asked only when that holds: ask
+   whether the team runs a FortiGate once, and skip every FortiGate and VPN key on no.
+   **Answers that belong in other files.** A key whose `targets` name a file other than
+   `setup.env` (the top-level `targets` give the path: the stack manifest and estate.yml in the
+   harness repo) is also written there:
+   - stack manifest, component `fortigate-vpn`: if the component is missing, copy its block from
+     `harness/templates/settings/stack-manifest.yml` (uncommented), then set the target fields.
+     An empty FortiOS version is written as `version: unknown`; say that this matches every
+     FortiOS advisory until the real version is set.
+   - estate.yml, section `fortigate_diff`: set the target fields, and `enabled: true` only when a
+     storage account is given (otherwise EST-04 stays off). Explain how scheduled configuration
+     backups reach the storage, from that key's `help`.
+   Make these edits on a new local branch, show the diff, and commit, push or open a pull request
+   only after the person says yes to that (these files change by pull request).
    If the person does not know how VPN users sign in, whether the tenant has Entra ID P1, or the
    FortiOS version: point them to "Things you may need to find out first" in the guide and to
    `harness/azure/estate/VPN.md`, and keep the defaults (VPN log source `none`, FortiOS version

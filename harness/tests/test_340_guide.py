@@ -516,3 +516,53 @@ def test_fortigate_source_uses_syslog_unless_sentinel():
     page = _page()
     assert "Syslog table" in page and "Sentinel" in page
     assert "Syslog table" in SKILL.read_text(encoding="utf-8")
+
+
+# ---- FortiGate in onboarding ---------------------------------------------------------------------
+
+
+def test_fortigate_fields_are_gated_by_their_condition():
+    page = _page()
+    for k in _data()["keys"]:
+        if k.get("when") and k.get("ask") in ("always", "advanced") and k.get("sensitive") != "secret":
+            tag = re.search(r'<div class="field" data-when="([^"]+)"><label for="f-%s"' % re.escape(k["id"]), page)
+            assert tag and tag.group(1) == k["when"], k["id"]
+
+
+def test_target_snippets_write_each_answer_to_its_file():
+    res = _node(NODE_HEAD + """
+const keys = data.keys.filter(k => (k.targets || []).some(t => t.target !== 'setup.env'));
+const on = {USES_FORTIGATE: 'yes'};
+keys.forEach(k => { on[k.id] = k.id === 'FORTIOS_VERSION' ? '' : 'x' + k.id.length; });
+console.log(JSON.stringify({
+  keys: keys.map(k => k.id),
+  on: G.targetSnippets(data, on),
+  off: G.targetSnippets(data, {USES_FORTIGATE: 'no'}),
+  noStorage: G.targetSnippets(data, Object.assign({}, on, {FORTIGATE_BACKUP_STORAGE_ACCOUNT: ''})),
+}));
+""")
+    files = {t["file"] for t in _data().get("targets", {}).values()} | set(_data().get("targets", {}))
+    assert res["off"] == [], "no FortiGate: nothing to paste"
+    for snip in res["on"]:
+        assert snip["file"] in files
+    text = "\n".join(x["text"] for x in res["on"])
+    for kid in res["keys"]:
+        k = next(x for x in _data()["keys"] if x["id"] == kid)
+        for t in k["targets"]:
+            if t["target"] != "setup.env":
+                assert t["field"] + ":" in text, kid
+    if any(k["id"] == "FORTIOS_VERSION" for k in _data()["keys"]):
+        assert "version: unknown" in text and "every FortiOS advisory" in text
+    if any(k["id"] == "FORTIGATE_BACKUP_STORAGE_ACCOUNT" for k in _data()["keys"]):
+        assert "enabled: true" in text
+        assert "enabled: false" in "\n".join(x["text"] for x in res["noStorage"])
+
+
+def test_guide_and_skill_explain_fortigate_onboarding():
+    page = _page()
+    skill = SKILL.read_text(encoding="utf-8")
+    assert "get system status" in page and "every FortiOS advisory" in page
+    assert "automation stitch" in page and "azcopy" in page
+    assert 'id="targets-block"' in page
+    for needle in ("fortigate-vpn", "version: unknown", "fortigate_diff", "FortiOS advisory", "pull request"):
+        assert needle in skill, needle

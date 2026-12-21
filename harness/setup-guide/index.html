@@ -5,7 +5,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kdKdoyOQqnG9fALRR7SNJiP8ekpO7VKYC67B8nEa+w0=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-iTtMhheCfRn18lkyUvHNTzfxPGn3bBbxwd40EIcEft4=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Security harness: Azure setup guide</title>
@@ -327,6 +327,14 @@ harness/azure/setup.sh doctor</div>
       <li>Or in the FortiGate CLI: <code>get system status</code> (the first line names the version).</li>
       <li>Not known yet: leave it empty. The advisory watch then matches every FortiOS advisory until it is set.</li>
     </ul>
+    <h4>Scheduled FortiGate configuration backups (for the nightly configuration diff, EST-04)</h4>
+    <ul class="plain">
+      <li>EST-04 compares the two newest configuration backups in an Azure Storage container every night.
+        FortiOS cannot write to Azure Storage itself: schedule a backup on the FortiGate (an automation stitch
+        with a schedule trigger, or FortiManager's scheduled backups) to a host that copies the file into the
+        container, for example with azcopy.</li>
+      <li>Leave the storage account empty to keep EST-04 off; set it later and paste the new settings.</li>
+    </ul>
   </div>
 </section>
 
@@ -452,7 +460,9 @@ harness/azure/setup.sh doctor</div>
   
   <dl class="meta"><dt>Command</dt><dd><code>estate-vpn</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra dashboard</dd></dl>
   <div class="warnbox" data-pages="estate-vpn"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it.</div>
-  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-VPN_LOG_SOURCE">Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef<span class="key">VPN_LOG_SOURCE</span></label><select id="f-VPN_LOG_SOURCE" data-key="VPN_LOG_SOURCE" autocomplete="off"><option value="none" selected>none</option><option value="entra-signin">entra-signin</option><option value="fortigate-syslog">fortigate-syslog</option><option value="fortigate-cef">fortigate-cef</option></select><div class="help">entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center &gt; Overview &gt; License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.</div><div class="err" id="err-VPN_LOG_SOURCE"></div></div><div class="field"><label for="f-VPN_ENTRA_APP">Entra enterprise app of the VPN (display name or application id), entra-signin only<span class="key">VPN_ENTRA_APP</span></label><input type="text" id="f-VPN_ENTRA_APP" data-key="VPN_ENTRA_APP" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_ENTRA_APP"></div></div><div class="field"><label for="f-VPN_ALLOWED_COUNTRIES">Countries VPN sign-ins may come from (two-letter codes, comma separated)<span class="key">VPN_ALLOWED_COUNTRIES</span></label><input type="text" id="f-VPN_ALLOWED_COUNTRIES" data-key="VPN_ALLOWED_COUNTRIES" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_ALLOWED_COUNTRIES"></div></div><div class="field"><label for="f-VPN_ADMIN_USERS">VPN users whose every sign-in is reported (sign-in names, comma separated)<span class="key">VPN_ADMIN_USERS</span></label><input type="text" id="f-VPN_ADMIN_USERS" data-key="VPN_ADMIN_USERS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-VPN_ADMIN_USERS"></div></div><div class="field"><label for="f-VPN_WORK_HOURS">Working hours for V-4, HH-HH in local time (V-4 is off by default)<span class="key">VPN_WORK_HOURS</span></label><input type="text" id="f-VPN_WORK_HOURS" data-key="VPN_WORK_HOURS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_WORK_HOURS"></div></div><div class="field"><label for="f-VPN_UTC_OFFSET">Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)<span class="key">VPN_UTC_OFFSET</span></label><input type="text" id="f-VPN_UTC_OFFSET" data-key="VPN_UTC_OFFSET" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_UTC_OFFSET"></div></div><div class="field"><label for="f-FORTIOS_VERSION">Installed FortiOS version (optional; for example 7.4.5)<span class="key">FORTIOS_VERSION</span></label><input type="text" id="f-FORTIOS_VERSION" data-key="FORTIOS_VERSION" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">FortiGate GUI: Dashboard &gt; Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.</div><div class="err" id="err-FORTIOS_VERSION"></div></div></details>
+  <h3>Settings for this step</h3><div class="field"><label for="f-USES_FORTIGATE">Does the team run a FortiGate firewall or VPN?<span class="key">USES_FORTIGATE</span></label><select id="f-USES_FORTIGATE" data-key="USES_FORTIGATE" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="help">Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.</div><div class="err" id="err-USES_FORTIGATE"></div></div>
+<div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_OWNER">Who patches the FortiGate (team or person, as the advisory watch should name them)<span class="key">FORTIGATE_OWNER</span></label><input type="text" id="f-FORTIGATE_OWNER" data-key="FORTIGATE_OWNER" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.</div><div class="err" id="err-FORTIGATE_OWNER"></div></div>
+<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_LOG_SOURCE">Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef<span class="key">VPN_LOG_SOURCE</span></label><select id="f-VPN_LOG_SOURCE" data-key="VPN_LOG_SOURCE" autocomplete="off"><option value="none" selected>none</option><option value="entra-signin">entra-signin</option><option value="fortigate-syslog">fortigate-syslog</option><option value="fortigate-cef">fortigate-cef</option></select><div class="help">entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center &gt; Overview &gt; License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.</div><div class="err" id="err-VPN_LOG_SOURCE"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ENTRA_APP">Entra enterprise app of the VPN (display name or application id), entra-signin only<span class="key">VPN_ENTRA_APP</span></label><input type="text" id="f-VPN_ENTRA_APP" data-key="VPN_ENTRA_APP" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_ENTRA_APP"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ALLOWED_COUNTRIES">Countries VPN sign-ins may come from (two-letter codes, comma separated)<span class="key">VPN_ALLOWED_COUNTRIES</span></label><input type="text" id="f-VPN_ALLOWED_COUNTRIES" data-key="VPN_ALLOWED_COUNTRIES" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_ALLOWED_COUNTRIES"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ADMIN_USERS">VPN users whose every sign-in is reported (sign-in names, comma separated)<span class="key">VPN_ADMIN_USERS</span></label><input type="text" id="f-VPN_ADMIN_USERS" data-key="VPN_ADMIN_USERS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-VPN_ADMIN_USERS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_WORK_HOURS">Working hours for V-4, HH-HH in local time (V-4 is off by default)<span class="key">VPN_WORK_HOURS</span></label><input type="text" id="f-VPN_WORK_HOURS" data-key="VPN_WORK_HOURS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_WORK_HOURS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_UTC_OFFSET">Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)<span class="key">VPN_UTC_OFFSET</span></label><input type="text" id="f-VPN_UTC_OFFSET" data-key="VPN_UTC_OFFSET" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_UTC_OFFSET"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIOS_VERSION">Installed FortiOS version (optional; for example 7.4.5)<span class="key">FORTIOS_VERSION</span></label><input type="text" id="f-FORTIOS_VERSION" data-key="FORTIOS_VERSION" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">FortiGate GUI: Dashboard &gt; Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.</div><div class="err" id="err-FORTIOS_VERSION"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-vpn">
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-vpn">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-vpn">Let Claude do it</button>
@@ -468,7 +478,7 @@ harness/azure/setup.sh doctor</div>
   
   <dl class="meta"><dt>Command</dt><dd><code>estate-reader</code></dd><dt>Rights needed</dt><dd>Owner on the subscription (role assignments); Global Administrator once, for the Entra read</dd><dt>Do first</dt><dd>Results pipeline and GitHub connection</dd></dl>
   
-  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-ESTATE_REPO">Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)<span class="key">ESTATE_REPO</span></label><input type="text" id="f-ESTATE_REPO" data-key="ESTATE_REPO" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).</div><div class="err" id="err-ESTATE_REPO"></div></div><div class="field"><label for="f-ESTATE_ENVIRONMENT">GitHub environment of the estate jobs<span class="key">ESTATE_ENVIRONMENT</span></label><input type="text" id="f-ESTATE_ENVIRONMENT" data-key="ESTATE_ENVIRONMENT" value="harness-estate" placeholder="harness-estate" spellcheck="false" autocomplete="off"><div class="err" id="err-ESTATE_ENVIRONMENT"></div></div></details>
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-ESTATE_REPO">Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)<span class="key">ESTATE_REPO</span></label><input type="text" id="f-ESTATE_REPO" data-key="ESTATE_REPO" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).</div><div class="err" id="err-ESTATE_REPO"></div></div><div class="field"><label for="f-ESTATE_ENVIRONMENT">GitHub environment of the estate jobs<span class="key">ESTATE_ENVIRONMENT</span></label><input type="text" id="f-ESTATE_ENVIRONMENT" data-key="ESTATE_ENVIRONMENT" value="harness-estate" placeholder="harness-estate" spellcheck="false" autocomplete="off"><div class="err" id="err-ESTATE_ENVIRONMENT"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_STORAGE_ACCOUNT">Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)<span class="key">FORTIGATE_BACKUP_STORAGE_ACCOUNT</span></label><input type="text" id="f-FORTIGATE_BACKUP_STORAGE_ACCOUNT" data-key="FORTIGATE_BACKUP_STORAGE_ACCOUNT" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric &gt; Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager&#x27;s scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step estate-reader).</div><div class="err" id="err-FORTIGATE_BACKUP_STORAGE_ACCOUNT"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_CONTAINER">Blob container of the FortiGate backups<span class="key">FORTIGATE_BACKUP_CONTAINER</span></label><input type="text" id="f-FORTIGATE_BACKUP_CONTAINER" data-key="FORTIGATE_BACKUP_CONTAINER" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-FORTIGATE_BACKUP_CONTAINER"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_FOLDER">Folder (blob prefix) of the backups inside the container (empty: the container root)<span class="key">FORTIGATE_BACKUP_FOLDER</span></label><input type="text" id="f-FORTIGATE_BACKUP_FOLDER" data-key="FORTIGATE_BACKUP_FOLDER" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-FORTIGATE_BACKUP_FOLDER"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-reader">
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-reader">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-reader">Let Claude do it</button>
@@ -513,6 +523,13 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 chmod 600 harness/azure/setup.env
 harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+
+  <div id="targets-block">
+  <h3>FortiGate settings for the harness repo</h3>
+  <p>These answers belong in the harness repo's own settings, which change by pull request.
+  Paste each snippet into the file it names (or let Claude make the change and open the pull request after your yes).</p>
+  <div id="targets"></div>
+  </div>
 
   <h3>2. Your dashboards</h3>
   <p class="note">Links use your subscription, resource group and dashboard name above. They work once the dashboard steps are done.</p>
@@ -1036,7 +1053,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Required with --yes or without a terminal (setup never takes the current az subscription without",
         "# asking). Empty with a terminal: asked, with the current az subscription offered."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "TENANT_ID",
@@ -1056,7 +1079,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "x"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "LOCATION",
@@ -1077,7 +1106,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "East US"
       ],
       "example": "eastus",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "RESOURCE_GROUP",
@@ -1091,8 +1126,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "sensitive": "no",
       "saved": true,
       "valid": [
-        "rg-harness",
-        "rg-harness-330"
+        "rg-harness"
       ],
       "invalid": [
         "rg harness",
@@ -1101,7 +1135,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "rg-harness",
       "comment": [
         "# The only name you choose: every other name is derived from it (harness/docs/SETUP-GUIDE.md 2.2)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "WORKSPACE_MODE",
@@ -1124,7 +1164,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "new",
       "comment": [
         "# new: create the group and workspace. existing: set WORKSPACE_ID to its resource id instead."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "WORKSPACE_NAME",
@@ -1149,7 +1195,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# Names: empty means derived from the resource group (log-<stem>, id-<stem>-github, ...), or, for an",
         "# install from before 3.2.0, its fixed name (law-harness, id-harness-github, ...) when the group holds",
         "# it. Any other existing name is used only when set here."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "WORKSPACE_ID",
@@ -1163,13 +1215,19 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "sensitive": "no",
       "saved": true,
       "valid": [
-        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-x/providers/Microsoft.OperationalInsights/workspaces/log-x"
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-x"
       ],
       "invalid": [
         "log-x"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "RETENTION_DAYS",
@@ -1193,7 +1251,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "30",
       "comment": [
         "# Workspace default retention (AzureActivity, AuditLogs and every other table without its own)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "HARNESS_TABLE_RETENTION_DAYS",
@@ -1217,7 +1281,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# HarnessResults_CL interactive retention, 30 to 730 days. 31 days are included in the ingestion",
         "# price; beyond that about USD 0.10 per GB a month (VERIFY for your region). Harness rows are well",
         "# under 1 GB a year per repo, so 365 days costs cents. The trend panels need the history."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "HARNESS_ACTIVITY_RETENTION_DAYS",
@@ -1241,7 +1311,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# AzureActivity retention on its own, 30 to 730. Empty: not changed (the workspace default applies).",
         "# AzureActivity can be large in a busy subscription: check its size before raising it."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "FREQUENCY_MINUTES",
@@ -1264,7 +1340,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "15",
       "comment": [
         "# 5 (about USD 1.50 per rule per month) or 15 (about USD 0.50; alerts up to 15 minutes later)"
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "EMAILS",
@@ -1291,7 +1373,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# needs at least one on-call number (the page group: e-mail alone wakes nobody), and EMAILS needs an",
         "# address unless USE_TEAMS='yes' (the notify group). The address below is a placeholder, which",
         "# setup.sh also refuses: replace it."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "PAGE_SMS",
@@ -1305,15 +1393,20 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "sensitive": "contact",
       "saved": true,
       "valid": [
-        "",
-        "1:5550100000"
+        ""
       ],
       "invalid": [
         "+15550100",
         "1:12"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "PAGE_VOICE",
@@ -1327,13 +1420,19 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "sensitive": "contact",
       "saved": true,
       "valid": [
-        "1:5550100000"
+        ""
       ],
       "invalid": [
         "x"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "BACKUP_SMS",
@@ -1356,7 +1455,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# Paged by the escalation only (ESCALATION='yes'); empty: the plan warns that the backup is nobody new."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "BACKUP_VOICE",
@@ -1377,7 +1482,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       ],
       "note": "asked only with ESCALATION=yes",
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "USE_TEAMS",
@@ -1400,7 +1511,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "no",
       "comment": [
         "# yes needs TEAMS_WEBHOOK_URL in the environment (the URL is a secret and is never saved here)"
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "PIPELINE_CALLER_IDS",
@@ -1421,7 +1538,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "x y"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "GITHUB_REPO",
@@ -1442,7 +1565,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a/b/c"
       ],
       "example": "your-org/your-repo",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "DAILY_WATCH_REPOS",
@@ -1468,7 +1597,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# Repos (OWNER/REPO, comma separated) whose advisory watch runs once a day, not every 4 hours: the",
         "# harness repo itself, when it is connected to this install. Their watch-missed limit (rule and",
         "# dashboards) is 30 hours instead of 10. Empty: none."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "GITHUB_ENVIRONMENT",
@@ -1488,7 +1623,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "harness-main",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "IDENTITY_NAME",
@@ -1508,7 +1649,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "id x"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "DCR_NAME",
@@ -1528,7 +1675,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "x' || name!='"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "AG_PAGE_NAME",
@@ -1548,7 +1701,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "AG_BACKUP_NAME",
@@ -1568,7 +1727,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "AG_NOTIFY_NAME",
@@ -1588,7 +1753,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "LOGIC_TEAMS_NAME",
@@ -1608,7 +1779,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "LOGIC_ESCALATION_NAME",
@@ -1628,7 +1805,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "RULE_NAMES",
@@ -1651,7 +1834,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# legacy (harness-w1-priv-role-added, ...) or caf (alert-<stem>-w1-privileged-role-added, ...)"
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "DASHBOARD_NAME",
@@ -1675,7 +1864,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Four dashboards (3.4.0): <name>-action-needed, <name>-health, <name>-prs-actions and <name>-azure-entra",
         "# (16 characters at most)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ACTIVITY_LOG_EXPORT",
@@ -1695,7 +1890,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "1"
       ],
       "example": "yes",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ACTIVITY_LOG_SETTING",
@@ -1722,7 +1923,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# above) keeps its name. setup.sh refuses a name that sends to another workspace. A setting of any",
         "# other name that already sends to the workspace is another team's: setup.sh uses it as the source",
         "# and never creates a second one, changes it or deletes it (3.3.0)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ENTRA_EXPORT",
@@ -1742,7 +1949,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "maybe"
       ],
       "example": "yes",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ENTRA_SETTING",
@@ -1762,7 +1975,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "a/b"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ACTIVITY_LOG_SETTING_CREATED",
@@ -1785,7 +2004,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Written by setup.sh when it created the export; teardown deletes an export only when this is yes",
         "# (or the export has this install's diag- name)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ENTRA_SETTING_CREATED",
@@ -1805,7 +2030,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "false"
       ],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ENTRA_SIGNIN_LOGS",
@@ -1825,7 +2056,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "x"
       ],
       "example": "no",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESCALATION",
@@ -1845,7 +2082,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "x"
       ],
       "example": "no",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESCALATION_WAIT_MINUTES",
@@ -1866,7 +2109,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "61"
       ],
       "example": "15",
-      "comment": []
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "MISSED_RUN_RULES",
@@ -1889,7 +2138,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Missed-run rules, per repo (GITHUB_REPO and every repo added with add-repo). no: created disabled.",
         "# Turn on later: set yes here, then setup.sh --config harness/azure/setup.env --yes github-alerts"
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "SECURITY_ALERT_RULES",
@@ -1912,7 +2167,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Security rules (3.2.0): critical or high finding opened (notify), item past its due date (notify)",
         "# and KEV item past its due date (page). About USD 0.50 a month each (USD 1.50 for the first at 5 minutes)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "RECOMMENDED",
@@ -1935,7 +2196,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "yes",
       "comment": [
         "# yes: the recommended settings (the defaults above) without asking each one; no: ask each one."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ACTIVITY_LOG_IN_WORKSPACE",
@@ -1959,7 +2226,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Written by the logs step (3.4.0): yes when the subscription Activity Log reaches the workspace.",
         "# github-alerts decides W-4 from it, so that step needs no subscription read."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESTATE_PARTS",
@@ -1983,7 +2256,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# 3.4.0. all: `setup.sh` (all) also runs the Azure and Entra steps logs, estate-alerts and estate-dashboard.",
         "# none: skip them (another team owns the Azure and Entra alerts)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESTATE_REPO",
@@ -2006,7 +2285,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESTATE_ENVIRONMENT",
@@ -2028,7 +2313,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "harness-estate",
       "comment": [
         "# GitHub environment the read-only estate identity trusts (ESTATE_REPO only)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
     },
     {
       "id": "ESTATE_READER_IDENTITY_NAME",
@@ -2050,7 +2341,183 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# Empty: id-<stem>-estate-reader (step estate-reader)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "USES_FORTIGATE",
+      "step": "estate-vpn",
+      "ask": "always",
+      "question": "Does the team run a FortiGate firewall or VPN?",
+      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "y"
+      ],
+      "example": "no",
+      "comment": [
+        "# 3.4.0. yes: the FortiGate settings below are asked and wired (stack manifest, estate.yml EST-04, estate-vpn).",
+        "# no: none of them is used."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "FORTIGATE_OWNER",
+      "step": "estate-vpn",
+      "ask": "always",
+      "question": "Who patches the FortiGate (team or person, as the advisory watch should name them)",
+      "help": "Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.",
+      "pattern": "^$|^[-A-Za-z0-9 ._@]{1,80}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "Network team"
+      ],
+      "invalid": [
+        "a'b"
+      ],
+      "example": "",
+      "comment": [
+        "# Team or person who patches the FortiGate: owner of the fortigate-vpn component in .harness/stack-manifest.yml."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "owner"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_STORAGE_ACCOUNT",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)",
+      "help": "EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric > Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager's scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step estate-reader).",
+      "pattern": "^$|^[a-z0-9]{3,24}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fgbackups01"
+      ],
+      "invalid": [
+        "FG_Backups",
+        "ab"
+      ],
+      "example": "",
+      "comment": [
+        "# EST-04 (FortiGate configuration diff). Empty: EST-04 stays off. Written to .harness/estate.yml fortigate_diff",
+        "# (enabled when set). The FortiGate backups must be copied here on a schedule: see the question help."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "storage_account"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_CONTAINER",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Blob container of the FortiGate backups",
+      "help": "",
+      "pattern": "^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fortigate-config"
+      ],
+      "invalid": [
+        "Fortigate",
+        "a"
+      ],
+      "example": "",
+      "comment": [
+        "# Blob container of the backups (EST-04)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "container"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_FOLDER",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Folder (blob prefix) of the backups inside the container (empty: the container root)",
+      "help": "",
+      "pattern": "^$|^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fw01/daily"
+      ],
+      "invalid": [
+        "/abs",
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Folder (blob prefix) inside the container. Empty: the container root."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "folder"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_LOG_SOURCE",
@@ -2079,7 +2546,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "# tenant has Entra ID P1 or P2), fortigate-syslog (a Linux forwarder with Azure Monitor Agent, table Syslog) or",
         "# fortigate-cef (table CommonSecurityLog, only when Microsoft Sentinel is on the workspace).",
         "# Change it and run setup.sh estate-vpn again to switch. harness/azure/estate/VPN.md explains how to find out."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_ENTRA_APP",
@@ -2102,7 +2575,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# entra-signin only: the VPN's enterprise app in Entra (display name or application id)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_ALLOWED_COUNTRIES",
@@ -2127,7 +2606,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# Two-letter country codes, comma separated. A success from any other country sends an e-mail (V-1)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_ADMIN_USERS",
@@ -2150,7 +2635,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# Sign-in names (user@domain), comma separated: each VPN sign-in by them sends an e-mail (V-6)."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_WORK_HOURS",
@@ -2174,7 +2665,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# HH-HH local time, for V-4 (off by default). Empty: not used."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "VPN_UTC_OFFSET",
@@ -2199,7 +2696,13 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "example": "",
       "comment": [
         "# For example +02:00. Empty: UTC."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "FORTIOS_VERSION",
@@ -2225,7 +2728,18 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "comment": [
         "# Optional. FortiGate GUI: Dashboard > Status, System Information widget, Firmware (CLI: get system status).",
         "# Empty: the advisory watch reports advisories for every FortiOS version until it is set."
-      ]
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "version"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
     },
     {
       "id": "TEAMS_WEBHOOK_URL",
@@ -2241,7 +2755,9 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "valid": [],
       "invalid": [],
       "example": "",
-      "comment": []
+      "comment": [],
+      "targets": [],
+      "when": ""
     }
   ],
   "rules": {
@@ -2334,17 +2850,30 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "default": "no",
       "sets": {
         "yes": {
-          "VPN_LOG_SOURCE": "(ask)",
-          "FORTIOS_VERSION": "(ask)"
+          "USES_FORTIGATE": "yes"
         },
         "no": {
-          "VPN_LOG_SOURCE": "none",
-          "FORTIOS_VERSION": ""
+          "USES_FORTIGATE": "no"
         }
       },
-      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (advisories), EST-04 in estate.yml (configuration diff), and the estate-vpn step (VPN sign-in alerts)."
+      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (advisories), EST-04 in estate.yml (configuration diff), and the estate-vpn step (VPN sign-in alerts).",
+      "note": "The same question as the key USES_FORTIGATE; kept for the guide's first page."
     }
-  ]
+  ],
+  "targets": {
+    "setup.env": {
+      "file": "harness/azure/setup.env",
+      "what": "read by setup.sh (gitignored)"
+    },
+    "stack-manifest": {
+      "file": ".harness/stack-manifest.yml",
+      "what": "the harness repo's stack manifest: component fortigate-vpn (advisory watch). Changed by pull request"
+    },
+    "estate.yml": {
+      "file": ".harness/estate.yml",
+      "what": "the harness repo's estate settings: EST-04 fortigate_diff (nightly configuration diff). Changed by pull request"
+    }
+  }
 }</script>
 <script>/* Logic of the local setup guide. build.py inlines this file into index.html.
    No network: the page never sends or requests anything over the network. The only file it
@@ -2454,6 +2983,64 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
     return scope || "";
   }
 
+  /* "KEY=value": the condition under which a key is asked. */
+  function whenMet(when, values) {
+    if (!when) { return true; }
+    var i = when.indexOf("=");
+    return (values[when.slice(0, i)] || "") === when.slice(i + 1);
+  }
+
+  function yamlStr(v) {
+    return '"' + String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  /* Snippets for the answers whose targets are files other than setup.env (stack manifest,
+     estate.yml), grouped per file and section. */
+  function targetSnippets(data, values) {
+    var files = data.targets || {};
+    var groups = {};
+    var order = [];
+    (data.keys || []).forEach(function (k) {
+      if (!whenMet(k.when, values)) { return; }
+      (k.targets || []).forEach(function (t) {
+        if (t.target === "setup.env") { return; }
+        var gid = t.target + "|" + (t.component || t.section || "");
+        if (!groups[gid]) {
+          groups[gid] = { target: t.target, component: t.component, section: t.section, fields: [] };
+          order.push(gid);
+        }
+        var v = values[k.id] !== undefined ? values[k.id] : (k.default || "");
+        groups[gid].fields.push({ field: t.field, value: v, key: k.id });
+      });
+    });
+    return order.map(function (gid) {
+      var g = groups[gid];
+      var f = files[g.target] || {};
+      var lines = [];
+      if (g.component) {
+        lines.push("# " + (f.file || g.target) + ": the component with id " + g.component +
+          " (copy the whole block from harness/templates/settings/stack-manifest.yml if it is not there), then set:");
+        lines.push("  - id: " + g.component);
+        g.fields.forEach(function (x) {
+          if (x.field === "version" && x.value === "") {
+            lines.push("    version: unknown        # not known yet: every FortiOS advisory is matched");
+          } else {
+            lines.push("    " + x.field + ": " + yamlStr(x.value));
+          }
+        });
+      } else {
+        lines.push("# " + (f.file || g.target) + ", section " + g.section + ":");
+        lines.push(g.section + ":");
+        var on = g.fields.some(function (x) { return x.field === "storage_account" && x.value !== ""; });
+        if (g.section === "fortigate_diff") {
+          lines.push("  enabled: " + (on ? "true" : "false") + (on ? "" : "        # no storage account yet: EST-04 stays off"));
+        }
+        g.fields.forEach(function (x) { lines.push("  " + x.field + ": " + yamlStr(x.value)); });
+      }
+      return { target: g.target, file: f.file || g.target, what: f.what || "", text: lines.join("\n") };
+    });
+  }
+
   function removeCommand(role, values) {
     var s = scopeOf(role.scope, values);
     if (s.charAt(0) !== "/") {
@@ -2529,7 +3116,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   }
 
   var Guide = {
-    validate: validate, installSteps: installSteps, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    validate: validate, installSteps: installSteps, whenMet: whenMet, targetSnippets: targetSnippets, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
     dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
   };
 
@@ -2633,6 +3220,15 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       document.getElementById("env-preview").textContent = env.text;
       document.getElementById("env-errors").innerHTML = env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
+        el.hidden = !whenMet(el.getAttribute("data-when"), v);
+      });
+      var snippets = targetSnippets(data, v);
+      document.getElementById("targets-block").hidden = !snippets.length;
+      document.getElementById("targets").innerHTML = snippets.map(function (t) {
+        return '<p class="note">' + esc(t.file) + (t.what ? ": " + esc(t.what) : "") + "</p>" +
+          '<div class="cmdbox"><span class="label">Paste into ' + esc(t.file) + "</span>" + esc(t.text) + "</div>";
+      }).join("");
       var dl = document.getElementById("dashboard-links");
       var links = dashboardLinks(v, data);
       dl.innerHTML = links.length
