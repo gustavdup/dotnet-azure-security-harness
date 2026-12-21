@@ -153,6 +153,10 @@ def test_estate_jobs_missed_only_with_estate_repo(tmp_path):
 def test_upgrade_style_run_uses_defaults_for_unanswered_advanced_keys(tmp_path):
     sb = Sandbox(tmp_path, {"FREQUENCY_MINUTES": None, "MISSED_RUN_RULES": None, "SECURITY_ALERT_RULES": None,
                             "ACTIVITY_LOG_IN_WORKSPACE": "yes"}, )
+    # An installed step has its drift record (3.4.0 review S5: a missing one is refused). These name no
+    # live resource, so the plan finds nothing to refuse.
+    for rec in ("harness-github-alerts-drift", "harness-github-dashboards-drift"):
+        (sb.stub / f"record-{rec}.json").write_text(json.dumps({"resources": {"earlier": {"kind": "rule", "fields": {}}}}))
     p, calls = sb.run(["upgrade"], env={"STUB_INSTALLED": INSTALLED + ",harness-github-alerts,harness-github-dashboards"})
     assert p.returncode == 0, p.stdout + p.stderr
     pr = params(calls, "harness-github-alerts")
@@ -198,7 +202,7 @@ def test_old_331_dashboards_are_named_not_deleted(tmp_path):
     rows = "|".join(["security-harness-action", "Microsoft.Dashboard/dashboards", "/x/security-harness-action"])
     sb = Sandbox(tmp_path)
     p, calls = sb.run(["plan", "github-dashboards"], env={"STUB_RESOURCES": rows})
-    assert "dashboard security-harness-action has the name of harness 3.3.1" in p.stdout
+    assert "dashboard security-harness-action has a harness 3.3 name" in p.stdout
     assert writes(calls) == []
 
 

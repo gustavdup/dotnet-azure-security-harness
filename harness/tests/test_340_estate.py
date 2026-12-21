@@ -497,7 +497,7 @@ def test_only_rules_selects_the_kit_or_exactly_the_named_rules():
     assert "[for r in rules: if ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules))" in ALERTS
     # The 48-hour silent rules only when named (D7: they left the kit).
     assert "[for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules))" in ALERTS
-    assert ALERTS.count("!empty(appInsightsId) && empty(onlyRules)") == 2       # web tests with the kit only
+    assert ALERTS.count("!empty(appInsightsId) && (starterKit || contains(onlyRules, 'web-tests'))") == 2   # kit, or --rule web-tests
 
 
 def test_w4c_is_an_activity_log_alert_on_the_named_subscription_export():
