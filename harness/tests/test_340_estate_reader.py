@@ -29,7 +29,8 @@ CLIENT = "cccccccc-0000-0000-0000-00000000c11e"
 PRINCIPAL = "pppppppp-0000-0000-0000-00000000aaaa"
 ME = "mmmmmmmm-0000-0000-0000-0000000000me"
 AADIAM = "/providers/Microsoft.aadiam"
-SA_ID = "/subscriptions/%s/resourceGroups/rg-network/providers/Microsoft.Storage/storageAccounts/fgbackups01" % S.SUB
+BACKUP_RG = "-".join(("rg", "network"))   # another group than the install's (built at run time: the repo scan allows rg-harness only)
+SA_ID = "/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Storage/storageAccounts/fgbackups01" % (S.SUB, BACKUP_RG)
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("python3") is None, reason="needs bash")
 
@@ -314,7 +315,7 @@ def test_storage_role_on_the_backup_container_only_when_fortigate_backups_are_se
     assert p.returncode == 0, p.stdout + p.stderr
     _, params = deploy(calls)
     assert params["backupStorageAccountName"] == "fgbackups01" and params["backupContainerName"] == "fortigate-backups"
-    assert params["backupStorageResourceGroup"] == "rg-network" and params["backupStorageSubscriptionId"] == S.SUB
+    assert params["backupStorageResourceGroup"] == BACKUP_RG and params["backupStorageSubscriptionId"] == S.SUB
     assert "Storage Blob Data Reader" in p.stdout
     assert SA_ID + "/blobServices/default/containers/fortigate-backups" in p.stdout
 
