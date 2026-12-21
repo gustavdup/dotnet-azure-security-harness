@@ -404,8 +404,9 @@ class AzureMonitorSink:
                         error="" if ok else f"HTTP {status}")
 
 
-# The workflow whose state marks a match seen only when notify exits 0 (W1).
-WATCH_WORKFLOW = "advisory-watch"
+# The workflows whose state marks a match seen only when notify exits 0 (W1): the repo watch and,
+# from 3.4.0, the estate watch in the harness repo.
+WATCH_WORKFLOWS = frozenset({"advisory-watch", "estate-watch"})
 
 # Events whose runs never post to a channel (they hold no secrets): one list for Teams and Azure
 # (3.3.0 final review R3-18).
@@ -582,7 +583,7 @@ def notify(
             shown = route if teams_due or (azure is not None and azure_route != "summary") else "summary"
             if route == "page":
                 page_keys.append(key)
-            elif route == "teams" and workflow == WATCH_WORKFLOW and event not in PR_EVENTS:
+            elif route == "teams" and workflow in WATCH_WORKFLOWS and event not in PR_EVENTS:
                 teams_keys.append(key)
         else:
             teams_due = to_channel
