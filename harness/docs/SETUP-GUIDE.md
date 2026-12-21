@@ -204,14 +204,14 @@ each product repo read access to them under "Manage Actions access", as for the 
    runs and patches (Entra ID, the App Service platform, Azure SQL, Key Vault): its advisories are
    listed as informational, with no due date and no alert, unless the advisory is in CISA KEV (it
    pages as before) or MSRC says customer action is required. `scope: estate` marks a shared cloud
-   or network component: one repo, the estate owner (`estate_owner_repo` in the harness's advisory
-   watch `config.yml`; empty means the harness repo), tracks its advisories for the whole estate,
-   and every other repo alerts only its KEV matches. Leave both out for the app's own code (.NET
-   runtime, ABP): the defaults are `team` and `repo`. 3.3.0 refuses both keys, so add them in the
-   same pull request that moves the callers to 3.3.1.
+   or network component: a product repo's watch skips it (one line in the run summary), and the
+   harness repo's `estate-watch.yml` and `EST-01-ESTATE` track and page it once for the whole
+   estate (3.4.0), so it must be listed in the harness repo's `.harness/stack-manifest.yml` (EST-09
+   fails otherwise). Leave both out for the app's own code (.NET runtime, ABP): the defaults are
+   `team` and `repo`.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
-**Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
+**Check:** `.github/workflows/` holds `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
 `codeql.yml`, `dependabot-auto-merge.yml` and `full-scan.yml`, each with the 40-character SHA and `# v3.3.1`;
 `grep -rn CHANGE-ME .github/workflows` finds nothing. `.harness/` holds the settings files.
 
@@ -243,7 +243,7 @@ example `master` or `develop`):
 | `.github/workflows/pr-gate.yml` | `branches: [main]` under both `pull_request` and `push`, to your branch. The `notify` job runs on that push |
 | `.github/workflows/codeql.yml` | `branches: [main]` under both `pull_request` and `push` |
 | `.github/workflows/dependabot-auto-merge.yml` | `branches: [main]` under `pull_request` |
-| `nightly-estate.yml`, `advisory-watch.yml` | Nothing: scheduled runs always use the default branch |
+| `repo-nightly.yml`, `repo-watch.yml` | Nothing: scheduled runs always use the default branch |
 | The branch ruleset | Nothing: it targets `~DEFAULT_BRANCH` |
 | The `harness-main` environment | Nothing when repo-baseline applies it (1.3): `plan --apply` reads the real default branch and allows only that branch. By hand (1.2), add your branch instead of `main` |
 
@@ -527,12 +527,12 @@ Since 3.3.1 this holds for every alert, not only pages: with no Teams webhook an
 that finds a new match is red and its state is not saved until a channel exists, so
 `TEAMS_WEBHOOK_URL` is required in Part 1 (Azure is the other channel).
 
-1. After 1.10: Actions > advisory-watch > **Run workflow** > the default branch > Run. Leave the
+1. After 1.10: Actions > repo-watch > **Run workflow** > the default branch > Run. Leave the
    "Baseline: ..." box unticked: with no state the run is a baseline anyway. (Ticked, it starts a
    manual baseline: also ERROR, with the same post.)
 2. Wait for it to finish (a few minutes).
-3. Read the absorbed list in the Teams post, or in `advisory-watch-summary.json`
-   (`baseline_absorbed`) inside the run archive `harness-run-advisory-watch-<run id>-<attempt>`.
+3. Read the absorbed list in the Teams post, or in `repo-watch-summary.json`
+   (`baseline_absorbed`) inside the run archive `harness-run-repo-watch-<run id>-<attempt>`.
 4. For each KEV page, check whether you are affected and act by the KEV due date (W-6 in
    `harness/README.md#alert-routes`). A critical advisory on an internet-facing component that is
    not in KEV goes to Teams and escalates after 24 hours (with Azure) until it has a decision in
@@ -618,9 +618,9 @@ Office 365 connector URL on `webhook.office.com`: every notify then ends with a 
 
 Heartbeats (a missed run alerts you):
 
-1. **+ New monitor** > type **Heartbeat** > name `harness advisory-watch` > interval **10 hours**
+1. **+ New monitor** > type **Heartbeat** > name `harness repo-watch` > interval **10 hours**
    (or the nearest above). Copy the URL into `ADVISORY_WATCH_HEARTBEAT_URL`.
-2. Same again: `harness nightly-estate`, interval **26 hours**, into `HEARTBEAT_URL`.
+2. Same again: `harness repo-nightly`, interval **26 hours**, into `HEARTBEAT_URL`.
 3. Alert contacts: Teams or e-mail. Not SMS: a missed run is not a wake-up item.
 
 The harness pings only `https://heartbeat.uptimerobot.com/...`, and only when the run did its work:
@@ -1238,7 +1238,7 @@ changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again
 
 ### 2.11 Confirm rows arrive
 
-1. Actions > nightly-estate > Run workflow (on the default branch; the environment refuses other branches).
+1. Actions > repo-nightly > Run workflow (on the default branch; the environment refuses other branches).
 2. Wait 5 to 10 minutes after it finishes (the first rows into a new table can take longer).
 3. Workspace > Logs:
    ```kusto
@@ -1247,7 +1247,7 @@ changes: set `AZURE_MONITOR_DCR_ID` again and grant the role in 2.8 step 3 again
    | summarize count() by RecordType, workflow
    ```
 
-**Check:** rows with `RecordType` `check` and `result` for `nightly-estate`. `delivery` rows appear
+**Check:** rows with `RecordType` `check` and `result` for `repo-nightly`. `delivery` rows appear
 only when the run tried to send an alert (Teams, e-mail): a quiet first run has none. The
 `azure_monitor` send itself is not a row (it is the batch the rows came in): the notify step's
 log says `azure_monitor sent N rows (HTTP 204)`, and the run archive's `deliveries.jsonl` has its
@@ -1329,7 +1329,7 @@ Action needed.
 | Pull requests and Actions | Charts and tables | Gate outcomes per day (PASS, PASS with warnings, BLOCKED, ERROR, DRAFT), checks that block most, warnings per check over time, minutes by gate mode (draft or full), run durations and estimated minutes per workflow, minutes per day, Dependabot pull requests opened and merged, recent gate runs, check results over time and main branch gate runs |
 
 The pull request, Actions run and Dependabot pull request panels read rows from the nightly
-collectors (three jobs of `nightly-estate`, 3.3.0; `harness/lib/harnesslib/collect.py`). They fill
+collectors (three jobs of `repo-nightly`, 3.3.0; `harness/lib/harnesslib/collect.py`). They fill
 after the first nightly with the 3.3.0 schema deployed; until then those panels say "No data" (or a
 query error, on a table without the new columns). **Upgrading to 3.3.0:** redeploy the results
 (`setup.sh`, stage D) before or together with the caller bump. The Harness health tile "Results
@@ -1450,7 +1450,7 @@ narrowest role that allows "Change state").
 
 Every nightly and watch run uploads `dashboard/dashboard.html` inside the run archive.
 
-1. Actions > nightly-estate (or advisory-watch) > the latest run.
+1. Actions > repo-nightly (or repo-watch) > the latest run.
 2. The summary has a line "Dashboard and run archive". Click it, download the zip.
 3. Open `dashboard/dashboard.html` in a browser.
 
@@ -1537,7 +1537,7 @@ re-run once; if it repeats, see part 7.
 
 ### 5.2 Run the nightly and the watch by hand
 
-Actions > nightly-estate > **Run workflow** (the default branch). Then the same for advisory-watch.
+Actions > repo-nightly > **Run workflow** (the default branch). Then the same for repo-watch.
 
 **Expected:** both finish in under 15 minutes. The nightly summary lists EST-04 and EST-05 under
 "Not configured". Without the optional tokens, EST-07 and parts of GH-BASELINE show ERROR. The
@@ -1629,7 +1629,7 @@ per number every 5 minutes.
 
 ### 5.8 Heartbeat by disabling the watch
 
-1. Actions > advisory-watch > **...** > Disable workflow.
+1. Actions > repo-watch > **...** > Disable workflow.
 2. Wait 10 hours (or set the UptimeRobot heartbeat to a shorter interval for the drill).
 
 **Expected:** UptimeRobot alerts that the watch heartbeat is down. The next nightly shows
@@ -1662,7 +1662,7 @@ extension per gate.
 3. The next scheduled run sees that the manifest changed and reads each feed's long history once:
    it alerts every advisory that matches the new component (KEV and paging matches page; with the
    Teams cap of 20 posts a run, a long history arrives over several runs). To hold back the
-   non-KEV history instead, run advisory-watch by hand straight after merging with the
+   non-KEV history instead, run repo-watch by hand straight after merging with the
    "Baseline: ..." box ticked: that run is ERROR `baseline_run`, names what it absorbed in one
    Teams post, and still alerts KEV and paging matches.
 
@@ -1681,10 +1681,10 @@ Without Azure: change the UptimeRobot SMS contact.
 | What | Where | Kept |
 | --- | --- | --- |
 | PR verdict | The pull request's checks and the run summary | GitHub default (90 days) |
-| Run archive (results, verdict, report, payloads, deliveries, dashboard) | Run artefact `harness-run-pr-gate-<run id>` (one per run), `harness-run-nightly-estate-<run id>-<attempt>`, `harness-run-advisory-watch-<run id>-<attempt>` | 90 days (nightly, PR gate), 30 days (watch) |
+| Run archive (results, verdict, report, payloads, deliveries, dashboard) | Run artefact `harness-run-pr-gate-<run id>` (one per run), `harness-run-repo-nightly-<run id>-<attempt>`, `harness-run-repo-watch-<run id>-<attempt>` | 90 days (nightly, PR gate), 30 days (watch) |
 | History for the dashboard | Actions cache `harness-history-<workflow>-*` (one entry per workflow; each dashboard reads all three) | 30 days of records; the cache itself is evicted after 7 days unused |
 | Alert state and pending retries | Actions cache `harness-notify-<workflow>-*` | Same |
-| Watch state | Actions cache `advisory-watch-state-*` | Same |
+| Watch state | Actions cache `repo-watch-state-*` | Same |
 | Everything, long term | `HarnessResults_CL` in Log Analytics | 365 days (`HARNESS_TABLE_RETENTION_DAYS`, the `retentionDays` parameter; 31 are included in the price) |
 | Azure alert history | Monitor > Alerts | 30 days (Azure default, VERIFY) |
 
@@ -1798,7 +1798,7 @@ Part 1, GitHub
 - [ ] Rollout dates set from the real backlog counts
 - [ ] Harness pull request merged, "Final verdict" green on the default branch
 - [ ] "Final verdict" is the only required check
-- [ ] advisory-watch first run done by hand after Teams is connected (1.7); its post read
+- [ ] repo-watch first run done by hand after Teams is connected (1.7); its post read
 - [ ] After the first nightly: GH-ACCESS baseline reviewed and `baseline_recorded_at` committed to `.harness/accepted-access.yml` before the second night
 - [ ] Teams Workflows webhook created by the channel owner
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)

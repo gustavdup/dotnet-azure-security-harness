@@ -110,7 +110,7 @@ def test_no_archive_wrong_commit_or_green_job_never_pass():
     v = verdict({**ALL_PASS, "PR-04": "BLOCK"})
     body = comment(v)
     assert not dj.judge("FAIL:PR-04", "FAILURE", None, body, RUN)[0]
-    assert not dj.judge("FAIL:PR-04", "FAILURE", {**v, "workflow": "nightly-estate"}, body, RUN)[0]
+    assert not dj.judge("FAIL:PR-04", "FAILURE", {**v, "workflow": "repo-nightly"}, body, RUN)[0]
     ok, why = dj.judge("FAIL:PR-04", "FAILURE", v, body, "778")
     assert not ok and "from run 777, not the gate run 778" in why
     assert not dj.judge("FAIL:PR-04", "SUCCESS", v, body, RUN)[0]
@@ -288,7 +288,7 @@ def test_drills_confirm_once_no_terminal_changes_nothing(tmp_path, stub_path):
     plan = r.stderr
     for i in range(1, 19):
         assert f"D{i:02d}: push drill/" in plan, f"D{i:02d} missing from the plan"
-    assert "mark that pull request ready" in plan and "R4: dispatch nightly-estate.yml" in plan
+    assert "mark that pull request ready" in plan and "R4: dispatch repo-nightly.yml" in plan
     assert "close every drill pull request" in plan and "delete every drill/*-" in plan
 
 

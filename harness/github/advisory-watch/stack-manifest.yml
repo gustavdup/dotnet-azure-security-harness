@@ -16,7 +16,7 @@
 #                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
 #                    customer action is required (MSRC "Customer Action Required: Yes")
 #   scope            optional, repo (default) or estate. repo: this repo's own code, watched by this
-#                    repo's advisory-watch.yml (--scope repo). estate: a shared cloud service or network
+#                    repo's repo-watch.yml (--scope repo). estate: a shared cloud service or network
 #                    device, watched once for the whole estate by the harness repo's estate-watch.yml
 #                    (--scope estate), KEV included, never by a product repo's watch. List every estate
 #                    component in the harness repo's .harness/stack-manifest.yml (the nightly coverage

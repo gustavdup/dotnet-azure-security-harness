@@ -102,11 +102,11 @@ def test_blocks_soon_lists_gates_with_findings_and_expiring_baselines(tmp_path, 
     assert not [u for u in A.upcoming_blocks([], rollout, reg, raw, today, "pr-gate") if u["kind"] == "gate"
                 and u["check_id"] == "PR-07-BASICAUTH"]
     # The nightly cannot see pull request findings: it lists the date.
-    night = [u for u in A.upcoming_blocks([], rollout, reg, raw, today, "nightly-estate") if u["check_id"] == "PR-07-BASICAUTH"]
+    night = [u for u in A.upcoming_blocks([], rollout, reg, raw, today, "repo-nightly") if u["check_id"] == "PR-07-BASICAUTH"]
     assert night and night[0]["findings"] is None and "starts to block" in A.upcoming_text(night[0])
     # A dated baseline that expires soon: HX-POLICY blocks every pull request the day after.
     exp = Pol.to_date(raw["baselines"]["semgrep"]["expires"], "x")
-    near = A.upcoming_blocks([], rollout, reg, raw, date.fromordinal(exp.toordinal() - 3), "nightly-estate")
+    near = A.upcoming_blocks([], rollout, reg, raw, date.fromordinal(exp.toordinal() - 3), "repo-nightly")
     b = next(u for u in near if u["kind"] == "baseline")
     assert b["days_left"] == 4 and "HX-POLICY then blocks every pull request" in A.upcoming_text(b)
     assert not A.upcoming_blocks([row], rollout, reg, raw, date.fromordinal(flip.toordinal() - 30), "pr-gate")

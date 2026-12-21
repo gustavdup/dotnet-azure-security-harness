@@ -1,13 +1,17 @@
-# Nightly estate check settings (harness/README.md#what-runs-when, as changed on 14 Dec 2026).
+# Nightly estate check settings for ONE repo (harness/README.md#what-runs-when): the repo nightly,
+# repo-nightly.yml, that every product repo runs.
+#
+# 3.4.0: the checks of what the whole estate shares run once, in the harness repo, with that repo's
+# own .harness/estate.yml: the FortiGate diff (EST-04, fortigate_diff), the deployed runtime and hash
+# (EST-05, deployed_runtime) and the log exports (EST-08, log_exports) in estate-azure.yml, the estate
+# KEV sweep, organisation and coverage checks in estate-github.yml. fortigate_diff and
+# deployed_runtime are therefore not in this file any more. A product repo that still has one of them
+# with enabled: false needs no change; with enabled: true it is a configuration error that names the
+# harness repo's .harness/estate.yml, where the section now lives.
 #
 # Identity and Azure control-plane monitoring (Entra diff, RBAC diff, Key Vault and identity
-# inventory, deploy outside the pipeline) moved out of GitHub Actions into harness/azure/alerts/
-# (Azure-native, near real time). GitHub holds no directory-read identity.
-#
-# Optional modules report NOT_CONFIGURED (STATUS=NOT_RUN REASON=not_configured) when `enabled`
-# is false or their credentials are absent. Enabled without working credentials: ERROR (fail
-# closed). The overall status is computed from enabled checks only, and the report lists every
-# disabled check by name.
+# inventory, deploy outside the pipeline) runs Azure-native from harness/azure/estate/ (near real
+# time). The repo nightly reads nothing in Azure: its Azure login only sends rows.
 version: 1
 
 kev:                                  # EST-01
@@ -44,7 +48,7 @@ github_alerts:                        # EST-07
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 
 advisory_watch_heartbeat:             # AW-HEARTBEAT
-  workflow_file: advisory-watch.yml
+  workflow_file: repo-watch.yml
   max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
 
 versions:                             # HX-VERSIONS (harness/versions.yml, harness/config/updates.yml)
@@ -54,37 +58,3 @@ versions:                             # HX-VERSIONS (harness/versions.yml, harne
   # pr_open_warn_days: 14             # a Dependabot pull request (single or grouped) open longer warns.
   #                                   # Unset: from the updates.yml schedule (daily 7, weekly 14, monthly 35)
   token_warn_days: 14                 # ESTATE_READER_TOKEN or BASELINE_TOKEN expiring within this warns
-
-# ---- optional modules: off until configured --------------------------------------------
-
-deployed_runtime:                     # EST-05: deployed runtime and package hash
-  enabled: false
-  # Needs azure/login (OIDC) with the estate reader identity (Reader on the app resource group).
-  apps: []
-  #  - { name: "<app service name>", resource_group: "<rg>", environment: prod, expected_runtime: "DOTNET-ISOLATED|10.0" }
-  hash_tag: harness-package-sha256    # tag written by the deploy hook (D-6)
-
-fortigate_diff:                       # EST-04. Candidate to move into Azure later (a Function next to the blob)
-  enabled: false
-  storage_account: ""                 # private blob account holding the FortiGate backups
-  container: fortigate-backups
-  prefix: ""                          # blob name prefix; the two newest blobs are compared
-  max_age_hours: 26
-  min_size_ratio: 0.5                 # newest smaller than half of the previous one: ERROR
-  approved_changes_dir: harness/config/fortigate-approved-changes   # YAML records: section, reason, owner, approved_by (not the owner), created, expires (at most 365 days after created); empty: <settings>/fortigate-approved-changes
-  watched_sections:
-    - system admin
-    - system accprofile
-    - system api-user
-    - user local
-    - user group
-    - vpn ssl settings
-    - vpn ipsec phase1-interface
-    - vpn ipsec phase2-interface
-    - firewall policy
-    - system interface
-    - system automation-action
-    - system automation-trigger
-    - system automation-stitch
-    - log setting
-    - user saml

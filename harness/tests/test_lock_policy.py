@@ -283,7 +283,7 @@ def test_nightly_est01_warn_is_a_configuration_error_never_silent(tmp_path):
     d = tmp_path / "res"
     for cid in ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]:
         R.finish(d, cid, "PASS", "x", 1, 1)
-    v = A.aggregate(d, cfg, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)
+    v = A.aggregate(d, cfg, "repo-nightly", "schedule", {}, now=NOW, repo_root=root)
     assert v.exit_code == A.EXIT_CONFIG and v.overall == "CONFIG_ERROR"
     assert "EST-01: asks warn" in " ".join(v.errors) and "AW-HEARTBEAT: asks warn-until:2027-01-01" in " ".join(v.errors)
 

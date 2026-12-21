@@ -60,7 +60,7 @@ gates:
   WF-02:     { mode: block-new, owner: "[Dev lead]", note: "Workflow hygiene" }
   HX-SUPPRESS: { mode: block, owner: "[Security owner]", note: "Suppression audit; always blocks" }
 
-  # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
+  # repo-nightly and repo-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
   EST-01: { mode: block }
   EST-02: { mode: block }

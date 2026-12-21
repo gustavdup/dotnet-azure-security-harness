@@ -26,9 +26,9 @@ MANIFEST = HARNESS / "github" / "advisory-watch" / "stack-manifest.yml"
 # The contract with S2 (workflows), S3 (watch scope) and Part A (dashboards, missed-run rules):
 # b340-notes-S1.md, section 2.
 EXPECTED = {
-    "nightly-estate": {"EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF",
+    "repo-nightly": {"EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "GH-ACCESS", "GH-GATEPROOF",
                        "AW-HEARTBEAT", "HX-VERSIONS"},
-    "advisory-watch": {"advisory-watch"},
+    "repo-watch": {"advisory-watch"},
     "estate-github": {"EST-01-ESTATE", "EST-09", "GH-ORG", "HX-RELEASE", "AW-HEARTBEAT-ESTATE"},
     "estate-azure": {"EST-04", "EST-05", "EST-08"},
     "estate-watch": {"estate-watch"},
@@ -56,7 +56,7 @@ def test_every_check_id_belongs_to_exactly_one_workflow(reg):
     assert len(ids) == len(set(ids))
     for cid in ids:
         assert reg.workflow_of(cid) is not None
-    assert reg.workflow_of("EST-04") == "estate-azure" and reg.workflow_of("EST-01") == "nightly-estate"
+    assert reg.workflow_of("EST-04") == "estate-azure" and reg.workflow_of("EST-01") == "repo-nightly"
 
 
 def test_a_check_in_two_workflows_is_refused(tmp_path):
@@ -77,7 +77,7 @@ def test_every_workflow_section_says_its_file_scope_and_azure_read(reg):
         assert m["file"] == f"{wf}.yml"
         assert (HARNESS.parent / ".github" / "workflows" / m["file"]).exists() or m["scope"] == "estate", wf
     scopes = {wf: m["scope"] for wf, m in reg.meta.items()}
-    assert scopes == {"pr-gate": "repo", "nightly-estate": "repo", "advisory-watch": "repo",
+    assert scopes == {"pr-gate": "repo", "repo-nightly": "repo", "repo-watch": "repo",
                       "estate-github": "estate", "estate-azure": "estate", "estate-watch": "estate"}
     # The estate jobs are not reusable: a product repo cannot call them.
     assert all(not m["reusable"] for m in reg.meta.values() if m["scope"] == "estate")
@@ -92,7 +92,7 @@ def test_only_the_azure_estate_job_reads_azure(reg):
 
 
 def test_the_repo_nightly_runs_no_check_that_needs_azure_read(reg):
-    assert not AZURE_READ & {c.id for c in reg.workflows["nightly-estate"]}
+    assert not AZURE_READ & {c.id for c in reg.workflows["repo-nightly"]}
 
 
 @pytest.mark.parametrize("body,msg", [
@@ -155,7 +155,7 @@ def test_aggregate_expects_the_estate_checks_only_in_their_workflow(reg):
     tiers = {"central": True, "code_security": False, "secret_protection": False}
     assert {c.id for c in reg.expected("estate-azure", "schedule", tiers)} == EXPECTED["estate-azure"]
     assert {c.id for c in reg.expected("estate-github", "schedule", tiers)} == EXPECTED["estate-github"]
-    assert "EST-04" not in {c.id for c in reg.expected("nightly-estate", "schedule", tiers)}
+    assert "EST-04" not in {c.id for c in reg.expected("repo-nightly", "schedule", tiers)}
 
 
 # ---------------------------------------------------------------- EST-01 by scope
@@ -573,7 +573,7 @@ def test_gh_org_bad_accepted_list_is_a_configuration_error():
 
 def test_the_estate_watch_is_a_watch_for_notify_and_may_record_a_first_run_baseline():
     from harnesslib import notify, result
-    assert notify.WATCH_WORKFLOWS == {"advisory-watch", "estate-watch"}
+    assert notify.WATCH_WORKFLOWS == {"repo-watch", "estate-watch"}
     assert result.BASELINE_ALLOWED["estate-watch"] == ("baseline_absorbed",)
     assert result.BASELINE_ALLOWED["GH-ORG"] == ("baseline_recorded",)
 

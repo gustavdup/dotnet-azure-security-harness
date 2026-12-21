@@ -26,7 +26,7 @@ def _nightly(tmp_path, config_dir, **extra):
     R.finish(tmp_path / "res", "GH-ACCESS", "BASELINE", "baseline_recorded", detail="baseline recorded for collaborator")
     for cid, (st, why) in extra.items():
         R.finish(tmp_path / "res", cid.replace("_", "-"), st, why, 0, 1, new_findings=1 if st == "FAIL" else 0)
-    return run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    return run(tmp_path, config_dir, workflow="repo-nightly", event="schedule")
 
 
 def test_gh_access_first_run_is_baseline_never_pass(tmp_path, config_dir):
@@ -53,18 +53,18 @@ def test_baseline_from_a_check_or_reason_not_allowed_blocks(tmp_path, config_dir
     assert (row.outcome, row.reason) == ("BLOCK", "baseline_not_allowed") and v.exit_code == 1
     v = _nightly(tmp_path / "x", config_dir)
     R.finish(tmp_path / "x" / "res", "GH-ACCESS", "BASELINE", "state_lost")   # a lost state is never quiet
-    v = run(tmp_path / "x", config_dir, workflow="nightly-estate", event="schedule")
+    v = run(tmp_path / "x", config_dir, workflow="repo-nightly", event="schedule")
     assert next(r for r in v.rows if r.check_id == "GH-ACCESS").outcome == "BLOCK" and v.exit_code == 1
 
 
 def test_baseline_payload_goes_to_summary_never_teams(tmp_path, config_dir, monkeypatch):
     v = _nightly(tmp_path, config_dir)
     monkeypatch.setattr(cli, "FINDINGS", tmp_path / "findings")
-    pays = cli._verdict_payloads(A.json.loads(v.to_json()), "nightly-estate")
+    pays = cli._verdict_payloads(A.json.loads(v.to_json()), "repo-nightly")
     p = next(x for x in pays if x["check_id"] == "GH-ACCESS")
     assert p["status"] == "BASELINE" and p["severity"] == "info" and "baseline recorded" in p["title"] and not p["page"]
     routes = N.load_routes(config_dir / "alert-routes.yml")
-    for wf, ev in (("nightly-estate", "schedule"), ("pr-gate", "push"), ("pr-gate", "pull_request")):
+    for wf, ev in (("repo-nightly", "schedule"), ("pr-gate", "push"), ("pr-gate", "pull_request")):
         assert N.route_for(p, routes, wf, ev) == "summary"
 
 
@@ -72,25 +72,25 @@ def test_baseline_never_resolves_an_open_alert_and_posts_nothing(tmp_path, confi
     routes = N.load_routes(config_dir / "alert-routes.yml")
     st = N.NotifyState(None)
     posted = []
-    fail = N.payload_from_result(R.Result("GH-ACCESS", status="FAIL", reason="access_drift"), "BLOCK", None, "nightly-estate", None)
-    N.notify([fail], routes, "nightly-estate", "schedule", tmp_path / "a", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
+    fail = N.payload_from_result(R.Result("GH-ACCESS", status="FAIL", reason="access_drift"), "BLOCK", None, "repo-nightly", None)
+    N.notify([fail], routes, "repo-nightly", "schedule", tmp_path / "a", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
              teams_poster=lambda *a: posted.append(a) or 200)
-    assert len(posted) == 1 and "nightly-estate:GH-ACCESS" in st.data["open"]
+    assert len(posted) == 1 and "repo-nightly:GH-ACCESS" in st.data["open"]
     base = N.payload_from_result(R.Result("GH-ACCESS", status="BASELINE", reason="baseline_recorded"), "BASELINE", None,
-                                 "nightly-estate", None)
-    run_ = N.notify([base], routes, "nightly-estate", "schedule", tmp_path / "b", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
+                                 "repo-nightly", None)
+    run_ = N.notify([base], routes, "repo-nightly", "schedule", tmp_path / "b", st, env={"TEAMS_WEBHOOK_URL": TEAMS},
                     teams_poster=lambda *a: posted.append(a) or 200)
     assert len(posted) == 1                                   # no post, no [RESOLVED]
-    assert "nightly-estate:GH-ACCESS" in st.data["open"]      # the FAIL stays open
+    assert "repo-nightly:GH-ACCESS" in st.data["open"]      # the FAIL stays open
     env = run_.envelopes[0]
     assert env["RecordType"] == "result" and env["state"] == "" and env["route"] == "summary" and env["status"] == "BASELINE"
 
 
 
 def test_scheduled_workflows_accept_exit_5_and_pr_gate_does_not():
-    nightly = (REPO / ".github/workflows/nightly-estate.yml").read_text()
+    nightly = (REPO / ".github/workflows/repo-nightly.yml").read_text()
     assert '[ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]' in nightly
-    aw = yaml.safe_load((REPO / ".github/workflows/advisory-watch.yml").read_text())
+    aw = yaml.safe_load((REPO / ".github/workflows/repo-watch.yml").read_text())
     step = next(s for j in aw["jobs"].values() for s in j.get("steps", []) if s.get("name") == "Result")
     assert "0|5) ;;" in step["run"] and '= "5"' not in step["run"]
     gate = (REPO / ".github/workflows/pr-gate.yml").read_text()

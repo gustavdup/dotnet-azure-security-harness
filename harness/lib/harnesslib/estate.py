@@ -932,9 +932,9 @@ NO_CODEQL_ANALYSIS = ("code scanning alerts: no CodeQL analysis on the default b
 
 
 def watch_heartbeat(gh_get, repo: str, now: datetime, cfg: dict, estate: bool = False) -> Outcome:
-    """AW-HEARTBEAT (the repo watch, advisory-watch.yml) or, with estate=True, AW-HEARTBEAT-ESTATE (the
+    """AW-HEARTBEAT (the repo watch, repo-watch.yml) or, with estate=True, AW-HEARTBEAT-ESTATE (the
     estate watch, estate-watch.yml, every 4 hours in the harness repo: no once-a-day allowance)."""
-    wf = cfg.get("workflow_file", "estate-watch.yml" if estate else "advisory-watch.yml")
+    wf = cfg.get("workflow_file", "estate-watch.yml" if estate else "repo-watch.yml")
     limit = float(cfg.get("max_hours_since_success", 10))
     if paths.is_central() and not estate:
         # The harness repo runs its own watch once a day (3.2.0); product repos every 4 hours.

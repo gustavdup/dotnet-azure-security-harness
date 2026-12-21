@@ -55,7 +55,7 @@ def pin(sha: str, comment: str) -> dict:
     repo = Path(tempfile.mkdtemp())
     (repo / ".github" / "workflows").mkdir(parents=True)
     (repo / ".github" / "dependabot.yml").write_text((home / "templates" / "dependabot" / "dependabot.yml").read_text())
-    for f in ("pr-gate", "nightly-estate"):
+    for f in ("pr-gate", "repo-nightly"):
         (repo / ".github" / "workflows" / f"{f}.yml").write_text(
             f"jobs:\n  harness:\n    uses: {SRC}/.github/workflows/{f}.yml@{sha} # {comment}\n")
 

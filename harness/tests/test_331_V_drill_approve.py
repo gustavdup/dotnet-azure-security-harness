@@ -196,7 +196,7 @@ def test_approved_with_the_marker_runs_and_logs_it(tmp_path):
     assert note in log and f"{note}; manual steps were not covered" in log   # and in the result log
     c = calls(tmp_path)
     assert f"gh repo clone {TEST_REPO}" in c                  # a plan step ran with no terminal
-    assert f"gh workflow run nightly-estate.yml -R {TEST_REPO}" in c   # a step the plan names ran
+    assert f"gh workflow run repo-nightly.yml -R {TEST_REPO}" in c   # a step the plan names ran
     assert "the whole plan above" in r.stderr
     # manual steps stay HELD: never answered for the owner, so the run is INCOMPLETE at best
     assert "HELD  R2:" in r.stdout and "HELD  R3:" in r.stdout and "HELD  R4:" in r.stdout
@@ -210,7 +210,7 @@ def test_approve_for_implies_confirm_once(tmp_path):
     r = run(tmp_path, args)
     assert "OWNER STEP" not in r.stdout + r.stderr
     assert "PLAN: T3 drills on" in r.stderr and "the whole plan above" in r.stderr
-    assert f"gh workflow run nightly-estate.yml -R {TEST_REPO}" in calls(tmp_path)
+    assert f"gh workflow run repo-nightly.yml -R {TEST_REPO}" in calls(tmp_path)
     assert "in the plan the owner confirmed" in r.stderr
     assert "HELD  R4:" in r.stdout
 

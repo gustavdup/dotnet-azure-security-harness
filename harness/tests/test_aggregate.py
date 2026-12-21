@@ -144,7 +144,7 @@ def test_not_configured_vs_error_in_nightly(tmp_path, config_dir):
 def test_not_configured_on_required_check_blocks(tmp_path, config_dir):
     _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
     R.not_configured(tmp_path / "res", "EST-01")
-    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    v = run(tmp_path, config_dir, workflow="repo-nightly", event="schedule")
     assert v.exit_code == 1
 
 

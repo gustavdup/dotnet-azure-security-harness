@@ -6,7 +6,7 @@ Functions supply, ASP.NET Boilerplate and ASP.NET Zero, Azure platform services,
 Entra ID and GitHub Actions. It is part of the preventive security harness
 (harness/README.md#what-runs-when). Dependabot stays responsible for the NuGet
 packages in the repo. A product repo runs it every 4 hours (the cron in its
-caller, `harness/templates/caller/advisory-watch.yml`); the harness repo itself
+caller, `harness/templates/caller/repo-watch.yml`); the harness repo itself
 runs it once a day.
 
 Each run:
@@ -55,7 +55,7 @@ disabled feed), `--state-dir`, `--result-file`, `--summary-json`, `--config`,
 match stops escalating), `--open-items` (where to write the open items for the
 notify step), `--tracked-file` (the tracked items and their fixed due times;
 default `tracked.json` in the state dir). The workflow
-(`.github/workflows/advisory-watch.yml`) always passes `--baseline-if-missing`,
+(`.github/workflows/repo-watch.yml`) always passes `--baseline-if-missing`,
 `--decisions`, `--open-items` and `--tracked-file`.
 
 Exit codes follow the harness contract: `0` run completed (status PASS, FAIL
@@ -207,7 +207,7 @@ own code (.NET runtime, ABP). Two workflows split them with the `--scope` option
 
 | Run | Where | `--scope` | Check id (result file, dedup keys) | Components |
 |---|---|---|---|---|
-| `advisory-watch.yml` | every repo, the harness repo included | `repo` | `advisory-watch` | `scope: repo` only |
+| `repo-watch.yml` | every repo, the harness repo included | `repo` | `advisory-watch` | `scope: repo` only |
 | `estate-watch.yml` | the harness repo only, every 4 hours | `estate` | `estate-watch` | `scope: estate` only |
 | a local run | anywhere | `all` (the default) | `advisory-watch` (config.yml `check_id`) | every component |
 

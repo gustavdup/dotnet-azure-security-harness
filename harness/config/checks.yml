@@ -16,7 +16,8 @@
 #                                                  may carry this check's result; from any other artifact it blocks (HX-RESULTS)
 #   turn_on: "..."                                 optional checks: how to switch it on (the "Not running in this repo" table)
 #
-# Plain names (3.3). Every check has these; ids, workflow files and job keys never change.
+# Plain names (3.3). Every check has these; check ids and job keys never change (3.4.0 renamed two workflow files:
+# repo-nightly.yml and repo-watch.yml; the repo watch's check id stays advisory-watch).
 #   title: "..."                                   the plain name people read (PR comment, job summary, alerts, dashboards)
 #   protects: "..."                                what the check protects against, in one plain line
 #   tool: "..."                                    the scanner or source behind it, shown next to the id in small text
@@ -102,8 +103,8 @@ workflows:
 
   # Job 1, the repo nightly: checks of this one repo. No Azure read (EST-04 and EST-05 moved to
   # estate-azure); EST-01 sweeps the manifest's scope: repo components only.
-  nightly-estate:
-    file: nightly-estate.yml
+  repo-nightly:
+    file: repo-nightly.yml
     scope: repo
     reusable: true
     azure_read: false
@@ -137,8 +138,8 @@ workflows:
           protects: "Scanners and actions falling behind, and dependency updates not running" }
 
   # Job 2, the repo advisory watch: the manifest's scope: repo components.
-  advisory-watch:
-    file: advisory-watch.yml
+  repo-watch:
+    file: repo-watch.yml
     scope: repo
     reusable: true
     azure_read: false

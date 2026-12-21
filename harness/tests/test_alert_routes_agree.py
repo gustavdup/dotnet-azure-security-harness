@@ -26,14 +26,15 @@ KEV_FEEDS = {"cisa_kev"}
 def test_every_paging_rule_is_kev_and_allowed_by_alert_routes(path):
     rules = load_rules(path)
     routes = N.load_routes(path)
-    assert routes.page_allowed_checks == {"advisory-watch", "EST-01", "EST-07"}
+    # 3.4.0: the estate watch and the estate KEV sweep page from the harness repo (test_340_estate_kev_paging).
+    assert routes.page_allowed_checks == {"advisory-watch", "EST-01", "EST-07", "estate-watch", "EST-01-ESTATE"}
     for r in rules.page_when:
         assert r.get("kev") is True, f"page_when {r.get('name')}: only KEV pages"
         feeds = set(r.get("feeds") or KEV_FEEDS)
         assert feeds <= routes.page_allowed_sources, f"page_when {r.get('name')}: feeds {feeds} never page in {path.name}"
     # Every allowed page source is a KEV source: the watch's KEV feed, the nightly sweep, and the
     # Dependabot alerts joined with KEV (sent by EST-07, harnesslib/estate.py kev_alert_pages).
-    assert routes.page_allowed_sources == KEV_FEEDS | {"EST-01", "dependabot-kev"}
+    assert routes.page_allowed_sources == KEV_FEEDS | {"EST-01", "EST-01-ESTATE", "dependabot-kev"}
     assert "page" not in routes.severity_route.values()
 
 
@@ -65,9 +66,9 @@ def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
     p = N.AWP.make(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                    title="t", summary="s", component_id="c", advisory_id="CVE-1", url=None, run_url=None,
                    dedup_key="advisory-watch:msrc:CVE-1:c", page=True, timestamp="2026-12-15T00:00:00Z")
-    assert N.route_for(p, routes, "advisory-watch", "schedule") == "teams"
+    assert N.route_for(p, routes, "repo-watch", "schedule") == "teams"
     kev = {**p, "source": "cisa_kev"}
-    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+    assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"
 
 
 def test_notify_escalation_is_refused(tmp_path):

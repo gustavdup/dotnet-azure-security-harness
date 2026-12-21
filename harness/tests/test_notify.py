@@ -18,7 +18,7 @@ def routes(config_dir):
 def pay(**kw):
     base = dict(check_id="EST-02", source="EST-02", severity="high", status="FAIL", confidence="high", title="t",
                 summary="s", component_id=None, advisory_id=None, url=None, run_url=None,
-                dedup_key="nightly-estate:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
+                dedup_key="repo-nightly:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
     kw = {**base, **kw}
     return N.AWP.make(**kw)
 
@@ -35,24 +35,24 @@ def test_payload_validation_rejects_bad_payloads():
 def test_payload_from_result_matches_schema(config_dir):
     reg = P.load_registry(config_dir / "checks.yml")
     for status in ("PASS", "FAIL", "ERROR"):
-        p = N.payload_from_result(Result("EST-01", status, "r", detail="d"), status, reg.find("EST-01"), "nightly-estate", None)
+        p = N.payload_from_result(Result("EST-01", status, "r", detail="d"), status, reg.find("EST-01"), "repo-nightly", None)
         N.AWP.validate(p)
         assert p["page"] == (status == "FAIL")
 
 
 def test_routes(routes, monkeypatch):
     monkeypatch.setenv("HARNESS_CENTRAL", "0")  # a product repo
-    assert N.route_for(pay(), routes, "nightly-estate", "schedule") == "teams"
-    assert N.route_for(pay(severity="low"), routes, "nightly-estate", "schedule") == "summary"
-    assert N.route_for(pay(status="PASS", severity="info"), routes, "nightly-estate", "schedule") == "summary"
+    assert N.route_for(pay(), routes, "repo-nightly", "schedule") == "teams"
+    assert N.route_for(pay(severity="low"), routes, "repo-nightly", "schedule") == "summary"
+    assert N.route_for(pay(status="PASS", severity="info"), routes, "repo-nightly", "schedule") == "summary"
     assert N.route_for(pay(), routes, "pr-gate", "pull_request") == "summary"      # not wake-up, not even Teams
     assert N.route_for(pay(), routes, "pr-gate", "push") == "teams"
     kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
-    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+    assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"
     msrc = pay(check_id="advisory-watch", source="msrc", page=True, severity="critical", dedup_key="advisory-watch:msrc:CVE-2:fw")
-    assert N.route_for(msrc, routes, "advisory-watch", "schedule") == "teams"         # non-KEV never wakes anyone
+    assert N.route_for(msrc, routes, "repo-watch", "schedule") == "teams"         # non-KEV never wakes anyone
     status = pay(check_id="advisory-watch", source="msrc", status="ERROR", dedup_key="advisory-watch:msrc:status:1")
-    assert N.route_for(status, routes, "advisory-watch", "schedule") == "summary"
+    assert N.route_for(status, routes, "repo-watch", "schedule") == "summary"
 
 
 def test_harness_repo_never_pages(routes, monkeypatch):
@@ -60,14 +60,14 @@ def test_harness_repo_never_pages(routes, monkeypatch):
     # there goes to Teams, never a second page.
     kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
-    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "teams"
+    assert N.route_for(kev, routes, "repo-watch", "schedule") == "teams"
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
-    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+    assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"
 
 
 def _run(routes, tmp_path, payloads, env=None, poster=None, azure_poster=None, state=None, event="schedule"):
     st = state or N.NotifyState(tmp_path / "state.json")
-    return N.notify(payloads, routes, "nightly-estate", event, tmp_path / "archive", st, env=env or {},
+    return N.notify(payloads, routes, "repo-nightly", event, tmp_path / "archive", st, env=env or {},
                     teams_poster=poster or (lambda u, b: 200), azure_poster=azure_poster or (lambda u, b, h=None: 204)), st
 
 
@@ -80,7 +80,7 @@ def test_no_teams_secret_means_summary_only(routes, tmp_path):
 def test_delivery_records_and_state(routes, tmp_path):
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
     run, st = _run(routes, tmp_path, [pay()], env=env)
-    assert run.sent == 1 and "nightly-estate:EST-02" in st.data["open"]
+    assert run.sent == 1 and "repo-nightly:EST-02" in st.data["open"]
     rows = [json.loads(x) for x in (tmp_path / "archive/deliveries.jsonl").read_text().splitlines()]
     teams = next(r for r in rows if r["channel"] == "teams")
     assert teams["outcome"] == "sent" and teams["http_status"] == 200 and teams["retry_count"] == 0
@@ -93,7 +93,7 @@ def test_delivery_records_and_state(routes, tmp_path):
     # check passes again: Resolved, posted once
     run3, st = _run(routes, tmp_path, [pay(status="PASS", severity="info")], env=env, poster=lambda u, b: calls.append(b) or 200, state=st)
     assert len(calls) == 1 and "[RESOLVED]" in calls[0]["attachments"][0]["content"]["body"][0]["text"]
-    assert "nightly-estate:EST-02" not in st.data["open"]
+    assert "repo-nightly:EST-02" not in st.data["open"]
 
 
 def test_failed_teams_post_retried_then_error(routes, tmp_path):
@@ -147,7 +147,7 @@ def _sent_rows(routes, tmp_path, payloads, rows):
     def az_post(url, body, headers=None):
         sent["body"] = json.loads(json.dumps(body))  # what goes on the wire
         return 204
-    N.notify(payloads, routes, "nightly-estate", "schedule", tmp_path / "a", N.NotifyState(None), env=AZURE_ENV,
+    N.notify(payloads, routes, "repo-nightly", "schedule", tmp_path / "a", N.NotifyState(None), env=AZURE_ENV,
              teams_poster=lambda u, b: 200, azure_poster=az_post, out=open("/dev/null", "w"), extra_rows=rows)
     return sent["body"]
 
@@ -214,7 +214,7 @@ def test_verdict_payloads_keep_error_without_results_dir(config_dir, monkeypatch
         {"check_id": "EST-04", "status": "NOT_RUN", "outcome": "NOT_CONFIGURED", "reason": "not_configured", "detail": "", "passed": 0, "total": 0},
         {"check_id": "EST-06", "status": "FAIL", "outcome": "BLOCK", "reason": "x", "detail": "", "passed": 0, "total": 1},
     ]}
-    out = {p["check_id"]: p["status"] for p in cli._verdict_payloads(v, "nightly-estate")}
+    out = {p["check_id"]: p["status"] for p in cli._verdict_payloads(v, "repo-nightly")}
     assert out == {"AW-HEARTBEAT": "ERROR", "EST-06": "FAIL"}
 
 
@@ -240,11 +240,11 @@ def test_est06_payload_carries_the_real_advisory_severity(config_dir, monkeypatc
     monkeypatch.setattr(cli, "FINDINGS", tmp_path / "findings")
     row = {"check_id": "EST-06", "status": "FAIL", "outcome": "BLOCK", "reason": "x", "detail": "", "passed": 0, "total": 1}
     R.write_findings(tmp_path / "findings", "EST-06", [{"message": "a", "severity": "High"}, {"message": "b", "severity": "Critical"}])
-    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "critical"
+    assert cli._verdict_payloads({"rows": [row]}, "repo-nightly")[0]["severity"] == "critical"
     R.write_findings(tmp_path / "findings", "EST-06", [{"message": "a", "severity": "Moderate"}])
-    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "high"
+    assert cli._verdict_payloads({"rows": [row]}, "repo-nightly")[0]["severity"] == "high"
     R.write_findings(tmp_path / "findings", "EST-06", [])
-    assert cli._verdict_payloads({"rows": [row]}, "nightly-estate")[0]["severity"] == "high"
+    assert cli._verdict_payloads({"rows": [row]}, "repo-nightly")[0]["severity"] == "high"
     assert N.finding_severity([{"severity": "Moderate"}, {"severity": "low"}]) == "medium"
 
 
