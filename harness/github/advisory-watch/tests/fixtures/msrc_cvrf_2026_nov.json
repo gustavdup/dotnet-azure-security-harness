@@ -2274,6 +2274,12 @@
      "Type": 7,
      "Ordinal": "20",
      "Value": "Authentication Methods Portal Extension"
+    },
+    {
+     "Title": "Customer Action Required",
+     "Type": 6,
+     "Ordinal": "40",
+     "Value": "No"
     }
    ],
    "DiscoveryDate": "0001-01-01T00:00:00",

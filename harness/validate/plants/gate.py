@@ -809,8 +809,8 @@ public class Repo {
 
 
 def plant_sqli_in_raw_dollar_string(r):
-    """A2: the SQL injection in a $$-raw interpolated string, which Semgrep reports as a 1-character
-    unparsed span and does not look into."""
+    """A2: the SQL injection in a $$-raw interpolated string, which Semgrep up to 1.188 reported as a
+    1-character unparsed span and did not look into (1.189.0 parses it and finds the SQLi)."""
     (r / "src/Fixture.Web/Repo.cs").write_text('''using Microsoft.EntityFrameworkCore;
 namespace Fixture.Web;
 public class Repo {
@@ -1183,6 +1183,9 @@ CA_ERROR = "RESULT:PR-01-CA:ERROR:analysers_did_not_run"
 CA_FOUND = "RESULT:PR-01-CA:FAIL:security_analyser_warnings"
 # A switched-off analyser is caught either way: the canary is missing (ERROR) or the analyser still reports (FAIL).
 CA_EITHER = f"ANY:{CA_ERROR}|{CA_FOUND}"
+# A span the scanner's parser skipped is caught either way: semgrep reports the file not scanned
+# (ERROR) or, from semgrep 1.189.0 on (raw string literals parsed), finds the planted SQLi (row BLOCK).
+SEMGREP_EITHER = "ANY:RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned|BLOCK:PR-02-HX:FAIL:new_findings"
 
 
 def patch_draftstatus_says_pass(tree: Path):
@@ -1311,9 +1314,9 @@ SCENARIOS = {
     # 3.3.0 fix A2
     "sqli-in-tests-folder": (plant_sqli_in_tests_folder, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"]),
     "sqli-in-tests-folder-pr": (plant_sqli_in_tests_folder, ["semgrep"], ["BLOCK:PR-02-HX:FAIL:new_findings"], ["--event", "pull_request", "--pr-draft", "false"]),
-    "sqli-in-unparsed-span": (plant_sqli_in_unparsed_span, ["semgrep"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX"]),
+    "sqli-in-unparsed-span": (plant_sqli_in_unparsed_span, ["semgrep"], [SEMGREP_EITHER, "NOTPASS:PR-02-HX"]),
     "analysis-level-5": (plant_analysis_level_5, ["policy"], ["BLOCK:HX-SUPPRESS:FAIL:scanner_suppression_outside_suppressions_yml"]),
-    "sqli-in-raw-dollar-string": (plant_sqli_in_raw_dollar_string, ["semgrep"], ["RESULT:PR-02-HX:ERROR:semgrep_file_not_scanned", "NOTPASS:PR-02-HX"]),
+    "sqli-in-raw-dollar-string": (plant_sqli_in_raw_dollar_string, ["semgrep"], [SEMGREP_EITHER, "NOTPASS:PR-02-HX"]),
     # 3.3.0 fix B (I4)
     "hostile-finding-comment": (plant_hostile_assertion, ["build-test", "verdict"], ["COMMENT-INERT"]),
     "hostile-raw-sidecar": (plant_raw_sidecar, ["build-test", "verdict"], ["COMMENT-INERT:SIDECAR"]),
@@ -1379,6 +1382,8 @@ SCENARIOS = {
     "k1-noci-commit": (plant_skip_ci_commit("Tidy the notes [no ci]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-actionsskip-commit": (plant_skip_ci_commit("Tidy the notes\n\n[actions skip]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-skipchecks-commit": (plant_skip_ci_commit("Tidy the notes\n\n\nskip-checks:true"), ["policy"], K1_BLOCK, PR_BASE),
+    # 3.3.1 K4: a record separator (0x1E) before the marker cut the git log record, so it was not read.
+    "k1-hidden-rs-commit": (plant_skip_ci_commit("Tidy the notes\n\n\x1e[no ci]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-skipci-mention-ok": (plant_skip_ci_mentions, ["policy"], ["CTRL-RESULT:WF-01:PASS:ok"],
                              [*PR_BASE, "--pr-title", "Explain why we never skip ci", "--pr-body", "No skip actions marker here."]),
 }
