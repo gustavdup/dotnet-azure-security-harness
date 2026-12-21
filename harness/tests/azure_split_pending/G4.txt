@@ -2,5 +2,3 @@
 # same change. The four 3.3.1 setup.sh dashboard tests were deleted (coverage moved to the steps that
 # deploy and tear down: G2 test_340_steps.py, G3 test_340_estate.py, G5 test_340_teardown.py).
 # These wait for the Bicep side of the dashboard renames (naming-340 section 3; b340-notes-G4.md):
-test_grafana_dashboard.py::test_estate_dashboard_bicep_loads_azure_entra_and_replaces_the_markers  G3: estate/dashboard.bicep (new) loads azure-entra.json and replaces the seven markers
-test_grafana_dashboard.py::test_estate_dashboard_resource_name_matches_the_dashboard_file  G3: estate/dashboard.bicep param azureEntraDashboardName
