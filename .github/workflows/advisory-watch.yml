@@ -1,7 +1,7 @@
 # advisory-watch: changes in the OUTSIDE WORLD (harness/README.md#what-runs-when). Every 4 hours it reads the
 # public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
-# Database) and matches them against the product's .harness/stack-manifest.yml (the harness example
-# manifest, harness/github/advisory-watch/stack-manifest.yml, only in the harness repo itself).
+# Database) and matches them against the repo's .harness/stack-manifest.yml (the harness repo has its
+# own since 3.3.1; harness/github/advisory-watch/stack-manifest.yml is the full example).
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
 # Cadence. Product repos: their caller (harness/templates/caller/advisory-watch.yml) runs it every
@@ -182,7 +182,7 @@ jobs:
                 --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
                 --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")
           if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
-          # The product's stack manifest (<settings>/stack-manifest.yml), else the harness example.
+          # The repo's stack manifest (<settings>/stack-manifest.yml), else the harness example (a repo with none).
           args+=(--manifest "$(python -m harnesslib path stack-manifest.yml)")
           # The paging rules: the advisory_watch section of <settings>/alert-routes.yml, else the
           # harness's.

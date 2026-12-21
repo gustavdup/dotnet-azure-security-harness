@@ -143,7 +143,7 @@ def test_daily_watch_repos_get_30_hours_in_grafana():
     for title in ("Late workflows", "Heartbeat: latest run and last success per workflow and repo"):
         q = _q("health", title)
         assert "iff(repo in~ (dynamic(['harness-daily-watch-repos'])), 30, 10)" in q, title
-    health = (AZ / "dashboards" / "harness-health.json").read_text()
+    health = (AZ / "dashboards" / "health.json").read_text()
     assert health.count("dynamic(['harness-daily-watch-repos'])") == 3
     bicep = (AZ / "github" / "dashboards.bicep").read_text()
     assert bicep.count("dailyWatchMarker, dailyWatchKql)") == 3

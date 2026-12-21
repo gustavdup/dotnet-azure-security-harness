@@ -210,3 +210,13 @@ stage_remove_stale() {
   az resource delete $(S) --ids $STALE_IDS -o none
 }
 
+
+# Resource groups of other harness installs in this subscription (their W-4, old or new name). Moved from 3.3.1.
+other_w4() {
+  az resource list $(S) --resource-type Microsoft.Insights/scheduledQueryRules \
+    --query "[?(name=='harness-w4-diagnostic-settings-changed' || ends_with(name, '-w4-monitoring-changed')) && resourceGroup!='$(get RESOURCE_GROUP)'].resourceGroup" \
+    -o tsv 2>/dev/null | sort -u | tr '\n' ' ' || true
+}
+default_activity_log_export() {  # default_from of ACTIVITY_LOG_EXPORT: no when another install's W-4 watches this subscription
+  if [ -n "$(other_w4)" ]; then echo no; else echo yes; fi
+}

@@ -10,7 +10,6 @@
     "keys",
     "rules",
     "dashboards",
-    "questions",
     "targets"
   ],
   "properties": {
@@ -50,7 +49,9 @@
           "commands",
           "by_hand",
           "side_effects",
-          "pages_w4"
+          "pages_w4",
+          "why",
+          "tools"
         ],
         "properties": {
           "id": {
@@ -112,6 +113,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "az",
+                "gh"
+              ]
+            }
+          },
+          "by_hand": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "text",
+                "az"
+              ]
+            }
           }
         }
       }
@@ -136,7 +160,8 @@
           "example",
           "comment",
           "targets",
-          "when"
+          "when",
+          "default_from"
         ],
         "properties": {
           "id": {
@@ -188,7 +213,31 @@
               "type": "object",
               "required": [
                 "target"
-              ]
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "target": {
+                  "type": "string"
+                },
+                "component": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "empty_value": {
+                  "type": "string"
+                },
+                "value_when_set": {
+                  "type": "string"
+                },
+                "value_when_empty": {
+                  "type": "string"
+                }
+              }
             }
           },
           "when": {
@@ -221,9 +270,6 @@
           "step"
         ]
       }
-    },
-    "questions": {
-      "type": "array"
     },
     "targets": {
       "type": "object"
