@@ -33,7 +33,7 @@ github_dashboards_params() {  # writes the parameters file for dashboards.bicep,
   python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" \
     "actionNeededDashboardName=$DASH_ACTION_NEEDED" "healthDashboardName=$DASH_HEALTH" \
     "prsActionsDashboardName=$DASH_PRS_ACTIONS" "azureEntraDashboardName=$DASH_AZURE_ENTRA" \
-    "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" "tags:json=$tags"
+    "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" "estateRepo=$(get ESTATE_REPO)" "tags:json=$tags"
   printf '%s' "$f"
 }
 

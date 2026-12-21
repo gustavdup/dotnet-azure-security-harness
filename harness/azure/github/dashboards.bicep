@@ -49,6 +49,9 @@ param location string = resourceGroup().location
 @description('Repos (OWNER/REPO) whose repo watch runs once a day (the harness repo itself): their Heartbeat and Late workflows limit is 30 hours, not 10. setup.sh: DAILY_WATCH_REPOS.')
 param dailyWatchRepos array = []
 
+@description('The harness repo (OWNER/REPO) that runs the estate jobs (estate-github, estate-azure, estate-watch): Harness health expects their rows only from it. Empty: no estate job is expected. setup.sh: ESTATE_REPO (the same value as the estate-jobs-missed rule).')
+param estateRepo string = ''
+
 @description('Tags on the dashboards (setup.sh: tags_json github).')
 param tags object
 
@@ -80,31 +83,36 @@ var prsActionsJson = string(loadJsonContent('../dashboards/prs-actions.json'))
 var dailyWatchMarker = '\'harness-daily-watch-repos\''
 var dailyWatchKql = join(map(dailyWatchRepos, r => '\'${r}\''), ',')
 
-// The same eight replacements in each (plain variables, not a user-defined function, so the
+// The estate repo (3.4.0): health.json carries 'harness-estate-repo' inside dynamic([...]); it becomes
+// 'owner/repo' (lower case), or nothing, so dynamic([]) matches no repo.
+var estateRepoMarker = '\'harness-estate-repo\''
+var estateRepoKql = empty(estateRepo) ? '' : '\'${toLower(estateRepo)}\''
+
+// The same nine replacements in each (plain variables, not a user-defined function, so the
 // compiled template keeps the classic language version).
 var sub = subscription().subscriptionId
 var tenantId = tenant().tenantId
-var actionNeededDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(actionNeededJson,
+var actionNeededDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(actionNeededJson,
   'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
   'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
   'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql)
-var healthDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(healthJson,
+  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
+var healthDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(healthJson,
   'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
   'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
   'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql)
-var prsActionsDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(prsActionsJson,
+  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
+var prsActionsDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(prsActionsJson,
   'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
   'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
   'https://portal.azure.com/#harness-dashboard-health', healthUrl),
   'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
   'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql)
+  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
 
 var dashboardTags = union(tags, {
   GrafanaDashboardTags: 'security-harness'

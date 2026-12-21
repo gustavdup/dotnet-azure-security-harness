@@ -239,7 +239,7 @@ def test_github_dashboards_deploys_the_three_named_dashboards(tmp_path):
     pr = params(calls, "harness-github-dashboards")
     assert (pr["actionNeededDashboardName"], pr["healthDashboardName"], pr["prsActionsDashboardName"], pr["azureEntraDashboardName"]) == (
         "security-harness-action-needed", "security-harness-health", "security-harness-prs-actions", "security-harness-azure-entra")
-    assert pr["tags"]["harness-part"] == "github"
+    assert pr["tags"]["harness-part"] == "github" and pr["estateRepo"] == ""
     assert not [c for c in calls if c["argv"][:2] == ["provider", "register"]], "registered already: not registered again"
     assert "Action needed:" in p.stdout and "security-harness-prs-actions" in p.stdout
     assert "pages the on-call owner" not in p.stdout   # dashboards are not watched by W-4
@@ -372,6 +372,7 @@ def test_dashboard_markers_are_the_340_names_and_none_is_a_prefix_of_another():
             assert a == b or not b.startswith(a), (a, b)
     for old in ("dashboardName string", "activityDashboardName", "#harness-dashboard-activity", "#harness-dashboard-action'"):
         assert old not in text.replace("DashboardName string", ""), old
+    assert "var estateRepoMarker = '\\'harness-estate-repo\\''" in text and "toLower(estateRepo)" in text
     for d in QUESTIONS["dashboards"]:
         if d["part"] == "github":
             assert f"../dashboards/{Path(d['file']).name}" in text
