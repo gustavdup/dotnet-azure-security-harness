@@ -29,7 +29,7 @@ the other feeds still run.
 | Path | What it is |
 |---|---|
 | `stack-manifest.yml` | The full example stack (example values, FortiGate included; the tests' stack). The harness repo's own manifest is `.harness/stack-manifest.yml` (3.3.1) |
-| `config.yml` | Feeds on or off, feed options, sinks, state directory, `estate_owner_repo` |
+| `config.yml` | Feeds on or off, feed options, sinks, state directory |
 | `alert-payload.schema.json` | JSON Schema for the shared alert payload |
 | `advisory_watch/feeds/` | One module per feed, all `FeedAdapter` subclasses |
 | `advisory_watch/sinks/` | `stdout`, `file`, `teams`, and the stubs `azure_monitor` and `uptimerobot_heartbeat` |
@@ -105,7 +105,7 @@ For each advisory and each component:
    - If both the manifest version and the advisory's affected range are known
      and overlap: **high** confidence.
    - If they are known and do not overlap: **no match**, and no keyword fallback.
-   - If either is unknown: confidence comes from `unknown_version_confidence`
+   - If either is unknown (a manifest `version` of `unknown`, or none at all): confidence comes from `unknown_version_confidence`
      in `alert-routes.yml` `advisory_watch` (default **high**). This is deliberate. If the FortiGate
      component is in the manifest, its FortiOS version is unknown today, and with `low` a KEV entry for FortiOS could
      never page.
@@ -199,26 +199,41 @@ the vendor's own severity. Two exceptions keep today's behaviour:
 Informational matches are counted per feed (`informational`) and listed in the run summary
 (`advisory-watch-summary.json`, `informational`); they do not make the run FAIL.
 
-### Estate components (3.3.1)
+### Estate components and `--scope` (3.4.0)
 
 `scope: estate` marks a shared cloud service or network device (Entra ID, App Service, Azure SQL,
-Key Vault, Azure Functions, GitHub Actions, a FortiGate); `scope: repo` (the default) is the repo's
-own code (.NET runtime, ABP). Each advisory on an estate component is tracked once for the estate,
-by the estate owner repo: `estate_owner_repo` (owner/name) in this folder's `config.yml`, which every
-product repo reads from the harness release it pins. Empty (the default) means the harness repo. In
-any other repo an estate component's non-KEV matches are skipped (listed in the run summary as
-`estate_not_owned`). KEV matches, which page, still alert in every repo that lists the component, so
-a page never depends on the owner repo (the harness repo's own runs never page: notify sends its
-pages to Teams). The harness repo runs once a day, so a non-KEV estate finding reaches Teams within a
-day; name a product repo (every 4 hours) in `estate_owner_repo` for a faster path.
+Key Vault, Azure Functions, GitHub Actions, the FortiGate); `scope: repo` (the default) is the repo's
+own code (.NET runtime, ABP). Two workflows split them with the `--scope` option:
 
-### Items this repo no longer tracks
+| Run | Where | `--scope` | Check id (result file, dedup keys) | Components |
+|---|---|---|---|---|
+| `advisory-watch.yml` | every repo, the harness repo included | `repo` | `advisory-watch` | `scope: repo` only |
+| `estate-watch.yml` | the harness repo only, every 4 hours | `estate` | `estate-watch` | `scope: estate` only |
+| a local run | anywhere | `all` (the default) | `advisory-watch` (config.yml `check_id`) | every component |
 
-An open item whose component left the manifest, became `managed_by: vendor` (and the advisory asks
-no customer action), or has `scope: estate` in a repo that is not the estate owner, is sent once
-more as Resolved (same `dedup_key` and `due`, so the overdue rule sees the newer row) with the reason,
-then dropped from the tracked file (`retired_items` in the run summary). KEV items are never dropped
-this way. Dedup keys do not change: an item the owner repo already tracked keeps its due.
+So an advisory on an estate component, KEV included, is alerted once, in the harness repo, never once
+per product repo. A product repo's manifest may still list estate components: its watch skips them
+and says so in one line (stderr, the job summary, `out_of_scope` in the run summary). List every
+estate component in the harness repo's `.harness/stack-manifest.yml`; the nightly coverage check
+(EST-09) reports one a product repo lists that the harness repo does not. `--check-id` overrides
+the check id. A run with no component in its scope reads no feed and writes `NOT_RUN`
+`not_configured`. The 3.3.1 setting `estate_owner_repo` is gone: a `config.yml` that still has it
+is a configuration error.
+
+The two watches keep separate state: `estate-watch.yml` passes its own `--state-dir` and
+`--tracked-file`. Its first run is a baseline: its dedup keys (`estate-watch:...`) are all new, so
+non-KEV matches are absorbed, and every KEV match on an estate component is alerted once more (with
+the FortiOS version unknown, that is every FortiOS KEV entry; Teams takes 20 posts a run, the rest
+follow on the next runs).
+
+### Items this watch no longer tracks
+
+An open item whose component left the manifest, is outside this run's `--scope` (an estate item in
+a repo watch, a repo item in the estate watch), or became `managed_by: vendor` (and the advisory asks
+no customer action) is sent once more as Resolved (same `dedup_key` and `due`, so the overdue rule
+sees the newer row) with the reason, then dropped from the tracked file (`retired_items` in the run
+summary). A KEV item is dropped this way only when it left the manifest or the scope: the other
+watch alerts and tracks it, under its own check id, with a new due.
 
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever

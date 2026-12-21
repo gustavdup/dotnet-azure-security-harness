@@ -22,8 +22,9 @@ COMPONENT_KEYS = {"id", "name", "vendor", "product", "version", "internet_facing
                   "managed_by", "scope"}
 # 3.3.1 (K2). managed_by: who patches it. "vendor" (a service the vendor runs: Entra ID, the App
 # Service platform) makes its advisories informational unless KEV or the vendor says customer action
-# is required. scope: "estate" (a shared cloud or network component, tracked once by the estate owner
-# repo) or "repo" (this repo's own code).
+# is required. scope: "estate" (a shared cloud or network component, watched once for the estate by
+# the harness repo's estate-watch.yml, --scope estate) or "repo" (this repo's own code, watched by
+# each repo's advisory-watch.yml, --scope repo). 3.4.0.
 MANAGED_BY = ("team", "vendor")
 SCOPES = ("repo", "estate")
 MATCH_KEYS = {"vendors", "products", "product_patterns", "kev_product_patterns", "keywords", "cpe", "packages",
@@ -54,7 +55,9 @@ def load_manifest(path: str | Path) -> list[Component]:
         unknown = sorted(set(map(str, raw)) - COMPONENT_KEYS)
         if unknown:
             raise ConfigError(f"{where} has unknown keys {unknown} (known: {sorted(COMPONENT_KEYS)})")
-        for key in ("id", "vendor", "product", "version", "internet_facing", "owner"):
+        # version may be left out (3.4.0, D11): it reads as unknown, which matches every advisory that
+        # names the product (the FortiGate while its FortiOS version is not known).
+        for key in ("id", "vendor", "product", "internet_facing", "owner"):
             if key not in raw:
                 raise ConfigError(f"{where} is missing '{key}'")
         cid = str(raw["id"])
@@ -65,7 +68,7 @@ def load_manifest(path: str | Path) -> list[Component]:
         seen.add(cid)
         if not isinstance(raw["internet_facing"], bool):
             raise ConfigError(f"{where}.internet_facing must be true or false")
-        version = str(raw["version"]).strip()
+        version = "unknown" if raw.get("version") is None else str(raw["version"]).strip()
         if not is_unknown(version):
             try:
                 parse_range(version)

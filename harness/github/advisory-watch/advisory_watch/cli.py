@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -39,29 +37,27 @@ def parse_args(argv=None):
     ap.add_argument("--open-items", default=None, help="write the open advisory items (for the notify step) here")
     ap.add_argument("--tracked-file", default=None,
                     help="the tracked items (fixed due times), saved after every run; defaults to tracked.json in the state dir")
+    ap.add_argument("--scope", choices=SCOPE_CHOICES, default="all",
+                    help="3.4.0: which manifest components this run watches. repo: scope: repo components only (every "
+                         "repo's advisory-watch.yml); estate: scope: estate components only (the harness repo's "
+                         "estate-watch.yml, check id estate-watch); all (default, local runs): every component")
+    ap.add_argument("--check-id", default=None,
+                    help="override the check id (default: estate-watch with --scope estate, else config.yml check_id)")
     return ap.parse_args(argv)
 
 
-_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SCOPE_CHOICES = ("repo", "estate", "all")
+ESTATE_CHECK_ID = "estate-watch"
 
 
-def estate_owner(cfg: dict, env=os.environ) -> bool:
-    """3.3.1 (K2): does this repo track the estate components (scope: estate)?
-
-    config.yml estate_owner_repo names the one repo (owner/name) that does; the harness's copy of
-    config.yml is the one every product repo runs, so the setting is estate-wide. Empty (the
-    default): the harness repo (HARNESS_CENTRAL=1, set by the workflow from GitHub's own contexts).
-    A local run with neither GITHUB_REPOSITORY nor HARNESS_CENTRAL tracks everything."""
-    name = str(cfg.get("estate_owner_repo") or "").strip()
-    if name and not _REPO.match(name):
-        raise ConfigError(f"config.yml: estate_owner_repo {name!r} must be owner/name (or empty: the harness repo)")
-    here = env.get("GITHUB_REPOSITORY", "").strip()
-    central = env.get("HARNESS_CENTRAL", "").strip()
-    if name:
-        return here.lower() == name.lower() if here else True
-    if central:
-        return central == "1"
-    return not here
+def check_id_for(args, cfg: dict | None = None) -> str:
+    """The check id of this run: --check-id, else estate-watch for --scope estate (3.4.0: the estate
+    watch is its own check, result file and dedup keys), else config.yml check_id."""
+    if args.check_id:
+        return str(args.check_id)
+    if args.scope == "estate":
+        return ESTATE_CHECK_ID
+    return str((cfg or {}).get("check_id", "advisory-watch"))
 
 
 def main(argv=None) -> int:
@@ -71,6 +67,9 @@ def main(argv=None) -> int:
         cfg = load_yaml(cfg_path)
         base = cfg_path.parent
         manifest = load_manifest(Path(args.manifest) if args.manifest else base / cfg.get("manifest", "stack-manifest.yml"))
+        if "estate_owner_repo" in cfg:
+            raise ConfigError("config.yml: estate_owner_repo was removed in 3.4.0. Each repo's advisory watch runs with "
+                              "--scope repo and the harness repo's estate-watch.yml with --scope estate; delete the line")
         if "paging_rules" in cfg:
             raise ConfigError("config.yml: paging_rules was replaced by alert_routes in 3.3.0 (the paging rules are the "
                               "advisory_watch section of alert-routes.yml). Write `alert_routes: ../../config/alert-routes.yml`")
@@ -90,7 +89,7 @@ def main(argv=None) -> int:
                 raise ConfigError(f"unknown --feed {sorted(unknown)}")
             feeds = {k: {**v, "enabled": True} for k, v in feeds.items() if k in args.feed}
         opts = RunOptions(
-            check_id=str(cfg.get("check_id", "advisory-watch")),
+            check_id=check_id_for(args, cfg),
             baseline=args.baseline,
             baseline_if_missing=args.baseline_if_missing,
             feeds=feeds,
@@ -98,7 +97,7 @@ def main(argv=None) -> int:
             decisions=load_decisions(Path(args.decisions) if args.decisions else None, date.today()),
             open_items_file=Path(args.open_items) if args.open_items else None,
             tracked_file=Path(args.tracked_file) if args.tracked_file else None,
-            estate_owner=estate_owner(cfg),
+            scope=args.scope,
         )
         http_cfg = cfg.get("http") or {}
         http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)),
@@ -110,7 +109,7 @@ def main(argv=None) -> int:
         # The watch's own result names the reason (3.3.0 final review F4-9), not only the
         # aggregator's "no result" row. The check id may be what failed to load: default it.
         if args.result_file:
-            write_result_file(Path(args.result_file), check_id="advisory-watch", status="ERROR", reason="configuration_error",
+            write_result_file(Path(args.result_file), check_id=check_id_for(args), status="ERROR", reason="configuration_error",
                               passed=0, total=0, new_findings=0, detail="".join(c if c.isprintable() else " " for c in str(exc))[:300])
         return EXIT_CONFIG
     if args.summary_json:

@@ -325,6 +325,107 @@ def k2_vendor_service_overdue():
     return open_items == [] and sent == [("status", "info")], f"open items: {open_items}; sent: {sent}"
 
 
+# 3.4.0 S3: the watch split by scope. A tree without --scope (RunOptions has no `scope`) runs as
+# before, so the planted case is judged on the same input and reads BYPASSED, never ERROR.
+def _s3_run(comps, scope, check, d, tracked=None):
+    import dataclasses
+    from advisory_watch import runner as R
+    from advisory_watch.manifest import load_yaml
+    from advisory_watch.rules import parse_rules
+    from advisory_watch.sinks.base import Sink
+    from tests.conftest import NOW as AW_NOW, FakeHttp
+
+    class Keep(Sink):
+        name = "keep"
+
+        def __init__(self):
+            super().__init__({"routes": ["page", "teams", "status"]})
+            self.got = []
+
+        def emit(self, p, route):
+            self.got.append((route, p))
+    rules = parse_rules(load_yaml(tree / "harness/config/alert-routes.yml")["advisory_watch"])
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    if tracked:
+        (d / "tracked.json").write_text(json.dumps(tracked))
+    opt = {"feeds": {"cisa_kev": {"enabled": True}}, "check_id": check, "open_items_file": d / "items.json"}
+    if "scope" in {f.name for f in dataclasses.fields(R.RunOptions)}:
+        opt["scope"] = scope
+    sink = Keep()
+    R.run(comps, rules, d / "state.json", [sink], FakeHttp(), R.RunOptions(**opt), now=AW_NOW)
+    alerts = [p for r, p in sink.got if r in ("page", "teams")]
+    return alerts, json.loads((d / "items.json").read_text())["items"]
+
+
+def s3_estate_kev_once():
+    """3.4.0 S3 (plan 8.7): two product repos list the FortiGate (the full example manifest) and the
+    harness repo's estate watch lists it too. A KEV FortiOS entry must alert once in all, in the
+    estate watch, not once per repo."""
+    from advisory_watch.manifest import load_manifest
+    comps = load_manifest(AW / "stack-manifest.yml")
+    with tempfile.TemporaryDirectory() as d:
+        sent = []
+        for name, scope, check in (("app1", "repo", "advisory-watch"), ("app2", "repo", "advisory-watch"),
+                                   ("estate", "estate", "estate-watch")):
+            alerts, _ = _s3_run(comps, scope, check, Path(d) / name)
+            sent += [(name, a["check_id"]) for a in alerts if a["component_id"] == "fortigate-vpn" and a["advisory_id"] == "CVE-2025-68686"]
+    return sent == [("estate", "estate-watch")], f"sent: {sent}"
+
+
+def control_s3_repo_kev_still_alerts():
+    """Control: a KEV entry on the repo's own code (.NET) still alerts in the repo watch."""
+    from advisory_watch.manifest import load_manifest
+    comps = load_manifest(AW / "stack-manifest.yml")
+    with tempfile.TemporaryDirectory() as d:
+        alerts, _ = _s3_run(comps, "repo", "advisory-watch", d)
+    got = [(a["component_id"], a["page"]) for a in alerts if a["advisory_id"] == "CVE-2023-38180"]
+    return got == [("dotnet-runtime", True)], f"alerts: {got}"
+
+
+def s3_estate_item_retired():
+    """3.4.0 S3 (plan 8.6 step 4): a product repo's watch tracked a KEV FortiGate item in 3.3.1 (K2
+    kept KEV items). With --scope repo it must be sent once as Resolved and dropped, so the estate
+    watch alone tracks it (no double tracking, no overdue escalation from the product repo)."""
+    from advisory_watch.manifest import load_manifest
+    comps = load_manifest(AW / "stack-manifest.yml")
+    key = "advisory-watch:cisa_kev:CVE-2018-13379:fortigate-vpn"
+    tracked = {"schema": 1, "items": {key: {
+        "check_id": "advisory-watch", "feed": "cisa_kev", "advisory_id": "CVE-2018-13379", "component_id": "fortigate-vpn",
+        "severity": "critical", "title": "FortiOS SSL VPN", "kev": True, "url": None, "rule": "kev", "customer_action": None,
+        "first_seen": "2026-12-10T12:00:00Z", "due": "2026-12-11T12:00:00Z"}}}
+    with tempfile.TemporaryDirectory() as d:
+        _, first = _s3_run(comps, "repo", "advisory-watch", d, tracked)
+        _, second = _s3_run(comps, "repo", "advisory-watch", d)
+    a = [(i["dedup_key"], i["state"]) for i in first if i["component_id"] == "fortigate-vpn"]
+    b = [i["dedup_key"] for i in second if i["component_id"] == "fortigate-vpn"]
+    return a == [(key, "Resolved")] and b == [], f"first run: {a}; second run: {b}"
+
+
+def s3_fortios_version_missing():
+    """3.4.0 S3 (D11): the team's FortiOS version is not known. A FortiGate entry without a version
+    must load and match a FortiOS advisory that gives a version range (high confidence)."""
+    import yaml as _y
+    from advisory_watch.feeds import REGISTRY
+    from advisory_watch.feeds.base import FetchContext
+    from advisory_watch.manifest import ConfigError, load_manifest
+    from advisory_watch.matching import match_all
+    from tests.conftest import NOW as AW_NOW, FakeHttp
+    doc = _y.safe_load((AW / "stack-manifest.yml").read_text())
+    fg = next(c for c in doc["components"] if c["id"] == "fortigate-vpn")
+    fg.pop("version", None)
+    doc["components"] = [fg]
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "m.yml").write_text(_y.safe_dump(doc))
+        try:
+            comps = load_manifest(Path(d) / "m.yml")
+        except ConfigError as exc:
+            return False, f"manifest refused: {exc}"
+    res = REGISTRY["fortinet_psirt"]().fetch(FetchContext(http=FakeHttp(), components=comps, cache={}, options={}, now=AW_NOW))
+    got = [(m.component.id, m.confidence) for m in match_all(res.advisories, comps) if m.advisory.advisory_id == "FG-IR-26-288"]
+    return got == [("fortigate-vpn", "high")], f"matches: {got}"
+
+
 ROWS = [("C-est07-dismissed", est07_dismissed, False), ("control: C-est07-dismissed-suppressed", control_est07_dismissed_suppressed, True),
         ("C-est07-secret-resolved", est07_secret_resolved, False), ("control: C-est07-secret-revoked", control_est07_secret_revoked, True),
         ("C-est07-codescan-page2", est07_codescan_page2, False), ("C-aw-heartbeat-branch", aw_heartbeat_branch, False),
@@ -332,7 +433,9 @@ ROWS = [("C-est07-dismissed", est07_dismissed, False), ("control: C-est07-dismis
         ("C-automerge-any-source", automerge_any_source, False), ("C-est04-approved-self", est04_approved_self, False),
         ("W2-due-fixed-unsaved-state", w2_due_fixed, False),
         ("K2-sssd-not-entra-id", k2_sssd_not_entra, False), ("control: K2-entra-id-product", control_k2_entra_product, True),
-        ("K2-vendor-service-overdue", k2_vendor_service_overdue, False)]
+        ("K2-vendor-service-overdue", k2_vendor_service_overdue, False),
+        ("S3-estate-kev-once", s3_estate_kev_once, False), ("control: S3-repo-kev-still-alerts", control_s3_repo_kev_still_alerts, True),
+        ("S3-estate-item-retired", s3_estate_item_retired, False), ("S3-fortios-version-missing", s3_fortios_version_missing, False)]
 bad = 0
 for name, fn, control in ROWS:
     for mod in [m for m in list(sys.modules) if m.startswith(("advisory_watch", "harnesslib", "tests", "test_"))]:

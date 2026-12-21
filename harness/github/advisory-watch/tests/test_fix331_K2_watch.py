@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 from advisory_watch import runner as R
-from advisory_watch.cli import estate_owner
 from advisory_watch.feeds.base import FeedAdapter, FeedResult
 from advisory_watch.feeds.msrc import parse_cvrf
 from advisory_watch.manifest import ConfigError, load_manifest
@@ -156,47 +155,8 @@ def test_team_managed_component_is_unchanged(tmp_path, components, rules, fake):
 # --------------------------------------------------------------------------- 3. estate scope
 
 
-def test_a_repo_that_is_not_the_estate_owner_skips_non_kev_estate_matches(tmp_path, components, rules, fake):
-    for c in components:
-        if c.id == "entra-id":
-            c.managed_by = "team"   # a finding when owned: the skip, not the vendor rule, must hide it
-    dotnet = Advisory(feed="fake", advisory_id="CVE-2026-2", title=".NET", severity="critical", cves=["CVE-2026-2"],
-                      affected=[Affected(kind="product", vendor="Microsoft", name=".NET")])
-    _, summary, sink, items = _go(tmp_path, components, rules, [_entra(), dotnet], fake, estate_owner=False)
-    assert [a["component_id"] for a in sink.alerts()] == ["dotnet-runtime"]
-    assert [i["component_id"] for i in items] == ["dotnet-runtime"]
-    assert summary["estate_not_owned"] == ["fake CVE-2026-109489 entra-id"]
-    # The owner tracks it.
-    _, _, sink2, items2 = _go(tmp_path / "owner", components, rules, [_entra(), dotnet], fake, estate_owner=True)
-    assert sorted(a["component_id"] for a in sink2.alerts()) == ["dotnet-runtime", "entra-id"]
-
-
-def test_kev_on_an_estate_component_still_pages_in_every_repo(tmp_path, components, rules, http):
-    code, summary = run(components, rules, tmp_path / "state.json", [sink := Collect()], http,
-                        RunOptions(feeds={"cisa_kev": {"enabled": True}}, estate_owner=False), now=NOW)
-    pages = [a for a in sink.alerts() if a["page"]]
-    assert any(a["component_id"] == "fortigate-vpn" and a["advisory_id"] == "CVE-2025-68686" for a in pages)
-
-
-@pytest.mark.parametrize("cfg,env,want", [
-    ({}, {"GITHUB_REPOSITORY": "o/harness", "HARNESS_CENTRAL": "1"}, True),
-    ({}, {"GITHUB_REPOSITORY": "o/app", "HARNESS_CENTRAL": "0"}, False),
-    ({"estate_owner_repo": "o/app"}, {"GITHUB_REPOSITORY": "O/App", "HARNESS_CENTRAL": "0"}, True),
-    ({"estate_owner_repo": "o/app"}, {"GITHUB_REPOSITORY": "o/harness", "HARNESS_CENTRAL": "1"}, False),
-    ({"estate_owner_repo": ""}, {}, True),               # a local run tracks everything
-    ({}, {"GITHUB_REPOSITORY": "o/app"}, False),
-])
-def test_estate_owner_is_decided_from_config_and_github(cfg, env, want):
-    assert estate_owner(cfg, env) is want
-
-
-def test_a_bad_estate_owner_repo_is_a_configuration_error():
-    with pytest.raises(ConfigError, match="owner/name"):
-        estate_owner({"estate_owner_repo": "just-a-name"}, {})
-
-
-def test_shipped_config_leaves_the_estate_to_the_harness_repo():
-    assert yaml.safe_load((ROOT / "config.yml").read_text())["estate_owner_repo"] == ""
+# 3.4.0: the estate owner repo (config.yml estate_owner_repo) gave way to --scope; the scope tests
+# are in test_340_watch_scope.py.
 
 
 # --------------------------------------------------------------------------- items no longer tracked here
@@ -229,12 +189,12 @@ def test_open_items_this_repo_no_longer_tracks_are_resolved_once(tmp_path, compo
     assert sorted(i["advisory_id"] for i in items2) == ["CVE-2026-5", "GHSA-x"]
 
 
-def test_estate_items_are_resolved_in_a_repo_that_is_not_the_owner(tmp_path, components, rules, fake):
+def test_estate_items_are_resolved_in_a_repo_watch(tmp_path, components, rules, fake):
     _tracked(tmp_path, ("CVE-2026-7", "azure-functions", False), ("CVE-2026-8", "dotnet-runtime", False))
-    _, _, _, items = _go(tmp_path, components, rules, [], fake, estate_owner=False)
+    _, _, _, items = _go(tmp_path, components, rules, [], fake, scope="repo")
     got = {i["advisory_id"]: i["state"] for i in items}
     assert got == {"CVE-2026-7": "Resolved", "CVE-2026-8": "Open"}
-    assert "estate owner repo" in next(i["summary"] for i in items if i["advisory_id"] == "CVE-2026-7")
+    assert "estate-watch.yml" in next(i["summary"] for i in items if i["advisory_id"] == "CVE-2026-7")
 
 
 def test_an_old_item_that_still_needs_customer_action_is_not_resolved(tmp_path, components, rules, fake):

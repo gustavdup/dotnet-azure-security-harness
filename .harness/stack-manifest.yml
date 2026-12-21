@@ -2,14 +2,15 @@
 # this file (before 3.3.1 they read harness/github/advisory-watch/stack-manifest.yml, which stays as
 # the full example and the tests' stack). The team runs a FortiGate and patches FortiOS itself, so
 # fortigate-vpn is listed (managed_by: team, scope: estate); set its version to the installed FortiOS.
-# The harness repo is the estate owner by default (config.yml estate_owner_repo empty), so the
-# scope: estate components below are tracked here, once for the estate.
+# 3.4.0: the scope: repo components below are watched by this repo's advisory-watch.yml (--scope
+# repo); the scope: estate ones by estate-watch.yml (--scope estate), once for the whole estate.
 #
 # Fields per component:
 #   id               lower-case, hyphens; part of every dedup key, so do not rename casually
 #   name             human label
 #   vendor, product  the main vendor and product name
-#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
+#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0"), unknown, or left out (= unknown).
+#                    unknown matches every advisory that names the product (version not evaluated)
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
 #   managed_by       optional, team (default) or vendor. vendor: a service the vendor runs and patches
@@ -17,10 +18,12 @@
 #                    listed as informational (severity info, no due date, never overdue, no Teams
 #                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
 #                    customer action is required (MSRC "Customer Action Required: Yes")
-#   scope            optional, repo (default) or estate. estate: a shared cloud service or network
-#                    device, tracked once for the whole estate by the estate owner repo (the advisory
-#                    watch config.yml estate_owner_repo; empty means the harness repo). Other repos
-#                    that list it only alert its KEV (paging) matches. repo: this repo's own code
+#   scope            optional, repo (default) or estate. repo: this repo's own code, watched by this
+#                    repo's advisory-watch.yml (--scope repo). estate: a shared cloud service or network
+#                    device, watched once for the whole estate by the harness repo's estate-watch.yml
+#                    (--scope estate), KEV included, never by a product repo's watch. List every estate
+#                    component in the harness repo's .harness/stack-manifest.yml (the nightly coverage
+#                    check EST-09 reports one a product repo lists that the harness repo does not)
 #   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
 #                    EST-01 is ERROR when one does not match (a mis-spelt manifest), and when nothing
 #                    at all matches, never a quiet PASS
@@ -153,7 +156,9 @@ components:
     name: FortiGate firewall and SSL VPN (FortiOS)
     vendor: Fortinet
     product: FortiOS
-    version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
+    version: unknown        # until set, every FortiOS advisory matches. Find it in the FortiGate GUI:
+    #                         Dashboard > Status, System Information widget, "Firmware" (or the CLI:
+    #                         get system status, line "Version"). Write it as e.g. "7.4.8"
     internet_facing: true
     owner: "<network-owner>"
     managed_by: team
