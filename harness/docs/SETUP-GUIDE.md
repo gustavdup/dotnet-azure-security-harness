@@ -744,7 +744,7 @@ into **steps**, each named by what it sets up, and each step belongs to one of t
 | # | Step | Part | What it sets up | Deployment | Pages W-4 | Run again by `upgrade` |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `core` (2.3) | core | Resource group, workspace, the identity GitHub signs in with, table `HarnessResults_CL`, data collection rule, the six GitHub variables | `harness-core` | yes | only when the release raised its revision |
-| 2 | `notify` (2.4) | core | Action groups (page, backup, notify), the Teams and escalation Logic Apps, the alerts on the paging path | `harness-notify` | yes | only when the release raised its revision |
+| 2 | `notify` (2.4) | core | Action groups (page, page-text, backup, notify), the Teams and escalation Logic Apps, the alerts on the paging path | `harness-notify` | yes | only when the release raised its revision |
 | 3 | `estate-logs` (2.5) | Azure and Entra | Activity Log and Entra audit log exported to the workspace (one time) | subscription deployment named after the export | yes | never |
 | 4 | `github-alerts` (2.6) | github | The 11 harness alert rules, W-4 included | `harness-github-alerts` | yes | always |
 | 5 | `github-dashboards` (2.7) | github | Dashboards "Action needed", "Harness health", "Pull requests and Actions" | `harness-github-dashboards` | no | always |
@@ -895,7 +895,7 @@ first.
 | `core`, `notify`, `estate-logs`, `github-alerts`, `github-dashboards`, `estate-alerts`, `estate-dashboard`, `estate-vpn`, `core-reader` | One step (2.3 to 2.12) |
 | `upgrade` | The github part, and core when its revision rose (2.15) |
 | `add-repo OWNER/REPO` | Connect one more product repo (2.17) |
-| `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` prints the three plans and deletes nothing |
+| `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` names the three targets and deletes nothing |
 | `status`, `doctor` | Read only: what is installed, versions, drift; tools, sign-in, rights (2.18) |
 | `access snapshot`, `access check` | Read only: role assignments before and after setup (2.18) |
 
@@ -952,7 +952,7 @@ case without a leading `rg-`, other characters turned into `-`, with `harness-` 
 does not contain `harness` (`rg-harness` gives `harness`). Names follow `<type>-<stem>-<purpose>`
 with the Cloud Adoption Framework abbreviations: workspace `log-<stem>`, data collection rule
 `dcr-<stem>-results`, identities `id-<stem>-github` and `id-<stem>-estate-reader`, action groups
-`ag-<stem>-page`, `ag-<stem>-page-backup`, `ag-<stem>-notify` (short names `HarnessPage`,
+`ag-<stem>-page`, `ag-<stem>-page-text` (only with a text SMS number), `ag-<stem>-page-backup`, `ag-<stem>-notify` (short names `HarnessPage`,
 `HarnessBkup`, `HarnessInfo`), Logic Apps `logic-<stem>-teams` and `logic-<stem>-escalation`,
 rules `alert-<stem>-<rule>` (for example `alert-<stem>-w1-privileged-role-added`), exports
 `diag-<stem>-activity-log` and `diag-<stem>-entra-audit-<4 characters of the subscription id>`,
@@ -1478,7 +1478,7 @@ All read only.
 ### 2.19 Remove a part
 
 Every teardown prints its plan and needs the resource group name typed (`--confirm-group NAME`
-with `--yes`). A bare `harness/azure/setup.sh teardown` prints the three plans and deletes nothing.
+with `--yes`). A bare `harness/azure/setup.sh teardown` names the three targets and deletes nothing.
 
 | Command | Deletes | Keeps |
 | --- | --- | --- |
@@ -1497,7 +1497,7 @@ A yes asks a few more settings and wires three places, each on its own side of t
 
 | Setting | Where it goes | Used by |
 | --- | --- | --- |
-| `FORTIOS_VERSION` (optional): FortiGate web interface, Dashboard > Status, System Information widget, Firmware (for example v7.4.4), or `get system status` on the CLI | the harness repo's `.harness/stack-manifest.yml`, component `fortigate-vpn`, `version` (empty is written as `unknown`, which matches every FortiOS advisory) | the estate watch and EST-01-ESTATE |
+| `FORTIOS_VERSION` (optional): FortiGate web interface, Dashboard > Status, System Information widget, Firmware (for example v7.4.4: enter `7.4.4`, without the v), or `get system status` on the CLI | the harness repo's `.harness/stack-manifest.yml`, component `fortigate-vpn`, `version` (empty is written as `unknown`, which matches every FortiOS advisory) | the estate watch and EST-01-ESTATE |
 | `FORTIGATE_OWNER` | the same component's owner | the advisory items |
 | `FORTIGATE_BACKUP_STORAGE_ACCOUNT`, `FORTIGATE_BACKUP_CONTAINER` (default `fortigate-backups`), `FORTIGATE_BACKUP_PREFIX` | the harness repo's `.harness/estate.yml` `fortigate_diff`: `storage_account`, `container`, `prefix`; `enabled: true` only with a storage account | EST-04, nightly in `estate-azure.yml`; `core-reader` grants the read on that container |
 | `VPN_LOG_SOURCE` and the VPN settings | `setup.env` | `estate-vpn` (2.10) |

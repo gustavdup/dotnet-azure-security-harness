@@ -84,8 +84,8 @@ log_exports:                          # EST-08 (estate-azure.yml)
 
 deployed_runtime:                     # EST-05: deployed runtime and package hash
   enabled: false
-  # estate-azure.yml logs in as the read-only estate identity (AZURE_ESTATE_CLIENT_ID, Reader on each
-  # app's resource group, setup.sh core-reader) and reads each repo's deployment records with
+  # estate-azure.yml logs in as the read-only estate identity (AZURE_ESTATE_CLIENT_ID, setup.sh
+  # core-reader: Monitoring Reader on the subscription covers reading the web apps) and reads each repo's deployment records with
   # ESTATE_DEPLOYMENTS_TOKEN. repo: the product repo the app is built from; findings name it.
   apps: []
   #  - { name: "<app service name>", resource_group: "<rg>", environment: prod, expected_runtime: "DOTNET-ISOLATED|10.0", repo: "OWNER/REPO" }

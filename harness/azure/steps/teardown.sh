@@ -31,7 +31,7 @@ teardown_parts() {  # teardown_parts TARGET: the parts it removes
   case "$1" in github) printf 'github' ;; harness) printf 'github core' ;; all) printf 'github core estate' ;; esac
 }
 
-teardown_retired_names() {  # the 3.3.1 dashboards that 3.4.0 renamed (D1): <base>-action and <base>-activity
+teardown_retired_names() {  # the harness 3.3 dashboards that 3.4.0 renamed (D1): <base>-action and <base>-activity
   local base; base="$(get DASHBOARD_NAME)"; base="${base:-security-harness}"
   printf '%s %s' "$base-action" "$base-activity"
 }

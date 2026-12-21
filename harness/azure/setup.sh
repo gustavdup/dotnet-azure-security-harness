@@ -26,9 +26,11 @@
 #   --yes                   no questions (answers from --config), no confirmation
 #   --dry-run               show the plan, change nothing
 #   --advanced              ask every setting, not only the required ones
-#   --rule NAME[,NAME]      estate-alerts: deploy exactly these starter rules
-#   --replace               estate-dashboard: overwrite the team's dashboard with the shipped one
-#   --overwrite-drift       allow overwriting a harness-owned rule or dashboard edited outside setup
+#   --rule NAME[,NAME]      estate-alerts: deploy exactly these starter rules (web-tests: the W-5 and N-3 web
+#                           tests and their alerts); github-alerts refuses it (its rules go together)
+#   --replace               estate-dashboard: overwrite the team's dashboard with the shipped one (github-dashboards
+#                           and upgrade accept it and say it has no effect there)
+#   --overwrite-drift       allow overwriting a harness-owned rule, dashboard or action group edited outside setup
 #   --lower-retention       allow a retention below the current one (deletes older rows)
 #   --remove-stale-rules    allow deleting alert rules whose log source no longer reaches the workspace
 #   --keep-github           teardown: keep the GitHub variables and environment
@@ -93,7 +95,7 @@ while [ $# -gt 0 ]; do
       esac ;;
     --teardown) removed "--teardown" "use: harness/azure/setup.sh teardown github|harness|all" ;;
     --add-repo) removed "--add-repo" "use: harness/azure/setup.sh add-repo ${2:-OWNER/REPO}" ;;
-    --adopt) removed "--adopt" "installs from before 3.2.0 are no longer supported (decision D5); install 3.3.1 first or set the names in setup.env" ;;
+    --adopt) removed "--adopt" "installs from before 3.2.0 are no longer supported (decision D5); set the names in setup.env" ;;
     -h|--help) usage 0 ;;
     -*) echo "unknown option: $1" >&2; usage 2 ;;
     *) if [ -z "$COMMAND" ]; then COMMAND="$1"

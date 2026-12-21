@@ -194,6 +194,29 @@ doctor_me() {  # the signed-in account's object id, else its user name (a servic
   printf '%s' "$me"
 }
 
+doctor_github() {  # informational only, never a problem: where the full gate runs, push protection, the pre-commit hook
+  local repo v rc pp hp
+  repo="$(get GITHUB_REPO)"
+  if [ -z "$repo" ] && command -v gh >/dev/null 2>&1; then repo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || true)"; fi
+  say "GitHub (informational; ${repo:-no repo known}):"
+  if [ -z "$repo" ] || ! command -v gh >/dev/null 2>&1; then say "   skipped (no GITHUB_REPO and no repo gh sees here)"; return 0; fi
+  rc=0; v="$(var_get "$repo" HARNESS_GATE_BRANCHES)" || rc=$?
+  case "$rc" in
+    0) say "   HARNESS_GATE_BRANCHES   $v (the full gate runs on pull requests into these and the default branch; the light checks on every pull request)" ;;
+    3) say "   HARNESS_GATE_BRANCHES   not set: the full gate runs on pull requests into the default branch only (the light checks on every pull request)" ;;
+    *) say "   HARNESS_GATE_BRANCHES   could not be read (gh variable get needs a repo admin)" ;;
+  esac
+  pp="$(gh api "repos/$repo" --jq '.security_and_analysis.secret_scanning_push_protection.status // "not reported"' 2>/dev/null || echo "could not be read")"
+  say "   secret scanning push protection   $pp"
+  if gh api "repos/$repo/contents/.githooks/pre-commit" --jq .name >/dev/null 2>&1; then
+    say "   pre-commit hook         committed in $repo (.githooks/pre-commit); each clone turns it on (install-hooks.sh or the build)"
+  else
+    say "   pre-commit hook         not in $repo: harness/bin/install-hooks.sh --target <a clone of it> (never blocks a commit)"
+  fi
+  hp="$(git -C "$ROOT" config --get core.hooksPath 2>/dev/null || true)"
+  say "   this clone              core.hooksPath ${hp:-not set}$( [ "$hp" = .githooks ] && echo ' (the hook is on)')"
+}
+
 cmd_doctor() {
   [ -z "${1:-}" ] || die "doctor takes no argument"
   local problems=0 sub rg me roles p st
@@ -244,6 +267,8 @@ cmd_doctor() {
   else
     say "   NOT valid: $(paging_py --check 2>&1 | head -3 | tr '\n' ' ')"; problems=$((problems + 1))
   fi
+  say ""
+  doctor_github
   say ""
   if [ "$problems" = 0 ]; then say "doctor: no problem found. For a step marked MISSING, ask an admin for that role on that scope (temporary)."
   else say "doctor: $problems problem(s) above; fix them before any step."; return 1; fi

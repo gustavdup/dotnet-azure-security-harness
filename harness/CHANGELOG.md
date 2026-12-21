@@ -1207,7 +1207,7 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    --repo OWNER/REPO`, then `plan --repo OWNER/REPO`, review the diff (the expected change is
    `required_status_checks ['verdict'] (want ['Final verdict'])`, the floor and the two tag
    rulesets). That one WEAKER line is expected and `--apply` refuses it without `--allow-weaker`
-   (this note is corrected in 3.3.1: the upgrade on the test app needed the flag). Then `repo-baseline --config
+   (this note is corrected in 3.4.0, which carries the planned 3.3.1 fixes: the upgrade on the test app needed the flag). Then `repo-baseline --config
    .harness/baseline.toml plan --repo OWNER/REPO --apply --yes --allow-weaker`. It creates the tag creation ruleset first, then narrows the release-tag ruleset to
    update, deletion and force push with no bypass. Merge the upgrade pull request. `verify` must
    show PASS (NOT_CONFIGURED rows are allowed under `single_maintainer`). Pull requests opened
@@ -1219,9 +1219,9 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    remove what is not expected, accept every expected high entry in `accepted-access.yml`, and
    commit the `baseline_recorded_at: YYYY-MM-DD` line it gives before the second night, which is FAIL
    `baseline_marker_missing` without it. **An upgrade of a repo that already has nightly runs
-   (corrected in 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
+   (corrected in 3.4.0, from the planned 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
    `baseline_marker_missing`. Review the access list by hand and commit the marker in the upgrade
-   pull request (see "Upgrading from 3.3.0", step 8, in the 3.3.1 entry).
+   pull request (see "Upgrading from 3.3.0", step 8, in the 3.4.0 entry).
 9. **What to expect afterwards** (tell the owners first):
    - the notify state starts over: the first run of each workflow after the upgrade sends every
      still-open alert once more (a Teams card per open nightly FAIL or ERROR, an Azure row, which

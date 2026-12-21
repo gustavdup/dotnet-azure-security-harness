@@ -133,7 +133,9 @@ the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
 | 55 | **Live drills per new workflow** (plan 8.7, S5): `estate-github`, `estate-azure`, `estate-watch` in `drills.sh` | The estate jobs are tested by unit tests and reproducers only | Open | Nothing | M |
 | 56 | **Visual drift on the dashboards** | Drift compares the deployed definition; a panel moved in the portal and saved shows as drift with no picture of what changed | Open | Nothing | S |
 | 57 | **Secrets check: match known findings by fingerprint, not line** | PR-04 compares known findings by line, so a known false positive that moves (a line added above it) comes back as a new finding and blocks; compare by fingerprint or content (rule, file, secret hash) instead | Open | Nothing | S |
-| 58 | **Redeploy the W-5 web tests at a new paging level** (`estate-alerts --rule` for the web tests) | The web tests take their level only when the starter kit is first deployed; after a level change in `alert-routes.yml` they need the portal or a by-hand deployment | Open | Nothing | S |
+| 58 | **Redeploy the W-5 web tests at a new paging level** (`estate-alerts --rule` for the web tests) | The web tests take their level only when the starter kit is first deployed; after a level change in `alert-routes.yml` they need the portal or a by-hand deployment | Done in 3.4.0: `setup.sh estate-alerts --rule web-tests` | Nothing | S |
+| 62 | **CodeQL on `HARNESS_GATE_BRANCHES`** | `codeql.yml` still runs on pull requests into the default branch only; the first gate-branches decision named CodeQL too (DECISIONS-3.4 6c) | Open | Owner: wanted? | S |
+| 63 | **Remove the pre-3.2.0 name fallbacks from setup** | No compatibility before hand-over, but `lib/names.sh` (fixed names such as `law-harness`), `lib/exports.sh` `owned_names` (`harness-activity-log`, `harness-entra`), the old rule names in `steps/estate-alerts.sh` stale specs and `validate/live/azure_checks.py` `RETIRED_RECORDS` still accept them; harmless, kept in 3.4.0 to avoid a late change to tested paths | Open | Nothing | S |
 
 ### Deferred from 3.3 (revisit if the need shows up)
 

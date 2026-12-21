@@ -166,7 +166,7 @@ def test_overwrite_drift_proceeds_and_records_the_new_state(tmp_path):
     assert "--overwrite-drift: this run sets the 1 changed resource(s) back" in p.stdout
     assert deploys(calls) == ["harness-github-alerts", "harness-github-alerts-drift"]
     p, _ = sb.run(["plan", "github-alerts"])
-    assert p.returncode == 0 and "Drift: none (10 harness-owned resources" in p.stdout, p.stdout
+    assert p.returncode == 0 and "Drift: none (11 harness-owned resources" in p.stdout, p.stdout
 
 
 def test_a_deleted_rule_is_listed_and_not_refused(tmp_path):

@@ -20,7 +20,7 @@ step_github_dashboards_plan() {
   base="$(get DASHBOARD_NAME)"
   for o in "$base-action" "$base-activity"; do
     if rg_has "$o" Microsoft.Dashboard/dashboards; then
-      say "   NOTE: dashboard $o has the name of harness 3.3.1 and is not used any more: delete it in the portal once the new ones work."
+      say "   NOTE: dashboard $o has a harness 3.3 name and is not used any more: delete it in the portal once the new ones work."
     fi
   done
   [ "$REPLACE" = 0 ] || say "   --replace: no effect here, the GitHub dashboards are always redeployed (--overwrite-drift sets back a dashboard edited in the portal)."

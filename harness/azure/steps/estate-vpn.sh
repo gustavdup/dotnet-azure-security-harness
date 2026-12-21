@@ -135,6 +135,9 @@ step_estate_vpn_plan() {
   if paging_text_missing estate-vpn; then vpn_refuse "$PAGING_TEXT_WHY"; fi
   if ! paging_py --check >/dev/null 2>&1; then vpn_refuse "harness/config/alert-routes.yml: paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check)."; fi
   say " routing         by alert-routes.yml level: V-3b $(paging_rule_level V-3b), V-6b $(paging_rule_level V-6b); the others e-mail (notify group)"
+  case "$src" in
+    fortigate-*) [ -n "$(get VPN_ALLOWED_COUNTRIES)" ] || say " WARNING         VPN_ALLOWED_COUNTRIES is empty: V-1 and V-6b (a FortiGate administrator login from abroad, $(paging_rule_level V-6b) level) are deployed OFF. Set the countries your people sign in from to turn them on." ;;
+  esac
   if [ "$src" = entra-signin ] && [ "$(get ENTRA_SIGNIN_LOGS)" != yes ]; then
     vpn_refuse "entra-signin needs SigninLogs in the workspace: set ENTRA_SIGNIN_LOGS='yes' and run 'setup.sh estate-logs' first (needs Entra ID P1; VPN.md 'Do we have Entra ID P1?')."
   fi
@@ -161,7 +164,7 @@ step_estate_vpn_plan() {
   fi
   say " cost            about USD 0.50 a month per rule that is on at 15 minutes (V-0 hourly on Entra), plus the source (VPN.md 'Cost')"
   say " PAGES           this run writes 9 scheduled query rules$(vpn_forwarder "$src" && printf ' and the data collection rule %s' "$(vpn_dcr_name)"):"
-  say "                 W-4 watches those writes, so W-4 pages the on-call person (SMS and voice) once. Tell them before you apply."
+  say "                 W-4 watches those writes, so W-4 pages the on-call person once (at its alert-routes.yml level: $(paging_rule_level W-4)). Tell them before you apply."
   # Without the registry's refuse (a step run on its own in a test), the status says it.
   declare -F refuse >/dev/null && return 0
   return "$VPN_BAD"

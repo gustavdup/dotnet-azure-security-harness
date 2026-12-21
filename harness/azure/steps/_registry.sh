@@ -29,7 +29,7 @@ unbuilt() { local s; for s in "$@"; do step_built "$s" || printf '%s ' "$s"; don
 is_step() { case " $STEPS_ALL " in *" $1 "*) return 0 ;; esac; return 1; }
 is_command() { case " $COMMANDS " in *" $1 "*) return 0 ;; esac; return 1; }
 
-not_built() { die "not built yet on this branch (harness 3.4.0 in progress): $1. Nothing changed"; }
+not_built() { die "this copy of setup.sh has no implementation of $1 (a file under harness/azure/steps/ is missing or damaged: check out the release tag again). Nothing changed"; }
 
 step_installed() {  # step_installed STEP: 0 installed, 1 not installed; dies when it cannot tell
   local s="$1" f d st rc
@@ -101,7 +101,7 @@ run_steps() {  # run_steps STEP... | @all: one plan for all of them, one "yes", 
   local s
   if [ "$1" = @all ]; then
     local missing; missing="$(unbuilt $STEPS_RUN_ORDER)"
-    [ -z "$missing" ] || not_built "steps $missing(all needs every step in run order; run a built step by name)"
+    [ -z "$missing" ] || not_built "steps $missing(all needs every step in run order)"
   fi
   tools_check $( [ "$1" = @all ] && echo "$STEPS_RUN_ORDER" || echo "$@")
   if [ "${ASK:-1}" = 0 ]; then
@@ -156,7 +156,7 @@ dispatch() {  # dispatch COMMAND TARGET
   local c="$1" t="${2:-}"
   case "$c" in help) usage 0 ;; esac
   is_step "$c" || is_command "$c" || [ "$c" = all ] || { echo "unknown command: $c (see --help)" >&2; exit 2; }
-  if is_step "$c" && [ -n "$t" ]; then echo "$c takes no argument: $t" >&2; exit 2; fi
+  if { is_step "$c" || [ "$c" = all ]; } && [ -n "$t" ]; then echo "$c takes no argument: $t" >&2; exit 2; fi
   case "$c" in
     teardown) case "$t" in github|harness|all|"") ;; *) echo "teardown takes github, harness or all" >&2; exit 2 ;; esac ;;
     add-repo) printf '%s\n' "$t" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "add-repo takes OWNER/REPO" >&2; exit 2; } ;;

@@ -250,9 +250,13 @@ sys.exit(0)
 '''
 
 # Pure bash (a Python start per sed or grep would make the run minutes long): the argument count,
-# the tool name and the arguments, NUL separated, appended to argv.bin.
+# the tool name and the arguments, NUL separated, appended to argv.bin. printf writes each argument
+# separately, so processes running at the same time (a pipeline, $(...) in parallel) interleaved
+# their records and the reader failed now and then: a mkdir lock makes each record one append.
 WRAP = '''#!/bin/bash
+until mkdir "$STUB_DIR/argv.lock" 2>/dev/null; do :; done
 printf '%s\\0' "$#" "{name}" "$@" >> "$STUB_DIR/argv.bin"
+rmdir "$STUB_DIR/argv.lock"
 exec "{real}" "$@"
 '''
 

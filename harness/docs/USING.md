@@ -1131,7 +1131,7 @@ check them for your region.
   delete its federated credential (`setup.sh status` lists them) and its GitHub variables.
 - **Removing Azure parts**: `harness/azure/setup.sh teardown github` (rules and dashboards of the github
   part), `teardown harness` (the GitHub part and the core part), `teardown all` (everything, the Azure and
-  Entra part too). A bare `teardown` prints the three plans and deletes nothing. It asks for the resource
+  Entra part too). A bare `teardown` names the three targets and deletes nothing. It asks for the resource
   group name; with `--yes` it needs `--confirm-group NAME`. `--keep-github` keeps the GitHub variables.
   The Entra read role at `/providers/Microsoft.aadiam` is removed by a Global Administrator with the
   command teardown prints.

@@ -344,6 +344,36 @@ def test_rule_deploys_exactly_the_named_rules(tmp_path):
     assert "--rule: exactly these, nothing else" in p.stdout
 
 
+def test_rule_web_tests_redeploys_only_the_web_tests(tmp_path):
+    """TODO 58 (3.4.0): after a W-5 level change, `estate-alerts --rule web-tests` redeploys the web tests
+    and their alerts from the team's parameters file, nothing else; without that file it is refused."""
+    p, calls, _ = run(tmp_path / "none", ["estate-alerts", "--rule", "web-tests"], cfg_over=LOGS_DONE,
+                      stub_env={"STUB_DEPLOYED": "harness-core harness-notify harness-estate-alerts"})
+    assert p.returncode != 0 and "--rule web-tests needs the team's" in p.stdout and _writes(calls) == []
+    t = tmp_path / "file"
+    est = t / "tree" / "harness" / "azure" / "estate"
+    real = run.__globals__["_sandbox"]
+    def sandbox(*a, **k):
+        r = real(*a, **k)
+        est.mkdir(parents=True, exist_ok=True)
+        (est / "alerts.bicep").write_text((Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text())
+        (est / "alerts.parameters.json").write_text(json.dumps({"parameters": {
+            "appInsightsId": {"value": "/subscriptions/x/resourceGroups/rg/providers/microsoft.insights/components/ai"},
+            "productionUrls": {"value": [{"name": "site", "url": "https://example.com/"}]}}}))
+        return r
+    run.__globals__["_sandbox"] = sandbox
+    try:
+        p, calls, _ = run(t, ["estate-alerts", "--rule", "web-tests"], cfg_over=LOGS_DONE,
+                          stub_env={"STUB_DEPLOYED": "harness-core harness-notify harness-estate-alerts"})
+    finally:
+        run.__globals__["_sandbox"] = real
+    assert p.returncode == 0, _ok(p)
+    [d] = _deploys(calls, "harness-estate-alerts")
+    assert _params(d)["onlyRules"] == ["web-tests"] and "web-tests: the availability tests" in p.stdout
+    src = (Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text()
+    assert src.count("(starterKit || contains(onlyRules, 'web-tests'))") == 2
+
+
 def test_rule_refuses_an_unknown_name_and_a_rule_without_its_source(tmp_path):
     p, calls, _ = run(tmp_path / "u", ["estate-alerts", "--rule", "w4-monitoring-changed"], cfg_over=LOGS_DONE)
     assert p.returncode != 0 and "--rule w4-monitoring-changed is not a starter rule" in p.stdout and _writes(calls) == []

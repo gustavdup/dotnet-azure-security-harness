@@ -10,7 +10,8 @@
 #              limited to the default branch BEFORE the credential exists (env_guard, as for harness-main)
 #   roles      read only: Monitoring Reader on the subscription and Log Analytics Reader on the workspace (EST-08);
 #              Storage Blob Data Reader on the FortiGate backup container (EST-04) only when USES_FORTIGATE=yes and
-#              FORTIGATE_BACKUP_STORAGE_ACCOUNT is set. EST-05 (Deployments read) is a GitHub token, not Azure.
+#              FORTIGATE_BACKUP_STORAGE_ACCOUNT is set. EST-05: its deployment records come with a GitHub token
+#              (Deployments read); its web app read is covered by Monitoring Reader (*/read) on the subscription.
 #   Entra      the Entra diagnostic settings read needs an Azure role at /providers/Microsoft.aadiam that only a Global
 #              Administrator with elevated access can grant: printed, never assigned, unless the signed-in user can
 #              assign at that scope AND answers a separate yes at a terminal (never under --yes).
@@ -190,7 +191,7 @@ step_core_reader_plan() {
   core_reader_vars_text
   say "    GitHub        variables of environment $ER_ENV on $ER_REPO: $ER_VARS_TEXT"
   [ -z "$ER_VARS_PROBLEM" ] || refuse "core-reader: $ER_VARS_PROBLEM"
-  say "    by hand       EST-05 reads deployments with a GitHub token, not Azure: set secret ESTATE_DEPLOYMENTS_TOKEN on"
+  say "    by hand       EST-05 reads deployment records with a GitHub token (the web apps through Monitoring Reader): set secret ESTATE_DEPLOYMENTS_TOKEN on"
   say "                  environment $ER_ENV (Deployments read on the repos in .harness/estate.yml repos:). Setup never handles secrets."
   say "    NOTE          the federated credential write pages the on-call owner through W-4, and the role assignments"
   say "                  raise N-5 (notify): tell them first."

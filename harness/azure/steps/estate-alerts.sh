@@ -31,15 +31,15 @@ estate_alone() {  # this step is the only one in the run (run by name), not part
   [ "$(printf '%s' "${STEP_LIST:-}" | tr -s ' ' | sed 's/^ //; s/ $//')" = "$1" ]
 }
 
-estate_rule_known() {  # estate_rule_known SUFFIX: in rules.estate or rules.estate_on_request
-  case " $RULES_ESTATE $RULES_ESTATE_ON_REQUEST " in *" $1 "*) return 0 ;; esac
+estate_rule_known() {  # estate_rule_known SUFFIX: in rules.estate or rules.estate_on_request, or web-tests
+  case " $RULES_ESTATE $RULES_ESTATE_ON_REQUEST web-tests " in *" $1 "*) return 0 ;; esac
   return 1
 }
 
 estate_rule_source() {  # estate_rule_source SUFFIX: entra, activity or none (W-4c export changed needs none)
   case "$1" in
     w1-*|w2-*|n4-*|n8-*|w4b-*) echo entra ;;
-    w4c-activity-export-changed) echo none ;;
+    w4c-activity-export-changed|web-tests) echo none ;;
     *) echo activity ;;
   esac
 }
@@ -112,7 +112,7 @@ step_estate_alerts_plan() {
   state="$(printf '%s' "$info" | cut -f1)"; when="$(printf '%s' "$info" | cut -f2 | cut -c1-10)"; starter="$(printf '%s' "$info" | cut -f3)"
   if [ "$state" = Succeeded ] && [ -z "$RULES_ONLY" ]; then
     if estate_alone estate-alerts; then
-      refuse "estate-alerts is installed (deployed $when, starter kit ${starter:-unknown}) and the rules are the team's now: setup never redeploys the kit. Add or reset single rules with --rule NAME[,NAME] (names: $RULES_ESTATE $RULES_ESTATE_ON_REQUEST)."
+      refuse "estate-alerts is installed (deployed $when, starter kit ${starter:-unknown}) and the rules are the team's now: setup never redeploys the kit. Add or reset single rules with --rule NAME[,NAME] (names: $RULES_ESTATE $RULES_ESTATE_ON_REQUEST web-tests)."
     else
       say " kept: installed (deployed $when, starter kit ${starter:-unknown}), the team's rules; not redeployed (add or reset one: harness/azure/setup.sh estate-alerts --rule NAME)"
       ESTATE_ALERTS_SKIP=1
@@ -121,7 +121,7 @@ step_estate_alerts_plan() {
   fi
   if [ -n "$RULES_ONLY" ]; then
     for r in $(printf '%s' "$RULES_ONLY" | tr ',' ' '); do
-      if ! estate_rule_known "$r"; then refuse "--rule $r is not a starter rule of the Azure and Entra part (names: $RULES_ESTATE $RULES_ESTATE_ON_REQUEST)"; fi
+      if ! estate_rule_known "$r"; then refuse "--rule $r is not a starter rule of the Azure and Entra part (names: $RULES_ESTATE $RULES_ESTATE_ON_REQUEST web-tests)"; fi
     done
   fi
   paging_check || true
@@ -132,6 +132,12 @@ step_estate_alerts_plan() {
   local list skipped="" src
   if [ -n "$RULES_ONLY" ]; then list="$(printf '%s' "$RULES_ONLY" | tr ',' ' ')"; else list="$RULES_ESTATE"; fi
   for r in $list; do
+    if [ "$r" = web-tests ]; then
+      # TODO 58: the W-5 (and N-3) web tests and their alerts again, from the team's parameters file,
+      # for example after a W-5 level change in alert-routes.yml. Nothing else is redeployed.
+      [ -n "$(estate_alerts_user_params)" ] || refuse "--rule web-tests needs the team's harness/azure/estate/alerts.parameters.json (appInsightsId, productionUrls, exposureUrls)"
+      ESTATE_RULES="$ESTATE_RULES $r"; continue
+    fi
     src="$(estate_rule_source "$r")"
     if { [ "$src" = entra ] && [ "$ESTATE_ENTRA" = no ]; } || { [ "$src" = activity ] && [ "$ESTATE_ACT" = no ]; } \
        || { [ "$r" = w4c-activity-export-changed ] && [ -z "$ESTATE_EXPORT" ]; }; then
@@ -150,6 +156,7 @@ step_estate_alerts_plan() {
     case "$r" in
       w4c-activity-export-changed) say "      $r (Activity Log alert, free, $(paging_rule_level W-4c): watches subscription setting $ESTATE_EXPORT)" ;;
       w4b-*|w4c-activity-log-silent) say "      $r (hourly, notify)"; n=$((n + 1)) ;;
+      web-tests) say "      web-tests: the availability tests of alerts.parameters.json and their alerts (W-5 $(paging_rule_level W-5), N-3 notify); App Insights pricing" ;;
       *) say "      $r"; n=$((n + 1)) ;;
     esac
   done
