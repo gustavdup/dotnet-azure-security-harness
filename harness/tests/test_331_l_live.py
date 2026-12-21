@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -323,63 +324,116 @@ def test_drill_plan_patterns_cover_the_steps_they_name():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-# ------------------------------------------------------------------------------ azure.sh: AZ-9 and item 19
+# ------------------------------------------------------------------------------ azure.sh: AZ-9, item 19, 3.4.0 parts
 
-AZ_STUB = r'''#!/usr/bin/env python3
+AZ_STUB = r"""#!/usr/bin/env python3
 import json, os, sys
 d = os.environ["AZ_CANNED"]
 a = " ".join(sys.argv[1:])
-def out(name):
+def out(name, default="[]"):
     p = os.path.join(d, name)
-    sys.stdout.write(open(p).read() if os.path.exists(p) else "[]")
-open(os.path.join(d, "calls.txt"), "a").write(a + "\n")
+    sys.stdout.write(open(p).read() if os.path.exists(p) else default)
+open(os.path.join(d, "calls.txt"), "a").write(a.replace("\n", " ") + "\n")
 if "workspace show" in a: print("00000000-0000-0000-0000-000000000000")
+elif "deployment group list" in a: out("deployments.json")
+elif "deployment group show" in a: out("drift.json", "null")
+elif "resource list" in a: out("resources.json")
 elif "scheduled-query list" in a: out("rules.json")
 elif "metrics alert list" in a: out("metric.json")
 elif "action-group list" in a: out("groups.json")
+elif "activity-log alert list" in a: out("actlog.json")
+elif "extension show" in a: print("{}")
+elif "graph query" in a: print('{"data": []}')
 elif "log-analytics query" in a:
     q = sys.argv[sys.argv.index("--analytics-query") + 1]
-    out("a1.json" if "RecordType == 'check'" in q else "a2.json" if "inbox_snapshot" in q else "none.json")
+    out("a1.json" if "RecordType == 'check' and workflow in" in q else "a2.json" if "inbox_snapshot" in q
+        else "est08.json" if "EST-08" in q else "none.json")
 else: out("none.json")
-'''
+"""
+
+QUESTIONS = json.loads((HARNESS / "azure" / "setup-questions.json").read_text())
+RULES = QUESTIONS["rules"]
+STEM = "harness-test"
 
 
-def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "") -> list[dict]:
-    import re as _re
+def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "", estate_repo: str = "",
+               parts=("core", "github", "estate", "estate_on_request"), drop=()) -> list[dict]:
+    """The scheduled query rules az lists (rules.core, rules.github, rules.estate of setup-questions.json):
+    the missed-run rules carry the expected list as deployed (workflow keys repo-watch, repo-nightly)."""
     out = []
-    for f in ("core/results.bicep", "estate/alerts.bicep"):
-        for legacy, suffix in _re.findall(r"legacy: '([^']+)'\s*\n\s*suffix: '([^']+)'", (HARNESS / "azure" / f).read_text()):
+    metric = {"teams-run-failed", "escalation-run-failed"}
+    for part in parts:
+        for suffix in RULES[part]:
+            if suffix in metric or suffix == "w4c-activity-export-changed" or suffix in drop:
+                continue
             q = "HarnessResults_CL"
             if suffix in ("advisory-watch-missed", "nightly-check-missed"):
-                wf = "advisory-watch" if suffix.startswith("advisory") else "nightly-estate"
+                wf = "repo-watch" if suffix.startswith("advisory") else "repo-nightly"
                 q = (f'union (HarnessResults_CL | where workflow == "{wf}"), (print repo = dynamic({json.dumps(expected)}) '
                      f'| mv-expand repo) | extend max_hours = iff(repo in~ (dynamic({json.dumps(list(daily))})), 30, 10)')
-            out.append({"name": f"alert-x-{suffix}", "enabled": suffix != disabled, "criteria": {"allOf": [{"query": q}]}})
+            if suffix == "estate-jobs-missed":
+                if not estate_repo:
+                    continue
+                q = f'union (HarnessResults_CL | where tolower(repo) == "{estate_repo}" and workflow in (dynamic(["estate-github"])))'
+            out.append({"name": f"alert-{STEM}-{suffix}", "enabled": suffix != disabled, "criteria": {"allOf": [{"query": q}]}})
     return out
 
 
+def deps(*names, params=None):
+    params = params or {}
+    return [{"name": n, "properties": {"provisioningState": "Succeeded",
+                                       "parameters": {k: {"type": "x", "value": v} for k, v in params.get(n, {}).items()},
+                                       "outputs": {}}} for n in names]
+
+
+GITHUB_PARAMS = {"activityRulesEnabled": True, "securityRulesEnabled": True, "missedRunRulesEnabled": True, "estateRepo": ""}
+ALL_DEPS = deps("harness-core", "harness-notify", "harness-github-alerts", "harness-github-dashboards",
+                params={"harness-github-alerts": GITHUB_PARAMS, "harness-notify": {"enableEscalation": False}})
+
+
+def res(name, type_, part, managed="harness-setup"):
+    tags = {"workload": "security-harness", "harness-install": STEM, "managed-by": managed}
+    if part:
+        tags["harness-part"] = part
+    return {"name": name, "type": type_, "tags": tags}
+
+
+DASH = "Microsoft.Dashboard/dashboards"
+RESOURCES = [res("ag-harness-test-page", "Microsoft.Insights/actionGroups", "core"),
+             res(f"alert-{STEM}-w6-exploited-vulnerability", "Microsoft.Insights/scheduledQueryRules", "github"),
+             res(f"alert-{STEM}-n5-role-assigned", "Microsoft.Insights/scheduledQueryRules", "estate", "team")] + \
+            [res(f"security-harness-{k}", DASH, "github") for k in ("action-needed", "health", "prs-actions")]
+
 GROUPS = [{"name": "ag-harness-notify", "enabled": True, "emailReceivers": [{"name": "e"}]},
           {"name": "ag-harness-page", "enabled": True, "emailReceivers": [{"name": "e"}], "smsReceivers": [{"name": "s"}]}]
+W4C = [{"name": f"alert-{STEM}-w4c-activity-export-changed", "enabled": True,
+        "condition": {"allOf": [{"field": "resourceId", "equals": "/subscriptions/s/providers/microsoft.insights/diagnosticSettings/harness-test-activity"}]}}]
 
 
-def run_azure(tmp_path, *, a1, a2=None, rules=None, groups=GROUPS, args=("--read-only",)):
+def run_azure(tmp_path, *, a1, a2=None, rules=None, groups=GROUPS, args=("--read-only",), deployments=None,
+              resources=None, actlog=None, est08=None):
     canned = tmp_path / "canned"
-    canned.mkdir(exist_ok=True)
+    canned.mkdir(parents=True, exist_ok=True)
     (canned / "a1.json").write_text(json.dumps(a1))
     (canned / "a2.json").write_text(json.dumps(a2 or []))
+    (canned / "est08.json").write_text(json.dumps(est08 or []))
     (canned / "rules.json").write_text(json.dumps(rules if rules is not None else rules_json(["o/app", "o/other"])))
     (canned / "groups.json").write_text(json.dumps(groups))
+    (canned / "deployments.json").write_text(json.dumps(ALL_DEPS if deployments is None else deployments))
+    (canned / "resources.json").write_text(json.dumps(RESOURCES if resources is None else resources))
+    (canned / "actlog.json").write_text(json.dumps(W4C if actlog is None else actlog))
     b = tmp_path / "bin"
     b.mkdir(exist_ok=True)
     (b / "az").write_text(AZ_STUB)
     (b / "az").chmod(0o755)
-    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "AZ_CANNED": str(canned), "LOG": str(tmp_path / "live.log")}
+    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "AZ_CANNED": str(canned), "LOG": str(tmp_path / "live.log"),
+           "TMPDIR": str(tmp_path)}
     return subprocess.run(["bash", str(LIVE / "azure.sh"), "--subscription", "s", "--resource-group", "rg",
                            "--workspace", "law-harness-test", *args], capture_output=True, text=True, env=env,
-                          start_new_session=True, timeout=120)
+                          start_new_session=True, timeout=300)
 
 
-FRESH = [{"repo": "o/app", "workflow": "nightly-estate", "age_h": 3.0}, {"repo": "o/app", "workflow": "advisory-watch", "age_h": 1.0}]
+FRESH = [{"repo": "o/app", "workflow": "repo-nightly", "age_h": 3.0}, {"repo": "o/app", "workflow": "repo-watch", "age_h": 1.0}]
 MARKERS = [{"repo": "o/app", "source": s, "outcome": "PASS"} for s in ("prs", "runs")] + \
           [{"repo": "o/other", "source": s, "outcome": "PASS"} for s in ("prs", "runs")]
 
@@ -387,19 +441,44 @@ MARKERS = [{"repo": "o/app", "source": s, "outcome": "PASS"} for s in ("prs", "r
 def test_azure_one_silent_repo_fails(tmp_path):
     """Two expected repos, one silent: A1 FAIL for the silent one (3.3.0 passed on any repo's rows)."""
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS)
-    assert "PASS  A1 o/app nightly-estate" in r.stdout
-    assert "FAIL  A1 o/other nightly-estate: no check rows in 2 days" in r.stdout
-    assert "FAIL  A1 o/other advisory-watch: no check rows in 2 days" in r.stdout
+    assert "PASS  A1 o/app repo-nightly" in r.stdout
+    assert "FAIL  A1 o/other repo-nightly: no check rows in 2 days" in r.stdout
+    assert "FAIL  A1 o/other repo-watch: no check rows in 2 days" in r.stdout
     assert r.returncode == 1
 
 
 def test_azure_watch_limit_10h_and_daily_30h(tmp_path):
-    a1 = FRESH + [{"repo": "O/Other", "workflow": "nightly-estate", "age_h": 2.0},
-                  {"repo": "o/other", "workflow": "advisory-watch", "age_h": 12.0}]
+    a1 = FRESH + [{"repo": "O/Other", "workflow": "repo-nightly", "age_h": 2.0},
+                  {"repo": "o/other", "workflow": "repo-watch", "age_h": 12.0}]
     r = run_azure(tmp_path, a1=a1, a2=MARKERS)
-    assert "FAIL  A1 o/other advisory-watch: newest row 12.0 h old (limit 10 h)" in r.stdout
+    assert "FAIL  A1 o/other repo-watch: newest row 12.0 h old (limit 10 h)" in r.stdout
     r = run_azure(tmp_path, a1=a1, a2=MARKERS, rules=rules_json(["o/app", "o/other"], daily=["O/other"]))
-    assert "PASS  A1 o/other advisory-watch: newest row 12.0 h old (limit 30 h)" in r.stdout
+    assert "PASS  A1 o/other repo-watch: newest row 12.0 h old (limit 30 h)" in r.stdout
+
+
+def test_azure_old_workflow_keys_are_not_rows_of_the_new_jobs(tmp_path):
+    """3.4.0 (S6): rows with the old keys (nightly-estate, advisory-watch) no longer count."""
+    old = [{"repo": "o/app", "workflow": "nightly-estate", "age_h": 1.0}, {"repo": "o/app", "workflow": "advisory-watch", "age_h": 1.0}]
+    r = run_azure(tmp_path, a1=old, a2=MARKERS, rules=rules_json(["o/app"]))
+    assert "FAIL  A1 o/app repo-nightly: no check rows in 2 days" in r.stdout
+    calls = (tmp_path / "canned" / "calls.txt").read_text()
+    assert "workflow in ('repo-nightly', 'repo-watch', 'estate-github', 'estate-azure', 'estate-watch')" in calls
+    assert "nightly-estate" not in (LIVE / "azure.sh").read_text() and "nightly-estate" not in (LIVE / "azure_checks.py").read_text()
+
+
+def test_azure_estate_jobs_of_the_estate_repo(tmp_path):
+    """ESTATE_REPO from the deployed estate-jobs-missed rule: estate-github and estate-azure 26 h, estate-watch 10 h."""
+    a1 = FRESH + [{"repo": "o/harness", "workflow": "estate-github", "age_h": 20.0},
+                  {"repo": "o/harness", "workflow": "estate-azure", "age_h": 27.0},
+                  {"repo": "o/harness", "workflow": "estate-watch", "age_h": 11.0}]
+    r = run_azure(tmp_path, a1=a1, a2=MARKERS, rules=rules_json(["o/app"], estate_repo="o/harness"))
+    assert "PASS  A1 o/harness estate-github: newest row 20.0 h old (limit 26 h)" in r.stdout
+    assert "FAIL  A1 o/harness estate-azure: newest row 27.0 h old (limit 26 h)" in r.stdout
+    assert "FAIL  A1 o/harness estate-watch: newest row 11.0 h old (limit 10 h)" in r.stdout
+    r = run_azure(tmp_path / "flag", a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"]), args=("--read-only", "--estate-repo", "O/Harness"))
+    assert "FAIL  A1 o/harness estate-watch: no check rows in 2 days (limit 10 h)" in r.stdout
+    r = run_azure(tmp_path / "none", a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"]))
+    assert "A1 estate jobs not checked: no ESTATE_REPO" in r.stderr
 
 
 def test_azure_collector_marker_error_fails(tmp_path):
@@ -410,23 +489,191 @@ def test_azure_collector_marker_error_fails(tmp_path):
 
 def test_azure_every_rule_and_receivers(tmp_path):
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"], disabled="w6-exploited-vulnerability"))
-    assert "FAIL  A3 alert-x-w6-exploited-vulnerability deployed but disabled" in r.stdout
-    assert "PASS  A3 alert-x-finding-opened enabled" in r.stdout and "PASS  A3 alert-x-item-overdue enabled" in r.stdout
-    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"]),
+    assert "FAIL  A3 github: alert-harness-test-w6-exploited-vulnerability deployed but disabled" in r.stdout
+    assert "PASS  A3 github: alert-harness-test-finding-opened enabled" in r.stdout
+    assert "PASS  A3 github: alert-harness-test-item-overdue enabled" in r.stdout
+    r = run_azure(tmp_path / "g", a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"]),
                   groups=[{"name": "ag-harness-notify", "enabled": True, "emailReceivers": []}])
-    assert "FAIL  A3 action group ag-harness-notify has no receivers" in r.stdout
+    assert "FAIL  A3 core: action group ag-harness-notify has no receivers" in r.stdout
+
+
+def test_azure_rules_follow_the_deployment_parameters(tmp_path):
+    """W-4 only with activityRulesEnabled, estate-jobs-missed only with estateRepo (no false FAIL)."""
+    p = {**GITHUB_PARAMS, "activityRulesEnabled": False}
+    d = deps("harness-core", "harness-notify", "harness-github-alerts", "harness-github-dashboards",
+             params={"harness-github-alerts": p})
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, deployments=d, rules=rules_json(["o/app"], drop=("w4-monitoring-changed",)))
+    assert "PASS  A3 github: w4-monitoring-changed not deployed, as set (activityRulesEnabled = False" in r.stdout
+    assert "PASS  A3 github: estate-jobs-missed not deployed, as set (estateRepo = ''" in r.stdout
+    r = run_azure(tmp_path / "stale", a1=FRESH, a2=MARKERS, deployments=d, rules=rules_json(["o/app"]))
+    assert "FAIL  A3 github: alert-harness-test-w4-monitoring-changed deployed although activityRulesEnabled = False" in r.stdout
+
+
+def test_azure_estate_part_present_or_absent(tmp_path):
+    """The Azure and Entra part is the team's: absent is a note, FAIL only with --expect-estate. W-4c is an
+    Activity Log alert that names the export it watches."""
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"], parts=("core", "github")), actlog=[])
+    assert "FAIL  A3 estate" not in r.stdout
+    assert "A3 estate: rule n5-role-assigned not deployed (the Azure and Entra part is the team's" in r.stderr
+    r = run_azure(tmp_path / "x", a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"], parts=("core", "github")), actlog=[],
+                  args=("--read-only", "--expect-estate"))
+    assert "FAIL  A3 estate: rule n5-role-assigned not deployed (--expect-estate)" in r.stdout
+    assert "FAIL  A3 estate: W-4c Activity Log alert (activity export changed) not deployed (--expect-estate)" in r.stdout
+    r = run_azure(tmp_path / "w4c", a1=FRESH, a2=MARKERS, rules=rules_json(["o/app"]))
+    assert "PASS  A3 estate: alert-harness-test-w4c-activity-export-changed (W-4c) enabled, watches export harness-test-activity" in r.stdout
+    assert "A3 estate: w4b-entra-audit-log-silent" not in r.stderr          # deployed (on request): checked, not noted
+    assert "PASS  A3 estate: alert-harness-test-w4b-entra-audit-log-silent enabled" in r.stdout
+
+
+def test_azure_parts_tags_and_the_four_dashboards(tmp_path):
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS)
+    assert "PASS  A8 every harness resource carries a harness-part tag (core 1, github 4, estate 1)" in r.stdout
+    assert "PASS  A8 no estate resource is marked managed-by=harness-setup" in r.stdout
+    for k in ("action-needed", "health", "prs-actions"):
+        assert f"PASS  A8 dashboard security-harness-{k} (github)" in r.stdout
+    assert "FAIL  A8 dashboard *-azure-entra missing (step estate-dashboard)" in r.stdout   # the estate part is installed
+    r = run_azure(tmp_path / "noestate", a1=FRESH, a2=MARKERS, resources=[x for x in RESOURCES if x["tags"]["harness-part"] != "estate"])
+    assert "A8 dashboard *-azure-entra not deployed (the Azure and Entra part is not installed)" in r.stderr
+    for n in ("harness-core", "harness-notify", "harness-github-alerts", "harness-github-dashboards"):
+        assert f"PASS  A8 deployment {n} Succeeded" in r.stdout
+    bad = RESOURCES + [res("dcr-harness-test-results", "Microsoft.Insights/dataCollectionRules", None),
+                       res(f"alert-{STEM}-w1-privileged-role-added", "Microsoft.Insights/scheduledQueryRules", "estate"),
+                       res("security-harness-action", DASH, None)]
+    r = run_azure(tmp_path / "bad", a1=FRESH, a2=MARKERS, resources=bad, args=("--read-only", "--expect-estate"))
+    assert ("FAIL  A8 2 harness resources carry no harness-part tag (core, github or estate): dcr-harness-test-results, "
+            "security-harness-action. An install from before 3.4.0: run harness/azure/setup.sh migrate") in r.stdout
+    assert f"FAIL  A8 estate resources marked managed-by=harness-setup (they are the team's, managed-by=team): alert-{STEM}-w1-privileged-role-added" in r.stdout
+    assert "FAIL  A8 dashboard security-harness-action has a name from before 3.4.0 (D1)" in r.stdout
+    assert "FAIL  A8 dashboard *-azure-entra missing (step estate-dashboard)" in r.stdout
+    assert "FAIL  A8 deployment harness-estate-alerts missing (run setup.sh estate-alerts)" in r.stdout
+
+
+def test_azure_est08_outcomes(tmp_path):
+    rules = rules_json(["o/app"], estate_repo="o/harness")
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=rules,
+                  est08=[{"repo": "o/harness", "outcome": "NOT_CONFIGURED", "reason": "entra_settings_unreadable"}])
+    assert "FAIL  EST-08" not in r.stdout and "Reader at /providers/Microsoft.aadiam" in r.stderr
+    r = run_azure(tmp_path / "f", a1=FRESH, a2=MARKERS, rules=rules,
+                  est08=[{"repo": "o/harness", "outcome": "FAIL", "reason": "export_missing"}])
+    assert "FAIL  EST-08 o/harness: FAIL (export_missing)" in r.stdout
+    r = run_azure(tmp_path / "n", a1=FRESH, a2=MARKERS, rules=rules)
+    assert "FAIL  EST-08 no row in 2 days from o/harness" in r.stdout
+    r = run_azure(tmp_path / "p", a1=FRESH, a2=MARKERS, rules=rules, est08=[{"repo": "o/harness", "outcome": "PASS"}])
+    assert "PASS  EST-08 o/harness: log exports in place (PASS)" in r.stdout
+
+
+def test_azure_read_only_calls_only_show_list_and_query(tmp_path):
+    """--read-only is strictly read-only: every az call it makes is a show, list or query (3.4.0, G6)."""
+    run_azure(tmp_path, a1=FRESH, a2=MARKERS, deployments=ALL_DEPS + deps("harness-github-alerts-drift", "harness-estate-vpn",
+                                                                          "harness-estate-dashboard"))
+    calls = [c for c in (tmp_path / "canned" / "calls.txt").read_text().splitlines() if c]
+    assert len(calls) > 20
+    write_verbs = {"create", "delete", "update", "set", "add", "remove", "tag", "assign", "put", "invoke", "rest", "purge",
+                   "start", "stop", "enable", "disable", "import", "upgrade", "login", "logout"}
+    for c in calls:
+        words = [w for w in c.split() if not w.startswith("-")][:5]
+        assert not (write_verbs & set(words)), c
+        assert any(v in words for v in ("show", "list", "query")), c
+    assert any(c.startswith("graph query") for c in calls)                     # A5 ran the Resource Graph panels
+    assert any("deployment group show" in c and "harness-github-alerts-drift" in c for c in calls)
+
+
+def test_azure_skips_the_azure_and_entra_dashboard_when_not_deployed(tmp_path):
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS)
+    assert "Azure and Entra dashboard not deployed (no harness-estate-dashboard): its panels are not run" in r.stderr
+    r = run_azure(tmp_path / "e", a1=FRESH, a2=MARKERS, args=("--read-only", "--expect-estate"))
+    assert "FAIL  A5 Azure and Entra dashboard not deployed (--expect-estate)" in r.stdout
 
 
 def test_azure_repo_filter_ignores_case(tmp_path):
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, args=("--read-only", "--repo", "O/App"))
-    assert "PASS  A1 o/app nightly-estate" in r.stdout and "o/other" not in r.stdout.split("A1 ")[1]
+    assert "PASS  A1 o/app repo-nightly" in r.stdout and "o/other" not in r.stdout.split("A1 ")[1]
     calls = (tmp_path / "canned" / "calls.txt").read_text()
     assert "repo =~ 'O/App'" in calls
 
 
 def test_azure_help_says_workspace_name(tmp_path):
     r = subprocess.run(["bash", str(LIVE / "azure.sh"), "--help"], capture_output=True, text=True)
-    assert "--workspace NAME" in r.stdout and "not its workspace id" in r.stdout
+    assert "--workspace NAME" in r.stdout and "not its workspace id" in r.stdout and "--expect-estate" in r.stdout
     r = subprocess.run(["bash", str(LIVE / "azure.sh"), "--subscription", "s", "--resource-group", "rg",
                         "--workspace", "0f3c2a1b-1111-2222-3333-444455556666"], capture_output=True, text=True)
     assert r.returncode == 2 and "takes the workspace name, not its id" in r.stderr
+
+
+def test_azure_drills_use_the_340_commands(tmp_path):
+    """A6 and A9 (dry run): plan all, all, the split drill (plan upgrade, upgrade --overwrite-drift, teardown
+    github, teardown all); no removed flag; every setup write says it pages W-4 or deletes."""
+    cfg = tmp_path / "drill.env"
+    cfg.write_text("RESOURCE_GROUP=rg-harness-drill\nGITHUB_REPO=o/throwaway\n")
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, args=("--dry-run", "--drill-config", str(cfg)))
+    out = r.stderr
+    for want in ("setup.sh plan all --config", "setup.sh all --config", "setup.sh estate-logs --config",
+                 "setup.sh plan upgrade --config", "setup.sh upgrade --config", "--overwrite-drift",
+                 "setup.sh teardown github --config", "setup.sh teardown all --config", "--confirm-group rg-harness-drill",
+                 "alert-harness-drill-finding-opened", "alert-harness-drill-n5-role-assigned"):
+        assert want in out, want
+    t = (LIVE / "azure.sh").read_text()
+    assert "--teardown" not in t.replace("teardown github", "").replace("teardown all", "") or "--teardown " not in t
+    assert ' --dry-run"' not in t and "setup.sh\" --config \"$DRILL\" --dry-run" not in t
+    for why in re.findall(r'rw "([^"]*)"', t):
+        assert "W-4" in why or "teardown" in why or "delete" in why, why
+    r = run_azure(tmp_path / "same", a1=FRESH, a2=MARKERS, args=("--dry-run", "--drill-config", str(cfg)) )
+    cfg2 = tmp_path / "same.env"
+    cfg2.write_text("RESOURCE_GROUP=rg\n")
+    r = run_azure(tmp_path / "rg", a1=FRESH, a2=MARKERS, args=("--dry-run", "--drill-config", str(cfg2)))
+    assert r.returncode == 2 and "must name its own resource group" in r.stderr
+
+
+# ------------------------------------------------------------------------------ panel_queries.py: Resource Graph
+
+def test_panel_queries_runs_resource_graph_panels_and_skips_a_dashboard(tmp_path):
+    dash = tmp_path / "dash"
+    dash.mkdir()
+    la = {"title": "LA", "targets": [{"queryType": "Azure Log Analytics", "azureLogAnalytics": {"query": "T | where $__timeFilter(TimeGenerated)"}}]}
+    arg = {"title": "ARG", "targets": [{"queryType": "Azure Resource Graph", "azureResourceGraph": {"query": "resources | where subscriptionId == '$sub'"}}],
+           "fieldConfig": {"overrides": [{"matcher": {"id": "byName", "options": "Rule"},
+                                          "properties": [{"id": "links", "value": [{"url": "${__data.fields.link_rule}"}]}]}]}}
+    (dash / "one.json").write_text(json.dumps({"panels": [la, arg]}))
+    (dash / "azure-entra.json").write_text(json.dumps({"panels": [la]}))
+    b = tmp_path / "bin"
+    b.mkdir()
+    (b / "az").write_text(r"""#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+open(os.environ["CALLS"], "a").write(json.dumps(a) + "\n")
+if a[:2] == ["extension", "show"]: sys.exit(int(os.environ.get("NO_EXT", "0")))
+if a[:2] == ["graph", "query"]: print(json.dumps({"data": [{"Rule": "r", "link_rule": "u"}], "count": 1}))
+else: print("[]")
+""")
+    (b / "az").chmod(0o755)
+    calls = tmp_path / "calls.jsonl"
+    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "CALLS": str(calls)}
+    cmd = [sys.executable, str(LIVE / "panel_queries.py"), "--workspace-id", "w", "--subscription", "SUB1",
+           "--dashboards", str(dash), "--skip", "azure-entra"]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "one\tARG\tDATA\t1" in r.stdout and "one\tLA\tEMPTY\t0" in r.stdout and "azure-entra" not in r.stdout
+    got = [json.loads(x) for x in calls.read_text().splitlines()]
+    g = next(c for c in got if c[:2] == ["graph", "query"])
+    assert g[g.index("--subscriptions") + 1] == "SUB1" and "subscriptionId == 'SUB1'" in g[g.index("-q") + 1]
+    r = subprocess.run(cmd, capture_output=True, text=True, env={**env, "NO_EXT": "1"})
+    assert r.returncode == 1 and "az extension add -n resource-graph" in r.stdout
+    assert not any(c[:2] == ["extension", "add"] for c in (json.loads(x) for x in calls.read_text().splitlines()))
+
+
+def test_azure_reports_drift_against_the_drift_record(tmp_path):
+    """D9: the github rules as listed now against the baseline of deployment record harness-github-alerts-drift."""
+    sys.path.insert(0, str(HARNESS / "azure" / "lib"))
+    import drift as D  # noqa: PLC0415
+    rules = rules_json(["o/app"])
+    names = [r["name"] for r in rules if any(r["name"].endswith("-" + s) for s in RULES["github"])]
+    base = {"step": "github-alerts", "taken": "2026-12-21T00:00:00Z", "resources": D.canon("rule", rules, names)}
+    (tmp_path / "canned").mkdir()
+    (tmp_path / "canned" / "drift.json").write_text(json.dumps(base))
+    d = ALL_DEPS + deps("harness-github-alerts-drift")
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=rules, deployments=d)
+    assert f"PASS  A3 github: no drift on the {len(names)} harness rules" in r.stdout
+    edited = [dict(x, enabled=False) if x["name"].endswith("-finding-opened") else x for x in rules]
+    r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, rules=edited, deployments=d)
+    assert f"FAIL  A3 github: drift: alert-{STEM}-finding-opened: enabled: true -> false" in r.stdout
+    assert "A8" in r.stdout and "harness-github-alerts-drift" not in r.stdout.split("A8", 1)[1].split("A1")[0]
