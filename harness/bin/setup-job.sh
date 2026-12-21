@@ -34,11 +34,13 @@ echo "Harness $(cat "$HARNESS_HOME/VERSION") from ${HARNESS_SOURCE_LABEL:-$HARNE
 # runner's locale does not matter).
 lines_ok() {  # lines_ok "<text>" "<name regex>" <expected count or 0 for any>
   local text="$1" names="$2" want="$3" n
-  if printf '%s' "$text" | LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]'; then return 1; fi
-  if printf '%s' "$text" | LC_ALL=C grep -q -e $'\xc2[\x80-\x9f]' -e $'\xe2\x80[\xa8\xa9]'; then return 1; fi
+  # Here-strings, not pipes: under pipefail a grep -q that matches early can kill printf with SIGPIPE,
+  # the pipeline then fails and the bad line would pass (shellcheck SC2337).
+  if LC_ALL=C grep -q $'[\x01-\x09\x0b-\x1f\x7f]' <<< "$text"; then return 1; fi
+  if LC_ALL=C grep -q -e $'\xc2[\x80-\x9f]' -e $'\xe2\x80[\xa8\xa9]' <<< "$text"; then return 1; fi
   n=$(printf '%s\n' "$text" | LC_ALL=C grep -c '' || true)
   if [ "$want" != 0 ] && [ "$n" != "$want" ]; then return 1; fi
-  if printf '%s\n' "$text" | LC_ALL=C grep -vqE "^($names)=" ; then return 1; fi
+  if LC_ALL=C grep -vqE "^($names)=" <<< "$text"; then return 1; fi
   if [ "$(printf '%s\n' "$text" | cut -d= -f1 | LC_ALL=C sort | uniq -d)" != "" ]; then return 1; fi
   return 0
 }
@@ -74,7 +76,7 @@ while read -r var hub mirror rest; do
   digest="${hub##*@}"
   if [ -n "$rest" ] || [[ ! "$var" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ]] || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
      [[ ! "$mirror" =~ ^ghcr\.io/[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || [ "${mirror##*@}" != "$digest" ] ||
-     ! printf '%s\n' "$pins" | LC_ALL=C grep -qxF "$var=$hub"; then
+     ! LC_ALL=C grep -qxF "$var=$hub" <<< "$pins"; then
     echo "::error title=harness::image-sources printed a line that is not NAME_IMAGE <pinned ref> <mirror ref with the same digest>; nothing is written"; exit 3
   fi
   if pull_retry "$mirror" 1; then

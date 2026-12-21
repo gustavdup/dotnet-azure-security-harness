@@ -36,8 +36,10 @@ LISTS = ("wake_up", "not_wake_up")
 _FLOW_PAIR = re.compile(r"""\s*([A-Za-z_][\w-]*)\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,}]*?)\s*(?:,|$)""")
 
 
-# The rules that can page, by rule suffix (alert-<stem>-<suffix>), and the alert-routes.yml item whose
-# level they follow. A test keeps it equal to the item each Bicep rule names.
+# Every rule that follows an alert-routes.yml item, by rule suffix (alert-<stem>-<suffix>; a suffix
+# ending in "-" is a prefix), and that item. A test keeps it equal to the item each Bicep rule names.
+# The first block pages by default; the second notifies by default and pages once the team moves its
+# item to wake_up (status and the live check then compare it too).
 RULE_ITEMS = {
     "w1-privileged-role-added": "W-1",
     "w2-app-credential-added": "W-2",
@@ -49,7 +51,28 @@ RULE_ITEMS = {
     "exploited-vulnerability-overdue": "W-6",
     "v3b-vpn-success-after-failures": "V-3b",
     "v6b-firewall-admin-login-outside-countries": "V-6b",
+    # notify by default
+    "n3-exposed-": "N-3",            # prefix: one web test alert per exposure URL
+    "n4-user-or-guest-added": "N-4",
+    "n5-role-assigned": "N-5",
+    "n6-key-vault-access-changed": "N-6",
+    "n8-app-or-consent-added": "N-8",
+    "w4b-entra-audit-log-silent": "W-4b",
+    "w4c-activity-log-silent": "W-4c-silent",
+    "v0-vpn-source-silent": "V-0",
+    "v1-vpn-country-not-allowed": "V-1",
+    "v2-vpn-impossible-travel": "V-2",
+    "v3-vpn-repeated-failures": "V-3",
+    "v4-vpn-outside-work-hours": "V-4",
+    "v5-vpn-unmanaged-device": "V-5",
+    "v6-vpn-admin-user-signin": "V-6",
 }
+# The items some rule follows: only these can be moved to wake_up (any other id there would print as
+# paging and change nothing).
+FOLLOWED = frozenset(RULE_ITEMS.values())
+# The items the paging rules of a default install follow: each must be listed in alert-routes.yml
+# (wake_up or not_wake_up), so a typo or a removed entry never turns its rule into notify unnoticed.
+REQUIRED = frozenset({"W-1", "W-2", "W-3", "W-4", "W-4c", "W-5", "W-6", "V-3b", "V-6b"})
 
 
 def rule_item(name: str, stem: str) -> str | None:
@@ -91,6 +114,8 @@ def deployed(rules: list[dict], stem: str, groups: dict[str, str], lv: dict[str,
         want = lv.get(item, "notify")
         has = [by_group.get(g, g) for g in _groups_of(r)]
         got = ",".join(has) or "none"
+        if want == got == "notify" and item not in REQUIRED:
+            continue                     # a notify rule at notify: nothing to show
         out.append((name, item, want, got, got == want))
     return sorted(out)
 
@@ -179,6 +204,12 @@ def problems(doc: dict[str, list[dict]]) -> list[str]:
                     out.append(f"alert-routes.yml wake_up {i}: level {lvl!r} is not call or text")
             elif lvl not in (None, "", "notify"):
                 out.append(f"alert-routes.yml not_wake_up {i}: level {lvl!r}; a not_wake_up item is notify. To page, move it to wake_up with level call or text")
+    for e in doc.get("wake_up") or []:
+        if e.get("id") and e["id"] not in FOLLOWED:
+            out.append(f"alert-routes.yml wake_up {e['id']}: no Azure rule follows this item, so it would page nobody. "
+                       f"Items a rule follows: {', '.join(sorted(FOLLOWED))}")
+    for i in sorted(REQUIRED - set(seen)):
+        out.append(f"alert-routes.yml: {i} is missing (its Azure rule would quietly notify). Add it to wake_up (level call or text) or to not_wake_up")
     return out
 
 

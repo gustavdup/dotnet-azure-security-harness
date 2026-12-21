@@ -129,6 +129,20 @@ def test_newest_gate_run_decides():
     assert G.check(gh, REPO, NOW).status == "PASS"
 
 
+def test_a_newer_branch_verdict_run_for_another_base_does_not_hide_the_final_verdict():
+    """3.4.0 S11: the same head has a pull request into main and one into a feature branch. The
+    feature-branch run ("Branch verdict") is newer; the main run's green "Final verdict" decides.
+    A Branch verdict run alone is never a pass."""
+    gh = good_repo()
+    gh.runs["h7"] = [run(1, "h7", "pull_request"), run(3, "h7", "pull_request")]
+    gh.jobs = {1: final(), 3: [{"name": "Branch verdict", "conclusion": "success"}]}
+    assert G.check(gh, REPO, NOW).status == "PASS"
+    gh.jobs = {1: final("failure"), 3: [{"name": "Branch verdict", "conclusion": "success"}]}
+    assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
+    gh.runs["h7"] = [run(3, "h7", "pull_request")]
+    assert G.check(gh, REPO, NOW).reason == "final_verdict_not_from_gate"
+
+
 def test_main_commit_without_a_push_run_fails():
     # F-NEW-2: a squash commit whose message said [skip ci]: GitHub started no push run.
     gh = good_repo()

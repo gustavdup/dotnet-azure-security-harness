@@ -34,7 +34,7 @@ github_alerts_names() {  # the rules this run deploys, one name per line (rules.
   for r in $RULES_GITHUB; do
     case "$r" in
       w4-monitoring-changed) [ "$GA_W4" != no ] || continue ;;
-      estate-jobs-missed) [ -n "$(get ESTATE_REPO)" ] || continue ;;
+      estate-jobs-missed) [ -n "$(estate_repo)" ] || continue ;;
       finding-opened|item-overdue|exploited-vulnerability-overdue) [ "$(gpart_get SECURITY_ALERT_RULES)" = yes ] || continue ;;
     esac
     printf 'alert-%s-%s\n' "$STEM" "$r"
@@ -55,7 +55,7 @@ github_alerts_cost() {  # one line: the monthly cost of the rules this run deplo
   [ "$sec" != yes ] || { ev=$((ev + 1)); hourly=$((hourly + 2)); }
   [ "$GA_W4" = no ] || ev=$((ev + 1))
   if [ "$missed" = yes ]; then
-    hourly=$((hourly + 4)); [ -z "$(get ESTATE_REPO)" ] || hourly=$((hourly + 1))
+    hourly=$((hourly + 4)); [ -z "$(estate_repo)" ] || hourly=$((hourly + 1))
   fi
   printf 'Cost: %s rules every %s minutes x USD %s + %s hourly rules x USD 0.50 = USD %s per month (Log Analytics alert pricing; disabled rules are free)' \
     "$ev" "$freq" "$per" "$hourly" "$(python3 -I -c "print(f'{$ev*$per+$hourly*0.5:.2f}')")"
@@ -67,7 +67,7 @@ step_github_alerts_plan() {
   github_alerts_stale
   [ -z "$RULES_ONLY" ] || refuse "github-alerts: --rule applies to the team's starter rules (estate-alerts); the harness rules are always deployed together"
   local missed sec estate names
-  missed="$(gpart_get MISSED_RUN_RULES)"; sec="$(gpart_get SECURITY_ALERT_RULES)"; estate="$(get ESTATE_REPO)"
+  missed="$(gpart_get MISSED_RUN_RULES)"; sec="$(gpart_get SECURITY_ALERT_RULES)"; estate="$(estate_repo)"
   paging_check || true
   if paging_text_missing github-alerts; then refuse "$PAGING_TEXT_WHY"; fi
   names="$(github_alerts_names)"
@@ -76,8 +76,8 @@ step_github_alerts_plan() {
   say "     $(printf '%s\n' "$names" | sed "s/^alert-$STEM-//" | tr '\n' ' ')"
   say "   W-4 (monitoring changed, page): $GA_W4_TEXT"
   say "   Missed-run rules: $( [ "$missed" = yes ] && echo on || echo 'created disabled (MISSED_RUN_RULES=no)'); repos expected to report: $(expected_repos | tr '\n' ' ')$( [ -n "$(get DAILY_WATCH_REPOS)" ] && echo "(repo watch once a day: $(get DAILY_WATCH_REPOS))")"
-  if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of $estate: estate-jobs-missed"
-  else say "   Estate jobs: no rule (ESTATE_REPO is empty; set it to the harness repo to watch its estate jobs)"; fi
+  if [ -n "$estate" ]; then say "   Estate jobs (estate-github, estate-azure, estate-watch) of $estate$( [ -n "$(get ESTATE_REPO)" ] || echo " (ESTATE_REPO is empty: GITHUB_REPO; recorded as ESTATE_REPO)"): estate-jobs-missed"
+  else say "   Estate jobs: no rule (ESTATE_REPO and GITHUB_REPO are empty)"; fi
   say "   Security rules (finding opened, item overdue, exploited vulnerability overdue): $sec"
   if [ -n "$GA_STALE_ID" ]; then
     if [ "$REMOVE_STALE" = 1 ]; then
@@ -91,7 +91,7 @@ step_github_alerts_plan() {
 }
 
 github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 600), prints its path
-  local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
+  local f; f="$(run_tmp)"
   local tags; tags="$(tags_json github)" || exit 1
   python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" "installStem=$STEM" \
     "pageActionGroupName=$(get AG_PAGE_NAME)" "pageTextActionGroupName=$(paging_text_ag)" "notifyActionGroupName=$(get AG_NOTIFY_NAME)" \
@@ -99,7 +99,7 @@ github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 60
     "evaluationFrequencyMinutes:int=$(gpart_get FREQUENCY_MINUTES)" "missedRunRulesEnabled:bool=$(gpart_get MISSED_RUN_RULES)" \
     "securityRulesEnabled:bool=$(gpart_get SECURITY_ALERT_RULES)" "activityRulesEnabled:bool=$GA_W4" \
     "expectedRepos:csv=$(expected_repos | tr '\n' ',')" "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" \
-    "estateRepo=$(get ESTATE_REPO)" "tags:json=$tags"
+    "estateRepo=$(estate_repo)" "tags:json=$tags"
   printf '%s' "$f"
 }
 
@@ -108,6 +108,7 @@ step_github_alerts_apply() {
   # estate-logs may have recorded ACTIVITY_LOG_IN_WORKSPACE earlier in this run: decide W-4 again.
   github_alerts_w4
   [ "$GA_W4" != later ] || GA_W4=no
+  put_default ESTATE_REPO "$(estate_repo)"   # recorded, so the dashboards and teardown follow the same repo
   paging_py --check >/dev/null || die "$(paging_routes): paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   local pf; pf="$(github_alerts_params)"
   az deployment group create $(S) -g "$RG" -n "$SDEPLOY_github_alerts" -f "$HERE/github/alerts.bicep" -p @"$pf" \

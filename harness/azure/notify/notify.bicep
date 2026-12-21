@@ -99,15 +99,11 @@ param evaluationFrequencyMinutes int = 15
 @description('Tags on every resource: workload, harness-install, harness-part=core, managed-by, harness-version (setup.sh: lib/names.sh tags_json core).')
 param tags object = {}
 
-@description('Optional drift stamp for the three action groups (tag harness-hash). Empty: no stamp.')
-param actionGroupHash string = ''
-
 @description('Revision of step notify that this deployment is (setup-questions.json steps[notify].revision). Recorded as an output, so upgrade can tell whether the shipped revision is newer.')
 param stepRevision int = 0
 
 var rulePrefix = 'alert-${installStem}'
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
-var agTags = empty(actionGroupHash) ? tags : union(tags, { 'harness-hash': actionGroupHash })
 
 // Each run of page-not-acknowledged looks back its period plus 5 minutes (3.3.0, M29): two runs are
 // never exactly one period apart and a row is not always queryable the second it is ingested.
@@ -485,7 +481,7 @@ var escalationReceivers = enableEscalation ? [
 resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: pageActionGroupName
   location: 'global'
-  tags: agTags
+  tags: tags
   properties: {
     groupShortName: pageActionGroupShortName
     enabled: true
@@ -510,7 +506,7 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
 resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' = if (!empty(pageTextSmsReceivers)) {
   name: pageTextActionGroupName
   location: 'global'
-  tags: agTags
+  tags: tags
   properties: {
     groupShortName: pageTextActionGroupShortName
     enabled: true
@@ -528,7 +524,7 @@ resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' = if (!empty(pa
 resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: backupActionGroupName
   location: 'global'
-  tags: agTags
+  tags: tags
   properties: {
     groupShortName: backupActionGroupShortName
     enabled: true
@@ -551,7 +547,7 @@ resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
 resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
   name: notifyActionGroupName
   location: 'global'
-  tags: agTags
+  tags: tags
   properties: {
     groupShortName: notifyActionGroupShortName
     enabled: true

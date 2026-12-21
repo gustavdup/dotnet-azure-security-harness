@@ -117,7 +117,7 @@ def test_an_unbuilt_step_stops_and_changes_nothing(tmp_path):
     """Every step is built in 3.4.0, so the sandbox makes one unbuilt: its file defines no apply."""
     assert _unbuilt() == [], _unbuilt()
     p, calls = run(tmp_path, ["notify"], steps={"notify.sh": 'step_notify_plan() { say "PLAN notify"; }\n'})
-    assert p.returncode == 1 and "not built yet" in p.stderr, p.stderr
+    assert p.returncode == 1 and "has no implementation of step" in p.stderr, p.stderr
     assert writes(calls) == []
 
 
@@ -233,7 +233,7 @@ def test_a_failing_apply_stops_the_run(tmp_path):
     steps["core.sh"] += 'step_core_apply() { say "APPLY core"; false; say "AFTER"; }\n'
     p, _ = run(tmp_path, ["core"], steps=steps)
     assert p.returncode != 0 and "APPLY core" in p.stdout
-    assert "AFTER" not in p.stdout and "not built yet" not in p.stderr
+    assert "AFTER" not in p.stdout and "has no implementation of step" not in p.stderr
 
 
 def test_all_with_some_steps_unbuilt_stops_and_lists_them(tmp_path):
@@ -241,7 +241,7 @@ def test_all_with_some_steps_unbuilt_stops_and_lists_them(tmp_path):
     steps = fake_steps(["core"])
     steps["notify.sh"] = 'step_notify_plan() { say "PLAN notify"; }\n'   # no apply: not built
     p, calls = run(tmp_path, ["--dry-run"], steps=steps)
-    assert p.returncode == 1 and "not built yet" in p.stderr and "notify" in p.stderr, p.stderr
+    assert p.returncode == 1 and "has no implementation of step" in p.stderr and "notify" in p.stderr, p.stderr
     assert writes(calls) == [] and "PLAN" not in p.stdout
 
 

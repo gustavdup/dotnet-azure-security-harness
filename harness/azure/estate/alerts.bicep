@@ -291,7 +291,7 @@ AuditLogs
   }
   {
     suffix: 'n5-role-assigned'
-    item: 'N-5 / N-8'
+    item: 'N-5'
     entra: false
     display: 'Security harness: role assigned at subscription or resource group (N-5)'
     severity: 2
@@ -479,13 +479,14 @@ resource exportChangedAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = 
 
 // ============================================================================ W-5 and N-3 web tests (optional)
 // From the parameters file only (estate/alerts.parameters.json: appInsightsId, productionUrls,
-// exposureUrls); part of the starter kit, not of a --rule run.
+// exposureUrls); part of the starter kit, and of a run with --rule web-tests (onlyRules ['web-tests']:
+// the web tests and their alerts only, for example after a W-5 level change in alert-routes.yml).
 
 var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true, item: 'W-5' }]
 var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false, item: 'N-3' }]
 var tests = concat(prodTests, exposureTests)
 
-resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
+resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId) && (starterKit || contains(onlyRules, 'web-tests'))) {
   name: 'webtest-${installStem}-${t.name}'
   location: location
   kind: 'standard'
@@ -524,7 +525,7 @@ resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if
   }
 }]
 
-resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
+resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId) && (starterKit || contains(onlyRules, 'web-tests'))) {
   name: t.page ? '${rulePrefix}-w5-site-down-${t.name}' : '${rulePrefix}-n3-exposed-${t.name}'
   location: 'global'
   tags: tags

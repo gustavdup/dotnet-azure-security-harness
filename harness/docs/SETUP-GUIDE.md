@@ -899,7 +899,7 @@ first.
 | `core`, `notify`, `estate-logs`, `github-alerts`, `github-dashboards`, `estate-alerts`, `estate-dashboard`, `estate-vpn`, `core-reader` | One step (2.3 to 2.12) |
 | `upgrade` | The github part, and core when its revision rose (2.15) |
 | `add-repo OWNER/REPO` | Connect one more product repo (2.17) |
-| `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` prints the three plans and deletes nothing |
+| `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` names the three targets and deletes nothing |
 | `status`, `doctor` | Read only: what is installed, versions, drift; tools, sign-in, rights (2.18) |
 | `access snapshot`, `access check` | Read only: role assignments before and after setup (2.18) |
 
@@ -909,9 +909,9 @@ first.
 | `--yes` | No questions (answers from the file), no confirmation |
 | `--dry-run` | Show the plan, change nothing |
 | `--advanced` | Ask every setting, not only the required ones |
-| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (add a new one, or reset one) |
+| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (add a new one, or reset one); `web-tests`: the W-5 web tests and their alerts |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule or dashboard that was changed outside setup (2.16) |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group that was changed outside setup, or one whose drift record is missing (2.16) |
 | `--lower-retention` | Allow a retention below the current one (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting alert rules whose log source no longer reaches the workspace |
 | `--keep-github`, `--confirm-group NAME` | `teardown`: keep the GitHub variables and environment; the group name typed, with `--yes` |
@@ -1192,7 +1192,7 @@ harness/azure/setup.sh github-alerts
 | `finding-opened` | A critical or high finding opened by the nightly or a watch (`SECURITY_ALERT_RULES`) | notify | chosen |
 | `item-overdue`, `exploited-vulnerability-overdue` | An item past its due date; a KEV item past its due date (page) | notify, page | hourly |
 | `w4-monitoring-changed` (W-4) | Diagnostic settings, alert rules, action groups, DCRs, tables, Logic Apps, web tests, alert processing rules or federated credentials written or deleted (tag writes ignored) | page | chosen |
-| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; only with `ESTATE_REPO` | notify | hourly |
+| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; in `ESTATE_REPO` (empty: `GITHUB_REPO`) | notify | hourly |
 
 The missed-run rules are per repo: a repo that has never sent a row is reported only when it is on
 the expected list, which setup fills from `GITHUB_REPO` and every repo with a credential on the
@@ -1373,8 +1373,8 @@ harness/azure/setup.sh plan core-reader
 harness/azure/setup.sh core-reader
 ```
 
-`ESTATE_REPO` is the repo that runs the estate jobs (empty: `GITHUB_REPO`); setting it also turns on
-the `estate-jobs-missed` rule at the next `github-alerts` or `upgrade`.
+`ESTATE_REPO` is the repo that runs the estate jobs (empty: `GITHUB_REPO`, and setup records the value
+it used). `github-alerts` always creates the `estate-jobs-missed` rule for that repo.
 
 **By hand afterwards:**
 - A Global Administrator elevates access once, runs the printed
@@ -1382,8 +1382,8 @@ the `estate-jobs-missed` rule at the next `github-alerts` or `upgrade`.
   (or a custom role with `microsoft.aadiam/diagnosticSettings/read`), and removes the elevation.
   Setup never assigns it under `--yes`. Until it exists, EST-08 reports its Entra half as
   NOT_CONFIGURED with this fix, never FAIL.
-- Set the secret `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` (EST-05) and the repo
-  secret `ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09): Appendix B.
+- Set the secret `ESTATE_DEPLOYMENTS_TOKEN` on environment `harness-estate` (EST-05) and the secret
+  `ESTATE_GITHUB_TOKEN` on environment `harness-main` (GH-ORG, EST-09): Appendix B.
 
 **Check:** the step ends with an access check: every role it added with its scope (OK or MISSING),
 roles it did not add (EXTRA), the Entra role (OK or WARN), and the temporary rights to remove.
@@ -1443,15 +1443,16 @@ deployed for real, so 3.4.0 has no `migrate` command). Install 3.4.0 fresh into 
 
 ### 2.16 Drift: a harness rule or dashboard changed in the portal
 
-If someone changed a harness rule or dashboard (core or github part) outside setup, the plan stops
+If someone changed a harness rule, dashboard or action group (core or github part) outside setup, the plan stops
 with a DRIFT table (what changed, field by field: for example `enabled: true -> false`, `query
 changed`, `panels removed: Late workflows`) and writes `drift-report-<stem>-<step>.html` next to
 `setup.env`: open it in a browser (a local file, no script, no network; action group receivers are
 never shown). To keep a change, copy the rule into your own template (`harness/azure/estate/README.md`,
 `team-azure-alerts/`), then run again with `--overwrite-drift`, which sets the harness's version
 back. A harness resource deleted outside setup is listed and created again. The baseline is a
-deployment record per step (`harness-github-alerts-drift`, `harness-github-dashboards-drift`),
-written after each apply; writing it never pages. Harness health shows who last changed each
+deployment record per step (`harness-github-alerts-drift`, `harness-github-dashboards-drift`,
+`harness-notify-drift`), written after each apply; writing it never pages. A deployed step without
+its record is refused until `--overwrite-drift`. Azure's e-mail confirmation status is not drift. Harness health shows who last changed each
 harness resource ("Harness resources: last change"). The Azure and Entra part is the team's: a
 change there is never drift, and `status` lists the edited starter rules.
 
@@ -1487,7 +1488,7 @@ All read only.
 ### 2.19 Remove a part
 
 Every teardown prints its plan and needs the resource group name typed (`--confirm-group NAME`
-with `--yes`). A bare `harness/azure/setup.sh teardown` prints the three plans and deletes nothing.
+with `--yes`). A bare `harness/azure/setup.sh teardown` names the three targets and deletes nothing.
 
 | Command | Deletes | Keeps |
 | --- | --- | --- |
@@ -1506,7 +1507,7 @@ A yes asks a few more settings and wires three places, each on its own side of t
 
 | Setting | Where it goes | Used by |
 | --- | --- | --- |
-| `FORTIOS_VERSION` (optional): FortiGate web interface, Dashboard > Status, System Information widget, Firmware (for example v7.4.4), or `get system status` on the CLI | the harness repo's `.harness/stack-manifest.yml`, component `fortigate-vpn`, `version` (empty is written as `unknown`, which matches every FortiOS advisory) | the estate watch and EST-01-ESTATE |
+| `FORTIOS_VERSION` (optional): FortiGate web interface, Dashboard > Status, System Information widget, Firmware (for example v7.4.4: enter `7.4.4`, without the v), or `get system status` on the CLI | the harness repo's `.harness/stack-manifest.yml`, component `fortigate-vpn`, `version` (empty is written as `unknown`, which matches every FortiOS advisory) | the estate watch and EST-01-ESTATE |
 | `FORTIGATE_OWNER` | the same component's owner | the advisory items |
 | `FORTIGATE_BACKUP_STORAGE_ACCOUNT`, `FORTIGATE_BACKUP_CONTAINER` (default `fortigate-backups`), `FORTIGATE_BACKUP_PREFIX` | the harness repo's `.harness/estate.yml` `fortigate_diff`: `storage_account`, `container`, `prefix`; `enabled: true` only with a storage account | EST-04, nightly in `estate-azure.yml`; `core-reader` grants the read on that container |
 | `VPN_LOG_SOURCE` and the VPN settings | `setup.env` | `estate-vpn` (2.10) |
@@ -1928,10 +1929,8 @@ Without Azure: change the UptimeRobot SMS contact.
 2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
    and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c),
    `setup.sh estate-vpn` (V-3b, V-6b). A rule step refuses while the text group does not exist:
-   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take their level
-   only when the starter kit is first deployed: after that change their action group in the portal,
-   or redeploy `harness/azure/estate/alerts.bicep` by hand with the team's parameters file and
-   `pageLevels` from `python3 harness/azure/lib/paging_levels.py --json` (no setup command yet).
+   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take a new level with
+   `setup.sh estate-alerts --rule web-tests` (needs the team's `harness/azure/estate/alerts.parameters.json`).
 3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
    difference.
 ### 6.5 Where results live
@@ -2114,7 +2113,7 @@ Part 5, Fire drill
 | `ESTATE_GITHUB_HEARTBEAT_URL`, `ESTATE_AZURE_HEARTBEAT_URL`, `ESTATE_WATCH_HEARTBEAT_URL` | Secrets | Harness repo | Optional | `estate-github`, `estate-azure`, `estate-watch` (one each, so one job's ping never keeps another's monitor green) | `https://heartbeat.uptimerobot.com/...` |
 | `BASELINE_TOKEN` | Secret | Environment `harness-main` (a repo secret works too; 1.2) | Recommended | nightly GH-BASELINE, EST-07 and GH-ACCESS; HX-VERSIONS reads its expiry | One fine-grained token, all **Read**: Administration, Metadata, Variables, Environments, Actions, Issues, Contents, Webhooks, Code scanning alerts, Secret scanning alerts, Dependabot alerts; on an organisation repo also organisation Administration (1.2) |
 | `ESTATE_READER_TOKEN` | Secret | Environment `harness-main` (or repo) | Optional | nightly EST-07 (first when set); HX-VERSIONS reads its expiry | Only for a separate alerts token: Dependabot, code and secret scanning alerts: Read |
-| `ESTATE_GITHUB_TOKEN` | Secret | Harness repo | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
+| `ESTATE_GITHUB_TOKEN` | Secret | Environment `harness-main`, harness repo (not a repo secret: any branch's workflow could read that) | For GH-ORG and EST-09 | `estate-github` (only those two steps) | Fine-grained token or GitHub App, all **Read**: organisation Members and Administration (GH-ORG), Contents on the harness repo and the repos in `.harness/estate.yml` `repos:` (EST-09) |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Secret | Environment `harness-estate`, harness repo | For EST-05 | `estate-azure` (the EST-05 step only) | **Deployments: Read** on the repos in `.harness/estate.yml` `repos:` |
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 

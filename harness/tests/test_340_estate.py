@@ -296,6 +296,17 @@ def test_first_install_deploys_the_starter_kit_with_the_estate_tags(tmp_path):
     assert "w4c-activity-export-changed (Activity Log alert, free, call (ag-harness-page): watches subscription setting diag-harness-activity-log)" in p.stdout
 
 
+@pytest.mark.parametrize("callers, sent", [("", None), ("0000aaaa-0000-0000-0000-000000000001", ["0000aaaa-0000-0000-0000-000000000001"])])
+def test_pipeline_caller_ids_are_passed_only_when_set(tmp_path, callers, sent):
+    """3.4.0 S13: an empty PIPELINE_CALLER_IDS must not replace the team's own pipelineCallerIds (its
+    parameters file is deployed first, setup's values after it)."""
+    p, calls, _ = run(tmp_path, ["estate-alerts"], cfg_over={**LOGS_DONE, "PIPELINE_CALLER_IDS": callers},
+                      stub_env={"STUB_SUB_EXPORTS": f"diag-harness-activity-log|{WS_ID}"})
+    assert p.returncode == 0, _ok(p)
+    [d] = _deploys(calls, "harness-estate-alerts")
+    assert _params(d).get("pipelineCallerIds") == sent
+
+
 def test_w4c_watches_another_teams_export_when_that_is_the_source(tmp_path):
     p, calls, _ = run(tmp_path, ["estate-alerts"], cfg_over={**LOGS_DONE, "ACTIVITY_LOG_SETTING": ""},
                       stub_env={"STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"})
@@ -331,6 +342,36 @@ def test_rule_deploys_exactly_the_named_rules(tmp_path):
     [d] = _deploys(calls, "harness-estate-alerts")
     assert _params(d)["onlyRules"] == names.split(",")
     assert "--rule: exactly these, nothing else" in p.stdout
+
+
+def test_rule_web_tests_redeploys_only_the_web_tests(tmp_path):
+    """TODO 58 (3.4.0): after a W-5 level change, `estate-alerts --rule web-tests` redeploys the web tests
+    and their alerts from the team's parameters file, nothing else; without that file it is refused."""
+    p, calls, _ = run(tmp_path / "none", ["estate-alerts", "--rule", "web-tests"], cfg_over=LOGS_DONE,
+                      stub_env={"STUB_DEPLOYED": "harness-core harness-notify harness-estate-alerts"})
+    assert p.returncode != 0 and "--rule web-tests needs the team's" in p.stdout and _writes(calls) == []
+    t = tmp_path / "file"
+    est = t / "tree" / "harness" / "azure" / "estate"
+    real = run.__globals__["_sandbox"]
+    def sandbox(*a, **k):
+        r = real(*a, **k)
+        est.mkdir(parents=True, exist_ok=True)
+        (est / "alerts.bicep").write_text((Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text())
+        (est / "alerts.parameters.json").write_text(json.dumps({"parameters": {
+            "appInsightsId": {"value": "/subscriptions/x/resourceGroups/rg/providers/microsoft.insights/components/ai"},
+            "productionUrls": {"value": [{"name": "site", "url": "https://example.com/"}]}}}))
+        return r
+    run.__globals__["_sandbox"] = sandbox
+    try:
+        p, calls, _ = run(t, ["estate-alerts", "--rule", "web-tests"], cfg_over=LOGS_DONE,
+                          stub_env={"STUB_DEPLOYED": "harness-core harness-notify harness-estate-alerts"})
+    finally:
+        run.__globals__["_sandbox"] = real
+    assert p.returncode == 0, _ok(p)
+    [d] = _deploys(calls, "harness-estate-alerts")
+    assert _params(d)["onlyRules"] == ["web-tests"] and "web-tests: the availability tests" in p.stdout
+    src = (Path(__file__).resolve().parents[2] / "harness" / "azure" / "estate" / "alerts.bicep").read_text()
+    assert src.count("(starterKit || contains(onlyRules, 'web-tests'))") == 2
 
 
 def test_rule_refuses_an_unknown_name_and_a_rule_without_its_source(tmp_path):
@@ -456,7 +497,7 @@ def test_only_rules_selects_the_kit_or_exactly_the_named_rules():
     assert "[for r in rules: if ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules))" in ALERTS
     # The 48-hour silent rules only when named (D7: they left the kit).
     assert "[for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules))" in ALERTS
-    assert ALERTS.count("!empty(appInsightsId) && empty(onlyRules)") == 2       # web tests with the kit only
+    assert ALERTS.count("!empty(appInsightsId) && (starterKit || contains(onlyRules, 'web-tests'))") == 2   # kit, or --rule web-tests
 
 
 def test_w4c_is_an_activity_log_alert_on_the_named_subscription_export():

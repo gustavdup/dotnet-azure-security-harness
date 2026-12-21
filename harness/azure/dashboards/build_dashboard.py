@@ -191,7 +191,7 @@ STATUS_COLOURS = {
     # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
     # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
-    "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow",
+    "BLOCKED": "red", "ERROR": "orange", "PASS with warnings": "yellow", "OTHER BASE": "purple",
     # 3.3.0 (review A1): a first-run record, quiet; never green, never a pass
     "BASELINE": "blue",
 }
@@ -604,7 +604,8 @@ RUNS = f"""{T}
 | summarize arg_max(TimeGenerated, *) by repo, run_id, attempt"""
 
 # Gate: the archive's overall (untrusted: the run built the pull request's code) must agree with
-# the "Final verdict" job's conclusion and the mode from the Actions API; if not, ERROR.
+# the "Final verdict" job's conclusion and the mode from the Actions API; if not, ERROR. OTHER BASE: a
+# "Branch verdict" run (pull request into a HARNESS_GATE_BRANCHES branch), never a required pass.
 PR_RUNS = f"""{T}
 {F_TIME}
 | where RecordType == "pr_run"
@@ -614,7 +615,7 @@ PR_RUNS = f"""{T}
     overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR",
     overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR",
     overall == "PASS" and warnings > 0, "PASS with warnings", overall == "PASS", "PASS", overall == "FAIL", "BLOCKED",
-    overall == "DRAFT", "DRAFT", "ERROR")"""
+    overall == "DRAFT", "DRAFT", overall == "OTHER_BASE", "OTHER BASE", "ERROR")"""
 
 PR_CHECKS = f"""{CHECK_NAMES}
 {T}
@@ -1173,7 +1174,8 @@ HEALTH = [
 # ---------------------------------------------------------------------------------------------- Activity
 
 # Series names and colours of the gate outcome chart.
-GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue")]
+GATE_SERIES = [("PASS", "green"), ("PASS with warnings", "yellow"), ("BLOCKED", "red"), ("ERROR", "orange"), ("DRAFT", "blue"),
+               ("OTHER BASE", "purple")]
 
 ACTIVITY_TILES = [
     stat("Gate runs", f"""{PR_RUNS}
@@ -1182,7 +1184,7 @@ ACTIVITY_TILES = [
          pos(0, 0, 4, 4), "pr-gate runs on pull requests in the time range. Click: those runs.", "Workflow runs",
          warn_at=1_000_000, colour="blue"),
     stat("Blocked runs %", f"""{PR_RUNS}
-| where event == "pull_request" and Gate != "DRAFT"
+| where event == "pull_request" and Gate !in ("DRAFT", "OTHER BASE")
 | summarize Value = round(100.0 * countif(Gate == "BLOCKED") / count(), 0), link_value = take_any({GH}, "/actions/workflows/pr-gate.yml?query=is%3Afailure"))""",
          pos(4, 0, 4, 4), "Share of full pull request gate runs that blocked. Click: failed runs.", "Failed runs",
          warn_at=30, colour="orange", unit="percent"),
@@ -1229,8 +1231,9 @@ ACTIVITY = [
 | summarize Runs = count() by TimeGenerated = bin(started_at, 1d), Gate
 | order by TimeGenerated asc""", pos(0, 4, 14, 8),
               "pr-gate runs on pull requests by day started. PASS with warnings: passed, with gates in warn mode that "
-              "found something. DRAFT: quick checks only, never a pass. ERROR: the gate could not finish, or its archive "
-              "could not be read."),
+              "found something. DRAFT: quick checks only, never a pass. OTHER BASE: the full gate on a pull request into "
+              "a HARNESS_GATE_BRANCHES branch (Branch verdict), never the required check. ERROR: the gate could not "
+              "finish, or its archive could not be read."),
     table("Checks that block most (pull requests)", f"""{PR_CHECKS}
 | where outcome == "BLOCK"
 | summarize Blocks = count(), Runs = dcount(run_id), PRs = dcount(pr_number), Last = max(started_at), repo = take_any(repo) by CheckName, check_id
@@ -1249,7 +1252,8 @@ ACTIVITY = [
 | extend ["Median minutes"] = round(["Median minutes"], 1)
 | order by Minutes desc
 | project Mode, Runs, Minutes, ["Median minutes"], link_run = {RUN_URL}""", pos(14, 12, 10, 8),
-          "draft: quick checks only (3.2.1 draft mode). full: the whole gate. "
+          "draft: quick checks only (3.2.1 draft mode). full: the whole gate. branch: the whole gate on a pull "
+          "request into a HARNESS_GATE_BRANCHES branch (Branch verdict). "
           "Minutes are estimated: each job rounded up to a whole minute. Click a row for the newest run of that mode.",
           links={"Mode": RUN_LINK, "Runs": RUN_LINK}),
     table("Run durations and estimated minutes per workflow", f"""{RUNS}
@@ -1645,7 +1649,7 @@ GLOSSARY = """\
 | **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |
 | **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |
 | **Verdict on head / Review** | A pull request's required "Final verdict" check on its newest commit / its review decision (APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED). |
-| **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |
+| **draft / full / branch** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate / the whole gate on a pull request into a `HARNESS_GATE_BRANCHES` branch ("Branch verdict", shown as OTHER BASE: never the required check). |
 | **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no "Final verdict" or "Draft verdict" job: shown as ERROR, never as a pass. |
 | **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |
 | **Check ids** | PR-: pull request gate. EST-: estate checks (repo nightly and the estate jobs). GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |

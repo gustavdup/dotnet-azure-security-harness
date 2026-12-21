@@ -184,11 +184,11 @@ workflows:
       - { id: EST-04, name: "FortiGate configuration diff",      owner: "[Network owner]",  card: fortigate-change, optional: true,
           title: "Firewall configuration changes", group: "Infrastructure", tool: "FortiGate config diff", internal: false,
           protects: "Unreviewed changes to the FortiGate configuration",
-          turn_on: "In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh estate-reader) Storage Blob Data Reader on that container" }
+          turn_on: "In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh core-reader) Storage Blob Data Reader on that container" }
       - { id: EST-05, name: "Deployed runtime and package hash", owner: "[Dev lead]",       card: unknown-deployment, optional: true,
           title: "Deployed app runtime and package", group: "Infrastructure", tool: "Azure App Service", internal: false,
           protects: "A deployed app that differs from what the pipeline built",
-          turn_on: "In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh estate-reader) needs Reader on each app's resource group" }
+          turn_on: "In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh core-reader) needs Reader on each app's resource group" }
       - { id: EST-08, name: "Entra and Activity Log exports in place (diagnostic settings, workspace, rows arriving)", owner: "[Security owner]", card: log-export-missing, severity: high, optional: true,
           title: "Sign-in and Azure activity logs arriving", group: "Infrastructure", tool: "Azure Monitor diagnostic settings", internal: false,
           protects: "The Entra and Azure activity alerts going quiet because a log export was deleted, redirected or stopped",

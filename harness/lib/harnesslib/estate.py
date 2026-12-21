@@ -979,7 +979,7 @@ def deployed_runtime(cfg: dict, az, gh_get, repos, creds_present: bool) -> Outco
     if not creds_present:
         return Outcome("ERROR", "credentials_missing",
                        detail="enabled, but no Azure login: the estate-azure workflow logs in as the estate reader "
-                              "(AZURE_ESTATE_CLIENT_ID in the harness-estate environment; setup.sh estate-reader)")
+                              "(AZURE_ESTATE_CLIENT_ID in the harness-estate environment; setup.sh core-reader)")
     if not apps:
         return Outcome("ERROR", "no_apps_configured", detail="enabled with an empty apps list")
     listed = {str(r).lower() for r in (repos or [])}
@@ -1349,7 +1349,7 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
     if not creds_present or not _GUID.match(subscription or ""):
         return Outcome("ERROR", "credentials_missing",
                        detail="no Azure login: the estate-azure workflow logs in as the estate reader (AZURE_ESTATE_CLIENT_ID, "
-                              "AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh estate-reader)")
+                              "AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
     try:
         entra_days = int(cfg.get("entra_max_silent_days", 7))
         act_days = int(cfg.get("activity_max_silent_days", 3))

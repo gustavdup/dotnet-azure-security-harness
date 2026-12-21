@@ -69,7 +69,10 @@ def canon_rule(obj: dict) -> dict:
 
 def canon_actiongroup(obj: dict) -> dict:
     p = props(obj)
-    receivers = {k: p.get(k) or [] for k in sorted(p) if k.endswith("Receivers")}
+    # A receiver's status (NotSpecified, Enabled, Disabled) changes when its owner confirms an e-mail
+    # address or unsubscribes, not when someone edits the group: it is left out of the hash.
+    receivers = {k: [{f: v for f, v in r.items() if f != "status"} if isinstance(r, dict) else r for r in p.get(k) or []]
+                 for k in sorted(p) if k.endswith("Receivers")}
     return {"kind": "action group",
             "fields": {"shortName": p.get("groupShortName") or p.get("shortName"), "enabled": p.get("enabled"),
                        "receivers": sha(receivers)}}

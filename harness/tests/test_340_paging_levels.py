@@ -49,16 +49,46 @@ def _cli(*args, routes=CONFIG):
 # ------------------------------------------------------------------------------------------ the file
 
 
-@pytest.mark.parametrize("path", SHIPPED, ids=["config", "template"])
-def test_the_owner_defaults_are_shipped(path):
-    doc = PL.load(path)
+def test_the_owner_defaults_are_shipped_in_the_template():
+    """The defaults are pinned on the template a product repo copies. harness/config/alert-routes.yml is
+    the install's own file: a team changes a level there by a reviewed pull request (3.4.0 S3), so only
+    its validity and completeness are pinned (next test)."""
+    doc = PL.load(TEMPLATE)
     assert PL.problems(doc) == []
     assert PL.levels(doc) == DEFAULTS
     assert all(e["level"] is None for e in doc["not_wake_up"]), "a not_wake_up item is notify without saying so"
 
 
-def test_config_and_template_agree_on_the_levels():
-    assert _yaml_lists(CONFIG.read_text()) == _yaml_lists(TEMPLATE.read_text())
+def test_the_config_file_is_valid_and_lists_every_item_of_the_template():
+    doc = PL.load(CONFIG)
+    assert PL.problems(doc) == []
+    ids = lambda d: {e["id"] for k in PL.LISTS for e in d.get(k) or []}  # noqa: E731
+    assert ids(PL.load(TEMPLATE)) <= ids(doc)
+    assert PL.REQUIRED <= ids(doc)
+
+
+def test_a_typo_or_a_removed_paging_item_fails_the_check(tmp_path):
+    """3.4.0 S3: W-1 renamed W1 used to pass --check and quietly turn its rule into notify."""
+    f = tmp_path / "alert-routes.yml"
+    f.write_text(CONFIG.read_text().replace("  - id: W-1\n", "  - id: W1\n", 1))
+    r = _cli("--check", routes=f)
+    assert r.returncode == 1 and "W1: no Azure rule follows this item" in r.stdout and "W-1 is missing" in r.stdout
+
+
+def test_only_an_item_some_rule_follows_can_be_moved_to_wake_up(tmp_path):
+    f = tmp_path / "alert-routes.yml"
+    base = CONFIG.read_text()
+    # N-5 (role assigned) has a rule: moving it to wake_up at level text works
+    line = next(ln for ln in base.splitlines() if ln.startswith("  - { id: N-5,"))
+    moved = base.replace(line + "\n", "").replace("\nnot_wake_up:", "\n  - id: N-5\n    level: text\n\nnot_wake_up:", 1)
+    f.write_text(moved)
+    assert _cli("--check", routes=f).returncode == 0, _cli("--check", routes=f).stdout
+    assert json.loads(_cli("--json", routes=f).stdout)["N-5"] == "text"
+    # N-7 has no Azure rule (the notify step only): refused, not printed as paging
+    line = next(ln for ln in base.splitlines() if ln.startswith("  - { id: N-7,"))
+    f.write_text(base.replace(line + "\n", "").replace("\nnot_wake_up:", "\n  - id: N-7\n    level: call\n\nnot_wake_up:", 1))
+    r = _cli("--check", routes=f)
+    assert r.returncode == 1 and "N-7: no Azure rule follows this item" in r.stdout
 
 
 @pytest.mark.parametrize("path", SHIPPED, ids=["config", "template"])
@@ -175,10 +205,10 @@ def test_every_paging_rule_follows_an_alert_routes_item_and_status_knows_it():
         want = PL.RULE_ITEMS.get(suffix)
         if item in wake:
             assert want == item, f"{suffix} follows {item}: lib/paging_levels.py RULE_ITEMS must say so (status and live checks)"
-        elif want:
+        elif want and item not in ids:
             assert suffix == "exploited-vulnerability-overdue" and want == "W-6"
         seen_items.add(item)
-        assert item in ids or item in ("missed run", "verdict", "finding", "overdue", "N-5 / N-8"), \
+        assert item in ids or item in ("missed run", "verdict", "finding", "overdue"), \
             f"{suffix}: item {item!r} is not an alert-routes.yml id"
     # the overdue KEV rule follows W-6, the silent W-4c rule its own notify item
     gh = (AZURE / "github" / "alerts.bicep").read_text()
@@ -189,7 +219,13 @@ def test_every_paging_rule_follows_an_alert_routes_item_and_status_knows_it():
     assert "page: true, item: 'W-5'" in est and "page: false, item: 'N-3'" in est
     # every wake-up item but W-5 (web tests) has an Azure rule, and the status map covers all of them
     assert wake - seen_items == {"W-5"}
-    assert set(PL.RULE_ITEMS.values()) == wake
+    assert PL.REQUIRED == wake
+    # every rule that follows an alert-routes.yml id is known to status (a promoted notify item too)
+    for suffix, item in pairs:
+        if item in ids:
+            assert PL.RULE_ITEMS.get(suffix) == item, f"{suffix} follows {item}: add it to RULE_ITEMS"
+    assert PL.RULE_ITEMS["w5-site-down-"] == "W-5" and PL.RULE_ITEMS["n3-exposed-"] == "N-3"
+    assert set(PL.RULE_ITEMS.values()) == {i for _, i in pairs if i in ids} | {"W-5", "N-3"}
 
 
 def test_notify_template_has_a_text_group_with_sms_only_and_the_escalation():
