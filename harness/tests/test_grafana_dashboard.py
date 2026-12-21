@@ -1,6 +1,7 @@
-"""The Grafana dashboards (harness/azure/dashboards): three generated files current, valid, portable;
+"""The Grafana dashboards (harness/azure/dashboards): four generated files current, valid, portable;
 every query passes the offline syntax check and uses only columns that
-harness/azure/core/results.bicep declares; panel ids unique; header links on each."""
+harness/azure/core/results.bicep declares; panel ids unique; header links on each. 3.4.0 (D1): each
+dashboard has a proper name, from setup-questions.json; the Identity row moved to "Azure and Entra"."""
 import importlib.util
 import json
 import re
@@ -16,7 +17,8 @@ spec.loader.exec_module(B)
 
 FILES = {k: GRAFANA / d["file"] for k, d in B.DASHBOARDS.items()}
 DASHES = {k: json.loads(f.read_text(encoding="utf-8")) for k, f in FILES.items()}
-ACTION, HEALTH, ACTIVITY = DASHES["action"], DASHES["health"], DASHES["activity"]
+ACTION, HEALTH, ACTIVITY, AZ_ENTRA = DASHES["action-needed"], DASHES["health"], DASHES["prs-actions"], DASHES["azure-entra"]
+GITHUB = ("action-needed", "health", "prs-actions")   # the three GitHub dashboards (github/dashboards.bicep)
 
 
 def schema_columns() -> set[str]:
@@ -82,11 +84,53 @@ def test_generated_files_are_current():
     assert not (GRAFANA / "dashboard.json").exists(), "the single dashboard.json of 3.3.0 and earlier is replaced"
 
 
-def test_three_dashboards_keep_the_resource_names_and_uids():
-    assert {k: d["uid"] for k, d in DASHES.items()} == {
-        "action": "security-harness-action", "health": "security-harness-health", "activity": "security-harness-activity"}
+def test_the_json_files_are_exactly_the_four_generated_ones():
+    """No file of an old name (dashboard-action.json, dashboard-activity.json) is left behind."""
+    assert sorted(f.name for f in GRAFANA.glob("*.json")) == sorted(
+        ["action-needed.json", "health.json", "prs-actions.json", "azure-entra.json"])
+
+
+def test_four_dashboards_have_proper_names_and_uids():
+    """D1: the displayed title says what the dashboard shows (no generic prefix); uid = the default
+    resource name <DASHBOARD_NAME>-<key>."""
+    assert {k: (d["uid"], d["title"]) for k, d in DASHES.items()} == {
+        "action-needed": ("security-harness-action-needed", "Action needed"),
+        "health": ("security-harness-health", "Harness health"),
+        "prs-actions": ("security-harness-prs-actions", "Pull requests and Actions"),
+        "azure-entra": ("security-harness-azure-entra", "Azure and Entra")}
     for d in DASHES.values():
-        assert len(d["uid"]) <= 30 and d["title"].startswith("Security harness: ")
+        assert len(d["uid"]) <= 30 and "Security harness" not in d["title"]
+        assert d["tags"] == ["security-harness"]
+    assert B.UID == "security-harness-action-needed"
+
+
+def test_dashboards_are_the_ones_setup_questions_defines():
+    """One definition (D13): keys, titles, files, parts and steps come from setup-questions.json."""
+    doc = json.loads((AZURE / "setup-questions.json").read_text(encoding="utf-8"))["dashboards"]
+    assert [d["key"] for d in doc] == list(B.DASHBOARDS)
+    for d in doc:
+        mine = B.DASHBOARDS[d["key"]]
+        assert mine["title"] == d["title"] and f"harness/azure/dashboards/{mine['file']}" == d["file"]
+        assert mine["uid"] == f"security-harness-{d['suffix']}" and mine["part"] == d["part"] and mine["step"] == d["step"]
+        assert FILES[d["key"]].is_file()
+    assert {k for k, d in B.DASHBOARDS.items() if d["part"] == "github"} == set(GITHUB)
+    assert B.DASHBOARDS["azure-entra"]["part"] == "estate"
+
+
+def test_no_link_marker_is_a_prefix_of_another():
+    """Bicep replace() matches substrings: a marker that is a prefix of another would corrupt it
+    (the 3.3.1 marker #harness-dashboard-action inside #harness-dashboard-action-needed)."""
+    markers = [B.link_marker(k) for k in B.DASHBOARDS]
+    assert markers == [f"https://portal.azure.com/#harness-dashboard-{k}" for k in
+                       ("action-needed", "health", "prs-actions", "azure-entra")]
+    for a in markers:
+        for b in markers:
+            assert a == b or not b.startswith(a), (a, b)
+    for f in FILES.values():
+        text = f.read_text(encoding="utf-8")
+        for old in ("#harness-dashboard-action\"", "#harness-dashboard-action)", "#harness-dashboard-activity",
+                    "#harness-dashboard-estate"):
+            assert old not in text, (f.name, old)
 
 
 def test_fits_bicep_load_json_content():
@@ -105,14 +149,34 @@ def test_panel_ids_are_unique(key):
 
 
 @pytest.mark.parametrize("key", list(B.DASHBOARDS))
-def test_header_links_to_the_other_two(key):
+def test_header_links_to_the_other_three(key):
     links = DASHES[key]["links"]
     assert [l["url"] for l in links] == [B.link_marker(k) for k in B.DASHBOARDS if k != key]
+    assert [l["title"] for l in links] == [B.DASHBOARDS[k]["title"] for k in B.DASHBOARDS if k != key]
     nav = DASHES[key]["panels"][0]
     assert nav["type"] == "text" and all(B.link_marker(k) in nav["options"]["content"] for k in B.DASHBOARDS if k != key)
+
+
+def test_github_dashboards_bicep_replaces_all_four_markers():
+    """G2 (github/dashboards.bicep): the three GitHub dashboards link to each other and to Azure and
+    Entra, so the template replaces all four markers, and no old 3.3.1 marker replace is left."""
     bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     for k in B.DASHBOARDS:
         assert f"'{B.link_marker(k)}'" in bicep, k
+    for old in ("'https://portal.azure.com/#harness-dashboard-action'", "'https://portal.azure.com/#harness-dashboard-activity'"):
+        assert old not in bicep, old
+    for k in GITHUB:
+        assert f"loadJsonContent('../dashboards/{B.DASHBOARDS[k]['file']}')" in bicep, k
+    assert B.ESTATE_REPO_MARKER in bicep
+
+
+def test_estate_dashboard_bicep_loads_azure_entra_and_replaces_the_markers():
+    """G3 (estate/dashboard.bicep): loads azure-entra.json and replaces the tenant, subscription and
+    workspace markers and the four link markers."""
+    bicep = (AZURE / "estate" / "dashboard.bicep").read_text(encoding="utf-8")
+    assert "loadJsonContent('../dashboards/azure-entra.json')" in bicep
+    for marker in (B.DEFAULT_TENANT, B.DEFAULT_SUBSCRIPTION, B.DEFAULT_WORKSPACE, *map(B.link_marker, B.DASHBOARDS)):
+        assert f"'{marker}'" in bicep, marker
 
 
 def test_every_query_passes_the_offline_syntax_check():
@@ -177,9 +241,11 @@ def test_variables_present(name):
 
 def test_variables_are_only_those_a_dashboard_uses():
     assert "state" not in {v["name"] for v in ACTIVITY["templating"]["list"]}
-    for d in DASHES.values():
-        names = {v["name"] for v in d["templating"]["list"]}
+    for k in GITHUB:
+        names = {v["name"] for v in DASHES[k]["templating"]["list"]}
         assert {"ds", "sub", "workspace", "repository"} <= names
+    # Azure and Entra reads the workspace and Azure Resource Graph, not one repo's rows
+    assert [v["name"] for v in AZ_ENTRA["templating"]["list"]] == ["ds", "sub", "workspace"]
 
 
 def test_state_defaults_to_open_and_time_range_is_set():
@@ -197,7 +263,6 @@ def test_no_hard_coded_workspace_or_subscription():
         assert not re.search(r"/subscriptions/[0-9a-f]{8}", text, re.I)
         assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", text, re.I)
         assert B.DEFAULT_SUBSCRIPTION in text and B.DEFAULT_WORKSPACE in text
-        assert f"loadJsonContent('../dashboards/{f.name}')" in bicep
 
 
 def test_every_query_goes_through_the_variables():
@@ -218,12 +283,15 @@ def test_layout_glossary_nav_tiles_then_panels_then_rows():
         assert glossary["type"] == "row" and glossary["collapsed"] is True and glossary["panels"][0]["type"] == "text"
         for word in ("PASS", "ERROR", "WARN", "NOT_CONFIGURED", "Acknowledged", "Sev0", "KEV", "GHSA", "EST-", "HX-"):
             assert word in glossary["panels"][0]["options"]["content"], word
-        stats = [p for p in top if p["type"] == "stat" and p["title"] != "Missing columns"]
-        assert len(stats) == 6 and len({p["gridPos"]["y"] for p in stats}) == 1, key
+        first_row = next(i for i, p in enumerate(top) if p["type"] == "row")
+        stats = [p for p in top[:first_row] if p["type"] == "stat" and p["title"] != "Missing columns"]
+        assert len(stats) == (4 if key == "azure-entra" else 6) and len({p["gridPos"]["y"] for p in stats}) == 1, key
     assert [p["title"] for p in ACTION["panels"] if p["type"] == "row"] == [
-        "Advisories", "Identity (Azure alerts)", "What the words mean"]
+        "Advisories", "Azure and Entra", "What the words mean"]
     assert [p["title"] for p in HEALTH["panels"] if p["type"] == "row"] == ["Versions and updates", "What the words mean"]
     assert [p["title"] for p in ACTIVITY["panels"] if p["type"] == "row"] == ["What the words mean"]
+    assert [p["title"] for p in AZ_ENTRA["panels"] if p["type"] == "row"] == [
+        "Azure alerts", "Entra and control plane", "Log exports", "VPN sign-ins", "What the words mean"]
 
 
 def test_no_plain_panel_follows_a_collapsed_row_without_another_row_between():
@@ -265,7 +333,7 @@ def test_roadmap_panels_are_where_the_roadmap_puts_them():
     titles = {k: {p["title"] for p in panels_of(d)} for k, d in DASHES.items()}
     assert {"Open page alerts", "Main blocked", "Overdue alerts", "Open critical and high Dependabot alerts",
             "Failed Dependabot security updates",
-            "Dependabot security pull requests waiting for approval", "Suppressions expiring in 14 days"} <= titles["action"]
+            "Dependabot security pull requests waiting for approval", "Suppressions expiring in 14 days"} <= titles["action-needed"]
     assert {"Heartbeat: latest run and last success per workflow and repo", "Checks in ERROR (latest run)",
             "Delivery failures (7 days)", "Harness version per repo", "Update jobs (Dependabot must run every week)",
             "Reader tokens (expiry)", "Settings drift (GH-BASELINE)",
@@ -274,7 +342,12 @@ def test_roadmap_panels_are_where_the_roadmap_puts_them():
     assert {"Pull request gate outcomes per day", "Checks that block most (pull requests)",
             "Warnings per check over time (pull requests)", "Run durations and estimated minutes per workflow",
             "Minutes by gate mode (pull requests)", "Dependabot pull requests opened and merged",
-            "Gate minutes (30d)"} <= titles["activity"]
+            "Gate minutes (30d)"} <= titles["prs-actions"]
+    assert {"Azure alerts per rule (30 days)", "Entra changes on the alert list (AuditLogs)",
+            "Control-plane changes (AzureActivity)", "Escalation steps (escalation Logic App)",
+            "Log export check (EST-08)", "Log tables: newest row", "W-4c: Activity Log export watch",
+            "VPN sign-ins per day by result", "VPN sign-ins by country", "Top failing VPN users",
+            "Top failing VPN addresses", "Firewall administrator logins", "VPN log source: newest row"} <= titles["azure-entra"]
 
 
 def test_snapshot_panels_read_the_newest_complete_collection():
@@ -388,38 +461,9 @@ def test_heartbeat_takes_result_from_the_latest_run_per_repo():
     assert 'LastSuccess = maxif(TimeGenerated, Overall == "PASS")' in q
 
 
-# ---------------------------------------------------------------------------------------------- setup.sh
-
-def test_setup_dry_run_plans_three_dashboards(tmp_path):
-    from test_layout import _deploys, _setup
-    p, calls, _ = _setup(tmp_path, "--dry-run")
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert '"security-harness-action", "security-harness-health", "security-harness-activity"' in p.stdout  # 3.3.1, item 4
-    assert not _deploys(calls)
-    p, calls, _ = _setup(tmp_path, "--only", "dashboard", "--dry-run")
-    assert p.returncode == 0 and "security-harness-health and security-harness-activity" in p.stdout
-    assert not _deploys(calls)
-
-
-def test_setup_only_dashboard_deploys_all_three_and_prints_their_urls(tmp_path):
-    from test_layout import _deploys, _setup
-    p, calls, _ = _setup(tmp_path, "--only", "dashboard")
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert ("dashboardName=security-harness-action healthDashboardName=security-harness-health "
-            "activityDashboardName=security-harness-activity") in calls
-    for name in ("security-harness-action", "security-harness-health", "security-harness-activity"):
-        assert f"/providers/Microsoft.Dashboard/dashboards/{name}\n" in p.stdout, name
-
-
-def test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names(tmp_path):
-    from test_layout import _deploys, _setup
-    p, calls, _ = _setup(tmp_path, "--dry-run", extra="DASHBOARD_NAME='a-dashboard-name-of-25-ch'\n")
-    assert p.returncode != 0 and "over 30 characters" in p.stderr and not _deploys(calls)
-
-
-def test_setup_teardown_selects_all_three_dashboards():
-    text = (AZURE / "setup.sh").read_text(encoding="utf-8")
-    assert '(n == dash || n == dash_h || n == dash_a) && t == "microsoft.dashboard/dashboards"' in text
+# setup.sh: deploying, naming and tearing down the dashboards is tested with the steps that do it
+# (github-dashboards and estate-dashboard: test_340_steps.py, test_340_estate.py; teardown:
+# test_340_teardown.py). The 3.3.1 tests of --only dashboard went with that flag.
 
 
 # ---------------------------------------------------------------------------------------------- GH-ACCESS (lane 5 rows)
@@ -573,7 +617,7 @@ def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscriptio
     bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
     assert "'harness-default-tenant', tenantId" in bicep and bicep.count("'harness-default-tenant'") == 3
     # an alert row links to its own alert (the alert id), a rule row to its rule
-    arg = by_title(ACTION, "Azure identity and control-plane alerts (30 days)")
+    arg = by_title(AZ_ENTRA, "Azure alerts per rule (30 days)")
     q = arg["targets"][0]["azureResourceGraph"]["query"]
     assert f'strcat("{B.AZURE_RESOURCE}", id)' in q
     for d in DASHES.values():
@@ -581,12 +625,18 @@ def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscriptio
         assert "#@/" not in raw and "/eventlogs" not in raw
 
 
-def test_dashboard_resource_names_match_the_dashboard_files():
-    assert B.DASHBOARDS["action"]["uid"] == "security-harness-action" and B.UID == "security-harness-action"
+def test_github_dashboard_resource_names_match_the_dashboard_files():
+    """G2: the Bicep parameter defaults are the uids (naming-340 section 3)."""
     bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
-    assert "param dashboardName string = 'security-harness-action'" in bicep
+    assert "param actionNeededDashboardName string = 'security-harness-action-needed'" in bicep
     assert "param healthDashboardName string = 'security-harness-health'" in bicep
-    assert "param activityDashboardName string = 'security-harness-activity'" in bicep
+    assert "param prsActionsDashboardName string = 'security-harness-prs-actions'" in bicep
+
+
+def test_estate_dashboard_resource_name_matches_the_dashboard_file():
+    """G3: the Bicep parameter default is the uid (naming-340 section 3)."""
+    estate = (AZURE / "estate" / "dashboard.bicep").read_text(encoding="utf-8")
+    assert "param azureEntraDashboardName string = 'security-harness-azure-entra'" in estate
 
 
 def test_collectors_failing_counts_a_repo_with_check_rows_and_no_collector_marker():
@@ -612,13 +662,166 @@ def test_panels_that_had_no_designed_link_now_link():
     assert {"Severity", "Matches"} <= linked(ACTION, "Matches by severity")
     assert {"Component", "Matches", "Critical", "High", "Advisories"} <= linked(ACTION, "Matches by component (all severities)")
     assert {"Mode", "Runs"} <= linked(ACTIVITY, "Minutes by gate mode (pull requests)")
+    assert {"Rule", "Last fired", "State"} <= linked(AZ_ENTRA, "Azure alerts per rule (30 days)")
 
 
 def test_panel_queries_checks_link_columns_against_the_returned_columns():
     spec = importlib.util.spec_from_file_location("panel_queries", AZURE.parent / "validate" / "live" / "panel_queries.py")
     pq = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pq)
-    need = pq.link_panels(FILES["action"])
+    need = pq.link_panels(FILES["action-needed"])
     assert need["Matches by component (all severities)"] >= {"Component", "link_advisory"}
     assert "Source" not in need["Open alerts (pages first)"]
     assert pq.plain("where x == '$sub'", 7, "SUB") == "where x == 'SUB'"
+
+
+# ---------------------------------------------------------------------------------------------- 3.4.0: Azure and Entra (D1)
+
+def _q(panel: dict) -> str:
+    t = panel["targets"][0]
+    return (t.get("azureLogAnalytics") or t.get("azureResourceGraph"))["query"]
+
+
+def test_the_identity_row_moved_to_azure_and_entra_and_action_needed_links_there():
+    moved = {"Azure alerts per rule (30 days)", "Entra changes on the alert list (AuditLogs)",
+             "Control-plane changes (AzureActivity)", "Escalation steps (escalation Logic App)"}
+    for k in GITHUB:
+        titles = {p["title"] for p in panels_of(DASHES[k])}
+        assert not moved & titles and "Azure identity and control-plane alerts (30 days)" not in titles, k
+        raw = json.dumps(DASHES[k])
+        assert "AuditLogs" not in raw and "AzureActivity" not in raw and "HarnessSignin" not in raw, k
+    assert moved <= {p["title"] for p in panels_of(AZ_ENTRA)}
+    row = [p for p in ACTION["panels"] if p["type"] != "row"]
+    link = by_title(ACTION, "Azure and Entra dashboard")
+    assert link["type"] == "text" and f"({B.link_marker('azure-entra')})" in link["options"]["content"]
+    assert "setup.sh estate-dashboard" in link["options"]["content"]
+    # Open Azure pages stay visible on Action needed even without the Azure and Entra part.
+    tile = by_title(ACTION, "Azure alerts still new")
+    assert tile["type"] == "stat" and "azureResourceGraph" in tile["targets"][0] and link in row
+
+
+def test_azure_alert_panels_read_every_kind_of_harness_rule():
+    """W-4c is an Activity Log alert (group V), the escalation alerts are metric alerts: a regex that
+    only reads /scheduledqueryrules/ would drop their firings."""
+    assert '/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$", 2, RuleId)' in B.HARNESS_ALERTS
+    for title in ("Azure alerts per rule (30 days)", "Azure alerts still new"):
+        assert B.alerts_of(B.ESTATE_PARTS) in _q(by_title(AZ_ENTRA, title)), title
+        assert by_title(AZ_ENTRA, title)["targets"][0]["subscriptions"] == ["$sub"]
+    # Action needed counts every harness rule, whatever its part
+    action = _q(by_title(ACTION, "Azure alerts still new"))
+    assert B.HARNESS_ALERTS in action and "harness-part" not in action
+    assert 'where State == "New"' in _q(by_title(AZ_ENTRA, "Azure alerts still new"))
+
+
+def test_w4c_panel_shows_the_activity_log_alert_and_says_when_it_is_missing():
+    p = by_title(AZ_ENTRA, "W-4c: Activity Log export watch")
+    q = _q(p)
+    assert q.startswith("resources\n") and '"microsoft.insights/activitylogalerts" and name contains "-w4c-"' in q
+    assert 'iff(tobool(properties.enabled), "Enabled", "Disabled")' in q and "diagnosticSettings/" in q
+    assert p["fieldConfig"]["defaults"]["noValue"] == "W-4c not set up: run harness/azure/setup.sh estate-alerts"
+    assert B.STATUS_COLOURS["Enabled"] == "green" and B.STATUS_COLOURS["Disabled"] == "red"
+    assert "w4c-activity-export-changed" in json.loads((AZURE / "setup-questions.json").read_text())["rules"]["estate"]
+
+
+def test_log_export_panels_read_est08_and_the_log_tables_themselves():
+    est = _q(by_title(AZ_ENTRA, "Log export check (EST-08)"))
+    assert 'RecordType == "check" and check_id == "EST-08"' in est and f"ago({B.STATE_DAYS}d)" in est
+    assert f'print reason = "{B.EST08_NONE}" | where toscalar(r | count) == 0' in est
+    tile = _q(by_title(AZ_ENTRA, "Log exports not OK (EST-08)"))
+    assert 'countif(outcome !in ("PASS", "BASELINE"))' in tile
+    newest = _q(by_title(AZ_ENTRA, "Log tables: newest row"))
+    # a table that is not in the workspace (its export never set up) must not fail the panel
+    assert "union isfuzzy=true" in newest
+    # a fuzzy union with no table that resolves still fails: an empty typed leg always does
+    assert f"union isfuzzy=true\n    {B.LOG_EMPTY}," in newest and B.LOG_EMPTY == "(datatable(Last: datetime, Table: string) [])"
+    for table, _, hours in B.LOG_TABLES:
+        assert f'({table} | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated) | extend Table = "{table}")' in newest
+    assert {t for t, _, h in B.LOG_TABLES if h == 48} == {"AuditLogs", "AzureActivity"}
+    assert B.LOG_NEWEST in _q(by_title(AZ_ENTRA, "Log tables silent"))
+
+
+VPN_TITLES = ("VPN sign-ins per day by result", "VPN log source: newest row", "VPN sign-ins by country",
+              "Top failing VPN users", "Top failing VPN addresses", "Firewall administrator logins", "VPN sign-in failures")
+
+
+def test_vpn_panels_read_only_the_signin_function_and_its_columns():
+    """G8 contract: every VPN panel reads HarnessSignin() (12 columns), never a log table, so
+    VPN_LOG_SOURCE can change under them."""
+    assert B.VPN_COLUMNS == ("TimeGenerated", "User", "SrcIp", "Country", "Result", "Reason", "Device", "IsAdmin",
+                             "Service", "Source", "DeviceTrust", "Ingested")
+    fn = AZURE / "estate" / "vpn-function.bicep"
+    if fn.exists():   # G8's file, on the branch once G8 merges
+        text = fn.read_text(encoding="utf-8")
+        assert all(c in text for c in B.VPN_COLUMNS) and "'HarnessSignin'" in text
+    words = KQL_WORDS | {"HarnessSignin", "r", "bin", "heartbeat", "success", "failure"}
+    for title in VPN_TITLES:
+        q = _q(by_title(AZ_ENTRA, title))
+        assert "HarnessSignin()" in q, title
+        for table in ("SigninLogs", "Syslog", "CommonSecurityLog", "HarnessResults_CL"):
+            assert table not in q, (title, table)
+        extra = column_refs(q) - set(B.VPN_COLUMNS) - words - {"Value", "link_value", "Rows", "SignIns", "Failures", "Users",
+                                                                "Last", "Hours", "Address"}
+        assert not extra, (title, extra)
+    sign_ins = [t for t in VPN_TITLES if t not in ("VPN log source: newest row", "Firewall administrator logins")]
+    for title in sign_ins:
+        assert 'Service != "heartbeat"' in _q(by_title(AZ_ENTRA, title)), title
+    assert 'Service == "firewall-admin"' in _q(by_title(AZ_ENTRA, "Firewall administrator logins"))
+
+
+def test_vpn_panels_say_the_kit_is_not_installed_when_the_function_has_no_rows():
+    """estate-dashboard deploys HarnessSignin() as a stub with no rows: each VPN table then shows one
+    row with the text (in its first column), the chart and the tile a grey text, never a bare 'No data'
+    or a green 0. A kit that is installed but has no failures shows an empty table instead."""
+    assert B.VPN_NONE.startswith("VPN kit not installed") and "harness/azure/estate/VPN.md" in B.VPN_NONE
+    for title in VPN_TITLES:
+        p = by_title(AZ_ENTRA, title)
+        q = _q(p)
+        if p["type"] == "table":
+            first = re.search(r"\| union \(print (\w+) = \"([^\"]+)\" \| where (.*) == 0\)", q)
+            assert first and first.group(2) == B.VPN_NONE and first.group(3) == B.VPN_ANY, title
+            cols = output_columns(q)
+            shown = [c for c in cols if not c.startswith("link_")]
+            assert first.group(1) in cols or "Address" in cols, (title, shown)
+        elif p["type"] == "timeseries":
+            assert p["fieldConfig"]["defaults"]["noValue"] == B.VPN_NONE
+        else:
+            assert p["fieldConfig"]["defaults"]["noValue"] == "no VPN data" and "| where Rows > 0" in q
+    assert B.VPN_ANY == "toscalar(HarnessSignin() | where TimeGenerated > ago(30d) | count)"
+    assert {"success": "green", "failure": "red", "interrupted": "orange"}.items() <= dict(B.VPN_SERIES).items()
+
+
+def test_azure_and_entra_is_part_estate_and_reads_no_repo_variable():
+    assert B.DASHBOARDS["azure-entra"]["step"] == "estate-dashboard"
+    assert "$repository" not in json.dumps(AZ_ENTRA) and "$workflow" not in json.dumps(AZ_ENTRA)
+    assert AZ_ENTRA["description"].startswith("Azure and Entra: ")
+
+
+def test_harness_health_lists_who_last_changed_the_harness_resources():
+    """D9 (G2's spec): a Resource Graph table of the core and GitHub parts' resources and their last change."""
+    p = by_title(HEALTH, "Harness resources: last change")
+    q = _q(p)
+    assert q.startswith("resources\n") and 'tostring(tags["harness-part"]) in ("core", "github")' in q
+    assert "systemData.lastModifiedBy" in q and "systemData.lastModifiedAt" in q and "estate" not in q
+    assert p["targets"][0]["subscriptions"] == ["$sub"]
+    assert "--overwrite-drift" in p["description"]
+
+
+def test_harness_owned_alerts_are_on_harness_health_and_estate_alerts_on_azure_and_entra():
+    """W-4, the missed-run rules and the paging-health alerts are harness-owned (parts core and github):
+    they must be fully visible without the Azure and Entra part. The split is by the rule's tag
+    harness-part, read from Resource Graph resources (an alert carries no tag of its own)."""
+    assert B.HARNESS_PARTS == ("core", "github") and B.ESTATE_PARTS == ("estate",)
+    health = by_title(HEALTH, "Harness Azure alerts (core and GitHub rules, 30 d)")
+    q = _q(health)
+    assert B.alerts_of(B.HARNESS_PARTS) in q and 'tostring(tags["harness-part"]) in ("core", "github")' in q
+    assert "| join kind=inner (resources" in q and "on RuleKey" in q and "RuleKey = tolower(id)" in q
+    for t in B.ALERT_RULE_TYPES:
+        assert f'"{t}"' in q, t
+    for word in ("W-4", "missed runs", "estate jobs", "page not acknowledged"):
+        assert word in health["description"], word
+    assert health["targets"][0]["subscriptions"] == ["$sub"] and "Part" in output_columns(q)
+    estate = _q(by_title(AZ_ENTRA, "Azure alerts per rule (30 days)"))
+    assert 'tostring(tags["harness-part"]) in ("estate")' in estate and '"core"' not in estate
+    # the rule lists are per part: core and github here, estate, estate_on_request and vpn on Azure and Entra
+    rules = json.loads((AZURE / "setup-questions.json").read_text())["rules"]
+    assert {"core", "github", "estate", "estate_on_request", "vpn"} == set(rules)
