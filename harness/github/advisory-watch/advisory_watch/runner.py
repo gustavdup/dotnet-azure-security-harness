@@ -58,10 +58,11 @@ class RunOptions:
     # never moves when the dedup state is not saved (a delivery failed). Default: tracked.json next
     # to the state file; the workflow keeps it in its own cache entry.
     tracked_file: Path | None = None
-    # 3.3.1 (K2): True when this repo tracks the estate components (scope: estate in the manifest):
-    # the estate owner repo (config.yml estate_owner_repo, default the harness repo; cli.py decides).
-    # A repo that is not the owner still alerts KEV and paging matches on them, nothing else.
-    estate_owner: bool = True
+    # 3.4.0: which manifest components this run watches (cli --scope). "repo": scope: repo only (each
+    # repo's advisory-watch.yml); "estate": scope: estate only (the harness repo's estate-watch.yml,
+    # once for the estate); "all": every component (local runs). An out-of-scope component is never
+    # matched, KEV included, and its tracked items are resolved once and dropped.
+    scope: str = "all"
 
 
 def _log(msg: str) -> None:
@@ -154,17 +155,45 @@ def _escalation_span(t: dict) -> timedelta:
     return span if span > timedelta(0) else timedelta(hours=24)
 
 
-def _retire_reason(t: dict, comp: Component | None, estate_owner: bool) -> str | None:
-    """Why a tracked item is no longer this repo's to track (3.3.1, K2), or None. KEV items stay."""
+ESTATE_WATCH = "the harness repo's estate watch (estate-watch.yml)"
+REPO_WATCH = "each repo's own advisory watch (--scope repo)"
+
+
+def in_scope(comp: Component, scope: str) -> bool:
+    return scope == "all" or comp.scope == scope
+
+
+def _retire_reason(t: dict, comp: Component | None, scope: str) -> str | None:
+    """Why a tracked item is no longer this watch's to track (3.3.1 K2, 3.4.0 scope), or None.
+    An out-of-scope component's item is retired even when KEV: the other watch alerts it once."""
     if comp is None:
         return f"component {t.get('component_id')} is no longer in the stack manifest"
+    if not in_scope(comp, scope):
+        if comp.scope == "estate":
+            return f"{comp.id} is an estate component, tracked once for the estate by {ESTATE_WATCH}"
+        return f"{comp.id} is a repo component, tracked by {REPO_WATCH}"
     if t.get("kev"):
         return None
-    if comp.scope == "estate" and not estate_owner:
-        return f"{comp.id} is an estate component, tracked by the estate owner repo (config.yml estate_owner_repo)"
     if comp.managed_by == "vendor" and t.get("customer_action") is not True:
         return f"{comp.id} is run and patched by the vendor (managed_by: vendor) and the advisory asks no customer action"
     return None
+
+
+def _scope_note(scope: str, skipped: list[str]) -> None:
+    """One line naming the components this scope leaves to the other watch: stderr and, in a workflow
+    run, the job summary (plan 8.3: nothing has to be edited in a product repo's manifest)."""
+    other = ESTATE_WATCH if scope == "repo" else REPO_WATCH
+    kind = "estate" if scope == "repo" else "repo"
+    line = (f"Advisory watch --scope {scope}: {len(skipped)} {kind} component(s) not watched here "
+            f"({', '.join(skipped)}); {other} tracks them.")
+    _log(line)
+    path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if path:
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError as exc:
+            _log(f"job summary not written: {exc}")
 
 
 def _deliver(sinks: list[Sink], p: dict, route: str) -> str:
@@ -197,6 +226,12 @@ def run(
 ) -> tuple[int, dict]:
     write_result_file(opts.result_file, check_id=opts.check_id, status="ERROR", reason="check_started", passed=0, total=0, new_findings=0)
     now = now or datetime.now(timezone.utc)
+    # 3.4.0: the full manifest stays for retiring tracked items; only in-scope components are matched.
+    all_components = components
+    components = [c for c in all_components if in_scope(c, opts.scope)]
+    out_of_scope = [c.id for c in all_components if not in_scope(c, opts.scope)]
+    if out_of_scope:
+        _scope_note(opts.scope, out_of_scope)
     run_url = P.run_url_from_env()
     check = opts.check_id
 
@@ -216,12 +251,12 @@ def run(
 
     alerts: list[tuple[dict, str, str]] = []  # (payload, route, feed_id)
     statuses: list[dict] = []
-    summary: dict = {"check_id": check, "baseline": opts.baseline or auto_baseline_all, "feeds": {}, "alerts": 0, "pages": 0}
+    summary: dict = {"check_id": check, "baseline": opts.baseline or auto_baseline_all, "feeds": {}, "alerts": 0, "pages": 0,
+                     "scope": opts.scope, "out_of_scope": out_of_scope}
     any_error = False
 
     absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
     informational: list[str] = []   # "<feed> <advisory> <component>" listed as informational (K2)
-    not_owned: list[str] = []       # estate matches left to the estate owner repo (K2)
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
     cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
     kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
@@ -244,10 +279,6 @@ def run(
         review I10); KEV and paging matches are never absorbed (I5)."""
         key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
         page, rule = should_page(m, rules)
-        if m.component.scope == "estate" and not opts.estate_owner and not page and not m.advisory.kev:
-            # K2: tracked once, by the estate owner repo. KEV and paging matches still alert here.
-            not_owned.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
-            return None
         info = not page and is_informational(m)
         level = "page" if page else "info" if info else ("high" if m.confidence == "high" else "low")
         levels = state.feed(feed_id).setdefault("levels", {})
@@ -295,7 +326,7 @@ def run(
         alerts.append((p, "page" if page else "teams", feed_id))
         return "new"
 
-    for feed_id, cfg in opts.feeds.items():
+    for feed_id, cfg in (opts.feeds.items() if components else ()):
         if opts.only_feeds and feed_id not in opts.only_feeds:
             continue
         if not cfg.get("enabled", False):
@@ -427,7 +458,7 @@ def run(
     # A baseline run names what it absorbed, and a lost state also says what it could not compare.
     error_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "ERROR")
     summary["baseline_absorbed"] = list(absorbed)
-    if state_reset_reason or absorbed or opts.baseline:
+    if components and (state_reset_reason or absorbed or opts.baseline):   # empty scope: nothing was compared
         shown: list[str] = []
         for item in absorbed[:NAMED_MAX]:
             if sum(len(x) + 2 for x in shown) + len(item) > NAMED_CHARS:
@@ -457,7 +488,7 @@ def run(
             (
                 _status_payload(
                     check, "state", "BASELINE" if quiet else "ERROR", "info" if quiet else rules.error_escalation_severity, title,
-                    f"{lead} {what}{kev_note} Review the absorbed matches (run archive: advisory-watch-summary.json, "
+                    f"{lead} {what}{kev_note} Review the absorbed matches (run archive: {check}-summary.json, "
                     "baseline_absorbed).",
                     run_url, "notice:state-reset" if state_reset_reason else "notice:baseline",
                 ),
@@ -498,15 +529,15 @@ def run(
     # its decision holds; once the decision expires or is removed (3.3.1, W3) it is Open again with a
     # new due, so a decision made against one version never closes the item for good.
     items = []
-    by_comp = {c.id: c for c in components}
+    by_comp = {c.id: c for c in all_components}
     retired: list[str] = []
     for key, t in sorted(tracked.items()):
         dec = opts.decisions.get((t["advisory_id"], t["component_id"]))
-        why = _retire_reason(t, by_comp.get(t.get("component_id")), opts.estate_owner)
+        why = _retire_reason(t, by_comp.get(t.get("component_id")), opts.scope)
         if why:
             # K2: an item this repo no longer tracks is sent once as Resolved (same dedup_key and due,
             # so the overdue rule sees the newer row) and dropped. Nothing re-opens it here: the match
-            # is now informational, the estate owner's, or gone from the manifest.
+            # is now informational, the other watch's (3.4.0 scope), or gone from the manifest.
             del tracked[key]
             retired.append(key)
             if not t.get("decided"):
@@ -533,7 +564,6 @@ def run(
             tracked[item["dedup_key"]]["decided"] = True
     summary["retired_items"] = retired
     summary["informational"] = informational
-    summary["estate_not_owned"] = not_owned
     summary["open_items"] = sum(1 for i in items if i["state"] == "Open")
     summary["resolved_items"] = sum(1 for i in items if i["state"] == "Resolved")
     if opts.open_items_file is not None:
@@ -556,6 +586,15 @@ def run(
     total = len([f for f in summary["feeds"].values() if f["status"] not in ("SKIPPED_CADENCE", "NOT_CONFIGURED")])
     passed = len([f for f in summary["feeds"].values() if f["status"] in ("PASS", "FAIL")])
     # A baseline of any kind is never a pass (it absorbed, or was asked to absorb, without alerting).
+    if not components:
+        # 3.4.0: nothing in this scope (an estate watch with no estate component, a repo that lists
+        # only estate components): no feed was read. Not configured, never a pass; items were retired.
+        summary["overall"] = "NOT_CONFIGURED"
+        detail = (f"no scope: {opts.scope} component in the stack manifest" if opts.scope != "all"
+                  else "the stack manifest has no component")
+        write_result_file(opts.result_file, check_id=check, status="NOT_RUN", reason="not_configured", passed=0, total=0,
+                          new_findings=0, detail=detail)
+        return (EXIT_ERROR if delivery_failed else EXIT_OK), summary
     baseline_reason = ("state_reset" if state_reset_reason else "baseline_run" if opts.baseline
                        else "baseline_absorbed" if absorbed else None)
     if any_error or delivery_failed or baseline_reason in ("state_reset", "baseline_run") or total == 0:
