@@ -1468,11 +1468,15 @@ repo `OWNER/APP`, cloned side by side.
 ### Local secret hook
 
 A Git pre-commit hook that runs Gitleaks on the staged changes, with the same rules as PR-04. A
-secret caught there never leaves the machine, so it never needs rotating. It is a convenience: the
-pull request gate stays the enforcement, and the hook never blocks when Gitleaks is missing or
-fails (it prints how to install it and lets the commit through).
+secret caught there never leaves the machine, so it never needs rotating. Since 3.4.0 it is part of
+every repo's onboarding: `repo-baseline init` writes it (SETUP-GUIDE 1.12; `--no-hooks` leaves it
+out), and `repo-baseline verify` shows whether `.githooks/pre-commit` is on the default branch
+(`local.githooks`, information only, never a failure). It never blocks anyone: the pull request
+gate stays the enforcement, the hook lets the commit through when Gitleaks is missing or fails (it
+prints how to install it), `--no-verify` skips it, and a clone with its own hook or
+`core.hooksPath` is left alone.
 
-- **Install** from the release tree, like `repo-baseline init`:
+- **Install**: `repo-baseline init` runs this for you; on its own, from the release tree:
   ```sh
   ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
   ```

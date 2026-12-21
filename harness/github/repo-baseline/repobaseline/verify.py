@@ -451,6 +451,9 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
         else:
             rows.append(Row(f"variables.{name}", ERROR, w))
 
+    # Local secret hook (3.4.0): informational, never a failure -----------------------
+    rows.append(githooks_row(runner, base, ctx.default_branch))
+
     # Labels (configured plus .github/dependabot.yml) ------------------------------
     if cfg["labels"]["required"]:
         r = runner.get(f"{base}/labels?per_page=100")
@@ -731,6 +734,23 @@ def run_verify(cfg: dict, owner: str, repo: str, runner) -> tuple[list[Row], Con
     return rows, ctx
 
 
+GITHOOKS_HOOK = ".githooks/pre-commit"
+
+
+def githooks_row(runner, base: str, default_branch: str) -> Row:
+    """3.4.0: is the local secret hook (.githooks/pre-commit, repo-baseline init writes it) on the
+    default branch? Informational only: PASS when it is there, NOT_CONFIGURED otherwise (absent or
+    unreadable), never FAIL or ERROR. The hook itself never blocks a commit without Gitleaks."""
+    r = runner.get(f"{base}/contents/{GITHOOKS_HOOK}?ref={default_branch}")
+    if 200 <= r.status < 300:
+        return Row("local.githooks", PASS, f"{GITHOOKS_HOOK} on {default_branch}: the local secret hook is "
+                                           "offered to every clone (developers need Gitleaks 8.19+)")
+    why = "not on the default branch" if r.status == 404 else f"could not be read (HTTP {r.status})"
+    return Row("local.githooks", NOT_CONFIGURED, f"{GITHOOKS_HOOK} {why}: run repo-baseline init (or "
+                                                 "harness/bin/install-hooks.sh --target . --msbuild) and commit .githooks/")
+
+
+# Where GitHub looks for CODEOWNERS, in its order (the first one found is used).
 # Where GitHub looks for CODEOWNERS, in its order (the first one found is used).
 CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 # A file under /.github/ that every gate change touches: a workflow (the caller, the gate itself, or a
