@@ -43,7 +43,7 @@ def run_step(tmp_path, step: dict, env: dict) -> tuple[int, dict]:
 
 
 def watch_gate(tmp_path, **env):
-    return run_step(tmp_path, _step("advisory-watch.yml", "watch", sid="gate"), env)[1]
+    return run_step(tmp_path, _step("repo-watch.yml", "watch", sid="gate"), env)[1]
 
 
 # --------------------------------------------------------------------------- watch gate
@@ -71,12 +71,12 @@ def test_watch_heartbeat_only_when_the_watch_and_notify_ran(tmp_path, watch, not
 
 
 def test_watch_steps_use_the_gate():
-    hb = _step("advisory-watch.yml", "watch", name="Heartbeat (only when the watch and notify ran)")
-    save = _step("advisory-watch.yml", "watch", name="Save watch state")
-    names = [s.get("id") or s.get("name") for s in _steps("advisory-watch.yml", "watch")]
+    hb = _step("repo-watch.yml", "watch", name="Heartbeat (only when the watch and notify ran)")
+    save = _step("repo-watch.yml", "watch", name="Save watch state")
+    names = [s.get("id") or s.get("name") for s in _steps("repo-watch.yml", "watch")]
     assert names.index("notify") < names.index("gate") < names.index(hb["name"]) < names.index("Save watch state")
     assert "steps.gate.outputs.alive == 'true'" in hb["if"] and save["if"] == "always() && steps.gate.outputs.save == 'true'"
-    assert _step("advisory-watch.yml", "watch", sid="gate")["if"] == "always()"
+    assert _step("repo-watch.yml", "watch", sid="gate")["if"] == "always()"
 
 
 # --------------------------------------------------------------------------- watch Result step
@@ -100,7 +100,7 @@ def test_watch_result_step(tmp_path, watch, verdict, verdict_file, notify, az, r
     if verdict_file:
         (tmp_path / "harness-out" / "archive").mkdir(parents=True)
         (tmp_path / "harness-out" / "archive" / "verdict.json").write_text("{}", encoding="utf-8")
-    code, _ = run_step(tmp_path, _step("advisory-watch.yml", "watch", name="Result"),
+    code, _ = run_step(tmp_path, _step("repo-watch.yml", "watch", name="Result"),
                        {"WATCH_EXIT": watch, "VERDICT_EXIT": verdict, "NOTIFY": notify, "AZ_TOKEN": az})
     assert (code != 0) == red
 
@@ -119,9 +119,9 @@ def test_nightly_heartbeat_only_when_the_checks_and_notify_ran(tmp_path, verdict
     if verdict_file:
         (tmp_path / "harness-out" / "archive").mkdir(parents=True)
         (tmp_path / "harness-out" / "archive" / "verdict.json").write_text("{}", encoding="utf-8")
-    _, kv = run_step(tmp_path, _step("nightly-estate.yml", "estate", sid="gate"), {"VERDICT_EXIT": verdict, "NOTIFY": notify})
+    _, kv = run_step(tmp_path, _step("repo-nightly.yml", "estate", sid="gate"), {"VERDICT_EXIT": verdict, "NOTIFY": notify})
     assert kv["alive"] == alive
-    hb = next(s for s in _steps("nightly-estate.yml", "estate") if str(s.get("name", "")).startswith("Heartbeat"))
+    hb = next(s for s in _steps("repo-nightly.yml", "estate") if str(s.get("name", "")).startswith("Heartbeat"))
     assert "steps.gate.outputs.alive == 'true'" in hb["if"]
 
 
@@ -132,14 +132,14 @@ def _pulls_image(job: dict) -> bool:
     return any('docker pull -q "$HARNESS_IMAGE"' in str(s.get("run", "")) for s in job.get("steps") or [])
 
 
-@pytest.mark.parametrize("workflow", ["advisory-watch.yml", "nightly-estate.yml"])
+@pytest.mark.parametrize("workflow", ["repo-watch.yml", "repo-nightly.yml"])
 def test_every_job_that_pulls_the_harness_image_can_read_packages(workflow):
     jobs = yaml.safe_load((WF / workflow).read_text(encoding="utf-8"))["jobs"]   # anchors resolved
     pulling = [name for name, job in jobs.items() if _pulls_image(job)]
     assert pulling, "no job pulls the image: the lint checks nothing"
     for name in pulling:
         assert (jobs[name].get("permissions") or {}).get("packages") == "read", f"{workflow} {name}"
-    if workflow == "nightly-estate.yml":
+    if workflow == "repo-nightly.yml":
         assert set(pulling) == {"estate", "rescan", "collect-prs", "collect-runs", "collect-send"}
 
 
@@ -192,7 +192,7 @@ def test_watch_kev_page_refused_by_azure_is_paged_by_the_next_run(tmp_path, monk
     for n, code in ((1, 500), (2, 204)):
         payloads = _watch(tmp_path, n, aw.FakeHttp(), comps, rules, aw.NOW)
         assert any(p.get("advisory_id") == KEV_CVE and p["page"] for p in payloads), f"run {n} did not emit the KEV page"
-        r = N.notify(payloads, routes, "advisory-watch", "schedule", tmp_path / f"arch{n}", N.NotifyState(tmp_path / "notify.json"),
+        r = N.notify(payloads, routes, "repo-watch", "schedule", tmp_path / f"arch{n}", N.NotifyState(tmp_path / "notify.json"),
                      env=env, teams_poster=lambda *a, **k: 200, azure_poster=azure(code))
         # The workflow's rule on both trees: save the watch state only when notify returned 0 and
         # the Azure token step worked (the gate step itself is tested above).

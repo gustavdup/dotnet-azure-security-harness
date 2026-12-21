@@ -51,7 +51,7 @@ def _night(tmp_path, n, routes, env, azure_code=204):
         rows.extend(body)
         return azure_code
     p = E.kev_alert_pages(_report(fixtures_dir()))[0]   # every night: same key and summary
-    r = N.notify([p], routes, "nightly-estate", "schedule", tmp_path / f"a{n}", N.NotifyState(tmp_path / "state.json"),
+    r = N.notify([p], routes, "repo-nightly", "schedule", tmp_path / f"a{n}", N.NotifyState(tmp_path / "state.json"),
                  env=env, teams_poster=lambda *a, **k: 200, azure_poster=azure)
     return r, [x for x in rows if x.get("RecordType") == "alert"]
 
@@ -64,7 +64,7 @@ def test_real_routes_page_it_and_a_delivered_repeat_does_not(tmp_path, monkeypat
     """3.3.0 final review T2: the repeat is folded only after a channel took the page."""
     monkeypatch.setenv("HARNESS_CENTRAL", "0")   # a product repo
     routes = N.load_routes(ROUTES)
-    assert N.route_for(E.kev_alert_pages(_report(fixtures_dir()))[0], routes, "nightly-estate", "schedule") == "page"
+    assert N.route_for(E.kev_alert_pages(_report(fixtures_dir()))[0], routes, "repo-nightly", "schedule") == "page"
     r1, rows1 = _night(tmp_path, 1, routes, {"TEAMS_WEBHOOK_URL": TEAMS, **AZ})
     r2, rows2 = _night(tmp_path, 2, routes, {"TEAMS_WEBHOOK_URL": TEAMS, **AZ})
     assert [e["route"] for e in r1.envelopes] == ["page"] and [x["route"] for x in rows1] == ["page"]
@@ -90,9 +90,9 @@ def test_a_page_with_no_channel_is_red_and_sent_once_a_channel_exists(tmp_path, 
 
 
 def test_cli_writes_pages_and_nightly_passes_them_to_notify():
-    wf = (Path(__file__).resolve().parents[2] / ".github/workflows/nightly-estate.yml").read_text()
+    wf = (Path(__file__).resolve().parents[2] / ".github/workflows/repo-nightly.yml").read_text()
     assert "--pages-out harness-out/archive/est07-kev-pages.jsonl" in wf
-    assert 'nightly-estate "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"' in wf
+    assert 'repo-nightly "harness-out/archive/verdict.json" "harness-out/archive/est07-kev-pages.jsonl"' in wf
 
 
 def test_every_page_source_has_a_producer():

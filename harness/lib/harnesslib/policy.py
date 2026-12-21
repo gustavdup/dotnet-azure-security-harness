@@ -60,13 +60,18 @@ NEVER_WARN_ONLY = {"PR-04", "PR-04-KEYS"}  # mode `warn` is a configuration erro
 # guard (WF-02 is its hygiene part). EST-01, AW-HEARTBEAT, GH-BASELINE, EST-06 and EST-07 page or
 # guard the gate: a WARN outcome is never sent, so a warn mode there would silence them (EST-06 and
 # EST-07 locked in 3.3.1, R2-331-5). GH-GATEPROOF (3.3.1, G1, F-NEW-1, F-NEW-2): a merge without a
-# real gate run is the gate being bypassed, never a warning.
+# real gate run is the gate being bypassed, never a warning. 3.4.0 (the estate jobs): EST-01-ESTATE and
+# AW-HEARTBEAT-ESTATE are the estate halves of EST-01 and AW-HEARTBEAT; EST-08 (the log exports the
+# Entra and Azure alerts read), EST-09 (an estate component no watch covers) and HX-RELEASE (a
+# harness release that is not what it claims) are silent gaps when they only warn.
 LOCKED = frozenset({"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF"})
+                    "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF",
+                    "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE"})
 # Class (b), new findings always block: modes block or block-new only. GH-ACCESS (3.3.1, R2-331-5): a
 # new admin, write key, webhook, app or runner always blocks; only its warn-level entries (a read
-# collaborator, reported as backlog) may warn, so rollout.yml can never mute a new writer.
-NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS"})
+# collaborator, reported as backlog) may warn, so rollout.yml can never mute a new writer. GH-ORG
+# (3.4.0) is the same for the organisation: a new owner or organisation app always blocks.
+NEW_ALWAYS_BLOCKS = frozenset({"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS", "GH-ORG"})
 # The only checks that may warn for ever (mode `warn`, no date). Advisory-grade checks whose fix is
 # often outside the team's hands (an SDK band, a moderate advisory, analyser noise, the optional
 # estate modules) or that have no security meaning on their own (unit tests).
@@ -587,10 +592,26 @@ class CheckDef:
     internal: bool = False
 
 
+# Workflow-level keys in checks.yml (3.4.0, Part B). scope: repo runs in every product repo; estate
+# runs once, in the harness repo. azure_read: the one workflow whose checks log in with the
+# read-only estate identity. Every workflow section must carry all four.
+WORKFLOW_SCOPES = ("repo", "estate")
+WORKFLOW_META_KEYS = ("file", "scope", "reusable", "azure_read")
+
+
 @dataclass
 class Registry:
     workflows: dict[str, list[CheckDef]]
     skip_allowlist: dict[str, date]
+    # workflow key -> {file, scope, reusable, azure_read} (checks.yml)
+    meta: dict[str, dict] = field(default_factory=dict)
+
+    def workflow_of(self, check_id: str) -> str | None:
+        """The one workflow key whose section lists this check id (None: no workflow)."""
+        for wf, checks in self.workflows.items():
+            if any(c.id == check_id for c in checks):
+                return wf
+        return None
 
     def expected(self, workflow: str, event: str, tiers: dict[str, bool]) -> list[CheckDef]:
         if workflow not in self.workflows:
@@ -628,7 +649,12 @@ class Registry:
 def load_registry(path: Path) -> Registry:
     data = load_yaml(path)
     wfs: dict[str, list[CheckDef]] = {}
+    meta: dict[str, dict] = {}
+    seen: dict[str, str] = {}
     for wf, body in (data.get("workflows") or {}).items():
+        m = _workflow_meta(wf, body or {})
+        if m:
+            meta[wf] = m
         checks = []
         for c in (body or {}).get("checks") or []:
             if not isinstance(c, dict) or not c.get("id") or not c.get("owner"):
@@ -650,13 +676,42 @@ def load_registry(path: Path) -> Registry:
         ids = [c.id for c in checks]
         if len(ids) != len(set(ids)):
             raise PolicyError(f"checks.yml {wf}: duplicate check ids")
+        for cid in ids:
+            # One owner per result (3.4.0): a check listed in two workflows would be expected, and
+            # reported, twice, once per job, which is what the split by scope removes.
+            if cid in seen:
+                raise PolicyError(f"checks.yml: {cid} is listed in both {seen[cid]} and {wf}; a check belongs to one "
+                                  "workflow (give the second one its own id)")
+            seen[cid] = wf
         wfs[wf] = checks
     allow = {}
     for e in data.get("skip_allowlist") or []:
         if not isinstance(e, dict) or not e.get("check") or not e.get("expires") or not e.get("reason"):
             raise PolicyError("checks.yml skip_allowlist: each entry needs check, reason and expires")
         allow[str(e["check"])] = to_date(e["expires"], f"skip_allowlist {e['check']}")
-    return Registry(wfs, allow)
+    return Registry(wfs, allow, meta)
+
+
+def _workflow_meta(wf: str, body: dict) -> dict:
+    """{file, scope, reusable, azure_read} of one checks.yml workflow section ({} when none is given,
+    for a test's small registry). Given partly or with a wrong type: a configuration error."""
+    given = {k: body[k] for k in WORKFLOW_META_KEYS if k in body}
+    if not given:
+        return {}
+    missing = [k for k in WORKFLOW_META_KEYS if k not in given]
+    if missing:
+        raise PolicyError(f"checks.yml {wf}: missing {', '.join(missing)} (every workflow section names "
+                          f"{', '.join(WORKFLOW_META_KEYS)})")
+    if given["scope"] not in WORKFLOW_SCOPES:
+        raise PolicyError(f"checks.yml {wf}: scope must be repo or estate, not {given['scope']!r}")
+    for k in ("reusable", "azure_read"):
+        if not isinstance(given[k], bool):
+            raise PolicyError(f"checks.yml {wf}: {k} must be true or false, not {given[k]!r}")
+    if not isinstance(given["file"], str) or given["file"] != f"{wf}.yml":
+        raise PolicyError(f"checks.yml {wf}: file must be {wf}.yml (the workflow key is the file name), not {given['file']!r}")
+    if given["scope"] == "estate" and given["reusable"]:
+        raise PolicyError(f"checks.yml {wf}: an estate workflow runs in the harness repo only, so reusable must be false")
+    return dict(given)
 
 
 def tiers_from_env(env: dict) -> dict[str, bool]:

@@ -201,7 +201,7 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
                       "PATCH", base, {"allow_auto_merge": am, "delete_branch_on_merge": dbm},
                       note="Auto-merge on only when an update job in updates.yml has auto_merge other than off."))
 
-    # 0b. Harness tier variables (read by pr-gate and nightly-estate) ----------
+    # 0b. Harness tier variables (read by pr-gate and repo-nightly) ----------
     for name, value in P.harness_variables(cfg, ctx).items():
         why = f"Repo variable {name}={value} (tier={cfg['tier']}, visibility={ctx.visibility})"
         body = {"name": name, "value": value}

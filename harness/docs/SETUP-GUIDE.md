@@ -1402,7 +1402,7 @@ step revision (shown in the plan). The Azure and Entra part is never touched: ne
 listed as "available", to add one by one with `estate-alerts --rule NAME`.
 
 A product repo's own upgrade is the Dependabot pull request that bumps the pin. 3.4.0 also renames
-the two scheduled callers: `.github/workflows/nightly-estate.yml` becomes `repo-nightly.yml` and
+the two scheduled callers in `.github/workflows/`: `nightly-estate.yml` becomes `repo-nightly.yml` and
 `advisory-watch.yml` becomes `repo-watch.yml` (copy them from `harness/templates/caller/`), and the
 Azure rows carry the workflow keys `repo-nightly` and `repo-watch` (`harness/CHANGELOG.md`, 3.4.0).
 

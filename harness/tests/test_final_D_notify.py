@@ -29,7 +29,7 @@ def kev(**kw):
 def fail(**kw):
     base = dict(check_id="EST-02", source="EST-02", severity="high", status="FAIL", confidence="high", title="t",
                 summary="s", component_id=None, advisory_id=None, url=None, run_url=None,
-                dedup_key="nightly-estate:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
+                dedup_key="repo-nightly:EST-02", page=False, timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
 
@@ -47,7 +47,7 @@ class Poster:
         return [r for batch in self.got for r in batch if r.get("RecordType") == "alert" and r.get("route") == "page"]
 
 
-def go(tmp_path, routes, payloads, n, env=None, teams=None, azure=None, workflow="advisory-watch", now=None):
+def go(tmp_path, routes, payloads, n, env=None, teams=None, azure=None, workflow="repo-watch", now=None):
     st = N.NotifyState(tmp_path / "state.json")
     kw = {"now": now} if now else {}
     return N.notify(payloads, routes, workflow, "schedule", tmp_path / f"a{n}", st, env=env if env is not None else {},
@@ -98,13 +98,13 @@ def test_teams_failing_max_attempts_then_recovering_posts_the_card(tmp_path, rou
     p = fail(severity="high")
     codes = []
     for n in range(1, 5):
-        codes.append(go(tmp_path, routes, [p], n, env=env, teams=Poster(500), workflow="nightly-estate").exit_code)
+        codes.append(go(tmp_path, routes, [p], n, env=env, teams=Poster(500), workflow="repo-nightly").exit_code)
     assert codes == [0, 0, 2, 2]
     t5 = Poster(200)
-    r5 = go(tmp_path, routes, [p], 5, env=env, teams=t5, workflow="nightly-estate")
+    r5 = go(tmp_path, routes, [p], 5, env=env, teams=t5, workflow="repo-nightly")
     assert len(t5.got) == 1 and r5.exit_code == 0
     t6 = Poster(200)
-    go(tmp_path, routes, [p], 6, env=env, teams=t6, workflow="nightly-estate")
+    go(tmp_path, routes, [p], 6, env=env, teams=t6, workflow="repo-nightly")
     assert t6.got == [], "delivered: a repeat is summary"
 
 
@@ -123,10 +123,10 @@ def test_watch_match_pending_in_teams_is_retried_without_the_watch(tmp_path, rou
 def test_pending_resolved_keeps_its_state(tmp_path, routes):
     """R3-1 point 3: a [RESOLVED] post that fails once is retried as RESOLVED, not dropped."""
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
-    go(tmp_path, routes, [fail()], 1, env=env, workflow="nightly-estate")
-    go(tmp_path, routes, [fail(status="PASS", severity="info")], 2, env=env, teams=Poster(500), workflow="nightly-estate")
+    go(tmp_path, routes, [fail()], 1, env=env, workflow="repo-nightly")
+    go(tmp_path, routes, [fail(status="PASS", severity="info")], 2, env=env, teams=Poster(500), workflow="repo-nightly")
     t3 = Poster(200)
-    r3 = go(tmp_path, routes, [], 3, env=env, teams=t3, workflow="nightly-estate")
+    r3 = go(tmp_path, routes, [], 3, env=env, teams=t3, workflow="repo-nightly")
     assert len(t3.got) == 1 and "[RESOLVED]" in str(t3.got[0])
     assert [e["state"] for e in r3.envelopes] == ["Resolved"]
 
@@ -162,9 +162,9 @@ def test_delivered_page_repeat_is_summary_on_both_channels(tmp_path, routes):
 
 def test_changed_finding_is_sent_again(tmp_path, routes):
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
-    go(tmp_path, routes, [fail()], 1, env=env, workflow="nightly-estate")
+    go(tmp_path, routes, [fail()], 1, env=env, workflow="repo-nightly")
     t2 = Poster(200)
-    go(tmp_path, routes, [fail(summary="a different finding")], 2, env=env, teams=t2, workflow="nightly-estate")
+    go(tmp_path, routes, [fail(summary="a different finding")], 2, env=env, teams=t2, workflow="repo-nightly")
     assert len(t2.got) == 1
 
 
@@ -191,7 +191,7 @@ def test_page_with_teams_pending_and_no_azure_is_red(tmp_path, routes):
 
 
 def test_teams_route_with_no_channel_stays_green(tmp_path, routes):
-    assert go(tmp_path, routes, [fail()], 1, env={}, workflow="nightly-estate").exit_code == 0
+    assert go(tmp_path, routes, [fail()], 1, env={}, workflow="repo-nightly").exit_code == 0
 
 
 def test_harness_repo_kev_is_not_a_page(tmp_path, config_dir, monkeypatch):
@@ -245,10 +245,10 @@ def test_open_alerts_not_sent_for_long_are_pruned_by_last_seen(tmp_path, routes)
     go(tmp_path, routes, [kev(dedup_key="advisory-watch:cisa_kev:CVE-OLD:fw")], 1, env={"TEAMS_WEBHOOK_URL": TEAMS}, now=t0)
     # The nightly alert is sent every run, so it stays however old it is.
     for n, days in enumerate((30, 60, 89, 120), start=2):
-        go(tmp_path, routes, [fail()], n, env={"TEAMS_WEBHOOK_URL": TEAMS}, workflow="nightly-estate", now=t0 + timedelta(days=days))
+        go(tmp_path, routes, [fail()], n, env={"TEAMS_WEBHOOK_URL": TEAMS}, workflow="repo-nightly", now=t0 + timedelta(days=days))
     left = N.NotifyState(tmp_path / "state.json").data["open"]
-    assert "nightly-estate:EST-02" in left and "advisory-watch:cisa_kev:CVE-OLD:fw" not in left
-    assert left["nightly-estate:EST-02"]["since"] == "2026-12-14T00:00:00Z"
+    assert "repo-nightly:EST-02" in left and "advisory-watch:cisa_kev:CVE-OLD:fw" not in left
+    assert left["repo-nightly:EST-02"]["since"] == "2026-12-14T00:00:00Z"
 
 
 # --------------------------------------------------------------------------- R3-18
@@ -258,7 +258,7 @@ def test_a_bad_payload_does_not_stop_the_others(tmp_path, routes):
     bad = {**fail(dedup_key="x:bad"), "status": "MAYBE"}
     t = Poster(200)
     r = go(tmp_path, routes, [fail(dedup_key="x:1"), bad, fail(dedup_key="x:2")], 1, env={"TEAMS_WEBHOOK_URL": TEAMS},
-           teams=t, workflow="nightly-estate")
+           teams=t, workflow="repo-nightly")
     assert len(t.got) == 2 and r.exit_code == 2
     assert any(d.dedup_key == "x:bad" and d.outcome == "failed" for d in r.deliveries)
     assert (tmp_path / "state.json").exists()
@@ -268,7 +268,7 @@ def test_teams_and_azure_exclude_the_same_events(tmp_path, routes):
     for ev in ("pull_request", "pull_request_target"):
         t, a = Poster(200), Poster(204)
         st = N.NotifyState(tmp_path / f"{ev}.json")
-        N.notify([fail()], routes, "nightly-estate", ev, tmp_path / ev, st, env={"TEAMS_WEBHOOK_URL": TEAMS, **AZ},
+        N.notify([fail()], routes, "repo-nightly", ev, tmp_path / ev, st, env={"TEAMS_WEBHOOK_URL": TEAMS, **AZ},
                  teams_poster=t, azure_poster=a)
         assert t.got == [] and a.got == [], ev
     assert set(N.PR_EVENTS) == {"pull_request", "pull_request_target"}
@@ -287,8 +287,8 @@ def test_watch_notices_go_to_teams_but_never_stay_open(tmp_path, routes):
 def test_a_new_page_is_not_held_back_by_a_teams_backlog(tmp_path, routes):
     """Pending retries over the per-run post cap never push a new page to pending."""
     env = {"TEAMS_WEBHOOK_URL": TEAMS}
-    backlog = [fail(dedup_key=f"nightly-estate:X{i}", summary=f"s{i}") for i in range(25)]
-    go(tmp_path, routes, backlog, 1, env=env, teams=Poster(500), workflow="nightly-estate")
+    backlog = [fail(dedup_key=f"repo-nightly:X{i}", summary=f"s{i}") for i in range(25)]
+    go(tmp_path, routes, backlog, 1, env=env, teams=Poster(500), workflow="repo-nightly")
     t = Poster(200)
     r = go(tmp_path, routes, [kev()], 2, env=env, teams=t)
     assert "[PAGE]" in str(t.got[0]) and r.unsent_pages == 0

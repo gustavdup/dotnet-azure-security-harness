@@ -1,0 +1,120 @@
+# Estate settings of the HARNESS repo itself (3.4.0). Two parts:
+#
+# 1. The repo nightly (repo-nightly.yml), which the harness repo runs as a repo like every product
+#    repo: kev, dotnet_currency, github_alerts, advisory_watch_heartbeat, versions. Same keys and
+#    defaults as harness/templates/settings/estate.yml.
+# 2. The estate jobs, which run only here (harness/README.md#what-runs-when):
+#      estate-github.yml  00:53 UTC  repos, estate_watch_heartbeat (EST-01-ESTATE, GH-ORG,
+#                                    HX-RELEASE, EST-09 coverage, AW-HEARTBEAT-ESTATE)
+#      estate-azure.yml   01:23 UTC  fortigate_diff (EST-04), deployed_runtime (EST-05),
+#                                    log_exports (EST-08); the only job with the read-only Azure identity
+#      estate-watch.yml   every 4 h  advisories for the scope: estate components of .harness/stack-manifest.yml
+#
+# Optional modules report NOT_CONFIGURED (STATUS=NOT_RUN REASON=not_configured) when `enabled` is
+# false or their credentials are absent. Enabled without working credentials: ERROR (fail closed).
+version: 1
+
+kev:                                  # EST-01
+  max_catalogue_age_days: 14
+  min_entries: 1000                   # a sudden drop means the format changed or the feed broke
+
+dotnet_currency:                      # EST-02 (and PR-09 in the pr-gate)
+  grace_days: 0                       # the design allows up to 14 days after a security release; set here
+  eol_warn_days: 60
+
+# EST-06 (default-branch restore with NuGet Audit in all mode) restores the solution in
+# .harness/app.yml (else harness/config/app.yml).
+
+github_alerts:                        # EST-07
+  # Days from first detection (the alert's created date) until an open Dependabot alert is overdue
+  # and EST-07 fails. kev: an alert whose CVE is in the CISA KEV catalogue (2 days, or the KEV due
+  # date when earlier). Low has no deadline. The same limits as the suppression caps by severity.
+  # Open critical, high and KEV alerts not yet due are listed at once (detail and a run warning),
+  # without failing. A Dependabot security update that failed (no pull request, an error) fails
+  # at once: nothing fixes that alert on its own. Code scanning uses the critical and high values.
+  # The 3.1.x key max_age_days_high is refused from 3.3.0 (EST-07 reports a configuration error).
+  deadlines:
+    kev: 2
+    critical: 7
+    high: 30
+    medium: 90
+  # Closed alerts (3.3.1): an alert dismissed (Dependabot: by a person or an auto-triage rule; code
+  # scanning) or a secret scanning alert resolved other than as revoked, in the last
+  # closed_lookback_days, fails EST-07 unless a live suppression in suppressions.yml covers it
+  # (finding: the GHSA id, code-scanning:<alert number> or secret-scanning:<alert number>). Dependabot
+  # low and code scanning below high are not counted. Who closed it and the reason code are named.
+  closed_lookback_days: 30
+  code_scanning: auto                 # auto = only when HARNESS_CODE_SECURITY is true
+  secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
+
+advisory_watch_heartbeat:             # AW-HEARTBEAT
+  workflow_file: repo-watch.yml
+  max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
+
+versions:                             # HX-VERSIONS (harness/versions.yml, .harness/updates.yml (else harness/config/updates.yml))
+  # max_days_since_update_run: 8      # an update job with no successful Dependabot run for longer fails.
+  #                                   # Unset: from the updates.yml schedule (daily 4 (weekdays only), weekly 8, monthly 32)
+  behind_warn_days: 60                # days since the first newer release; more warns
+  # pr_open_warn_days: 14             # a Dependabot pull request (single or grouped) open longer warns.
+  #                                   # Unset: from the updates.yml schedule (daily 7, weekly 14, monthly 35)
+  token_warn_days: 14                 # ESTATE_READER_TOKEN or BASELINE_TOKEN expiring within this warns
+
+# ---- the estate jobs (harness repo only) -------------------------------------------------
+
+# The product repos this install watches (OWNER/REPO, one per line). estate-github.yml reads each
+# one's .harness/stack-manifest.yml for EST-09 (an estate component it lists that this repo's
+# manifest does not); estate-azure.yml reads their deployment records for EST-05. Empty: EST-09 and
+# EST-05 have nothing to compare and say so (NOT_CONFIGURED), never PASS.
+repos: []
+#  - OWNER/REPO
+
+estate_watch_heartbeat:               # AW-HEARTBEAT-ESTATE (estate-github.yml)
+  workflow_file: estate-watch.yml
+  max_hours_since_success: 10         # the estate watch runs every 4 hours; two missed runs plus slack
+
+log_exports:                          # EST-08 (estate-azure.yml)
+  # The Log Analytics workspace the Entra and Activity Log diagnostic settings must send to (its
+  # full resource id, the workspace of this install). Empty: EST-08 is NOT_CONFIGURED, never PASS.
+  workspace: ""
+  subscription_setting: ""            # the Activity Log diagnostic setting's name; empty: any setting that sends to the workspace
+  entra_max_silent_days: 7            # no SigninLogs or AuditLogs row for longer: FAIL
+  activity_max_silent_days: 3         # no AzureActivity row for longer: FAIL
+
+# ---- optional modules: off until configured --------------------------------------------
+
+deployed_runtime:                     # EST-05: deployed runtime and package hash
+  enabled: false
+  # estate-azure.yml logs in as the read-only estate identity (AZURE_ESTATE_CLIENT_ID, Reader on each
+  # app's resource group, setup.sh estate-reader) and reads each repo's deployment records with
+  # ESTATE_DEPLOYMENTS_TOKEN. repo: the product repo the app is built from; findings name it.
+  apps: []
+  #  - { name: "<app service name>", resource_group: "<rg>", environment: prod, expected_runtime: "DOTNET-ISOLATED|10.0", repo: "OWNER/REPO" }
+  hash_tag: harness-package-sha256    # tag written by the deploy hook (D-6)
+
+fortigate_diff:                       # EST-04. Needs Storage Blob Data Reader for the estate identity on the
+                                      # container. A storage account closed to public networks cannot be read
+                                      # from a GitHub-hosted runner: then EST-04 moves into Azure (a Function
+                                      # next to the blob)
+  enabled: false
+  storage_account: ""                 # private blob account holding the FortiGate backups
+  container: fortigate-backups
+  prefix: ""                          # blob name prefix; the two newest blobs are compared
+  max_age_hours: 26
+  min_size_ratio: 0.5                 # newest smaller than half of the previous one: ERROR
+  approved_changes_dir: .harness/fortigate-approved-changes   # YAML records: section, reason, owner, approved_by (not the owner), created, expires (at most 365 days after created); empty: <settings>/fortigate-approved-changes
+  watched_sections:
+    - system admin
+    - system accprofile
+    - system api-user
+    - user local
+    - user group
+    - vpn ssl settings
+    - vpn ipsec phase1-interface
+    - vpn ipsec phase2-interface
+    - firewall policy
+    - system interface
+    - system automation-action
+    - system automation-trigger
+    - system automation-stitch
+    - log setting
+    - user saml

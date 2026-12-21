@@ -44,8 +44,9 @@ def refused(tmp_path, gates: dict, default="block") -> str:
 
 def test_lock_table_is_one_table_with_the_agreed_members():
     assert P.LOCKED == {"PR-04", "PR-04-KEYS", "HX-SUPPRESS", "HX-RESULTS", "HX-POLICY", "PR-02-HX", "EST-01",
-                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF"}
-    assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS"}
+                        "AW-HEARTBEAT", "GH-BASELINE", "WF-01", "EST-06", "EST-07", "GH-GATEPROOF",
+                        "EST-01-ESTATE", "AW-HEARTBEAT-ESTATE", "EST-08", "EST-09", "HX-RELEASE"}
+    assert P.NEW_ALWAYS_BLOCKS == {"PR-01", "PR-03", "PR-05", "PR-06-SEC", "PR-07", "WF-02", "GH-ACCESS", "GH-ORG"}
     assert not P.LOCKED & P.NEW_ALWAYS_BLOCKS
     assert P.PERMANENT_WARN_OK == {"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-04", "EST-05"}
     assert not P.PERMANENT_WARN_OK & (P.LOCKED | P.NEW_ALWAYS_BLOCKS)
@@ -282,7 +283,7 @@ def test_nightly_est01_warn_is_a_configuration_error_never_silent(tmp_path):
     d = tmp_path / "res"
     for cid in ["EST-01", "EST-02", "EST-06", "EST-07", "GH-BASELINE", "AW-HEARTBEAT", "HX-VERSIONS"]:
         R.finish(d, cid, "PASS", "x", 1, 1)
-    v = A.aggregate(d, cfg, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)
+    v = A.aggregate(d, cfg, "repo-nightly", "schedule", {}, now=NOW, repo_root=root)
     assert v.exit_code == A.EXIT_CONFIG and v.overall == "CONFIG_ERROR"
     assert "EST-01: asks warn" in " ".join(v.errors) and "AW-HEARTBEAT: asks warn-until:2027-01-01" in " ".join(v.errors)
 
