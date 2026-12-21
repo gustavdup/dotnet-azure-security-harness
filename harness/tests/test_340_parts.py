@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import re
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import test_340_teardown as T
@@ -71,7 +73,7 @@ def test_status_shows_progress_parts_links_and_the_reader_and_writes_nothing(tmp
     assert "Progress: every step of 'all' is installed" in out
     assert "core (the harness's):    12" in out and "github (the harness's):  14" in out
     assert "not the harness's (no harness tag, never touched): 1" in out
-    assert "run harness/azure/setup.sh migrate): st-old" in out
+    assert "not supported, install 3.4.0 fresh; teardown keeps them): st-old" in out
     assert "repo:o/app:environment:harness-main" in out
     for d in ("security-harness-action-needed", "security-harness-health", "security-harness-prs-actions", "security-harness-azure-entra"):
         assert f"/providers/Microsoft.Dashboard/dashboards/{d}" in out
@@ -154,3 +156,33 @@ def test_access_snapshot_then_check_reports_the_added_role_with_its_removal(tmp_
     assert re.search(rf"ADDED\s+Contributor\s+{re.escape(scope)}", p.stdout)
     assert f'az role assignment delete --assignee me-object-id --role "Contributor" --scope "{scope}"' in p.stdout
     assert T.writes(calls) == []
+
+
+def test_snapshot_compare_reports_tags_and_new_resources_and_fails_on_a_changed_id():
+    snap = AZURE / "lib" / "snapshot.py"
+    base = {"resources": {"/x/dcr": {"name": "dcr-harness-results", "type": "dcr", "createdAt": "2026-01-01", "tags": {}}},
+            "dcr": {"id": "/x/dcr", "immutableId": "dcr-1", "endpoint": "https://e"},
+            "identities": {"id-harness-github": {"id": "/x/id", "clientId": "c1", "principalId": "p1", "credentials": ["s"]}},
+            "actionGroups": {}, "rules": {}, "exports": {"subscription": [], "entra": []}, "variables": {"o/app AZURE_CLIENT_ID": "h1"}}
+
+    def cmp(tmp, b):
+        (tmp / "a.json").write_text(json.dumps(base))
+        (tmp / "b.json").write_text(json.dumps(b))
+        return subprocess.run([sys.executable, "-I", str(snap), "compare", str(tmp / "a.json"), str(tmp / "b.json")],
+                              capture_output=True, text=True)
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        same = json.loads(json.dumps(base))
+        same["resources"]["/x/dcr"]["tags"] = {"harness-part": "core"}
+        same["resources"]["/x/h"] = {"name": "security-harness-health", "type": "dashboard", "createdAt": "2026-12-21", "tags": {}}
+        p = cmp(tmp, same)
+        assert p.returncode == 0 and "NEW" in p.stdout and "TAGS" in p.stdout
+        for key, sub, val in (("dcr", "immutableId", "dcr-2"), ("variables", "o/app AZURE_CLIENT_ID", "h2")):
+            bad = json.loads(json.dumps(base))
+            bad[key][sub] = val
+            assert cmp(tmp, bad).returncode == 1
+        bad = json.loads(json.dumps(base))
+        bad["resources"]["/x/dcr"]["createdAt"] = "2026-12-21"
+        p = cmp(tmp, bad)
+        assert p.returncode == 1 and "RECREATED" in p.stdout

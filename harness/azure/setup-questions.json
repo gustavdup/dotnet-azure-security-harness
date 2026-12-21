@@ -488,44 +488,6 @@
       "why": "Each product repo signs in with its own federated credential and gets its own missed-run rules."
     },
     {
-      "id": "migrate",
-      "number": 22,
-      "part": "",
-      "kind": "command",
-      "optional": false,
-      "title": "Migrate a 3.3.x install",
-      "what": "Once, 3.3.x to 3.4.0: redeploys each installed part with its part tags (inside the Bicep deployments), with a snapshot before and after that shows what changed.",
-      "needs": [],
-      "roles": [],
-      "deployment": "",
-      "template_files": [],
-      "revision": 1,
-      "template_hash": "",
-      "commands": {
-        "plan": "harness/azure/setup.sh plan migrate",
-        "apply": "harness/azure/setup.sh migrate",
-        "check": "harness/azure/setup.sh status"
-      },
-      "by_hand": [
-        {
-          "text": "Snapshot before and after, then compare ids, createdAt, the DCR immutable id, the identity client id and the GitHub variable hashes.",
-          "az": "harness/azure/setup.sh status --snapshot before.json"
-        },
-        {
-          "text": "Remove the 3.3.1 deployment records and dashboards (security-harness-action, security-harness-activity) after the check.",
-          "az": "harness/azure/setup.sh migrate --cleanup-records"
-        }
-      ],
-      "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
-      ],
-      "pages_w4": true,
-      "tools": [
-        "az"
-      ],
-      "why": "Installs from before 3.4.0 have no part tags; every 3.4.0 command needs them."
-    },
-    {
       "id": "teardown",
       "number": 23,
       "part": "",

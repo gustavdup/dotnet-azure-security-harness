@@ -424,7 +424,7 @@ def test_a_resource_of_this_install_without_a_part_is_listed_and_kept(tmp_path):
     g = Group(tmp_path, install_state(untagged=[res("st-harness-extra", "Microsoft.Storage/storageAccounts", None)]))
     p, _ = g.run(["teardown", "all", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "st-harness-extra" in g.names() and "run setup.sh migrate" in p.stdout
+    assert "st-harness-extra" in g.names() and "from before 3.4.0: kept, delete by hand" in p.stdout
     assert g.state["group"] is not None
 
 
@@ -568,7 +568,7 @@ def test_deletes_live_only_in_teardown_and_the_stale_rule_overrides():
 @pytest.mark.parametrize("key,bad", [("DCR_NAME", "x' || name!='"), ("IDENTITY_NAME", "id x"), ("DASHBOARD_NAME", "a'b"),
                                      ("SUBSCRIPTION_ID", "0000 --help"), ("AG_PAGE_NAME", "ag x")])
 def test_names_that_could_change_a_query_are_refused_before_any_write(tmp_path, key, bad):
-    for i, args in enumerate((["teardown", "all", "--confirm-group", RG], ["migrate"], ["status"])):
+    for i, args in enumerate((["teardown", "all", "--confirm-group", RG], ["status"])):
         g = Group(tmp_path / str(i), install_state(), cfg_over={key: bad})
         p, calls = g.run(args)
         assert p.returncode != 0 and f"{key} in" in p.stderr and "not valid" in p.stderr, (args, p.stderr)

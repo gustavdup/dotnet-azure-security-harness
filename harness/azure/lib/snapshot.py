@@ -1,4 +1,4 @@
-"""Install snapshots for setup.sh status --snapshot and migrate (3.4.0, plan section 3, M1/M4/M7).
+"""Read-only helpers of setup.sh status, doctor, access and teardown (3.4.0), and install snapshots.
 
     snapshot.py build DIR OUT     assemble the raw az/gh answers that steps/status.sh wrote to DIR into OUT
     snapshot.py doctor            (stdin role<TAB>scope; env DOC SUBID RGN ESC) per-step rights of setup.sh doctor
@@ -8,7 +8,7 @@
     snapshot.py compare A B       what changed between two snapshots; exit 1 when an id, a creation time,
                                   the DCR immutable id or endpoint, an identity's client id, a federated
                                   credential, an export, an action group's receivers or a GitHub variable
-                                  changed (the migration must keep all of them)
+                                  changed (for example before and after a redeploy by hand)
 
 A snapshot holds no contact: action group receivers and GitHub variable values are kept only as hashes.
 Read only; the file is written with mode 600. Standard library only."""
@@ -103,7 +103,7 @@ def build(d: Path, out: Path) -> None:
 
 
 def compare(a: dict, b: dict) -> tuple[list[str], list[str]]:
-    """(changed, info): changed lines break the migration's promise; info lines are expected changes."""
+    """(changed, info): changed lines are ids, contacts or variables that changed; info lines are expected changes."""
     changed, info = [], []
     ra, rb = a.get("resources", {}), b.get("resources", {})
     for rid in sorted(set(ra) - set(rb)):

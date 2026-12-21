@@ -111,7 +111,7 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
     say " Kept:"
     teardown_rows keep | awk -F'\t' '{
       w = $1; if (w == "untagged") w = "not the harness'"'"'s (no harness-install tag)"; else if (w == "other") w = "another install"
-      else if (w == "nopart") w = "this install, no harness-part (from before 3.4.0: run setup.sh migrate)"
+      else if (w == "nopart") w = "this install, no harness-part (from before 3.4.0: kept, delete by hand)"
       else if (w == "existing") w = "the existing workspace (WORKSPACE_MODE=existing)"; else w = "part " w
       printf "    %-48s %s\n", $2, w}'
   fi
@@ -302,17 +302,4 @@ cmd_teardown() {  # cmd_teardown github|harness|all|"": "" deletes nothing and r
   if [ "$DRY" = 1 ]; then say ""; say "Dry run: nothing deleted."; return 0; fi
   teardown_confirm
   teardown_apply "$t"
-}
-
-# ------------------------------------------------------------------------------- migrate --cleanup-records
-# The 3.3.1 leftovers migrate retires (no compatibility, owner 21 Dec): the dashboards <base>-action and
-# <base>-activity (D1 renamed them) and the deployment records harness-results, harness-monitoring and
-# harness-dashboard. Here, so every resource delete stays in this file (test_340_parts.py).
-teardown_retired() {  # teardown_retired: delete the retired dashboards by exact name and the retired records
-  local n id
-  for n in $(teardown_retired_names); do
-    id="$(az resource list $(S) -g "$RG" --resource-type "$T_DASH" --query "[?name=='$n'].id | [0]" -o tsv 2>/dev/null || true)"
-    if [ -n "$id" ]; then az resource delete $(S) --ids "$id" -o none; say "deleted the 3.3.1 dashboard $n"; fi
-  done
-  teardown_record_delete harness-results harness-monitoring harness-dashboard
 }

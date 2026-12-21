@@ -129,7 +129,7 @@ cmd_status() {
       for (k in st) printf "      estate starter kit from harness %s: %d\n", k, st[k]
       printf "   not the harness'"'"'s (no harness tag, never touched): %d\n", un
       if (other) printf "   another install'"'"'s tag (never touched): %d\n", other
-      if (old) printf "   this install without harness-part (from before 3.4.0: run harness/azure/setup.sh migrate):%s\n", oldn
+      if (old) printf "   this install without harness-part (from before 3.4.0: not supported, install 3.4.0 fresh; teardown keeps them):%s\n", oldn
     }'
 
   say ""

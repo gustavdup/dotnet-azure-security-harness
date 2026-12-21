@@ -161,7 +161,7 @@ tags_cli() {  # tags_cli PART: "key=value ..." for az --tags
 }
 # Group V (binding): tags are set INSIDE the Bicep deployments (pass tags_json PART as the template's
 # tags parameter), never with a separate az tag update / Tags API call: a tags write also logs the
-# resource's own write and pages W-4. migrate therefore redeploys with the tags, it does not tag.
+# resource's own write and pages W-4. upgrade therefore redeploys with the tags, it never tags.
 tags_json() {  # tags_json PART: the same as a JSON object, for a Bicep tags parameter
   # Never put a function that can die inside $(...) used as an argument: its die only ends the subshell.
   local t; t="$(tags_cli "$1")" || exit 1

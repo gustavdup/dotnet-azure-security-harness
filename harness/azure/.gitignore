@@ -4,4 +4,3 @@ setup.env
 # Local, read-only reports next to setup.env: drift tables, access snapshots, migration snapshots.
 drift-report-*.html
 access-*.json
-migrate-*.json

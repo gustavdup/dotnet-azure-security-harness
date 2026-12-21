@@ -84,7 +84,7 @@ def test_owner_decisions_are_in_the_keys():
 def test_steps_run_order_and_needs():
     ids = [s["id"] for s in DOC["steps"]]
     assert DOC["run_order"] == ["core", "notify", "estate-logs", "github-alerts", "github-dashboards", "estate-alerts", "estate-dashboard"]  # D2
-    for s in ("estate-vpn", "core-reader", "upgrade", "add-repo", "migrate", "teardown", "status", "doctor", "access"):
+    for s in ("estate-vpn", "core-reader", "upgrade", "add-repo", "teardown", "status", "doctor", "access"):
         assert s in ids
     parts = {s["id"]: s["part"] for s in DOC["steps"]}
     assert parts["core"] == parts["notify"] == parts["core-reader"] == "core" and parts["github-alerts"] == parts["github-dashboards"] == "github"
@@ -233,7 +233,7 @@ def test_command_strings_name_their_target():
     assert "OWNER/REPO" in C["add-repo"]["apply"] and "github|harness|all" in C["teardown"]["apply"]
     assert C["access"]["apply"].endswith("access snapshot") and C["access"]["check"].endswith("access check")
     for s in DOC["steps"]:
-        if s["id"] in ("upgrade", "migrate"):
+        if s["id"] == "upgrade":
             assert s["pages_w4"]
         for v in s["commands"].values():
             assert not v or v.startswith("harness/azure/setup.sh ")
