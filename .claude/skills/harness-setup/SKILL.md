@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: The security harness's Setup and usage guide in Claude Code. Sets up, resumes or finishes the Azure install (alerting, dashboards, Azure and Entra starter kit) one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or types /harness-setup [STEP|all|resume|finish|QUESTION].
+description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
 ---
 
 # Setup and usage guide: harness setup in Azure, and "how do I ..."
@@ -13,7 +13,8 @@ the rest of this file. When unsure which, ask.
 ## Usage mode: answering "how do I ..."
 
 Answer from these files only, in this order, and name the section you used (for example "USING.md,
-section 2, Handling a false positive") so the person can read more:
+section 2, Handling a false positive") and its place on the local page (below) so the person can
+read more:
 
 1. `harness/docs/USING.md`: the usage guide (pull requests, gate modes, verdicts, fixing findings,
    suppressions, the pre-commit hook, skip-CI markers, scheduled jobs and schedules, alerts and pages,
@@ -21,14 +22,32 @@ section 2, Handling a false positive") so the person can read more:
    updates, Dependabot, FortiGate, paid GitHub features, identities, cost, onboarding, offboarding,
    troubleshooting, limitations, glossary);
 2. `harness/docs/SETUP-GUIDE.md` and `harness/azure/setup-questions.json`: setup steps, rights, settings;
-3. `harness/docs/CHECKS.md`: every check; `harness/README.md`: the operator detail the guide links to.
+3. `harness/docs/CHECKS.md`: every check; `harness/README.md`: the operator detail the guide links to;
+4. when the guide points there: `harness/CHANGELOG.md` (what a release changes, its "Breaking
+   changes" and "Upgrading from"), `harness/azure/estate/VPN.md` and `harness/azure/estate/README.md`
+   (the VPN kit, the team's own rules), `harness/github/repo-baseline/README.md` (repo settings),
+   `harness/docs/TO-CONFIGURE.md` (hand-over) and `harness/docs/TESTING.md` (drills, release checks).
+
+**Name the section on the local page too.** The page `harness/setup-guide/index.html` holds USING.md,
+SETUP-GUIDE.md, CHECKS.md and harness/README.md, and every heading has an anchor: take GitHub's anchor
+of the heading (lower case, punctuation and backticks dropped, spaces turned into hyphens) and put the
+file's prefix in front: `#use-` (USING.md), `#setup-` (SETUP-GUIDE.md), `#checks-` (CHECKS.md),
+`#ref-` (harness/README.md, also for its `<a id="...">` anchors). A setup step or a day-two command
+card is `#step-<id>` (`#step-notify`, `#step-upgrade`), a response card `#card-<name>`
+(`#card-secret-found`), a check `#check-<ID>` (`#check-PR-04`). Example: "Handling a false positive:
+the suppression lifecycle" is
+`harness/setup-guide/index.html#use-handling-a-false-positive-the-suppression-lifecycle`. Check the
+anchor exists before you give it: `grep -c 'id="use-..."' harness/setup-guide/index.html`. To open it:
+`open "file://$PWD/harness/setup-guide/index.html#use-..."` on macOS (`xdg-open` on Linux); a plain
+path with `#` does not open. Someone with only a product repo reads the same text on GitHub:
+`harness/docs/USING.md` in the harness repo at their release.
 
 Rules for usage mode: read only; run nothing that changes a repo, GitHub or Azure. Never ask for or
 repeat a secret value (secrets are named, never shown). Say who owns a decision by role
 (`[Dev lead]`, `[Security owner]`, `[Entra admin]`, `[Network owner]`), never by a name. If the files
 do not answer the question, say so plainly and point to the closest section; do not guess. If the
 answer shows the guide is wrong or missing something, say so and offer to fix the guide (see
-"Keeping the guide current"). Offer the local page for browsing: `open harness/setup-guide/index.html`.
+"Keeping the guide current"). Offer the local page for browsing, at the section you named.
 
 ## Keeping the guide current
 
@@ -44,7 +63,16 @@ pull request template's line "Setup and usage guide updated (or not needed becau
 
 ## Setup mode
 
-You guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
+The setup is one journey, in this order (the page's stages, `harness/setup-guide/journey.json`):
+0 before you start (`#prep`: setup kind, people, rights, tools), 1 GitHub (`#gh-release` to
+`#gh-uptime`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#finish`), 3 prove it works
+(`#prove-pr`, `#prove-jobs`, `#prove-dash`), 4 day to day (`#daytoday`), 5 upgrades, one more repo,
+removal (`#step-upgrade`, `#step-add-repo`, `#step-teardown`). `/harness-setup` with no argument
+starts at the first stage that is not done; `/harness-setup github` (or a GitHub step id such as
+`gh-callers`) runs stage 1, `/harness-setup azure` (or an Azure step id) stage 2,
+`/harness-setup prove` stage 3.
+
+For stage 2 you guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
 apply a step only after the person says yes to that step in the chat. The local guide,
 `harness/setup-guide/index.html`, shows every step's state live while you work.
 
@@ -89,6 +117,24 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `open harness/setup-guide/index.html` (macOS) or `xdg-open harness/setup-guide/index.html` (Linux).
    Explain in two sentences what will happen: a read-only check, the answers, then each step with
    its plan and a yes from them.
+   For a first install, ask which setup the person chose (GitHub only, GitHub plus Azure, full;
+   `#prep`) and whether stage 1, GitHub, is done for the product repo. If not, it comes first: run
+   the GitHub part below, then come back to step 2.
+
+   **GitHub part (stage 1).** Read the `github` list of `harness/setup-guide/journey.json`. For each
+   step in order: say its number, title and `why` in plain words, check `needs`, show the `do`
+   commands, and name the page section (`harness/setup-guide/index.html#<id>`). Run read-only
+   commands yourself (`gh release view`, `gh repo view`, `repo-baseline ... plan --resolve`,
+   `repo-baseline ... verify`, `gh secret list --env harness-main`, `git status`). Run a command that
+   changes something (copying the callers into the app clone, `repo-baseline init`,
+   `plan --apply`, `gh pr create`, `gh workflow run`) only after the person's yes in the chat for that
+   step. Never set a secret, never read or type the Teams webhook URL or a token: the person adds
+   `TEAMS_WEBHOOK_URL` and `BASELINE_TOKEN` themselves (browser, or `gh secret set` with their own
+   paste). The webhook (1.4) and UptimeRobot (1.11) are done by people in Teams and UptimeRobot;
+   explain them and wait. Apply the repo rules (1.8) only after the setup pull request (1.7) has
+   merged. After each step compare the outcome with its `success` text; on a failure give its
+   `if_fails` text and the matching section. Record each step with
+   `progress.py step gh-<id> STATE`, so the page shows it.
 2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
    `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
    tools, the sign-in, the subscription, the resource providers and which steps the account has the
@@ -101,7 +147,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `status` is the truth about what is installed; the progress file only says where the last session
    stopped. Tell the person which steps are done and which one is next. Reset stale progress with
    `progress.py reset` only when status shows nothing installed.
-5. **Answers.** Use `harness/azure/setup.env` if it exists (the guide page writes it: the person
+5. **Answers.** Use `harness/azure/setup.env` if it exists (the page's "Save your answers as
+   setup.env", `#answers-file`; if the person installed before and lost it, follow USING.md "Keep this
+   file", `#use-keep-setup-env`, and never apply `notify` before the contacts are back) (the guide page writes it: the person
    downloads it and moves it there). For a key that a step needs (ask `always`) and that is empty,
    ask the person with that key's `question` and `help`, check the answer, and write the file in
    the `KEY='value'` form of `setup.env.example`, mode 600 (`chmod 600 harness/azure/setup.env`).
@@ -170,7 +218,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    commands for that administrator, including lowering their access again.
    When the VPN log source is a FortiGate (`fortigate-syslog`), say that its rows land in the
    Syslog table; CommonSecurityLog is only used when Microsoft Sentinel is already on the workspace.
-8. **Finish.**
+8. **Finish (stage 2).**
    - Run `harness/azure/setup.sh status`. Add each dashboard link it prints with
      `progress.py link "TITLE" "URL"` and list the links for the person.
    - Run `harness/azure/setup.sh access check` (read only). For each role it lists as added since
@@ -179,10 +227,40 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    - Go through the checklist with the person: `harness/azure/setup.env` is mode 600 and not
      listed by `git status`; `TEAMS_WEBHOOK_URL` is unset in their shell; `status` shows no
      federated credential beyond the connected repos and no drift; then they sign out with `az logout`.
+   - Tell the person to keep a copy of `harness/azure/setup.env` where the team can get it (USING.md
+     "Keep this file"): upgrades, another repo and on-call changes need it.
    - Give a short summary: steps done, steps skipped and why, links, rights to remove, what to do next.
+
+9. **Prove it works (stage 3).** After the GitHub part (and Azure, if chosen), walk the `prove`
+   list of `journey.json` the same way: the drill pull request (closed without merging), the
+   nightly and the watch run by hand, the action group test, then the rows and dashboards. Record
+   each with `progress.py step prove-<id> STATE`. For a GitHub-only setup, come here straight after
+   the GitHub part and skip the Azure parts (the action group test and `prove-dash`). Then point to
+   `#daytoday` for day to day.
+
+10. **Upgrade, one more repo, removal (stage 5)** (`/harness-setup upgrade`, `/harness-setup add-repo OWNER/REPO`,
+   `/harness-setup teardown`). `upgrade`, `add-repo OWNER/REPO` and `teardown github|harness|all` are
+   entries with `kind` `command` that change Azure; the page has a card for each (`#step-upgrade`,
+   `#step-add-repo`, `#step-teardown`). Run each like a step, with `progress.py` left out (they are not
+   install steps): explain from the JSON (what, roles, side effects, the W-4 page), check that
+   `harness/azure/setup.env` holds the install's answers, run its `plan` command, show the plan, ask
+   "Apply TITLE as planned? Answer yes to apply it, or no to stop.", apply with `--yes` only on a clear
+   yes, then run `status`.
+   - `upgrade`: first read the release's "Breaking changes" and "Upgrading from" in
+     `harness/CHANGELOG.md` to the person, and say the order they give (no order given: Azure first,
+     then the bump pull request in each product repo; USING.md section 11). Drift in the plan
+     (REFUSED) stops it: never add `--overwrite-drift` unless the person asks for that exact thing.
+   - `add-repo OWNER/REPO`: the repo's GitHub part (SETUP-GUIDE part 1) comes first; the person must
+     be a repo admin of it.
+   - `teardown`: run `plan teardown github|harness|all` and show what it deletes; never choose the part
+     for the person. The person types the resource group name in the chat and you pass it as
+     `--confirm-group NAME`. Removing a product repo is not a teardown: point to USING.md section 21
+     (`#use-21-offboarding-and-teardown`), which starts with the repo's ruleset.
 
 ## Commands you may run without asking
 
 Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
-`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`.
+`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
+`gh auth status`, `gh release view`, `gh repo view`, `gh secret list` (names only), `gh run list`,
+`repo-baseline ... plan --resolve` (without `--apply`) and `repo-baseline ... verify`.
 Everything else that changes Azure or GitHub needs the per-step yes above.

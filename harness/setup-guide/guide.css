@@ -216,15 +216,61 @@ ul.plain li { margin: 3px 0; }
 .findout h4 { margin: 4px 0; font-size: 0.95rem; }
 .errors { color: var(--bad); font-size: 0.9rem; }
 .log { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); max-height: 160px; overflow-y: auto; }
-@media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
-  nav.steps { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
-  main { padding: 20px; }
-  .live { margin: -20px -20px 20px; padding: 12px 20px; }
+/* Phone and narrow window: one column that never grows past the screen (a wide table or a long
+   command scrolls or wraps inside its card), and a contents list that takes at most half the screen. */
+/* The setup journey: three doors, "you are here", stages, success and failure boxes. */
+.doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.door { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 14px; text-decoration: none; color: inherit; background: #fff; }
+.door strong { display: block; font-size: 1.1rem; color: var(--accent); margin-bottom: 4px; }
+.door span { color: var(--muted); font-size: 0.92rem; }
+.door:hover, .door:focus { border-color: var(--accent); background: var(--accent-wash); }
+.door.paged strong { color: #b42318; }
+.whereami { background: var(--accent-wash); border-radius: 8px; padding: 10px 12px; margin: 10px 0 6px; font-size: 0.88rem; position: sticky; top: 0; z-index: 2; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+.whereami p { margin: 4px 0 0; }
+.whereami .progressbar { margin: 0 0 6px; }
+.whatsnext:empty { display: none; }
+.whatsnext { background: var(--accent-wash); border-radius: 8px; padding: 8px 12px; }
+section.card.stage { border-left: 4px solid var(--accent); }
+section.card.stage h2 { font-size: 1.4rem; }
+.okbox, .failbox { border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.okbox { background: #ecfdf3; border-left: 4px solid #12b76a; }
+.failbox { background: #fff6ed; border-left: 4px solid #f79009; }
+ol.doit > li { margin: 6px 0; }
+.setupchoice { gap: 16px; flex-wrap: wrap; }
+nav.steps li.here > a { outline: 2px solid var(--accent); }
+@media screen and (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav.steps { position: static; height: auto; max-height: 45vh; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; min-width: 0; max-width: 100%; }
+  .live { margin: -16px -16px 16px; padding: 12px 16px; }
+  section.card { padding: 16px; }
+  .meta { grid-template-columns: minmax(0, 1fr); }
+  .meta dt { margin-top: 6px; }
+  main p, main li, main dd, code { overflow-wrap: anywhere; }
+  .tablewrap code { overflow-wrap: normal; }  /* a table scrolls inside its card instead of breaking names */
+  /* Commands keep their lines (aligned comments, safe to copy) and scroll inside the box. */
+  .cmdbox, main section.card.doc pre.cmdbox { white-space: pre; word-break: normal; overflow-x: auto; max-width: 100%; padding-right: 14px; padding-top: 34px; }
+  .totop { right: 12px; bottom: 12px; }
+  .doors { grid-template-columns: minmax(0, 1fr); }
 }
+/* Print: the whole guide in one column, both paths of every step with their label, every <details>
+   open (guide.js opens them before printing), no buttons, no contents list. */
 @media print {
-  nav.steps, .tabs, button { display: none; }
-  .tabpanel[hidden] { display: block; }
+  nav.steps, .tabs, button, .live, .progressbar, .progresstext, .totop, #nav-filter { display: none !important; }
+  body { background: #fff; }
+  .layout { display: block; }
+  main { padding: 0; max-width: none; }
+  .tabpanel, .tabpanel[hidden] { display: block; border: none; padding: 0; }
+  .tabpanel::before { content: attr(data-print-label); display: block; font-weight: 600; margin: 10px 0 4px; }
+  section.card { break-inside: auto; border: none; border-radius: 0; padding: 0; margin: 0 0 18px; }
+  h2, h3, h4 { break-after: avoid; }
+  .tablewrap { overflow: visible; }
+  .tablewrap table { width: 100%; }
+  code, .tablewrap td, .tablewrap th, .tablewrap code { overflow-wrap: anywhere; }
+  .cmdbox, main section.card.doc pre.cmdbox { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .cmdbox { background: #f3f4f6; color: #111; border: 1px solid #ccc; padding: 8px 10px; break-inside: avoid; }
+  .cmdbox .label { color: #555; }
+  a { color: inherit; }
 }
 
 /* Setup and usage guide: the rendered documents (USING.md, SETUP-GUIDE.md, CHECKS.md) */
@@ -238,3 +284,14 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
 .tablewrap table { border-collapse: collapse; font-size: 0.86rem; width: 100%; }
 .tablewrap th, .tablewrap td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
 .tablewrap th { background: var(--wash); }
+
+/* Contents filter, sub-entries, "Read more" and "Top" */
+#nav-filter { width: 100%; padding: 7px 10px; margin: 0 0 6px; border: 1px solid #c9ced8; border-radius: 8px; font: inherit; font-size: 0.88rem; }
+nav.steps ol.docnav li.sub2 { display: none; }
+nav.steps ol.docnav li.sub2 a { padding-left: 32px; font-size: 0.8rem; color: var(--muted); }
+nav.steps.filtering ol.docnav li.sub2 { display: list-item; }
+nav.steps li.nomatch, nav.steps h2.navgroup.nomatch { display: none !important; }
+.see { margin: 14px 0 0; font-size: 0.9rem; }
+.see ul.plain { margin-top: 2px; }
+.totop { position: fixed; right: 20px; bottom: 20px; z-index: 6; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; text-decoration: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }

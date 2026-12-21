@@ -107,7 +107,7 @@ def reference(checks: list[dict]) -> str:
                 f"**Protects against:** {_cell(c['protects'])}.", "",
                 f"- **When:** {_cell(_when(c))}",
                 f"- **Detail:** {_cell(c.get('name', c['id']))}",
-                f"- **Owner:** {_cell(c['owner'])}; response card `{c.get('card', '')}`"]
+                f"- **Owner:** {_cell(c['owner'])}; response card [`{c.get('card', '')}`](USING.md#5-response-cards)"]
         if c.get("job"):
             out.append(f"- **Job:** {_cell(job_names().get(c['job'], c['job']))}")
         if c.get("turn_on"):

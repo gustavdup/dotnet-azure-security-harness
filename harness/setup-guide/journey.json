@@ -1,0 +1,535 @@
+{
+ "about": "The setup journey of the Setup and usage guide: the stages in order, the GitHub steps, what success looks like and what to do when an Azure step fails, and the proof steps. build.py renders it into index.html; the harness-setup skill reads it in setup mode; progress.py accepts its step ids. The Azure steps themselves are defined in harness/azure/setup-questions.json. Every 'see' entry is a page anchor (#use-, #setup-, #checks-, #ref-, #step-); a test fails when one has no target.",
+ "stages": [
+  {
+   "id": "stage-0",
+   "number": "0",
+   "title": "Before you start",
+   "lead": "Pick a setup, line up the people and their rights, install the tools.",
+   "anchor": "prep"
+  },
+  {
+   "id": "stage-1",
+   "number": "1",
+   "title": "GitHub: the gate on your product repo",
+   "lead": "Pin a harness release, copy the callers and settings in, set the repo rules, and prove the gate with the setup pull request. 2 to 3 hours, one repo admin.",
+   "anchor": "gh-release"
+  },
+  {
+   "id": "stage-2",
+   "number": "2",
+   "title": "Azure: alerts, pages and dashboards",
+   "lead": "Optional for a GitHub-only setup. Doctor, your answers, then each step with its plan first. About 2 hours; the steps can be split over people and days.",
+   "anchor": "start"
+  },
+  {
+   "id": "stage-3",
+   "number": "3",
+   "title": "Prove it works",
+   "lead": "A drill pull request, the scheduled jobs and a test page, then the dashboards with real rows.",
+   "anchor": "prove-pr"
+  },
+  {
+   "id": "stage-4",
+   "number": "4",
+   "title": "Day to day",
+   "lead": "What developers and the person on call do from now on.",
+   "anchor": "daytoday"
+  },
+  {
+   "id": "stage-5",
+   "number": "5",
+   "title": "Upgrades, more repos, removal",
+   "lead": "After the install: a new harness release, one more product repo, or taking it out.",
+   "anchor": "step-upgrade"
+  }
+ ],
+ "prep": {
+  "id": "prep",
+  "title": "Choose a setup, people, rights and tools",
+  "why": "Each part needs a different person with different rights. Knowing who does what before you start avoids a half-done install waiting for an admin.",
+  "items": [
+   "GitHub repo admin on the product repo (stage 1). An organisation owner only to buy Code Security or Secret Protection.",
+   "The Teams channel owner, once, for the Workflows webhook (1.4).",
+   "Azure Owner on the resource group (Contributor on the subscription if the group is new) for stage 2; Owner on the subscription for the Azure and Entra logs; an Entra Global or Security Administrator for the Entra export.",
+   "Tools: git, gh signed in as a repo admin, Python 3.12, Docker; for Azure the Azure CLI 2.60 or later with the Bicep CLI (az bicep install --version as pinned in harness/versions.yml).",
+   "Tell the person on call before stage 2: several Azure steps page them once (W-4, monitoring changed)."
+  ],
+  "success": "Every person above knows their part and has the right; gh auth status shows the repo admin account.",
+  "see": [
+   "#use-9-recommended-setups",
+   "#setup-02-people-and-roles",
+   "#setup-03-licences-and-plans",
+   "#setup-04-tools-on-your-machine",
+   "#use-15-identities-and-permissions"
+  ],
+  "choice_note": "GitHub only: the pull request gate and the scheduled jobs, alerts to Teams. GitHub plus Azure: also pages by SMS and voice, and the dashboards. Full: also the Azure and Entra starter kit and FortiGate. Which one fits: [recommended setups](#use-9-recommended-setups). The page uses your choice for \"you are here\"."
+ },
+ "github": [
+  {
+   "id": "gh-release",
+   "number": "1.1",
+   "title": "Pick the harness release to pin",
+   "who": "the harness repo owner and the dev lead",
+   "time": "10 minutes",
+   "why": "A product repo never copies the harness code: its callers run a released, versioned harness image at one commit. Pinning the commit (not a tag or branch) is what WF-01 checks.",
+   "needs": [
+    "Read access to the harness repo and its packages (the harness image and the five scanner mirrors)."
+   ],
+   "do": [
+    {
+     "text": "Harness repo owner, once per release: check that \"Mirror scanner images to ghcr.io\" ran green on main. When the harness repo is private, give the product repo read access to the harness image and each scanners/<tool> package (Package settings, Manage Actions access)."
+    },
+    {
+     "label": "Read the release notes (they name the image digest and any upgrade steps)",
+     "cmd": "gh release view v3.4.0 -R OWNER/dotnet-security-harness"
+    }
+   ],
+   "success": "The release exists, its notes name the image digest, and the mirror run is green.",
+   "if_fails": "No release or a red mirror run: ask the harness repo owner; do not pin a commit without a released image (the gate refuses to run it).",
+   "see": [
+    "#setup-04-tools-on-your-machine",
+    "#use-24-harness-release-process-and-versioning",
+    "#use-10-how-the-harness-is-installed"
+   ]
+  },
+  {
+   "id": "gh-callers",
+   "number": "1.2",
+   "title": "Copy the callers and settings into the product repo",
+   "who": "any developer, reviewed by the dev lead",
+   "time": "45 minutes",
+   "why": "Six short caller workflows run the harness; the .harness/ folder holds the repo's own settings (paths, rollout dates, suppressions, what the watch follows).",
+   "needs": [
+    "1.1 done",
+    "A clone of the product repo on a new branch"
+   ],
+   "do": [
+    {
+     "label": "Clone the release and the app side by side",
+     "cmd": "git -c advice.detachedHead=false clone --branch v3.4.0 https://github.com/OWNER/dotnet-security-harness\ngit clone https://github.com/OWNER/APP && git -C APP switch -c harness/setup\nSHA=$(git -C dotnet-security-harness rev-parse HEAD)         # the release commit to pin"
+    },
+    {
+     "label": "Copy the caller workflows and pin them (replace OWNER with the harness owner)",
+     "cmd": "HARNESS_OWNER=OWNER\nT=dotnet-security-harness/harness/templates\nmkdir -p APP/.github/workflows\nfor f in \"$T\"/caller/*.yml; do\n  sed -e \"s|OWNER/dotnet-security-harness|$HARNESS_OWNER/dotnet-security-harness|\" \\\n      -e \"s|CHANGE-ME-40-char-commit-sha|$SHA|\" -e \"s|# vX.Y.Z|# v3.4.0|\" \\\n      \"$f\" > \"APP/.github/workflows/$(basename \"$f\")\"\ndone"
+    },
+    {
+     "label": "Copy the settings folder and the Dependabot file",
+     "cmd": "cp -R \"$T/settings\" APP/.harness\ncp \"$T/dependabot/dependabot.yml\" APP/.github/dependabot.yml"
+    },
+    {
+     "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide 1.1](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
+    }
+   ],
+   "success": "grep -rn CHANGE-ME .github/workflows finds nothing; .github/workflows/ holds pr-gate.yml, repo-nightly.yml, repo-watch.yml, codeql.yml, dependabot-auto-merge.yml and full-scan.yml, each pinned to the SHA with # v3.4.0.",
+   "if_fails": "Default branch not `main`: `repo-baseline init` (1.3) rewrites the callers' `branches:` lines, or see the table in [Setup guide 1.1](#setup-11-copy-the-callers-and-settings-in). No infra folder: `infra_dir: none`. No unit test project: PR-06 shows NOT_CONFIGURED.",
+   "see": [
+    "#setup-11-copy-the-callers-and-settings-in",
+    "#use-8-settings-reference",
+    "#use-19-onboarding-a-new-product-repo"
+   ]
+  },
+  {
+   "id": "gh-baseline-init",
+   "number": "1.3",
+   "title": "Owners, reviewers, gate branches and the local hook (repo-baseline init)",
+   "who": "repo admin",
+   "time": "20 minutes",
+   "why": "repo-baseline writes who owns what (CODEOWNERS, owners.yml), the review rules, which branches get the full gate, and the local secret hook, then plans every repo setting the gate needs.",
+   "needs": [
+    "1.2 done",
+    "gh signed in as a repo admin, run from the app checkout"
+   ],
+   "do": [
+    {
+     "label": "In the app checkout",
+     "cmd": "RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline\npython3.12 $RB init --repo OWNER/APP"
+    },
+    {
+     "label": "Dry run: read every API call it would make (changes nothing)",
+     "cmd": "python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --resolve"
+    },
+    {
+     "text": "Commit the files init wrote (.harness/baseline.toml, owners.yml, the CODEOWNERS block, .githooks/, the Directory.Build.targets import). Do not apply yet: the apply comes after the setup pull request merges (1.8)."
+    }
+   ],
+   "success": "The plan lists the default branch ruleset with \"Final verdict\" required, Dependabot alerts and security updates, Actions permissions, the dev, prod and harness-main environments, and HARNESS_GATE_BRANCHES.",
+   "if_fails": "init warns that one person is both code owners: fine for a test repo only. A user or team without write access is refused: give it write access first.",
+   "see": [
+    "#setup-13-repo-settings-with-repo-baseline",
+    "#setup-112-local-secret-hook-on-by-default-blocks-only-a-staged-secret",
+    "#use-gate-modes"
+   ]
+  },
+  {
+   "id": "gh-teams",
+   "number": "1.4",
+   "title": "Teams Workflows webhook",
+   "who": "the Teams channel owner, a person (never automated)",
+   "time": "10 minutes",
+   "why": "Since 3.4.0 an alert that reaches no channel keeps the run red and its state unsaved, so a GitHub-only setup needs Teams (Azure is the other channel).",
+   "needs": [
+    "Owner of the alert channel in Teams"
+   ],
+   "do": [
+    {
+     "text": "In the channel: ... > Workflows > \"Post to a channel when a webhook request is received\" > name it Security harness > Add workflow. Copy the URL: treat it as a password. You put it in GitHub in the next step."
+    }
+   ],
+   "success": "The workflow is listed on the channel and you have the URL (ending in a long signature).",
+   "if_fails": "An old Office 365 connector URL (webhook.office.com) is refused by the harness: create a Workflows webhook instead.",
+   "see": [
+    "#setup-110-teams-workflows-webhook",
+    "#use-4-alerts-and-pages"
+   ]
+  },
+  {
+   "id": "gh-secrets",
+   "number": "1.5",
+   "title": "The harness-main environment and its secrets",
+   "who": "repo admin",
+   "time": "20 minutes",
+   "why": "Secrets live on the harness-main environment, which only the default branch can use, so a pull request job can never read them.",
+   "needs": [
+    "1.4 done (the webhook URL)",
+    "A fine-grained read-only token for GH-BASELINE and EST-07 (permissions listed in [Setup guide 1.2](#setup-12-variables-and-secrets))"
+   ],
+   "do": [
+    {
+     "text": "Settings > Environments > New environment > harness-main > Deployment branches: Selected, add the default branch. Leave required reviewers off. (repo-baseline creates it on apply; create it now so the secrets have a home.)"
+    },
+    {
+     "text": "Add the environment secrets yourself, in the browser or with gh secret set and your own paste: TEAMS_WEBHOOK_URL, BASELINE_TOKEN; optional HEARTBEAT_URL and ADVISORY_WATCH_HEARTBEAT_URL (1.11 UptimeRobot)."
+    },
+    {
+     "label": "Check (names only, never values)",
+     "cmd": "gh secret list --env harness-main -R OWNER/APP"
+    }
+   ],
+   "success": "Settings > Environments > harness-main shows the secrets and the default branch rule.",
+   "if_fails": "Later, an EST-07 or GH-BASELINE row says ERROR \"could not read\" and names the permission to add to the token.",
+   "see": [
+    "#setup-12-variables-and-secrets",
+    "#use-17-secrets-and-token-rotation"
+   ]
+  },
+  {
+   "id": "gh-rollout",
+   "number": "1.6",
+   "title": "Size the backlog and set the rollout dates",
+   "who": "dev lead and security owner",
+   "time": "30 minutes plus a 20-minute scan",
+   "why": "Gates with existing findings start in warn mode with a date, so day one is not a wall of red; gates without a backlog block at once.",
+   "needs": [
+    "full-scan.yml on the default branch (merge it in a small pull request first; a manual workflow only runs from there)"
+   ],
+   "do": [
+    {
+     "text": "Actions > Full security scan (run by hand) > Run workflow on the default branch. Rotate any secret marked \"still in current code\" now."
+    },
+    {
+     "text": "Use the \"By area\" counts to set each gate's mode and date in .harness/rollout.yml: block with no backlog, warn with a date 2 to 4 weeks out with one. PR-04, PR-04-KEYS and HX-SUPPRESS always block."
+    },
+    {
+     "text": "Tier: set tier = free or ghas in .harness/baseline.toml (ghas only with Code Security or Secret Protection bought). Dependabot: .github/dependabot.yml is copied; leave auto-merge off."
+    }
+   ],
+   "success": "rollout.yml has a mode and, for warn, a date for every gate with a backlog.",
+   "if_fails": "Checkov and WF-02 baselines are read from the base commit: write them in their own pull request after the setup pull request merges ([Setup guide 1.6](#setup-16-rollout-dates), item 4).",
+   "see": [
+    "#setup-16-rollout-dates",
+    "#setup-15-tier-switches",
+    "#setup-14-dependabot",
+    "#use-12-dependabot",
+    "#ref-sizing-the-backlog"
+   ]
+  },
+  {
+   "id": "gh-first-pr",
+   "number": "1.7",
+   "title": "Open the setup pull request: the gate's first run",
+   "who": "the developer who made the branch",
+   "time": "30 minutes",
+   "why": "The setup pull request is the first proof that the gate runs: every check reports, and the verdict tells you what still blocks.",
+   "needs": [
+    "1.2 to 1.6 done"
+   ],
+   "do": [
+    {
+     "label": "Push and open it as a draft (quick checks), then mark it ready (full gate)",
+     "cmd": "git push -u origin harness/setup\ngh pr create --draft --fill\ngh pr ready"
+    },
+    {
+     "text": "Read the Security checks / Results and fix-it summary and the one pull request comment. Fix, suppress (only .harness/suppressions.yml counts) or date what blocks, then merge."
+    }
+   ],
+   "success": "\"Final verdict\" is green on the pull request; after the merge the push to the default branch runs pr-gate again and its notify job runs.",
+   "if_fails": "Final verdict fails with a missing result: see [Setup guide 7.7](#setup-77-final-verdict-fails-with-missing-result). PR-06-SEC no_security_tests_found: add a security test project (models in the harness repo, examples/security-tests/).",
+   "see": [
+    "#setup-19-open-the-pull-request",
+    "#setup-113-work-in-drafts-mark-ready-to-merge",
+    "#use-reading-a-verdict-and-the-report",
+    "#use-fixing-a-finding"
+   ]
+  },
+  {
+   "id": "gh-rules",
+   "number": "1.8",
+   "title": "Apply the repo rules: \"Final verdict\" becomes required",
+   "who": "repo admin",
+   "time": "10 minutes",
+   "why": "From now on nothing merges into the default branch without a passing \"Final verdict\" from GitHub Actions. Applied before the merge, the setup pull request could not merge.",
+   "needs": [
+    "1.7 merged"
+   ],
+   "do": [
+    {
+     "label": "Apply (type the repo name when asked)",
+     "cmd": "python3.12 $RB --config .harness/baseline.toml plan --repo OWNER/APP --apply"
+    },
+    {
+     "label": "Verify",
+     "cmd": "python3.12 $RB --config .harness/baseline.toml verify --repo OWNER/APP"
+    }
+   ],
+   "success": "Every verify row says PASS (or SKIPPED with a reason). Any pull request's merge box lists \"Final verdict\" as required.",
+   "if_fails": "A verify row says ERROR \"could not read\": run verify as a repo admin. The required check must be exactly Final verdict with source GitHub Actions ([Setup guide 1.8](#setup-18-make-final-verdict-the-required-check)).",
+   "see": [
+    "#setup-18-make-final-verdict-the-required-check",
+    "#setup-13-repo-settings-with-repo-baseline",
+    "#ref-required-check-trust"
+   ]
+  },
+  {
+   "id": "gh-watch",
+   "number": "1.9",
+   "title": "The advisory watch's first run",
+   "who": "repo admin",
+   "time": "15 minutes",
+   "why": "The first run records today's advisories as the baseline instead of sending each one; KEV and paging matches still alert.",
+   "needs": [
+    "1.7 merged",
+    "1.5 done (TEAMS_WEBHOOK_URL), or stage 2 done"
+   ],
+   "do": [
+    {
+     "label": "Run it on the default branch (leave the Baseline box unticked)",
+     "cmd": "gh workflow run repo-watch.yml -R OWNER/APP"
+    },
+    {
+     "text": "Read the absorbed list in the Teams post. For each KEV page, check whether you are affected and act by the due date (W-6)."
+    }
+   ],
+   "success": "This run is red once by design (ERROR state_reset, one Teams post). The next scheduled run, within 4 hours, is green.",
+   "if_fails": "The run stays red on every later run: no channel reached (check TEAMS_WEBHOOK_URL) or a stack-manifest error named in the summary.",
+   "see": [
+    "#setup-17-the-advisory-watchs-first-run-finish-it-after-110",
+    "#use-3-scheduled-jobs-nightly-watch-and-estate-jobs"
+   ]
+  },
+  {
+   "id": "gh-hook",
+   "number": "1.10",
+   "title": "Developers turn on the local secret hook",
+   "who": "every developer",
+   "time": "5 minutes each",
+   "why": "The hook stops a staged secret before it is pushed. It never blocks for anything else; the pull request gate stays the enforcement.",
+   "needs": [
+    "1.7 merged (the hook files are on the default branch)"
+   ],
+   "do": [
+    {
+     "label": "Install Gitleaks 8.19 or later, then build once (the build turns the hook on)",
+     "cmd": "brew install gitleaks        # or: winget install --id Gitleaks.Gitleaks"
+    },
+    {
+     "text": "Paste harness/templates/agents/draft-pull-requests.md into AGENTS.md or CLAUDE.md so coding agents work in drafts."
+    }
+   ],
+   "success": "Staging \"SecurityKey\": \"<8 made-up characters>\" and running git commit is refused with rule abp-jwt-security-key and the value shown as REDACTED (unstage it afterwards).",
+   "if_fails": "The hook says Gitleaks is missing or too old and lets the commit through: install or upgrade it. A clone with Husky or pre-commit keeps its own hook (a hint says so).",
+   "see": [
+    "#setup-112-local-secret-hook-on-by-default-blocks-only-a-staged-secret",
+    "#use-20-onboarding-a-new-developer"
+   ]
+  },
+  {
+   "id": "gh-uptime",
+   "number": "1.11",
+   "title": "UptimeRobot heartbeats and production monitors",
+   "optional": true,
+   "who": "the on-call owner",
+   "time": "20 minutes",
+   "why": "A heartbeat alerts when the nightly or the watch stops running; the production monitor pages when the site is down (W-5).",
+   "needs": [
+    "An UptimeRobot account (heartbeats need a paid plan)"
+   ],
+   "do": [
+    {
+     "text": "Heartbeat monitors: harness repo-watch (10 hours) into ADVISORY_WATCH_HEARTBEAT_URL, harness repo-nightly (26 hours) into HEARTBEAT_URL, alert contact Teams or e-mail. HTTP(s) monitor on production, 1 minute, alert after 5 minutes down, SMS to the on-call phone."
+    }
+   ],
+   "success": "The heartbeats show Up after the next run of each workflow.",
+   "if_fails": "A heartbeat goes down while runs are green: the run stopped on a configuration error (exit 3); read its summary.",
+   "see": [
+    "#setup-111-uptimerobot-optional"
+   ]
+  }
+ ],
+ "azure": {
+  "core": {
+   "success": "setup.sh status shows core installed; the repo has the six AZURE_* variables and HARNESS_AZURE_SCHEMA.",
+   "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide 7.1](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found)."
+  },
+  "notify": {
+   "success": "Four action groups exist; every new e-mail receiver entered the confirmation code within 30 minutes; the action group Test button reaches the on-call phone (3.2).",
+   "if_fails": "A number or address refused by the page or the plan: fix it in setup.env and plan again. No SMS on the test: check the country code and the receiver's opt-out."
+  },
+  "estate-logs": {
+   "success": "status shows estate-logs installed and setup.env records ACTIVITY_LOG_IN_WORKSPACE.",
+   "if_fails": "Entra export refused: it needs a Global or Security Administrator; the Activity Log part still installs."
+  },
+  "github-alerts": {
+   "success": "The 11 harness alert rules are listed in the group and enabled.",
+   "if_fails": "Run core and notify first (the plan says REFUSED with the missing step)."
+  },
+  "github-dashboards": {
+   "success": "The three dashboards open from the finish card links.",
+   "if_fails": "Microsoft.Dashboard not registered: the plan names the az provider register command."
+  },
+  "estate-alerts": {
+   "success": "The starter rules and W-4c are listed in the group.",
+   "if_fails": "Run estate-logs first: the rules read its tables."
+  },
+  "estate-dashboard": {
+   "success": "The Azure and Entra dashboard opens from the finish card.",
+   "if_fails": "Empty panels on day one are normal until the exports deliver rows (up to an hour)."
+  },
+  "estate-vpn": {
+   "success": "The VPN rules for your VPN_LOG_SOURCE are listed.",
+   "if_fails": "VPN_LOG_SOURCE none: nothing is deployed, by design. Entra source without P1 or P2: use a FortiGate source."
+  },
+  "core-reader": {
+   "success": "status lists the estate reader identity with its credential.",
+   "if_fails": "The harness repo's estate environment is missing: create it (the plan names it)."
+  }
+ },
+ "prove": [
+  {
+   "id": "prove-pr",
+   "number": "3.1",
+   "title": "Drill: plant findings in a pull request",
+   "who": "any developer",
+   "time": "1 hour",
+   "why": "Proves each gate blocks what it should, and that scanner-native suppressions do not work.",
+   "needs": [
+    "Stage 1 done, \"Final verdict\" green on the default branch"
+   ],
+   "do": [
+    {
+     "label": "One plant per branch, then a pull request you close without merging",
+     "cmd": "git switch -c drill/pr-04\n# add a made-up SQL connection string with a 12+ character password to appsettings.Development.json\ngit commit -am \"drill: PR-04\" && git push -u origin drill/pr-04 && gh pr create --fill"
+    },
+    {
+     "text": "Repeat for the plants in [Setup guide 5.1](#setup-51-plant-findings-in-a-pull-request) (key file, vulnerable package, SQL concatenation, failing and skipped tests, Bicep, SDK pin, harness pin)."
+    }
+   ],
+   "success": "Each plant blocks with its check (PR-04 for the secret), the job that owns it is red, and \"Final verdict\" fails. A gate in warn mode shows WARN with its date.",
+   "if_fails": "A plant passes, or a nosemgrep or gitleaks:allow comment hides it: the gate is broken; stop and investigate before relying on it.",
+   "see": [
+    "#setup-51-plant-findings-in-a-pull-request",
+    "#use-23-testing-the-harness"
+   ]
+  },
+  {
+   "id": "prove-jobs",
+   "number": "3.2",
+   "title": "Run the nightly and the watch, and test a page",
+   "who": "repo admin and the person on call",
+   "time": "30 minutes",
+   "why": "Proves the scheduled jobs run, results reach Azure, and a page reaches a phone.",
+   "needs": [
+    "Stage 1 done; stage 2 for the Azure part"
+   ],
+   "do": [
+    {
+     "label": "Run both by hand on the default branch",
+     "cmd": "gh workflow run repo-nightly.yml -R OWNER/APP\ngh workflow run repo-watch.yml -R OWNER/APP"
+    },
+    {
+     "text": "With Azure: in the portal, Monitor > Alerts > Action groups > the page group > Test, and acknowledge it as the runbook says."
+    }
+   ],
+   "success": "Both finish in under 15 minutes; the Teams card arrives ([Setup guide 5.5](#setup-55-test-teams-card)); the test SMS or call reaches the on-call phone.",
+   "if_fails": "EST-07 or GH-BASELINE ERROR: the token lacks a permission (the row names it). No Teams post: [Setup guide 7.5](#setup-75-teams-returns-429-too-many-requests).",
+   "see": [
+    "#setup-52-run-the-nightly-and-the-watch-by-hand",
+    "#setup-55-test-teams-card",
+    "#setup-56-sms-and-voice-the-action-group-test-button",
+    "#use-incident-and-page-response-what-to-do-when-paged"
+   ]
+  },
+  {
+   "id": "prove-dash",
+   "number": "3.3",
+   "title": "Rows arrive and the dashboards show them",
+   "optional": true,
+   "who": "anyone with read access to the workspace",
+   "time": "15 minutes",
+   "why": "Proves the results pipeline end to end: GitHub run, data collection rule, table, dashboard.",
+   "needs": [
+    "Stage 2 core and github-dashboards done; a nightly run (3.2)"
+   ],
+   "do": [
+    {
+     "label": "Workspace > Logs, 10 minutes after the nightly",
+     "cmd": "HarnessResults_CL\n| where TimeGenerated > ago(1h)\n| summarize count() by RecordType, workflow"
+    },
+    {
+     "text": "Open Harness health and pick the repository: \"Latest status per check\" shows the same checks."
+    }
+   ],
+   "success": "Rows with RecordType check and result for repo-nightly; the dashboard panels fill.",
+   "if_fails": "Nothing after 30 minutes: [Setup guide 7.1](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found) and [7.2](#setup-72-rows-do-not-arrive-in-harnessresults_cl).",
+   "see": [
+    "#setup-211-confirm-rows-arrive",
+    "#setup-31-the-grafana-dashboards",
+    "#use-6-dashboards"
+   ]
+  }
+ ],
+ "daytoday": {
+  "id": "daytoday",
+  "title": "Day to day",
+  "items": [
+   [
+    "Developers: open pull requests as drafts, read the verdict, fix or suppress",
+    "#use-2-day-to-day-developer-workflow"
+   ],
+   [
+    "What each check means and the first step to take",
+    "#use-5-response-cards"
+   ],
+   [
+    "A finding you think is wrong",
+    "#use-handling-a-false-positive-the-suppression-lifecycle"
+   ],
+   [
+    "The person on call: what to do when paged",
+    "#use-incident-and-page-response-what-to-do-when-paged"
+   ],
+   [
+    "Rotate the on-call person, change a paging level",
+    "#setup-64-rotate-the-on-call-person"
+   ],
+   [
+    "The scheduled jobs and what they report",
+    "#use-3-scheduled-jobs-nightly-watch-and-estate-jobs"
+   ],
+   [
+    "Hand-over checklist",
+    "#use-28-hand-over-checklist"
+   ]
+  ]
+ }
+}

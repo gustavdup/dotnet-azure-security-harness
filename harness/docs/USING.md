@@ -2,8 +2,10 @@
 
 The usage half of the **Setup and usage guide**. It is for anyone on the team: a developer opening a
 pull request, the person on call, the dev lead who owns the settings, and whoever installs or
-upgrades the harness. The setup half is [SETUP-GUIDE.md](SETUP-GUIDE.md) (with the step-by-step Azure
-part built from `harness/azure/setup-questions.json`); every check is in [CHECKS.md](CHECKS.md).
+upgrades the harness. The setup half is [SETUP-GUIDE.md](SETUP-GUIDE.md); on the local page it is one
+journey in order (0 before you start, 1 GitHub, 2 Azure, 3 prove it works, 4 day to day, 5 upgrades),
+built from `harness/setup-guide/journey.json` and `harness/azure/setup-questions.json`; every check is
+in [CHECKS.md](CHECKS.md).
 
 Three ways to read it, all from the same text:
 
@@ -12,6 +14,18 @@ Three ways to read it, all from the same text:
 - in Claude Code, `/harness-setup` followed by a question ("how do I add a suppression?"), which
   answers from this file and the setup guide and names the section;
 - this file on GitHub.
+
+The page and the skill need the harness repo: clone it (read access is enough), or read this file on
+GitHub at the release your repo is pinned to
+(`https://github.com/<owner>/dotnet-security-harness/blob/vX.Y.Z/harness/docs/USING.md`, the version
+is in the `# vX.Y.Z` comment of your callers). The pull request comment's "how to read this" link
+opens this guide there. In Claude Code, open a terminal in your clone of the harness repo, run
+`claude`, then type `/harness-setup how do I ...?`.
+
+On the local page every heading has an anchor: `#use-` for this file, `#setup-` for the setup guide,
+`#checks-` for the checks reference, `#ref-` for the operator reference, `#step-<id>` for a setup step,
+`#card-<name>` for a response card and `#check-<ID>` for a check, followed by GitHub's anchor of the
+heading. Example: `harness/setup-guide/index.html#use-handling-a-false-positive-the-suppression-lifecycle`.
 
 The deep reference for each topic is the operator guide, [harness/README.md](../README.md). This guide
 says what you need to know and do, and links there for the detail. Role names in square brackets
@@ -136,12 +150,35 @@ More in the comment: a pass with warned checks reads "PASSED WITH n WARNINGS" an
 Pull requests from forks (and Dependabot pull requests whose token stays read-only) get the report in the
 job summary instead of a comment.
 
+A trimmed example of the comment on a pull request with one blocking finding and one gate about to
+flip (the wording of each row comes from the check's fix hint):
+
+```text
+### Security harness: FAIL: 1 check blocks this pull request
+
+Commit 1a2b3c4, harness 3.4.0 (OWNER/dotnet-security-harness). run summary · how to read this
+
+**Blocks soon:** In 9 days (2027-01-11) PR-02 will block: 3 existing findings.
+Fix them before then, or move the date in rollout.yml with a reviewed change (rollout dates).
+
+**Blocking**
+
+| Check | What is wrong | Where | Fix |
+|---|---|---|---|
+| PR-04 Secrets in code | A secret was found: generic-api-key | src/Api/appsettings.json:12 | Rotate it at the source today, remove it, read it from Key Vault |
+```
+
+A draft pull request gets a **Draft verdict** instead, with a line such as "Draft: quick checks
+passed. The full security checks run when you mark this pull request ready for review (gh pr ready).
+Merging needs the full checks." (or "Draft: 2 problems found, see below. ..."), and the rows that
+did not run read "not run: draft".
+
 "Final verdict" reads the result files, not the job colours: a missing result, a skipped test or a
 crashed job fails it. Exit codes and every row type: [README, reading the verdict](../README.md#2-reading-the-verdict).
 
 ### Fixing a finding
 
-Each check names a **response card** (section 5 below): what the finding means and the first thing to
+Each check names a **response card** ([section 5](#5-response-cards)): what the finding means and the first thing to
 do. The comment's fix text comes from `harness/config/fix-hints.yml`. Typical fixes:
 
 - a secret (PR-04): treat it as leaked, rotate it at the source today, then remove it from the code;
@@ -153,7 +190,7 @@ do. The comment's fix text comes from `harness/config/fix-hints.yml`. Typical fi
 - an infrastructure finding (PR-07, PR-07-BASICAUTH): fix the Bicep in the infra folder;
 - a workflow finding (WF-01, WF-02): undo the change, or follow the exact fix the comment gives.
 
-To see the result before pushing, run the scanners locally (Local tools, below).
+To see the result before pushing, run the scanners locally ([Local tools](#local-tools-running-the-scanners-locally)).
 
 ### Handling a false positive: the suppression lifecycle
 
@@ -174,6 +211,44 @@ do: rotate them.
    summary and the dashboards.
 5. **Expired**: on the date the verdict fails (HX-POLICY). Fix the finding, or renew the entry with a
    new review.
+
+An entry in `.harness/suppressions.yml` (the finding's shape per check is in
+[README, suppressions](../README.md#suppressions)):
+
+```yaml
+suppressions:
+  - id: EX-2027-001
+    check: PR-01
+    finding: GHSA-xxxx-xxxx-xxxx
+    severity: high
+    reason: No fixed version yet; the vulnerable method is not called
+    compensating_control: The endpoint that would reach it is behind the admin role
+    owner: "[Dev lead]"
+    approved_by: "[Security owner]"
+    created: 2027-01-04
+    expires: 2027-02-03
+    nuget_advisory_url: https://github.com/advisories/GHSA-xxxx-xxxx-xxxx
+```
+
+**A false positive from a community Semgrep rule (PR-02).** PR-02 takes no suppression (an entry for
+it fails HX-POLICY), `nosemgrep` comments are ignored (Semgrep runs with `--disable-nosem`) and a
+`.semgrepignore` file is itself an HX-SUPPRESS finding. There is no per-finding exception for PR-02
+today. What you can do:
+
+1. **Change the code** so the rule no longer matches (often the clearest fix: a parameterised call, a
+   safe API, a constant instead of a built string).
+2. **Before PR-02's `backlog_blocks_from` date only**: add the finding to the dated Semgrep baseline
+   (`.harness/baselines/semgrep.baseline.json`, written with `python -m harnesslib semgrep-baseline
+   --merge`, [README, sizing the backlog](../README.md#sizing-the-backlog)). The gate reads the baseline
+   from the pull request's own tree, so the same pull request can carry it; the code owners of the
+   settings folder review it. The finding then warns as backlog instead of blocking. This only delays:
+   on `backlog_blocks_from` (2027-01-11 in the shipped `rollout.yml`) the baseline's findings block
+   too, and the baseline expires at most 90 days ahead.
+3. **Ask the harness owner** to change or drop the rule in the harness (a harness release). A product
+   repo cannot switch off one community rule; its own rules in `.harness/semgrep-rules/` only add.
+
+A finding of PR-02-HX (the injection rules, always block) does take a suppression, by fingerprint
+(`python -m harnesslib locked-findings` prints the entry).
 
 Scanner-level suppressions do not count and are themselves findings (HX-SUPPRESS): `.gitleaksignore`,
 `.semgrepignore`, `.checkov.yaml`, `NoWarn` of NuGet Audit codes, analyser rules switched off, and so
@@ -370,16 +445,18 @@ housekeeping](../README.md#ghcr-housekeeping)).
 
 The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml` in the harness
 repo). Each wake-up item's level (call or text) is set there and changed by a reviewed pull request,
-then a rerun of the rule's step (README "Paging levels"; SETUP-GUIDE 6.4b); escalation covers both. A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
+then a rerun of the rule's step ([README, paging levels](../README.md#paging-levels);
+[SETUP-GUIDE 6.4b](SETUP-GUIDE.md#64b-change-the-paging-level-of-an-alert)); escalation covers both. A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
 internet-facing component that is not in KEV (`critical-internet-facing`) goes to Teams and is escalated
 after 24 hours if nobody records a decision.
 
 ### Incident and page response: what to do when paged
 
-1. **Acknowledge** quickly. With escalation on (`ESCALATION=yes`, off by default), a page not
-   acknowledged or closed within `ESCALATION_WAIT_MINUTES` (15) pages the backup person, up to one rule
-   interval later; without escalation nobody else is paged. In the Azure portal: Monitor, Alerts, the alert, Change state, **Acknowledged**; or in the Azure mobile app. You
-   need Monitoring Contributor on the resource group (or subscription) to do it.
+1. **Acknowledge**: Azure portal, Monitor, Alerts, the alert, Change state, **Acknowledged** (or the
+   Azure mobile app). You need Monitoring Contributor on the resource group (or subscription).
+   With escalation on (`ESCALATION=yes`, off by default), a page not acknowledged or closed within
+   `ESCALATION_WAIT_MINUTES` (15) pages the backup person, up to one rule interval later; without
+   escalation nobody else is paged.
 2. Read the alert's code (W-1, W-6, V-3b, ...) and find it in the table below: it names the owner and
    the first step.
 3. Do the first step. If nobody can explain the change, treat it as an incident: contain first
@@ -387,6 +464,21 @@ after 24 hours if nobody records a decision.
    Activity Log or the Entra audit log.
 4. Close the alert in Azure when it is handled (Change state, **Closed**). GitHub-side alerts resolve by
    themselves, with a `[RESOLVED]` Teams post, when the same check passes again.
+
+**W-4 (monitoring changed) in five steps.** W-4 is the page a team gets most, because the harness's
+own setup writes what it watches.
+
+1. **Acknowledge** it (as above).
+2. **Read who did it**: Azure portal, Monitor, Alerts, the alert, "See query results". Each row names
+   the operation (`OperationNameValue`), the resource and the **Caller** (with `CallerIpAddress`).
+3. **Expected**: the Caller is a teammate running `setup.sh` or `upgrade` right now. Close the alert.
+4. **Not expected** (anyone else, or nobody owns up): treat it as an incident. Run
+   `harness/azure/setup.sh status` (read only): it lists what is missing or has drifted.
+5. **Restore** with the step that owns the resource, plan first (`setup.sh plan STEP`): an alert rule of
+   the harness, `github-alerts` (a starter rule: `estate-alerts`); an action group or a Logic App,
+   `notify`; the data collection rule, the results table or a federated credential, `core`; an export,
+   `estate-logs`. Each restore pages W-4 once more. Then look for the Caller's other actions in the
+   Activity Log.
 
 Expected pages: a harness `setup.sh` step or `upgrade` that writes alert rules, action groups, data
 collection rules, tables, Logic Apps or diagnostic settings pages W-4 once, by design; the export steps
@@ -636,7 +728,7 @@ itself so a later run finds the same resources: never change them by hand.
 | `HARNESS_TABLE_RETENTION_DAYS` | Days to keep harness rows | 365 | Longer trends |
 | `HARNESS_ACTIVITY_RETENTION_DAYS` | AzureActivity retention | workspace default | Longer Activity Log history |
 | `FREQUENCY_MINUTES` | How often harness and starter rules run: 5, 10 or 15 | 15 | 5 for faster pages (costs more) |
-| `EMAILS` | Alert e-mail addresses for all three action groups | none | Always set; new ones must confirm within 30 minutes |
+| `EMAILS` | Alert e-mail addresses for every action group (page, page-text, backup, notify) | none | Always set; new ones must confirm within 30 minutes |
 | `PAGE_SMS` | On-call SMS numbers, `countrycode:number`, for every paging level | none | Always set; when the on-call person changes |
 | `PAGE_VOICE` | On-call voice numbers (asked only when an `alert-routes.yml` item is at level call) | same as `PAGE_SMS` | Different numbers for calls |
 | `CALL_VOICE` | Who the call level rings | empty: `PAGE_VOICE` | Calls should reach other people than `PAGE_VOICE` |
@@ -691,6 +783,38 @@ itself so a later run finds the same resources: never change them by hand.
 | `VPN_WORK_HOURS` | Working hours for V-4, `HH-HH` local time | empty | With V-4 |
 | `VPN_UTC_OFFSET` | Offset from UTC for `VPN_WORK_HOURS` | empty | With V-4 |
 | `TEAMS_WEBHOOK_URL` | A secret: read from your shell for `USE_TEAMS`, never saved | not saved | Never put it in `setup.env` |
+
+<a id="keep-setup-env"></a>
+
+**Keep this file.** `upgrade`, `add-repo`, `notify` (on-call changes) and `teardown` all read it. It is
+gitignored, so it exists only on the machine where setup was run. Keep a copy in the team's password
+manager or secret store (it holds phone numbers and e-mail addresses, no passwords), and name its
+keeper in the hand-over.
+
+**When it is lost**, no command rebuilds it (TODO row 60), but most of it can be written again:
+
+1. Copy `harness/azure/setup.env.example` to `harness/azure/setup.env` (mode 600) and set
+   `SUBSCRIPTION_ID`, `RESOURCE_GROUP`, `GITHUB_REPO` (the first repo connected) and, for an existing
+   workspace, `WORKSPACE_MODE` and `WORKSPACE_ID`; `DASHBOARD_NAME` if it was changed. Every resource
+   name is derived from the group, and a name the file does not hold is derived again.
+2. Check the names: `harness/azure/setup.sh status` (read only) lists every resource in the group, and
+   `harness/azure/setup.sh plan core` prints the names it would use, each marked `setup.env` or `new`
+   (derived). A derived name that is not in the status list was set by hand at install: put the real
+   name from the status list in the file under the key the plan names (`WORKSPACE_NAME`,
+   `IDENTITY_NAME`, `DCR_NAME`, `AG_PAGE_NAME`, `AG_PAGE_TEXT_NAME`, `AG_BACKUP_NAME`, `AG_NOTIFY_NAME`,
+   `LOGIC_TEAMS_NAME`, `LOGIC_ESCALATION_NAME`).
+3. Write the contacts again (`PAGE_SMS`, `PAGE_VOICE`, `EMAILS` and the level and backup numbers) from
+   the action groups in the portal (Monitor, Alerts, Action groups). Setup never prints them in full.
+4. Set the other answers you had changed from the default (escalation, Teams, FortiGate and VPN keys,
+   `DAILY_WATCH_REPOS`).
+5. The export records are lost for good. `status` shows `estate-logs` as not installed until it runs
+   again: `setup.sh plan estate-logs`, then `estate-logs` finds the exports that exist and records
+   `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING` and `ACTIVITY_LOG_IN_WORKSPACE` again. Do this before an
+   `upgrade` or `github-alerts`: rule W-4 is created from `ACTIVITY_LOG_IN_WORKSPACE`. The exports then
+   count as found, not created, so a later `teardown all` leaves them in place.
+6. Before any apply, run `setup.sh plan STEP` for the step and read it: a change you did not expect
+   means a value is still wrong. **Never run `notify`, or an `upgrade` that redeploys notify, before the
+   contacts are back**: it would replace the receivers with what the file says.
 
 Every `FORTIGATE_*` and `VPN_*` key is asked only when `USES_FORTIGATE=yes`; a yes also asks
 `FORTIGATE_OWNER` and `FORTIOS_VERSION`. How to find the VPN sign-in method, whether the tenant has Entra ID P1 and the FortiOS version: "Things
@@ -922,21 +1046,27 @@ has run green for a few weeks.
 
 1. **A new release** is made in the harness repo (release process below). Read its `harness/CHANGELOG.md`
    entry: "Breaking changes" and "Upgrading from" say what a team must do; patch releases are fixes,
-   minor releases add checks or options, major releases need a change from the team.
+   minor releases add checks or options, major releases need a change from the team. **Follow the
+   order that "Upgrading from" gives.** When it gives none: Azure first (step 4), then merge the bump in
+   each product repo. A release that raises the results table's schema needs `setup.sh core` first: a
+   caller on the new release sends no rows to Azure until `HARNESS_AZURE_SCHEMA` is high enough (the
+   run's notify step says so).
 2. **Each product repo gets a Dependabot harness-bump pull request** from its `github-actions` update
    job: it moves the callers' SHA and `# vX.Y.Z` comment. It is an ordinary pull request, gated by the
    repo's own "Final verdict". Check the release first (`harnesslib.releasecheck verify`, [README,
    Verifying a harness release](../README.md#verifying-a-harness-release)), then merge.
-3. **Settings changes** the CHANGELOG lists (a new key, a new caller line) go into the same pull request.
-   Re-run `install-hooks.sh` so the hook's rules follow the gate.
+3. **Settings changes** the CHANGELOG lists (a new key, a new caller line, a renamed caller) go into the
+   same pull request. Re-run `install-hooks.sh` so the hook's rules follow the gate.
 4. **Azure** (Contributor on the resource group; Owner when the release changed core or notify): from a
-   clone of the harness at the new tag, run `harness/azure/setup.sh plan upgrade`,
+   clone of the harness at the new tag, with the install's `harness/azure/setup.env` copied in (mode
+   600; [keep this file](#keep-setup-env)), run `harness/azure/setup.sh plan upgrade`,
    then `upgrade`. It redeploys the github part (rules and dashboards), and core or notify only when
    their revision rose; it pages W-4 once. A harness rule or dashboard edited in the portal is
    **drift**: the plan shows a table and refuses until you pass `--overwrite-drift`. The Azure and Entra
    part is never touched by an upgrade: new starter rules are listed as available, to add with
    `estate-alerts --rule NAME`. An install from before 3.4.0 is not upgraded: install 3.4.0 fresh into a
-   new resource group.
+   new resource group. With Claude Code: `/harness-setup upgrade` walks through the plan and asks for
+   your yes ([SETUP-GUIDE 2.15](SETUP-GUIDE.md#215-upgrade-the-harness-in-azure)).
 
 Updates in the harness repo (its own Dependabot pull requests, merged changes) do not change installed
 repos until a release is cut and each repo merges its bump.
@@ -1016,7 +1146,9 @@ The FortiGate is an estate component: it is watched once, from the harness repo.
 | Artifact attestations on a private repo | GitHub Enterprise Cloud | Attested release images | Set `attestation: unavailable` in `release.yml` when the harness repo goes private |
 | Organisation required workflows | Organisation plan | The gate cannot be switched off by a pull request | GH-GATEPROOF detects it every night instead |
 
-`repo-baseline` sets both tier variables from `tier` in `baseline.toml` (`auto`, `ghas`, `free`).
+`repo-baseline` sets both tier variables from `tier` in `baseline.toml` (`free` or `ghas`); each
+variable can also be forced in `[harness_variables]` (`secret_protection`, `code_security`), default
+`auto`: on with `ghas` or on a public repo.
 Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [README section
 4](../README.md#tier-switches).
 
@@ -1046,7 +1178,7 @@ Every resource type the templates in `harness/azure/` create:
 | `Microsoft.Insights/dataCollectionRules` | The results DCR `dcr-<stem>-results`; the VPN forwarder rule |
 | `Microsoft.Insights/diagnosticSettings` | The Activity Log export |
 | `microsoft.aadiam/diagnosticSettings` | The Entra audit (and optional sign-in) export |
-| `Microsoft.Insights/actionGroups` | `ag-<stem>-page`, `ag-<stem>-page-backup`, `ag-<stem>-notify` |
+| `Microsoft.Insights/actionGroups` | `ag-<stem>-page`, `ag-<stem>-page-text` (only with a text SMS number), `ag-<stem>-page-backup`, `ag-<stem>-notify` |
 | `Microsoft.Insights/scheduledQueryRules` | The log alert rules (`alert-<stem>-<name>`) |
 | `Microsoft.Insights/activityLogAlerts` | W-4c, the Activity Log export watch |
 | `Microsoft.Insights/metricAlerts` | `RunsFailed` alerts on the Logic Apps |
@@ -1114,12 +1246,15 @@ check them for your region.
 
 ## 20. Onboarding a new developer
 
-1. Read sections 2 and 5 of this guide (ten minutes).
+1. Clone the harness repo and open `harness/setup-guide/index.html` (or read `harness/docs/USING.md` on
+   GitHub at your release). Read [section 2](#2-day-to-day-developer-workflow) and
+   [section 5](#5-response-cards) (ten minutes).
 2. Install Gitleaks 8.19 or later; build the solution once so the pre-commit hook turns on.
 3. Open pull requests as drafts; mark them ready when done.
-4. Know where the response cards are (section 5) and who to ask (section 7).
+4. Know where the response cards are ([section 5](#5-response-cards)) and who to ask
+   ([section 7](#7-who-to-ask)).
 5. With on-call duty: get Monitoring Contributor on the harness resource group, install the Azure mobile
-   app, and read "Incident and page response" above. Add the person's number with `PAGE_SMS` and
+   app, and read [Incident and page response](#incident-and-page-response-what-to-do-when-paged). Add the person's number with `PAGE_SMS` and
    `setup.sh notify` ([SETUP-GUIDE 6.4](SETUP-GUIDE.md#64-rotate-the-on-call-person)).
 
 ## 21. Offboarding and teardown
@@ -1127,8 +1262,30 @@ check them for your region.
 - **A person leaves**: remove their numbers and address from `setup.env` and run `setup.sh notify`;
   rotate any token they created; remove their GitHub access and update `.harness/owners.yml` and
   CODEOWNERS; GH-ACCESS shows what is left.
-- **A product repo leaves**: remove its callers and `.harness/`, remove it from `estate.yml` `repos:`,
-  delete its federated credential (`setup.sh status` lists them) and its GitHub variables.
+- **A person leaves** with the `setup.env` copy: make sure the team still has it
+  ([keep this file](#keep-setup-env)).
+- **A product repo leaves** (no command does this yet; these steps come from reading the code, not from
+  a live test). In this order:
+  1. **Repo admin, the ruleset first.** In the product repo, Settings, Rules, ruleset
+     `baseline-default-branch`: remove the required check "Final verdict" (and the code scanning rule
+     if CodeQL goes too), or delete the ruleset. It has no bypass actor, so otherwise no pull request
+     can merge once the callers are gone: nothing reports "Final verdict" any more. The tag rulesets
+     (`baseline-release-tags`, `baseline-release-tag-creation`) can stay.
+  2. **One pull request** that deletes the six callers in `.github/workflows/`, `.harness/`,
+     `.githooks/` with its import in `Directory.Build.targets`, the harness lines in
+     `.github/CODEOWNERS` and, if unwanted, `.github/dependabot.yml`.
+  3. **Repo admin**: delete the `harness-main` environment (its secrets go with it), any repository
+     secrets of the same names, the variables `HARNESS_*` and the five `AZURE_*` variables setup wrote
+     (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_MONITOR_DCR_ENDPOINT`,
+     `AZURE_MONITOR_DCR_ID`) and `HARNESS_AZURE_SCHEMA`.
+  4. **In the harness repo**: remove the repo from `.harness/estate.yml` `repos:` and from
+     `DAILY_WATCH_REPOS` in `setup.env`. If it is the install's `GITHUB_REPO`, set `GITHUB_REPO` to
+     another connected repo. Delete its federated credential (`setup.sh status` lists them, named
+     `github-<owner>-<repo>-<environment>-<hash>`, environment `harness-main` by default):
+     `az identity federated-credential delete -g <resource group> --identity-name id-<stem>-github -n <name>`.
+     Then `harness/azure/setup.sh github-alerts`, so the missed-run rules stop expecting the repo (both
+     page W-4 once).
+  5. **Each developer**: `git config --unset core.hooksPath` in their clone.
 - **Removing Azure parts**: `harness/azure/setup.sh teardown github` (rules and dashboards of the github
   part), `teardown harness` (the GitHub part and the core part), `teardown all` (everything, the Azure and
   Entra part too). A bare `teardown` names the three targets and deletes nothing. It asks for the resource
@@ -1266,6 +1423,7 @@ Before the harness is handed to the team ([TO-CONFIGURE.md](TO-CONFIGURE.md) has
 - [ ] Rollout dates set from the real backlog
 - [ ] Azure installed with the team's values; on-call numbers and e-mails confirmed; escalation on
 - [ ] The setup person's temporary rights removed (`setup.sh access check`)
+- [ ] `harness/azure/setup.env` stored where the team can get it; its keeper named
 - [ ] The fire drill passed
 
 ## 29. Glossary
@@ -1289,6 +1447,15 @@ Before the harness is handed to the team ([TO-CONFIGURE.md](TO-CONFIGURE.md) has
 | W-, N-, V- items | Wake-up, not wake-up and VPN alert routes |
 | Run archive | The artefact every run uploads with its results and report |
 | Harness bump | The Dependabot pull request that moves a product repo to a new release |
+| DCR | Data collection rule: the Azure endpoint the jobs send result rows through |
+| OIDC, federated credential | GitHub proves which repo and environment a job runs in; the federated credential on the harness identity trusts exactly that, so no Azure secret is stored |
+| Action group | The Azure list of receivers (SMS, voice, e-mail) an alert rule sends to |
+| Logic App | An Azure workflow; the harness uses one to post to Teams and one to escalate |
+| Lock table | The rules for which rollout modes each check may take (`policy.py`) |
+| Wake-up list | The alert routes that page a person (`level: call` or `level: text` in `alert-routes.yml`) |
+| Starter kit | The Azure and Entra rules and dashboard the harness installs once; the team's after install |
+| REFUSED | A plan line from `setup.sh`: the step will not run until the reason it gives is fixed |
+| Plant | A planted finding used to prove a check blocks (`harness/validate/plants/`, the fire drill) |
 
 ## 30. Keeping this guide current
 
@@ -1296,8 +1463,9 @@ This guide is part of every change. Any pull request that changes behaviour, a s
 workflow, a check, an alert rule or a script updates, in the same pull request:
 
 1. the sources: this file (`harness/docs/USING.md`) for usage, `harness/docs/SETUP-GUIDE.md` and
-   `harness/azure/setup-questions.json` for setup (`harness/docs/CHECKS.md` is generated from
-   `checks.yml`);
+   `harness/azure/setup-questions.json` for setup, `harness/setup-guide/journey.json` for the setup
+   journey on the page (the stages in order, the GitHub and proof steps, success and failure text)
+   (`harness/docs/CHECKS.md` is generated from `checks.yml`);
 2. the page: `python3 harness/setup-guide/build.py`;
 3. the pull request template's line "Setup and usage guide updated (or not needed because ...)".
 

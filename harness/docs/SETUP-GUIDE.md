@@ -1,5 +1,13 @@
 # Security harness: setup guide
 
+The setup half of the **Setup and usage guide**; how to use the harness day to day is in
+[USING.md](USING.md). Both, with every check, are on one local page, `harness/setup-guide/index.html`
+(open it from disk), and in Claude Code as `/harness-setup` ([section 9 of USING.md](USING.md#9-recommended-setups)
+helps you choose how much to set up).
+
+**The order for a first install:** part 0 (people, plans, tools), part 1 (GitHub, per product repo),
+part 2 (Azure), part 5 (fire drill), then the [hand-over checklist](USING.md#28-hand-over-checklist).
+
 For a .NET developer who is not a security specialist. Follow the parts in order. Each step says
 **where** you do it, **who** can do it, **what** to type or set, and **how to check** it worked.
 
@@ -112,6 +120,12 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
   `az bicep install --version v0.49.2` (Part 2; every deploy needs it). The nightly check HX-VERSIONS tells you
   when a newer Bicep CLI is out; raise the value in `versions.yml` when you move to it.
 
+**Harness repo owner, once per release.** Check that "Mirror scanner images to ghcr.io" ran green on
+`main` (the merge starts it; if it did not run, Actions, Run workflow). The five `scanners/<tool>`
+packages are public while the harness repo is public. When it goes private, give each product repo
+read access to them under "Manage Actions access", as for the harness image. See
+[README, scanner mirror](../README.md#scanner-mirror).
+
 ### 0.5 Time
 
 | Part | Time |
@@ -132,12 +146,6 @@ folder `.harness/` and its own security tests; the harness runs from a released,
 them with yours.
 
 ### 1.1 Copy the callers and settings in
-
-(Harness repo owner, once, after the 3.4.0 merge: check that "Mirror scanner images to ghcr.io" ran
-green on `main` (the merge starts it; if it did not run, Actions, Run workflow). The five
-`scanners/<tool>` packages are public while the harness repo is public. When it goes private, give
-each product repo read access to them under "Manage Actions access", as for the harness image. See
-`harness/README.md#scanner-mirror`.)
 
 **Where:** your machine. **Who:** any developer, reviewed by the dev lead.
 
@@ -725,14 +733,8 @@ holds the caller's verdict job (its name expression included) to the template.
 "Draft verdict" green (or red with the problems), and in the merge box "Final verdict" expected,
 waiting for status. Mark it ready: a new run with every job, and "Final verdict" reports.
 
-**Upgrading from 3.2.1:** copy the `verdict` job from the 3.3 caller template (its `name:` is now an
-expression that gives "Final verdict" or "Draft verdict"). WF-01 fails an older verdict job as
-"differs from the template job". The required check changes from `verdict` to "Final verdict", so
-the ruleset changes too. In one short window: (1) run `repo-baseline plan`, then `plan --apply`, with the 3.3
-`baseline.toml` (`required_status_checks = ["Final verdict"]`); (2) merge the pull request that
-copies the 3.3 callers and bumps the pin, which reports "Final verdict". Pull requests opened
-before that still report `verdict` and stay blocked until they merge the default branch: that
-fails closed.
+Day to day from here: [USING.md, section 2](USING.md#2-day-to-day-developer-workflow) (pull requests,
+verdicts, fixing a finding, suppressions).
 
 ---
 
@@ -773,10 +775,12 @@ and question, `harness/azure/setup-questions.json`. Use one, or mix them.
    two paths: "I'll do it myself" (the portal clicks or the exact commands to copy) and "Let Claude
    do it" (the line to type in Claude Code). It builds the `setup.env` text to download, and keeps a
    progress checklist. It never has a field for a secret, and it remembers contacts only when you
-   tick the box. The page is generated: change `setup-questions.json`, then run
-   `python3 harness/setup-guide/build.py`.
+   tick the box. The page is the whole Setup and usage guide and is generated: change its sources
+   (`USING.md`, this file, `setup-questions.json`, and `harness/setup-guide/journey.json` for the
+   order of the stages, the GitHub steps and the proof steps), then run `python3 harness/setup-guide/build.py`.
 3. **The Claude Code skill**: in Claude Code, in a clone of this repo, type
-   `/harness-setup` (or `/harness-setup STEP`, `resume`, `finish`). It runs `setup.sh doctor` first
+   `/harness-setup` (or `/harness-setup STEP`, `resume`, `finish`, `upgrade`, `add-repo OWNER/REPO`,
+   or a question such as `/harness-setup how do I rotate the on-call person?`). It runs `setup.sh doctor` first
    (tools, sign-in, subscription, providers, rights), takes an access snapshot, explains each step in
    plain words, shows its plan and applies it only after you say yes in the chat for that step. It
    stops on any REFUSED line, warns before every step that pages, and ends with the access check,
@@ -952,8 +956,8 @@ case without a leading `rg-`, other characters turned into `-`, with `harness-` 
 does not contain `harness` (`rg-harness` gives `harness`). Names follow `<type>-<stem>-<purpose>`
 with the Cloud Adoption Framework abbreviations: workspace `log-<stem>`, data collection rule
 `dcr-<stem>-results`, identities `id-<stem>-github` and `id-<stem>-estate-reader`, action groups
-`ag-<stem>-page`, `ag-<stem>-page-text` (only with a text SMS number), `ag-<stem>-page-backup`, `ag-<stem>-notify` (short names `HarnessPage`,
-`HarnessBkup`, `HarnessInfo`), Logic Apps `logic-<stem>-teams` and `logic-<stem>-escalation`,
+`ag-<stem>-page`, `ag-<stem>-page-text`, `ag-<stem>-page-backup`, `ag-<stem>-notify` (short names
+`HarnessPage`, `HarnessText`, `HarnessBkup`, `HarnessInfo`), Logic Apps `logic-<stem>-teams` and `logic-<stem>-escalation`,
 rules `alert-<stem>-<rule>` (for example `alert-<stem>-w1-privileged-role-added`), exports
 `diag-<stem>-activity-log` and `diag-<stem>-entra-audit-<4 characters of the subscription id>`,
 dashboards `<DASHBOARD_NAME>-action-needed`, `-health`, `-prs-actions`, `-azure-entra`
@@ -1106,10 +1110,12 @@ az deployment group create --subscription $SUB -g $RG -n harness-notify -f harne
   -p @$HOME/harness-notify.parameters.json
 ```
 
-**Check:** portal > Monitor > Alerts > **Action groups**: `ag-<stem>-page`, `ag-<stem>-page-backup`,
-`ag-<stem>-notify`; every e-mail receiver confirmed. With escalation: Logic apps >
+**Check:** portal > Monitor > Alerts > **Action groups**: `ag-<stem>-page`, `ag-<stem>-page-text` (with
+a text SMS number), `ag-<stem>-page-backup`, `ag-<stem>-notify`; every e-mail receiver confirmed. With escalation: Logic apps >
 `logic-<stem>-escalation` > Identity shows a system-assigned identity with Monitoring Reader on the
 subscription.
+
+What each page means and what to do: [USING.md, section 4](USING.md#4-alerts-and-pages).
 
 ### 2.5 Step estate-logs: Azure and Entra logs into the workspace
 
@@ -1418,12 +1424,15 @@ harness/azure/setup.sh upgrade
 
 The plan lists every step with its state and what this run does, and says up front which writes
 page the on-call owner through W-4 (the harness alert rules always do). Tell the on-call person,
-then run `upgrade`. Nothing is asked: the answers come from `setup.env`. It always redeploys
+then run `upgrade`. Nothing is asked: the answers come from `setup.env`, so run it from a clone that has
+the install's `harness/azure/setup.env` ([keep this file](USING.md#keep-setup-env)). It always redeploys
 `github-alerts` and `github-dashboards`; `core` and `notify` only when the release raised their
 step revision (shown in the plan). The Azure and Entra part is never touched: new starter rules are
 listed as "available", to add one by one with `estate-alerts --rule NAME`.
 
-A product repo's own upgrade is the Dependabot pull request that bumps the pin. 3.4.0 also renames
+The order of Azure and the product repos, and what else a release needs, is in
+[USING.md, section 11](USING.md#11-how-the-harness-updates). A product repo's own upgrade is the
+Dependabot pull request that bumps the pin. 3.4.0 also renames
 the two scheduled callers in `.github/workflows/`: copy `repo-nightly.yml` and `repo-watch.yml` from
 `harness/templates/caller/` and delete the old nightly and watch callers they replace (the names are in
 `harness/CHANGELOG.md`, 3.4.0); the Azure rows carry the workflow keys `repo-nightly` and `repo-watch`.
@@ -1908,6 +1917,8 @@ extension per gate.
 3. Test with the action group **Test** button (5.6).
 4. Update the owner names in `.harness/alert-routes.yml` if the role holder changed.
 
+What each page means and what to do: [USING.md, section 4](USING.md#4-alerts-and-pages).
+
 Without Azure: change the UptimeRobot SMS contact.
 
 
@@ -2039,6 +2050,7 @@ Part 1, GitHub
 - [ ] Callers copied and pinned to a release SHA with its `# vX.Y.Z` comment; `.harness/` and `dependabot.yml` copied; `app.yml` set
 - [ ] `repo-baseline init` run; `baseline.toml`, `owners.yml` and the CODEOWNERS block committed
 - [ ] Environment `harness-main` created, deployment branch the default branch only
+- [ ] Teams Workflows webhook created by the channel owner
 - [ ] Secrets set on `harness-main` (Teams, heartbeats, optional tokens)
 - [ ] repo-baseline `plan` reviewed; after the harness pull request is merged, `--apply` run and `verify` all PASS
 - [ ] Dependabot alerts and updates on; `dependabot.yml` merged; the update jobs ran
@@ -2050,7 +2062,6 @@ Part 1, GitHub
 - [ ] "Final verdict" is the only required check
 - [ ] repo-watch first run done by hand after Teams is connected (1.7); its post read
 - [ ] After the first nightly: GH-ACCESS baseline reviewed and `baseline_recorded_at` committed to `.harness/accepted-access.yml` before the second night
-- [ ] Teams Workflows webhook created by the channel owner
 - [ ] UptimeRobot heartbeats, production SMS monitor, exposure keyword monitors (optional)
 
 Part 2, Azure (commands, local guide or Claude skill)

@@ -14,7 +14,7 @@ and across groups. Rows were renumbered in 3.3.1: "(was row N)" is the number in
 3.3.1 documents before this change, "(was roadmap 3.4 item N)" and "(was roadmap 3.5 item N)" the
 former roadmap rows. Rows 4, 6 and 10 of the old list are closed (see "Done" at the end).
 Rows 41 to 47 were added after that renumbering (the 3.3.1 recheck and final review, now planned for 3.4.1); they sit
-in their group by importance, so the numbers there are not in order. Existing numbers stay. Rows 48 to 58 were added in 3.4.0 ("Deferred from 3.4.0").
+in their group by importance, so the numbers there are not in order. Existing numbers stay. Rows 48 to 61 were added in 3.4.0 ("Deferred from 3.4.0").
 
 **3.4.0 (this release).** A setup and structure release, not new gate checks. Why each part is
 the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
@@ -134,6 +134,9 @@ the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
 | 56 | **Visual drift on the dashboards** | Drift compares the deployed definition; a panel moved in the portal and saved shows as drift with no picture of what changed | Open | Nothing | S |
 | 57 | **Secrets check: match known findings by fingerprint, not line** | PR-04 compares known findings by line, so a known false positive that moves (a line added above it) comes back as a new finding and blocks; compare by fingerprint or content (rule, file, secret hash) instead | Open | Nothing | S |
 | 58 | **Redeploy the W-5 web tests at a new paging level** (`estate-alerts --rule` for the web tests) | The web tests take their level only when the starter kit is first deployed; after a level change in `alert-routes.yml` they need the portal or a by-hand deployment | Done in 3.4.0: `setup.sh estate-alerts --rule web-tests` | Nothing | S |
+| 59 | **A per-finding exception for PR-02** (community Semgrep rules) | A false positive from a community rule has no route today: PR-02 takes no suppression, `nosemgrep` is ignored, and the dated baseline only delays until `backlog_blocks_from` (USING.md, "A false positive from a community Semgrep rule"). A fingerprint suppression as PR-02-HX has, or a reviewed per-repo rule exclusion, would close it | Open | Nothing | S |
+| 60 | **Rebuild `setup.env` from the install** (`setup.sh status --write-env` or similar) | When the file is lost the names can be derived again, but the contacts and changed defaults must be typed in by hand from the portal (USING.md, "Keep this file") | Open | Nothing | S |
+| 61 | **`setup.sh remove-repo OWNER/REPO`** | Removing a product repo is a manual list today (USING.md section 21): the ruleset first, then the callers, the environment and variables, the federated credential and `github-alerts`. A command would plan and do the Azure and GitHub variable part, and say what the repo admin does | Open | Nothing | S |
 | 62 | **CodeQL on `HARNESS_GATE_BRANCHES`** | `codeql.yml` still runs on pull requests into the default branch only; the first gate-branches decision named CodeQL too (DECISIONS-3.4 6c) | Open | Owner: wanted? | S |
 | 63 | **Remove the pre-3.2.0 name fallbacks from setup** | No compatibility before hand-over, but `lib/names.sh` (fixed names such as `law-harness`), `lib/exports.sh` `owned_names` (`harness-activity-log`, `harness-entra`), the old rule names in `steps/estate-alerts.sh` stale specs and `validate/live/azure_checks.py` `RETIRED_RECORDS` still accept them; harmless, kept in 3.4.0 to avoid a late change to tested paths | Open | Nothing | S |
 

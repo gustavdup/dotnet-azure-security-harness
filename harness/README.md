@@ -4,9 +4,14 @@ This folder and `.github/` hold the security harness. What GitHub Actions runs i
 and `harness/github/`; what is deployed to Azure is in `harness/azure/`, split by part: core
 (`core/`, `notify/`: the results table, the identities, the action groups), github (`github/`: the
 harness alert rules and dashboards, redeployed by every upgrade) and Azure and Entra (`estate/`: the
-starter kit the team owns after install). Setting it all up step by step is in
-`harness/docs/SETUP-GUIDE.md`; why it is split this way is in `harness/docs/DECISIONS-3.4.md`. This
-page is for running it day to day.
+starter kit the team owns after install).
+
+**Start with the Setup and usage guide**: [docs/USING.md](docs/USING.md) (how to use the harness),
+[docs/SETUP-GUIDE.md](docs/SETUP-GUIDE.md) (how to set it up), the local page
+`harness/setup-guide/index.html` built from both (open it from disk; it works offline and holds this
+page too), and the Claude Code skill `/harness-setup` (setup step by step, and "how do I ..."
+questions: `/harness-setup how do I add a suppression?`). Why the Azure part is split this way is in
+[docs/DECISIONS-3.4.md](docs/DECISIONS-3.4.md). This page is the operator reference the guide links to.
 
 <a id="what-runs-when"></a>
 
@@ -806,6 +811,8 @@ Teams only, never a page.
 
 Each check in `harness/config/checks.yml` names a card.
 
+<a id="card-secret-found"></a>
+
 **secret-found** (PR-04, PR-04-KEYS, and a secret scanning alert in EST-07). Treat the secret as leaked, even in a
 PR that was never merged. Rotate it at the source the same day. Then remove it from the code
 and move it to Key Vault or a GitHub secret. Rewriting history does not undo a leak. Key files
@@ -816,9 +823,13 @@ strong-name `.snk` when it holds the private key pair (`sn -k`). A public-only `
 `key_file_allowlist` in `.harness/guard.yml`, each line with an active PR-04-KEYS suppression for
 the same path (section 3; PR-04-KEYS only, the Gitleaks rule in PR-04 cannot be excepted).
 
+<a id="card-vulnerable-dependency"></a>
+
 **vulnerable-dependency** (PR-01, PR-01-MED, PR-03, EST-06, EST-07). Upgrade the package to the fixed
 version in the advisory, regenerate `packages.lock.json` (`dotnet restore --force-evaluate`), and
 push. If no fix exists, add a suppression with a compensating control.
+
+<a id="card-code-finding"></a>
 
 **code-finding** (PR-01-CA, PR-02, PR-02-HX, PR-05). Read the rule message. For PR-05 (ABP guard), add
 `[AbpAuthorize(...)]` to the method or class. If the method must be anonymous, add a PR-05
@@ -826,6 +837,8 @@ suppression for it (`finding: Namespace.Class.Method`, owner, reason, expiry; se
 line to the login allowlist (`anonymous_allowlist_file` in `.harness/app.yml`; example format in
 `examples/security-tests/anonymous-allowlist.txt`) with a reason; `UnauthenticatedRejectionTests` then
 agrees. An allowlist line without an active PR-05 entry fails HX-SUPPRESS. That test is the authority; the Semgrep rule is the early warning.
+
+<a id="card-test-failure"></a>
 
 **test-failure** (PR-06, PR-06-SEC). PR-06 is the unit tests. PR-06-SEC is the security tests,
 in their own job "Security tests (access, tenants, secrets)". A security test failing is a real finding,
@@ -835,12 +848,18 @@ in any test project whose name ends in `.SecurityTests`, or add your pattern to
 `security_test_projects` in `.harness/app.yml`. If no project matches, PR-06-SEC fails
 with `no_security_tests_found`. See `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`.
 
+<a id="card-iac-finding"></a>
+
 **iac-finding** (PR-07, PR-07-BASICAUTH). Fix the Bicep in `infra/`. For PR-07-BASICAUTH add
 the two `basicPublishingCredentialsPolicies` children (`harness/github/pr-gate/PR-07-BASICAUTH-basic-auth-publishing/disable-basic-auth.bicep`).
+
+<a id="card-runtime-behind"></a>
 
 **runtime-behind** (PR-09, EST-02). Raise `global.json` to the newest SDK in the same feature
 band that includes the latest security release, or move off an out-of-support channel. PR-09
 blocks only when the pull request changes `global.json`; otherwise it warns.
+
+<a id="card-gate-drift"></a>
 
 **gate-drift** (WF-01, WF-02, GH-BASELINE, HX-RELEASE). Someone weakened a workflow or a repo setting. WF-01
 (gate integrity: the `verdict` job, the harness source and pin, `pull_request_target`, secrets or
@@ -857,6 +876,8 @@ request), find who pushed the tag, and verify the release by hand (`harnesslib.r
 "Verifying a harness release" below).
 
 <a id="gh-access-access-drift"></a>
+
+<a id="card-access-change"></a>
 
 **access-change** (GH-ACCESS, nightly, 3.3.0; GH-ORG, harness repo, 3.4.0). Who and what can get into the repo changed since the
 last run: collaborators and teams with their role, pending invitations, deploy keys (read or write),
@@ -921,22 +942,32 @@ accepted entries and `baseline_recorded_at` in the harness repo's `.harness/esta
 and is NOT_CONFIGURED on a personal account. Until GH-ORG has run live, GH-ACCESS still reports the
 organisation's apps from every repo.
 
+<a id="card-advisory-match"></a>
+
 **advisory-match** (advisory-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
+
+<a id="card-watch-missed"></a>
 
 **watch-missed** (AW-HEARTBEAT, AW-HEARTBEAT-ESTATE). The watch has not completed in 10 hours
 (AW-HEARTBEAT-ESTATE: the harness repo's `estate-watch`). Open the Actions tab,
 check whether `repo-watch` (or `estate-watch`) was disabled (in a public repo, GitHub disables scheduled
 workflows after 60 days without repo activity) or failed, and run it by hand.
 
+<a id="card-fortigate-change"></a>
+
 **fortigate-change** (EST-04, optional, harness repo `estate-azure`). A watched FortiGate section
 changed without an approved change file. Confirm with the network owner; revert if not approved.
 The approved-change records are in the harness repo's settings.
+
+<a id="card-unknown-deployment"></a>
 
 **unknown-deployment** (EST-05, optional, harness repo `estate-azure`). The deployed runtime or
 package hash does not match the last approved deployment of the product repo the app comes from
 (`deployed_runtime.apps[].repo`). Treat like W-3.
 
 <a id="log-export-missing"></a>
+
+<a id="card-log-export-missing"></a>
 
 **log-export-missing** (EST-08, harness repo `estate-azure`). The Entra audit log or the Activity
 Log export is gone, sends to another workspace, or no rows arrived (7 days for Entra, 3 days for the
@@ -950,11 +981,15 @@ Reader at `/providers/Microsoft.aadiam` once (SETUP-GUIDE 2.12).
 
 <a id="manifest-gap"></a>
 
+<a id="card-manifest-gap"></a>
+
 **manifest-gap** (EST-09, harness repo `estate-github`). A product repo lists a shared service
 (`scope: estate`) that the harness repo's `.harness/stack-manifest.yml` does not, so no watch
 covers its advisories (a product repo's watch skips estate components). Add the component to the
 harness repo's manifest with `scope: estate`, in a reviewed pull request; or, if it is really the
 repo's own, change it to `scope: repo` in that repo's manifest.
+
+<a id="card-versions-behind"></a>
 
 **versions-behind** (HX-VERSIONS). Read the row in the report or on the dashboard's "Versions and
 updates" page. A missed update job: open Insights > Dependency graph > Dependabot, read the job
@@ -1016,14 +1051,14 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example security tests |
 | `harness/report/build_dashboard.py` | Offline dashboard |
 | `harness/azure/` | `setup.sh` and `setup-questions.json` (every step, setting, question and rule list, once); `lib/` (shared helpers); `steps/` (one file per setup command); `core/` (results table and DCR, the read-only estate identity); `notify/` (action groups, Teams and escalation Logic Apps, the paging-health alerts); `github/` (the harness alert rules and the three GitHub dashboards, redeployed by every upgrade); `estate/` (the Azure and Entra starter kit: rules, the W-4c export watch, the Azure and Entra dashboard, the VPN kit; the team's after install); `dashboards/` (generator and JSON of all four dashboards) |
-| `harness/setup-guide/` | The local setup guide: `index.html` (generated by `build.py` from `setup-questions.json`; open it from disk) and `progress.py` (the live progress the Claude skill writes) |
-| `.claude/skills/harness-setup/` | The Claude Code skill `/harness-setup`: one confirmed setup step at a time |
+| `harness/setup-guide/` | The **Setup and usage guide** as one local page: `index.html` (generated by `build.py` from `docs/USING.md`, `docs/SETUP-GUIDE.md`, `docs/CHECKS.md`, this README and `azure/setup-questions.json`; open it from disk), `inventory.py` (what the guide must cover) and `progress.py` (the live progress the Claude skill writes) |
+| `.claude/skills/harness-setup/` | The Claude Code skill `/harness-setup`: one confirmed setup step at a time, and answers to "how do I ..." questions from the guide's sources, with the section to read |
 | `team-azure-alerts/` (repo root) | The team's own Azure alert rule templates, next to the starter kit; the harness never reads it |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate's checks locally with Docker, with the gate's flags (PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result) |
 | `harness/validate/` (the rest) | `release-suite.sh` (all offline tiers on one commit), `docs_check.py` (links, anchors, dashes, denied names), `plants/` (planted scenarios for every security fix) and `live/` (drills and runners against test installs). How to use them: [harness/docs/TESTING.md](docs/TESTING.md) |
 | `harness/tests/` | Unit tests (`pytest`) |
-| `harness/docs/` | `SETUP-GUIDE.md`, `DECISIONS-3.4.md` (why the Azure setup and the jobs are split the way they are), `CHECKS.md`, `TESTING.md` (the test tiers and the release checklist), `SELF-IMPROVEMENT.md`, `BUILD-NOTES.md` (history), the lists (`TODO.md`, `TO-TEST.md`, `TO-CONFIGURE.md`) and the roadmaps |
+| `harness/docs/` | `USING.md` (the usage half of the Setup and usage guide), `SETUP-GUIDE.md`, `DECISIONS-3.4.md` (why the Azure setup and the jobs are split the way they are), `CHECKS.md`, `TESTING.md` (the test tiers and the release checklist), `SELF-IMPROVEMENT.md`, `BUILD-NOTES.md` (history), the lists (`TODO.md`, `TO-TEST.md`, `TO-CONFIGURE.md`) and the roadmaps |
 
 Run the unit tests locally (the `selftest` job in `pr-gate` runs the same three suites on every
 pull request and push in this repo as check HX-SELFTEST, so a broken harness blocks the verdict;
