@@ -13,8 +13,9 @@ Each run:
 
 1. reads every enabled public feed;
 2. matches each advisory against the stack manifest (in a product repo
-   `.harness/stack-manifest.yml`, required; `stack-manifest.yml` here is the
-   harness repo's own example);
+   `.harness/stack-manifest.yml`, required; the harness repo has its own
+   `.harness/stack-manifest.yml` from 3.3.1, and `stack-manifest.yml` here is
+   the full example the tests use);
 3. drops anything already alerted (dedup state);
 4. decides per match whether it pages, using the `advisory_watch` section of `alert-routes.yml`;
 5. sends alerts to the configured sinks as the shared harness payload;
@@ -27,8 +28,8 @@ the other feeds still run.
 
 | Path | What it is |
 |---|---|
-| `stack-manifest.yml` | The components the team runs (example values; the harness repo's own manifest) |
-| `config.yml` | Feeds on or off, feed options, sinks, state directory |
+| `stack-manifest.yml` | The full example stack (example values, FortiGate included; the tests' stack). The harness repo's own manifest is `.harness/stack-manifest.yml` (3.3.1) |
+| `config.yml` | Feeds on or off, feed options, sinks, state directory, `estate_owner_repo` |
 | `alert-payload.schema.json` | JSON Schema for the shared alert payload |
 | `advisory_watch/feeds/` | One module per feed, all `FeedAdapter` subclasses |
 | `advisory_watch/sinks/` | `stdout`, `file`, `teams`, and the stubs `azure_monitor` and `uptimerobot_heartbeat` |
@@ -108,11 +109,18 @@ For each advisory and each component:
      in `alert-routes.yml` `advisory_watch` (default **high**). This is deliberate. If the FortiGate
      component is in the manifest, its FortiOS version is unknown today, and with `low` a KEV entry for FortiOS could
      never page.
-2. **Keyword match** on title and summary, word-bounded: always **low**.
+2. **Keyword match** on title and summary, word-bounded: always **low**, and only
+   for an advisory that names no affected product, package, CPE, repo or channel
+   at all (3.3.1). When the feed says what is affected (MSRC product, KEV
+   vendor and product, Fortinet CSAF product, GitHub package, NVD CPE), that
+   field decides and free text never matches: CVE-2026-146567 (SSSD on Azure
+   Linux) matched `entra-id` only because its title says "Entra ID". A Fortinet
+   item whose CSAF lists no product, or a dotnet issue without a channel label,
+   still falls back to keywords.
 
 Special cases:
 
-- KEV matches need the vendor plus the product. The product is the component's
+- KEV matches need the vendor plus the product (never the description). The product is the component's
   `products` list or its `kev_product_patterns` (CISA's own spelling, for
   example "FortiOS and FortiProxy"). For KEV entries filed under "Multiple
   Products", the entry's own text is offered as the product name, so an
@@ -173,6 +181,45 @@ state: the workflow keeps it in its own cache entry and saves it after every run
 saved only when notify delivered everything, so while delivery keeps failing every run starts from
 the same older state; the due time still does not move, and the overdue rule still fires.
 
+### Vendor-managed components (3.3.1)
+
+A component with `managed_by: vendor` in the stack manifest is a service the vendor runs and
+patches (Entra ID, the App Service platform, Azure SQL, Key Vault in the template). Its advisories
+are informational: sent once with severity `info` on the `status` route (stdout, the file sink, so
+the run archive and `HarnessResults_CL` through notify, which routes `info` to the summary), never
+tracked, so no due date, never overdue, no Teams post and no finding-opened alert. The summary names
+the vendor's own severity. Two exceptions keep today's behaviour:
+
+- the advisory is in CISA KEV (it pages as before, and a KEV CVE join still applies);
+- the vendor says customer action is required. MSRC carries it as the CVRF note "Customer Action
+  Required" (Yes or No); other feeds have no such field, so for them only KEV makes a
+  vendor-managed match a finding. If MSRC later changes the flag to Yes, the match is sent again as
+  a finding (level info to high) and tracked from then.
+
+Informational matches are counted per feed (`informational`) and listed in the run summary
+(`advisory-watch-summary.json`, `informational`); they do not make the run FAIL.
+
+### Estate components (3.3.1)
+
+`scope: estate` marks a shared cloud service or network device (Entra ID, App Service, Azure SQL,
+Key Vault, Azure Functions, GitHub Actions, a FortiGate); `scope: repo` (the default) is the repo's
+own code (.NET runtime, ABP). Each advisory on an estate component is tracked once for the estate,
+by the estate owner repo: `estate_owner_repo` (owner/name) in this folder's `config.yml`, which every
+product repo reads from the harness release it pins. Empty (the default) means the harness repo. In
+any other repo an estate component's non-KEV matches are skipped (listed in the run summary as
+`estate_not_owned`). KEV matches, which page, still alert in every repo that lists the component, so
+a page never depends on the owner repo (the harness repo's own runs never page: notify sends its
+pages to Teams). The harness repo runs once a day, so a non-KEV estate finding reaches Teams within a
+day; name a product repo (every 4 hours) in `estate_owner_repo` for a faster path.
+
+### Items this repo no longer tracks
+
+An open item whose component left the manifest, became `managed_by: vendor` (and the advisory asks
+no customer action), or has `scope: estate` in a repo that is not the estate owner, is sent once
+more as Resolved (same `dedup_key` and `due`, so the overdue rule sees the newer row) with the reason,
+then dropped from the tracked file (`retired_items` in the run summary). KEV items are never dropped
+this way. Dedup keys do not change: an item the owner repo already tracked keeps its due.
+
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
 the rules file says; this is enforced in the code and in the payload schema
@@ -218,7 +265,9 @@ ERROR records have `component_id` and `advisory_id` set to null.
    specific; they only ever give low confidence. For a component KEV lists,
    copy `kev_product_patterns` and `kev_canary` from the template
    (`harness/templates/settings/stack-manifest.yml`); an unknown key is a
-   configuration error.
+   configuration error. Set `managed_by: vendor` for a service the vendor
+   patches, and `scope: estate` for a shared cloud or network component (see
+   Paging rules: vendor-managed and estate components).
 3. Run the tests. `tests/test_config.py` loads the shipped manifest.
 4. Decide about history. The next run sees that the manifest changed, reads
    each feed's long history once and alerts on every advisory that matches the

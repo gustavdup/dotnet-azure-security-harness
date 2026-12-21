@@ -83,6 +83,10 @@ class Advisory:
     # Cap on confidence, for sources that are only a hint (e.g. a release note
     # that mentions "security"). "low" means such a match can never page.
     max_confidence: str | None = None
+    # The vendor's own "customer action required" flag (MSRC CVRF note type 6): True, False, or
+    # None when the feed does not say. A vendor-managed component's advisory stays a finding only
+    # when this is True or the advisory is in KEV (3.3.1, K2).
+    customer_action: bool | None = None
 
     @property
     def text(self) -> str:
@@ -108,6 +112,12 @@ class Component:
     dotnet_channel: str | None = None
     kev_product_patterns: list[str] = field(default_factory=list)   # KEV product text only
     kev_canary: list[str] = field(default_factory=list)             # KEV CVE ids that must match (EST-01)
+    # 3.3.1 (K2): "vendor" for a service the vendor runs and patches (Entra ID, the App Service
+    # platform): its advisories are informational unless KEV or customer action is required.
+    managed_by: str = "team"
+    # 3.3.1 (K2): "estate" for a shared cloud or network component, tracked once for the estate by
+    # the estate owner repo (config.yml estate_owner_repo); "repo" for this repo's own code.
+    scope: str = "repo"
 
 
 @dataclass
