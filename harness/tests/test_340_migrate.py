@@ -191,3 +191,56 @@ def test_migrate_stops_when_the_group_cannot_be_listed(tmp_path):
     g = group(tmp_path, st)
     p, calls = g.run(["migrate"])
     assert p.returncode != 0 and T.writes(calls) == []
+
+
+# A 3.3.1 setup.env (keys from the 3.3.1 setup.env.example): no ACTIVITY_LOG_IN_WORKSPACE, no ESTATE_REPO.
+OLD_CFG = {"ACTIVITY_LOG_IN_WORKSPACE": None, "ESTATE_REPO": None}
+
+
+def test_a_331_answers_file_with_the_activity_log_export_runs_estate_logs_first(tmp_path):
+    st = old_install()
+    st["sub_exports"] = [["diag-harness-activity-log", T.WS_ID]]
+    g = group(tmp_path, st, cfg_over={**OLD_CFG, "ACTIVITY_LOG_EXPORT": "yes", "ACTIVITY_LOG_SETTING": "diag-harness-activity-log",
+                                     "ACTIVITY_LOG_SETTING_CREATED": "yes"})
+    p, dry = g.run(["migrate", "--dry-run"], yes=False)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "core notify estate-logs github-alerts" in p.stdout and T.writes(dry) == []
+    p, calls = g.run(["migrate"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "ACTIVITY_LOG_IN_WORKSPACE='yes'" in g.cfg.read_text()
+    ga = next(d for d in g.state["deployed"] if d["name"] == "harness-github-alerts")
+    assert ga["params"]["activityRulesEnabled"] is True                       # W-4 stays on
+    assert g.state["sub_exports"] == [["diag-harness-activity-log", T.WS_ID]]
+    assert "Migrated: no id, creation time" in p.stdout
+
+
+def test_rules_whose_log_is_gone_are_kept_untouched_and_never_block_the_migration(tmp_path):
+    st = old_install()
+    st["resources"].append(T.res("alert-harness-w1-privileged-role-added", T.T_RULE))      # Entra rule, Entra log not exported
+    g = group(tmp_path, st, cfg_over={"ENTRA_EXPORT": "no"})
+    p, calls = g.run(["migrate"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "NOT redeployed and without harness-part" in p.stdout and "alert-harness-w1-privileged-role-added" in p.stdout
+    assert "alert-harness-w1-privileged-role-added" in g.names()
+    assert not [c for c in calls if "delete" in c["argv"][:4]]
+    est = next(d for d in g.state["deployed"] if d["name"] == "harness-estate-alerts")
+    assert "w1-privileged-role-added" not in json.dumps(est["params"])
+    p, calls = g.run(["migrate"])
+    assert p.returncode == 0 and "Already migrated" in p.stdout and T.writes(calls) == []
+
+
+def test_migrate_never_takes_remove_stale_rules(tmp_path):
+    g = group(tmp_path)
+    p, calls = g.run(["migrate", "--remove-stale-rules"])
+    assert p.returncode != 0 and "migrate deletes nothing" in p.stderr and T.writes(calls) == []
+
+
+def test_a_331_answers_file_without_exports_migrates_and_keeps_the_activity_rules_as_they_are(tmp_path):
+    g = group(tmp_path, cfg_over={**OLD_CFG, "ACTIVITY_LOG_EXPORT": "no", "ENTRA_EXPORT": "no"})
+    p, calls = g.run(["migrate"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "estate-logs" not in deployed(g) and "harness-estate-alerts" not in deployed(g)
+    assert "NOT redeployed" in p.stdout and not [c for c in calls if "delete" in c["argv"][:4]]
+    ga = next(d for d in g.state["deployed"] if d["name"] == "harness-github-alerts")
+    assert ga["params"]["activityRulesEnabled"] is False                      # no Activity Log in the workspace: no W-4
+    assert "Migrated: no id, creation time" in p.stdout

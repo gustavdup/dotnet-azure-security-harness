@@ -43,6 +43,20 @@ AG_RECEIVERS = ("emailReceivers", "smsReceivers", "voiceReceivers", "logicAppRec
                 "azureAppPushReceivers", "armRoleReceivers")
 
 
+RECEIVER_KEYS = ("emailAddress", "countryCode", "phoneNumber", "resourceId", "serviceUri", "callbackUrl", "roleId")
+
+
+def _receivers(group: dict) -> dict:
+    """Who an action group reaches, without the read-only fields (status, useCommonAlertSchema) a redeploy may change."""
+    out = {}
+    for kind in AG_RECEIVERS:
+        rows = []
+        for r in group.get(kind) or []:
+            rows.append("|".join(str(r.get(k) or "").lower() for k in RECEIVER_KEYS))
+        out[kind] = sorted(rows)
+    return out
+
+
 def build(d: Path, out: Path) -> None:
     meta = _load(d / "meta.json", {})
     resources = {}
@@ -55,7 +69,7 @@ def build(d: Path, out: Path) -> None:
         rules[str(r.get("name", ""))] = _h({k: r.get(k) for k in RULE_FIELDS})
     groups = {}
     for g in _load(d / "actiongroups.json", []):
-        groups[str(g.get("name", ""))] = {"id": str(g.get("id", "")).lower(), "receivers": _h({k: g.get(k) for k in AG_RECEIVERS}),
+        groups[str(g.get("name", ""))] = {"id": str(g.get("id", "")).lower(), "receivers": _h(_receivers(g)),
                                           "enabled": g.get("enabled")}
     identities = {}
     for f in sorted(d.glob("identity-*.json")):

@@ -105,6 +105,10 @@ if _st is not None:
         _st["entra_exports"] = [x for x in _st.get("entra_exports", []) if x[0] != n]; _save(); out("")
     if s.startswith("monitor diagnostic-settings subscription list"):
         out("\n".join("%s\t%s" % tuple(x) for x in _st.get("sub_exports", [])))
+    if s.startswith("monitor diagnostic-settings subscription show"):
+        hit = [x for x in _st.get("sub_exports", []) if x[0] == _name]
+        if not hit: _fail("ERROR: (ResourceNotFound) not found")
+        out(hit[0][1])
     if s.startswith("monitor diagnostic-settings subscription delete"):
         _st["sub_exports"] = [x for x in _st.get("sub_exports", []) if x[0] != _name]; _save(); out("")
     if s.startswith("deployment group show") or s.startswith("deployment group delete"):
@@ -500,6 +504,8 @@ def test_teardown_all_removes_the_estate_part_and_the_group(tmp_path):
     p, calls = g.run(["teardown", "all", "--confirm-group", RG])
     assert p.returncode == 0, p.stdout + p.stderr
     assert g.state["group"] is None and g.state["sub_exports"] == []
+    # Subscription-scope assignments outlive the group: deleted explicitly (escalation and reader).
+    assert [r for r in g.state["roles"] if "/resourceGroups/rg-harness" not in r[2]] == []
 
 
 def test_teardown_all_keeps_the_group_and_action_groups_for_an_untagged_resource(tmp_path):
