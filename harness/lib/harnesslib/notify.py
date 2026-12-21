@@ -170,15 +170,24 @@ def load_routes(path: Path) -> Routes:
     )
 
 
+# The workflows that run once, in the harness repo only (checks.yml sections with scope: estate). A
+# test keeps this equal to the registry, so a new estate workflow is a deliberate paging decision.
+ESTATE_WORKFLOWS = frozenset({"estate-github", "estate-azure", "estate-watch"})
+
+
 def route_for(p: dict, routes: Routes, workflow: str, event: str) -> str:
     """page | teams | summary. Paging is only honoured for allow-listed checks and sources,
     and the payload validator already refuses page=true unless FAIL and high confidence."""
     if p["status"] == "BASELINE":
         return "summary"  # a first-run record (3.3.0, review A1): the dashboard and archive, never a channel
     if p["page"] and p["check_id"] in routes.page_allowed_checks and p["source"] in routes.page_allowed_sources:
-        # The harness repo's own runs never page (3.2.0): its watch reads the same feeds as the
-        # product repos, so a KEV match there would page twice. It still reaches Teams.
-        return "teams" if paths.is_central() else "page"
+        # The harness repo's own REPO workflows never page (3.2.0): its repo watch reads the same feeds
+        # as the product repos, so a KEV match there would page twice. It still reaches Teams.
+        # The estate workflows (3.4.0) are the only place an estate KEV match (FortiGate, Entra, App
+        # Service) is reported at all, so they page exactly as a product repo's KEV match does.
+        if paths.is_central() and workflow not in ESTATE_WORKFLOWS:
+            return "teams"
+        return "page"
     if ":status:" in p["dedup_key"]:
         return "summary"  # advisory-watch per-feed status records: too chatty for Teams
     wf = routes.workflow_route.get(workflow) or {}
@@ -406,7 +415,7 @@ class AzureMonitorSink:
 
 # The workflows whose state marks a match seen only when notify exits 0 (W1): the repo watch and,
 # from 3.4.0, the estate watch in the harness repo.
-WATCH_WORKFLOWS = frozenset({"advisory-watch", "estate-watch"})
+WATCH_WORKFLOWS = frozenset({"repo-watch", "estate-watch"})
 
 # Events whose runs never post to a channel (they hold no secrets): one list for Teams and Azure
 # (3.3.0 final review R3-18).
