@@ -633,3 +633,21 @@ def test_harness_row_rules_keep_their_filters():
         assert 'RecordType == "check"' in q and "by repo = tolower(repo)" in q
     opened = query("finding-opened")
     assert 'route == "teams"' in opened and 'severity in ("critical", "high")' in opened
+
+
+def test_every_taggable_resource_in_core_and_notify_carries_the_tags():
+    """G4 contract: dashboards split alerts by the rule's tags (Resource Graph), so every rule, action group and
+    Logic App carries the tags parameter (setup.sh passes tags_json core: workload, harness-part=core)."""
+    untaggable = ("Microsoft.Authorization/roleAssignments", "Microsoft.OperationalInsights/workspaces/tables")
+    for rel in ("core/results.bicep", "notify/notify.bicep"):
+        text = _text(rel)
+        blocks = re.split(r"(?m)^(?=resource |module |output |var |param |// )", text)
+        found = 0
+        for b in blocks:
+            m = re.match(r"resource (\w+) '([^@']+)@[^']*' = (?!.*existing)", b)
+            if not m or m.group(2) in untaggable:
+                continue
+            found += 1
+            assert re.search(r"^  tags: (tags|agTags)$", b, re.M), f"{rel}: {m.group(1)} has no tags"
+        assert found, rel
+    assert "param tags object" in _text("notify/notify.bicep") and "param tags object" in _text("core/results.bicep")

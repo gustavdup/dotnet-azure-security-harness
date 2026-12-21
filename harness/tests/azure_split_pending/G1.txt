@@ -3,3 +3,15 @@
 # Old tests G1 breaks but does not own (core/results.bicep is core only; notify is built):
 test_fix330_F_alert_rules.py::test_every_freshness_cutoff_is_longer_than_the_rule_period  G6: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2), page-not-acknowledged to notify/notify.bicep
 test_340_cli.py::test_all_with_some_steps_unbuilt_stops_and_lists_them  G0: steps/notify.sh is built now (G1), so "notify" is no longer in the unbuilt list; name another unbuilt step or fake one
+test_331_R_alert_rules.py::test_missed_run_rules_count_only_completed_runs_as_the_dashboards  G6: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_331_R_alert_rules.py::test_collector_missed_rule_per_repo_and_source  G6: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_331_R_alert_rules.py::test_rules_kql_substitutes_every_rule_offline  G6: rules_kql.py reads rules from core/results.bicep; they moved to github/alerts.bicep (G2) and notify/notify.bicep
+test_331_l_live.py::test_azure_one_silent_repo_fails  G6: live azure.sh reads rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_331_l_live.py::test_azure_watch_limit_10h_and_daily_30h  G6: live azure.sh reads rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_331_l_live.py::test_azure_every_rule_and_receivers  G6: live azure.sh reads rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_access.py::test_alert_rules_do_not_fire_on_access_entry_rows  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
+test_collect.py::test_no_alert_rule_can_fire_on_collector_rows  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
+test_collect.py::test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
+test_final_E_dashboards.py::test_missed_run_rules_are_per_repo_with_a_two_day_window  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_final_E_dashboards.py::test_finding_opened_takes_a_scheduled_check_in_error  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
+test_final_E_dashboards.py::test_main_verdict_missing_covers_one_missed_collector_night  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
