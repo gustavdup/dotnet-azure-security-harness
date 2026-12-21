@@ -2,7 +2,7 @@
 # this file (before 3.3.1 they read harness/github/advisory-watch/stack-manifest.yml, which stays as
 # the full example and the tests' stack). The team runs a FortiGate and patches FortiOS itself, so
 # fortigate-vpn is listed (managed_by: team, scope: estate); set its version to the installed FortiOS.
-# 3.4.0: the scope: repo components below are watched by this repo's advisory-watch.yml (--scope
+# 3.4.0: the scope: repo components below are watched by this repo's repo-watch.yml (--scope
 # repo); the scope: estate ones by estate-watch.yml (--scope estate), once for the whole estate.
 #
 # Fields per component:
@@ -19,7 +19,7 @@
 #                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
 #                    customer action is required (MSRC "Customer Action Required: Yes")
 #   scope            optional, repo (default) or estate. repo: this repo's own code, watched by this
-#                    repo's advisory-watch.yml (--scope repo). estate: a shared cloud service or network
+#                    repo's repo-watch.yml (--scope repo). estate: a shared cloud service or network
 #                    device, watched once for the whole estate by the harness repo's estate-watch.yml
 #                    (--scope estate), KEV included, never by a product repo's watch. List every estate
 #                    component in the harness repo's .harness/stack-manifest.yml (the nightly coverage
