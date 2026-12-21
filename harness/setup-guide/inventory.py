@@ -16,11 +16,12 @@ Granularity (on purpose, so the list stays readable):
   `environment:` name (anywhere in the guide);
 - config files (harness/config/, harness/templates/settings/, .harness/): the file, and its
   top-level keys in that file's section of the guide (not every nested key);
-- setup: every step and command, every setup.sh flag, every setup.env key, every question, every
+- setup: every step and command, every setup.sh flag, every setup.env key (each is one question), every
   alert rule list entry, every dashboard and every target file of harness/azure/setup-questions.json;
 - gate modes: light and full gate, the verdict names (pr-gate.yml and the caller templates) and the rollout modes
   (rollout.yml), in the guide's "Gate modes" section;
-- checks (harness/config/checks.yml): every check id and every response card;
+- checks (harness/config/checks.yml): every check id and every response card; the verdict's own rows
+  (HX-POLICY, HX-RESULTS) and every result and verdict status (harness/lib/harnesslib/);
 - alert routes (harness/config/alert-routes.yml): every wake-up and not-wake-up item id;
 - Azure: every resource type a Bicep file of harness/azure/ declares;
 - scripts meant for people: harness/bin/, harness/validate/ (and live/), the generators.
@@ -122,6 +123,17 @@ def checks() -> list[dict]:
         cards.update(re.findall(r"^\*\*([a-z][a-z0-9-]+)\*\* \(", m.group(1), re.M))
     out += [_item("card", c, "harness/config/checks.yml, harness/README.md#7-response-cards", section="cards")
             for c in sorted(cards)]
+    # The verdict's own rows (not checks in checks.yml) and every result and verdict status.
+    agg = REPO / "harness" / "lib" / "harnesslib" / "aggregate.py"
+    atext = agg.read_text(encoding="utf-8")
+    for rid in re.findall(r'^[A-Z_]+_CHECK = "([A-Z0-9-]+)"', atext, re.M):
+        out.append(_item("verdict-row", rid, _rel(agg)))
+    res = REPO / "harness" / "lib" / "harnesslib" / "result.py"
+    m = re.search(r"^STATUSES = \(([^)]*)\)", res.read_text(encoding="utf-8"), re.M)
+    statuses = set(re.findall(r'"([A-Z_]+)"', m.group(1))) if m else set()
+    m = re.search(r"overall: str\s*#([^\n]*)", atext)
+    statuses |= set(re.findall(r"[A-Z_]{4,}", m.group(1))) if m else set()
+    out += [_item("status", st, f"{_rel(res)}, {_rel(agg)}") for st in sorted(statuses)]
     return out
 
 
@@ -134,8 +146,7 @@ def setup() -> list[dict]:
         out.append(_item("setup-command", s["id"], src))
     for k in data.get("keys") or []:
         out.append(_item("setup-key", k["id"], src))
-    for q in data.get("questions") or []:
-        out.append(_item("setup-question", q["id"], src))
+    # The setup questions are keys[].question: each key above is its question.
     for rules in (data.get("rules") or {}).values():
         for r in rules:
             out.append(_item("alert-rule", r, src))

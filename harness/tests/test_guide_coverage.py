@@ -113,6 +113,7 @@ def test_index_html_is_current():
 def test_inventory_reads_every_source():
     kinds = {it["kind"] for it in INVENTORY}
     for kind in ("workflow", "trigger", "schedule", "input", "variable", "secret", "environment", "check",
+                 "verdict-row", "status",
                  "card", "setup-command", "setup-flag", "setup-key", "alert-rule", "route", "dashboard",
                  "team-file", "config-key", "script", "gate-mode", "azure-resource"):
         assert kind in kinds, f"the inventory found no {kind}: a source moved or its parser broke"
