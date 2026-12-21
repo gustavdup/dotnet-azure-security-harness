@@ -1,6 +1,10 @@
 """Install snapshots for setup.sh status --snapshot and migrate (3.4.0, plan section 3, M1/M4/M7).
 
     snapshot.py build DIR OUT     assemble the raw az/gh answers that steps/status.sh wrote to DIR into OUT
+    snapshot.py doctor            (stdin role<TAB>scope; env DOC SUBID RGN ESC) per-step rights of setup.sh doctor
+    snapshot.py access-save F ME  (stdin role<TAB>scope) the snapshot of setup.sh access snapshot
+    snapshot.py access-diff F ME  (stdin role<TAB>scope) roles added and removed since that snapshot
+    snapshot.py teardown-select   (stdin resource rows; env TD_*) the teardown selection of steps/teardown.sh
     snapshot.py compare A B       what changed between two snapshots; exit 1 when an id, a creation time,
                                   the DCR immutable id or endpoint, an identity's client id, a federated
                                   credential, an export, an action group's receivers or a GitHub variable
@@ -155,6 +159,111 @@ def compare(a: dict, b: dict) -> tuple[list[str], list[str]]:
     return changed, info
 
 
+def doctor_verdict(argv: list[str]) -> int:
+    import json, os, sys
+    E = os.environ
+    sub = "/subscriptions/" + E["SUBID"].lower()
+    rg = (sub + "/resourcegroups/" + E["RGN"].lower()) if E["RGN"] else None
+    held = [l.split("\t") for l in sys.stdin.read().splitlines() if "\t" in l]
+    def has(roles, scope):
+        for role, s in held:
+            s = s.lower().rstrip("/")
+            if role in roles and (s in ("", "/") or s == sub or (scope == "rg" and rg and (s == rg))):
+                return True
+        return False
+    owner_sub = has({"Owner"}, "sub")
+    owner_rg = owner_sub or has({"Owner"}, "rg")
+    contrib_rg = owner_rg or has({"Contributor"}, "rg") or has({"Contributor"}, "sub")
+    mon_sub = owner_sub or has({"Contributor", "Monitoring Contributor"}, "sub")
+    reader_sub = owner_sub or has({"Contributor", "Reader", "Monitoring Reader", "Monitoring Contributor"}, "sub")
+    need = {
+        "core": (owner_rg, "Owner on the resource group (role on the DCR); Contributor on the subscription for a new group"),
+        "notify": (owner_sub if E["ESC"] == "yes" else contrib_rg, "Owner on the subscription (ESCALATION=yes)" if E["ESC"] == "yes" else "Contributor on the resource group"),
+        "estate-logs": (mon_sub, "Monitoring Contributor or Owner on the subscription; Security Administrator in Entra for the Entra export (not checked)"),
+        "github-alerts": (contrib_rg, "Contributor on the resource group"),
+        "github-dashboards": (contrib_rg, "Contributor on the resource group (Microsoft.Dashboard registered)"),
+        "estate-alerts": (contrib_rg and reader_sub, "Contributor on the resource group and Reader on the subscription"),
+        "estate-dashboard": (contrib_rg, "Contributor on the resource group"),
+        "estate-vpn": (contrib_rg, "Contributor on the resource group"),
+        "core-reader": (owner_sub, "Owner on the subscription (role assignments); a Global Administrator once for the Entra read"),
+    }
+    doc = json.load(open(E["DOC"]))
+    for s in doc["steps"]:
+        if s["kind"] != "step":
+            continue
+        ok, text = need.get(s["id"], (None, "; ".join(r if isinstance(r, str) else r.get("role", "") for r in s.get("roles", []))))
+        verdict = "OK" if ok else ("CHECK" if ok is None else "MISSING")
+        print("   %-18s %-8s needs: %s" % (s["id"], verdict, text))
+    return 0
+
+
+def access_save(argv: list[str]) -> int:
+    import json, os, sys
+    from datetime import datetime, timezone
+    rows = sorted({tuple(l.split("\t")[:2]) for l in sys.stdin.read().splitlines() if "\t" in l})
+    os.umask(0o077)
+    json.dump({"taken": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "assignee": argv[1],
+               "assignments": [list(r) for r in rows]}, open(argv[0], "w"), indent=1)
+    return 0
+
+
+def access_diff(argv: list[str]) -> int:
+    import json, sys
+    snap = json.load(open(argv[0]))
+    me = argv[1]
+    before = {tuple(r) for r in snap.get("assignments", [])}
+    now = {tuple(l.split("\t")[:2]) for l in sys.stdin.read().splitlines() if "\t" in l}
+    added, removed = sorted(now - before), sorted(before - now)
+    for role, scope in added:
+        print("   ADDED    %-30s %s" % (role, scope))
+        print("      temporary? the admin who granted it removes it: az role assignment delete --assignee %s --role \"%s\" --scope \"%s\"" % (me, role, scope))
+    for role, scope in removed:
+        print("   REMOVED  %-30s %s" % (role, scope))
+    if not added and not removed:
+        print("   none added or removed since the snapshot of %s: nothing to remove" % snap.get("taken", "?"))
+    return 0
+
+
+def teardown_select(argv: list[str]) -> int:
+    """steps/teardown.sh teardown_read: each resource row (stdin) to delete, hold or keep, with its part."""
+    import os, sys
+    E = os.environ
+    stem, parts = E["TD_STEM"], E["TD_PARTS"].split()
+    names = {p: set(E["TD_" + p.upper()].split()) for p in ("github", "core", "estate")}
+    hold_names = set(E["TD_HOLD"].split())
+    rows, out = [], []
+    for line in sys.stdin.read().splitlines():
+        f = (line.split("\t") + ["", "", "", "", ""])[:5]
+        if not f[0]:
+            continue
+        f = ["" if x == "None" else x for x in f]
+        rows.append(f)
+    def part_of(r):
+        name, typ, rid, inst, part = r
+        if inst and inst != stem:
+            return "other"                       # another install: never touched
+        if inst == stem and part in ("github", "core", "estate"):
+            return part
+        for p in ("github", "core", "estate"):  # by exact name: an untagged resource, or one of this install without a part
+            if name.lower() in names[p]:
+                return p
+        return "nopart" if inst == stem else "untagged"
+    sel = []
+    for r in rows:
+        p = part_of(r)
+        if p == "core" and E["TD_WSMODE"] == "existing" and r[1].lower() == "microsoft.operationalinsights/workspaces":
+            p = "existing"                       # a workspace the install did not create
+        sel.append([p in parts and "delete" or "keep", p] + r[:3])
+    left = [s for s in sel if s[0] == "keep"]
+    if left and "core" in parts:
+        for s in sel:
+            if s[0] == "delete" and s[1] == "core" and s[2].lower() in hold_names:
+                s[0] = "hold"
+    for s in sel:
+        print("\t".join(s))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == "build":
         build(Path(argv[1]), Path(argv[2]))
@@ -168,6 +277,9 @@ def main(argv: list[str]) -> int:
             print("   " + line)
         print(f"   {len(changed)} change(s) that a migration must not make, {len(info)} expected change(s).")
         return 1 if changed else 0
+    cmds = {"doctor": doctor_verdict, "access-save": access_save, "access-diff": access_diff, "teardown-select": teardown_select}
+    if argv and argv[0] in cmds:
+        return cmds[argv[0]](argv[1:])
     print(__doc__, file=sys.stderr)
     return 2
 

@@ -65,43 +65,7 @@ teardown_read() {  # teardown_read TARGET: TD_ROWS (the selection), TD_GROUP (de
   TD_ROWS="$(printf '%s\n' "$rows" | TD_STEM="$STEM" TD_PARTS="$(teardown_parts "$t")" TD_WSMODE="$(get WORKSPACE_MODE)" \
     TD_GITHUB="$(teardown_names github)" TD_CORE="$(teardown_names core)" TD_ESTATE="$(teardown_names estate)" \
     TD_HOLD="$(lc "$WS $(get AG_PAGE_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
-    python3 -I -c '
-import os, sys
-E = os.environ
-stem, parts = E["TD_STEM"], E["TD_PARTS"].split()
-names = {p: set(E["TD_" + p.upper()].split()) for p in ("github", "core", "estate")}
-hold_names = set(E["TD_HOLD"].split())
-rows, out = [], []
-for line in sys.stdin.read().splitlines():
-    f = (line.split("\t") + ["", "", "", "", ""])[:5]
-    if not f[0]:
-        continue
-    f = ["" if x == "None" else x for x in f]
-    rows.append(f)
-def part_of(r):
-    name, typ, rid, inst, part = r
-    if inst and inst != stem:
-        return "other"                       # another install: never touched
-    if inst == stem and part in ("github", "core", "estate"):
-        return part
-    for p in ("github", "core", "estate"):  # by exact name: an untagged resource, or one of this install without a part
-        if name.lower() in names[p]:
-            return p
-    return "nopart" if inst == stem else "untagged"
-sel = []
-for r in rows:
-    p = part_of(r)
-    if p == "core" and E["TD_WSMODE"] == "existing" and r[1].lower() == "microsoft.operationalinsights/workspaces":
-        p = "existing"                       # a workspace the install did not create
-    sel.append([p in parts and "delete" or "keep", p] + r[:3])
-left = [s for s in sel if s[0] == "keep"]
-if left and "core" in parts:
-    for s in sel:
-        if s[0] == "delete" and s[1] == "core" and s[2].lower() in hold_names:
-            s[0] = "hold"
-for s in sel:
-    print("\t".join(s))
-')"
+    python3 -I "$HERE/lib/snapshot.py" teardown-select)"
   TD_GROUP=keep
   TD_GROUP_WHY=""
   if [ "$t" = github ]; then TD_GROUP_WHY="teardown github never deletes the group"
@@ -325,14 +289,11 @@ teardown_confirm() {
   fi
 }
 
-cmd_teardown() {  # cmd_teardown github|harness|all|"": "" prints the three plans and deletes nothing (D4)
+cmd_teardown() {  # cmd_teardown github|harness|all|"": "" deletes nothing and reads no file (D4)
   local t="${1:-}"
   if [ -z "$t" ]; then
-    if [ ! -f "$CONFIG" ]; then say "(no answers file $CONFIG: the plans need it)"; return 0; fi
-    load_install
-    local x DRY=1
-    for x in github harness all; do teardown_read "$x"; teardown_plan "$x"; done
-    say ""; say "Nothing deleted."
+    say "What each deletes, read only: harness/azure/setup.sh plan teardown github|harness|all"
+    say "Nothing deleted."
     return 0
   fi
   load_install

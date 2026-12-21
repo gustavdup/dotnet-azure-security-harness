@@ -327,13 +327,14 @@ HOLD = {"log-harness", "ag-harness-page", "ag-harness-page-backup", "ag-harness-
 
 # ------------------------------------------------------------------------------------------- D4
 
-def test_bare_teardown_prints_the_three_plans_and_deletes_nothing(tmp_path):
+def test_bare_teardown_names_the_three_targets_reads_nothing_and_deletes_nothing(tmp_path):
     g = Group(tmp_path, install_state())
     p, calls = g.run(["teardown"], yes=False)
     assert p.returncode == 0, p.stdout + p.stderr
-    for t in ("github", "harness", "all"):
-        assert f"Teardown {t}: plan" in p.stdout
+    for t in ("teardown github", "teardown harness", "teardown all", "plan teardown github|harness|all"):
+        assert t in p.stdout
     assert "Nothing deleted." in p.stdout and writes(calls) == []
+    assert not [c for c in calls if c["argv"][:2] in (["resource", "list"], ["group", "delete"])]
     assert g.names() == {r["name"] for r in install_state()["resources"]}
 
 

@@ -308,6 +308,6 @@ def test_step_scoped_flags_are_refused_elsewhere(tmp_path):
 
 def test_step_scoped_flags_parse_on_their_command(tmp_path):
     for argv in (["estate-alerts", "--rule", "w1-x"], ["estate-dashboard", "--replace"], ["migrate", "--cleanup-records"],
-                 ["status", "--snapshot", "s.json"]):
+                 ["status", "--snapshot", str(tmp_path / "s.json")]):   # absolute: status writes it (G5)
         p, _ = run(tmp_path / argv[1].strip("-"), argv)
         assert p.returncode != 2, (argv, p.stderr)

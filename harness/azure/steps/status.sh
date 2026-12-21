@@ -231,42 +231,7 @@ cmd_doctor() {
   [ -n "$roles" ] || say "   (no role assignment found, or they could not be read)"
   say ""
   say "Steps this account can run (resource group ${rg:-not chosen yet}):"
-  printf '%s\n' "$roles" | DOC="$HERE/setup-questions.json" SUBID="$sub" RGN="$rg" ESC="$(get ESCALATION)" python3 -I -c '
-import json, os, sys
-E = os.environ
-sub = "/subscriptions/" + E["SUBID"].lower()
-rg = (sub + "/resourcegroups/" + E["RGN"].lower()) if E["RGN"] else None
-held = [l.split("\t") for l in sys.stdin.read().splitlines() if "\t" in l]
-def has(roles, scope):
-    for role, s in held:
-        s = s.lower().rstrip("/")
-        if role in roles and (s in ("", "/") or s == sub or (scope == "rg" and rg and (s == rg))):
-            return True
-    return False
-owner_sub = has({"Owner"}, "sub")
-owner_rg = owner_sub or has({"Owner"}, "rg")
-contrib_rg = owner_rg or has({"Contributor"}, "rg") or has({"Contributor"}, "sub")
-mon_sub = owner_sub or has({"Contributor", "Monitoring Contributor"}, "sub")
-reader_sub = owner_sub or has({"Contributor", "Reader", "Monitoring Reader", "Monitoring Contributor"}, "sub")
-need = {
-    "core": (owner_rg, "Owner on the resource group (role on the DCR); Contributor on the subscription for a new group"),
-    "notify": (owner_sub if E["ESC"] == "yes" else contrib_rg, "Owner on the subscription (ESCALATION=yes)" if E["ESC"] == "yes" else "Contributor on the resource group"),
-    "estate-logs": (mon_sub, "Monitoring Contributor or Owner on the subscription; Security Administrator in Entra for the Entra export (not checked)"),
-    "github-alerts": (contrib_rg, "Contributor on the resource group"),
-    "github-dashboards": (contrib_rg, "Contributor on the resource group (Microsoft.Dashboard registered)"),
-    "estate-alerts": (contrib_rg and reader_sub, "Contributor on the resource group and Reader on the subscription"),
-    "estate-dashboard": (contrib_rg, "Contributor on the resource group"),
-    "estate-vpn": (contrib_rg, "Contributor on the resource group"),
-    "core-reader": (owner_sub, "Owner on the subscription (role assignments); a Global Administrator once for the Entra read"),
-}
-doc = json.load(open(E["DOC"]))
-for s in doc["steps"]:
-    if s["kind"] != "step":
-        continue
-    ok, text = need.get(s["id"], (None, "; ".join(r if isinstance(r, str) else r.get("role", "") for r in s.get("roles", []))))
-    verdict = "OK" if ok else ("CHECK" if ok is None else "MISSING")
-    print("   %-18s %-8s needs: %s" % (s["id"], verdict, text))
-'
+  printf '%s\n' "$roles" | DOC="$HERE/setup-questions.json" SUBID="$sub" RGN="$rg" ESC="$(get ESCALATION)" python3 -I "$HERE/lib/snapshot.py" doctor
   say ""
   if [ "$problems" = 0 ]; then say "doctor: no problem found. For a step marked MISSING, ask an admin for that role on that scope (temporary)."
   else say "doctor: $problems problem(s) above; fix them before any step."; return 1; fi
@@ -306,13 +271,7 @@ cmd_access() {  # cmd_access snapshot|check
   [ -n "$me" ] || die "could not tell who is signed in (az account show)"
   if ! now="$(doctor_roles "$me")"; then die "could not read the role assignments of the signed-in account"; fi
   if [ "$what" = snapshot ]; then
-    printf '%s\n' "$now" | python3 -I -c '
-import json, os, sys
-from datetime import datetime, timezone
-rows = sorted({tuple(l.split("\t")[:2]) for l in sys.stdin.read().splitlines() if "\t" in l})
-os.umask(0o077)
-json.dump({"taken": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "assignee": sys.argv[2],
-           "assignments": [list(r) for r in rows]}, open(sys.argv[1], "w"), indent=1)' "$f" "$me"
+    printf '%s\n' "$now" | python3 -I "$HERE/lib/snapshot.py" access-save "$f" "$me"
     say "Access snapshot: $(printf '%s\n' "$now" | grep -c .) role assignment(s) of the signed-in account, written to $f."
     say "After setup: harness/azure/setup.sh access check"
     return 0
@@ -338,21 +297,7 @@ json.dump({"taken": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "
     printf '%s\n' "$now" | awk -F'\t' 'NF {printf "   %-34s %s\n", $1, $2}'
     return 0
   fi
-  printf '%s\n' "$now" | python3 -I -c '
-import json, sys
-snap = json.load(open(sys.argv[1]))
-me = sys.argv[2]
-before = {tuple(r) for r in snap.get("assignments", [])}
-now = {tuple(l.split("\t")[:2]) for l in sys.stdin.read().splitlines() if "\t" in l}
-added, removed = sorted(now - before), sorted(before - now)
-for role, scope in added:
-    print("   ADDED    %-30s %s" % (role, scope))
-    print("      temporary? the admin who granted it removes it: az role assignment delete --assignee %s --role \"%s\" --scope \"%s\"" % (me, role, scope))
-for role, scope in removed:
-    print("   REMOVED  %-30s %s" % (role, scope))
-if not added and not removed:
-    print("   none added or removed since the snapshot of %s: nothing to remove" % snap.get("taken", "?"))
-' "$f" "$me"
+  printf '%s\n' "$now" | python3 -I "$HERE/lib/snapshot.py" access-diff "$f" "$me"
   say " Setup never removes a role itself. A Global Administrator who elevated access lowers it again (Entra admin center,"
   say " Properties, Access management for Azure resources: No)."
 }
