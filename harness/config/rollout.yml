@@ -57,7 +57,7 @@ gates:
   HX-SELFTEST: { mode: block, owner: "[Dev lead]", note: "The harness's own tests (harness/tests, advisory watch, repo-baseline)" }
   HX-ACTIONLINT: { mode: block, owner: "[Dev lead]", note: "actionlint on the reusable workflows and the caller templates" }
 
-  # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
+  # repo-nightly and repo-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
   EST-01: { mode: block }
   EST-02: { mode: block }

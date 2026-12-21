@@ -22,7 +22,7 @@ ROOT = HARNESS.parent
 CHECKS = HARNESS / "config" / "checks.yml"
 PR_GATE = ROOT / ".github" / "workflows" / "pr-gate.yml"
 GROUPS = ("Secrets", "Dependencies", "Code", "Tests", "Infrastructure", "Pipeline and exceptions")
-WORKFLOW_WHEN = {"pr-gate": "Pull requests", "nightly-estate": "Nightly", "advisory-watch": "Every 4 hours",
+WORKFLOW_WHEN = {"pr-gate": "Pull requests", "repo-nightly": "Nightly", "repo-watch": "Every 4 hours",
                  # 3.4.0: the estate jobs run once, in the harness repo.
                  "estate-github": "Nightly, harness repo", "estate-azure": "Nightly, harness repo (Azure)",
                  "estate-watch": "Every 4 hours, harness repo"}

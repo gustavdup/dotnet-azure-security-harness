@@ -37,7 +37,7 @@ wake_up:
     first_step: "Check the last deployment. Roll back if it is recent."
   - id: W-6
     name: "KEV match on a component we run or ship (for example the FortiGate, or an app package with a Dependabot alert) (P-6)"
-    source: "advisory-watch, nightly EST-01, and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
+    source: "advisory-watch and nightly EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
     owner: "[Network owner] for Fortinet, else [Security owner]"
     first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
 

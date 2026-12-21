@@ -13,8 +13,8 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | --- | --- | --- | --- |
 | `pr-gate` (called by `gate` here, by the caller in a product repo) | Every pull request to `main`, every push to `main` | Secrets (Gitleaks, key files: .pfx, .p12, .jks, .keystore, .key, .publishsettings, and .pem or .snk holding a private key), Semgrep CE (PR-02), the harness's own Semgrep rules (PR-02-HX) and the ABP guard, build with NuGet Audit and the security analysers, xUnit unit tests (PR-06), the example security tests and yours in their own job (PR-06-SEC), Checkov and the basic-auth guard on `infra/`, SDK currency, workflow hardening, the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT), both only in this repo. Dependency review in Tier 1. | Yes, through the single required check "Final verdict" |
 | `codeql` | Pull requests, pushes to `main`, Mondays 01:41 UTC | CodeQL for C#, `build-mode: none`. Only when `HARNESS_CODE_SECURITY` is `true`. | Yes when `HARNESS_CODE_SECURITY` is `true` (a public repo, or Code Security bought): repo-baseline adds a `code_scanning` rule to the default-branch ruleset (CodeQL, security alerts high or higher, alerts at error level). GitHub then also holds the merge while the CodeQL analysis is in progress. Without Code Security there is no such rule and CodeQL does not run. |
-| `advisory-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, which never pages; and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.3.1; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is tracked once, by the estate owner repo (`harness/github/advisory-watch/README.md`) | No |
-| `nightly-estate` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
+| `repo-watch` | **Every 4 hours: cron `17 */4 * * *`** (00:17, 04:17, 08:17, 12:17, 16:17 and 20:17 UTC) in product repos; once a day (05:17 UTC) in the harness repo itself, whose repo watch never pages (its `estate-watch` does); and by hand | New advisories in CISA KEV, Fortinet PSIRT, MSRC, .NET, ASP.NET Boilerplate and the GitHub Advisory Database that match the product's `.harness/stack-manifest.yml` (required in a product repo; the harness repo has its own `.harness/stack-manifest.yml` since 3.3.1; `harness/github/advisory-watch/stack-manifest.yml` is the full example). A vendor-managed component's advisory (`managed_by: vendor`) is informational unless KEV or customer action is required; an estate component (`scope: estate`) is skipped here and tracked once, KEV pages included, by the harness repo's `estate-watch` (`harness/github/advisory-watch/README.md`) | No |
+| `repo-nightly` | 00:23 UTC (off the hour, because GitHub delays scheduled runs at the start of an hour), and by hand | KEV full sweep (EST-01), .NET currency (EST-02), dependency rescan of `main` (EST-06), Dependabot and GHAS alerts (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF). Optional: FortiGate diff (EST-04), deployed runtime and hash (EST-05). | No |
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Labels every Dependabot pull request (security-update or routine-update). Merges nothing while every update job's `auto_merge` is `off` (the default); otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > Full security scan (run by hand) > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
@@ -29,8 +29,8 @@ The name is what the Actions tab shows. A product repo sees its caller's name (f
 | --- | --- | --- | --- | --- |
 | `pr-gate.yml` | Security gate (shared, called by product repos); a product caller shows "Security gate (pull requests and main)" | Called by the gate caller: every pull request to `main`, every push to `main` | Product repos (caller), and the harness repo through `gate.yml` | Yes: its `verdict` job is the required check "Final verdict" |
 | `gate.yml` | Security gate: harness repo (pull requests and main) | Pull requests and pushes to `main` of the harness repo | Harness repo only | Yes, in the harness repo |
-| `nightly-estate.yml` | Nightly security check (main, settings, updates) | 00:23 UTC, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
-| `advisory-watch.yml` | New advisories watch (every 4 hours) | Every 4 hours in a product repo, once a day in the harness repo, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
+| `repo-nightly.yml` | Nightly security check (main, settings, updates) | 00:23 UTC, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
+| `repo-watch.yml` | New advisories watch (every 4 hours) | Every 4 hours in a product repo, once a day in the harness repo, and by hand | Product repos and the harness repo | Yes (scheduled; never blocks a merge) |
 | `codeql.yml` | CodeQL code scan | Pull requests, pushes to `main`, weekly | Product repos and the harness repo | Optional: runs only when `HARNESS_CODE_SECURITY` is `true` |
 | `dependabot-auto-merge.yml` | Dependabot auto-merge (optional) | Dependabot pull requests | Product repos and the harness repo | Optional: labels only; merges nothing while every `auto_merge` is `off` (the default) |
 | `full-scan.yml` | Full security scan (shared, called by product repos); a product caller shows "Full security scan (run by hand)" | By hand only | Product repos (caller) | Optional, informational |
@@ -92,7 +92,7 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 <!-- end generated:check-table -->
 
 The watch cadence is one value: the cron line in the product repo's own
-`.github/workflows/advisory-watch.yml` caller (`17 */4 * * *` in the template). If you change it, change `max_hours_since_success` in `.harness/estate.yml` (`harness/config/estate.yml`
+`.github/workflows/repo-watch.yml` caller (`17 */4 * * *` in the template). If you change it, change `max_hours_since_success` in `.harness/estate.yml` (`harness/config/estate.yml`
 in the harness repo) and the UptimeRobot
 heartbeat interval to match. Today the heartbeat limit is 10 hours: two missed runs plus slack.
 
@@ -255,8 +255,8 @@ Rules the verdict always applies:
   what exists; the nightly and the watch only).
 
 Every run also uploads a **run archive** artefact: `harness-run-pr-gate-<run id>` for the PR gate
-(one per run; a re-run replaces it), `harness-run-nightly-estate-<run id>-<attempt>` and
-`harness-run-advisory-watch-<run id>-<attempt>` for the nightly and the watch. It holds the raw result files, the findings files
+(one per run; a re-run replaces it), `harness-run-repo-nightly-<run id>-<attempt>` and
+`harness-run-repo-watch-<run id>-<attempt>` for the nightly and the watch. It holds the raw result files, the findings files
 (file, line and rule per finding; display only, they never decide), the verdict as JSON, the
 report, and, for the nightly and the watch, the alert payloads, the delivery records and
 `dashboard/dashboard.html`.
@@ -652,7 +652,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-3 | App Service or Function deploy or config change by a non-pipeline identity | `harness-w3-app-change-outside-pipeline` | [Dev lead] | Record the deployment details before changing anything, redeploy the approved package, rotate the app's credentials. |
 | W-4 | Diagnostic settings or monitoring changed or deleted | `harness-w4-diagnostic-settings-changed` | [Security owner] | Restore from Bicep, then find who changed it. Treat as an incident until explained. |
 | W-5 | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | KEV match on a component we run or ship (only KEV pages) | advisory-watch, EST-01, and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | KEV match on a component we run or ship (only KEV pages) | advisory-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 
 ### Not wake-up (Teams and e-mail, working hours)
 
@@ -673,8 +673,10 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch`, `EST-01` and `EST-07`, only for KEV sources (`cisa_kev`,
-  `EST-01`, `dependabot-kev`), only with `page=true`. EST-07 sends `dependabot-kev` the first night
+- `page`: only for `advisory-watch`, `EST-01`, `EST-07`, `estate-watch` and `EST-01-ESTATE`, only for
+  KEV sources (`cisa_kev`, `EST-01`, `EST-01-ESTATE`, `dependabot-kev`), only with `page=true`. In the
+  harness repo only the estate workflows page (`estate-watch`, `EST-01-ESTATE`: the one place a KEV
+  match on a shared service such as the FortiGate is reported); its repo workflows go to `teams`. EST-07 sends `dependabot-kev` the first night
   it sees an app Dependabot alert whose CVE is in KEV (one page per alert; later nights go to the
   summary only), not when the alert is overdue. No page when the KEV catalogue cannot be read
   (EST-07 is then ERROR `kev_join_unavailable`). A critical advisory on an internet-facing component
@@ -712,7 +714,7 @@ exists. Since 3.3.1 the advisory watch does the same for any alert routed `teams
 channel (no Teams webhook, no Azure row, no Teams retry waiting): notify exits 2 and the watch
 state is not saved. The nightly and the pr-gate keep exit 0 for it. Without Azure, `TEAMS_WEBHOOK_URL`
 is therefore required for the watch to stay green when it finds a match. The escalation due times of
-tracked advisory items live in their own file and cache entry (`advisory-watch-tracked-`, saved after
+tracked advisory items live in their own file and cache entry (`repo-watch-tracked-`, saved after
 every run), so a due never slides while delivery keeps failing. An advisory decision needs
 `approved_by` (not the owner) and `expires` (at most 365 days after `date`); an expired or removed
 decision opens the item again with a new due.
@@ -827,7 +829,7 @@ can be cleared by anyone with write access; `accepted-access.yml` changes only t
 request, which is why the marker lives there and not in the cache or the run archive (both can be
 deleted by the same people). To re-baseline on purpose, remove the line in a reviewed pull request, let
 one nightly run, and commit it again.
-The saved state is an actions cache entry, `harness-access-nightly-estate-*`, under `harness-state/access`.
+The saved state is an actions cache entry, `harness-access-repo-nightly-*`, under `harness-state/access`.
 It holds only hashes of the keys and first-seen dates, because pull request runs can read the default
 branch's caches. The nightly only runs from a schedule, a manual run or a caller workflow, and the
 caller template has no pull request trigger. A run on another branch or a pull request saves to that
@@ -841,10 +843,10 @@ can write that cache, and losing the state shows as `state_lost` (with the marke
 authentication is checked by GH-BASELINE (`access.two_factor_required`); on a personal account it is
 NOT_CONFIGURED.
 
-**advisory-match** (advisory-watch, EST-01). See W-6 or N-7 above.
+**advisory-match** (advisory-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
 
 **watch-missed** (AW-HEARTBEAT). The watch has not completed in 10 hours. Open the Actions tab,
-check whether `advisory-watch` was disabled (in a public repo, GitHub disables scheduled
+check whether `repo-watch` was disabled (in a public repo, GitHub disables scheduled
 workflows after 60 days without repo activity) or failed, and run it by hand.
 
 **fortigate-change** (EST-04, optional). A watched FortiGate section changed without an approved
@@ -1149,7 +1151,7 @@ container image. Nothing assumes the harness and the app share a repo.
 | Where | What |
 |---|---|
 | this repo | the reusable workflows (`.github/workflows/*.yml`, `on: workflow_call`), the harness code (`harness/`), the image (`harness/Dockerfile`), the release workflow, the caller and settings templates (`harness/templates/`) |
-| product repo `.github/workflows/` | six callers from `harness/templates/caller/` (advisory-watch, codeql, dependabot-auto-merge, full-scan, nightly-estate, pr-gate), each pinned to a release commit SHA with its `# vX.Y.Z` comment, and granting `packages: read` (HX-VERSIONS fails when the tag is missing, the SHA is not that release's commit, or the comment is missing: a pin to a commit that is not a release is a red nightly, 3.3.0) |
+| product repo `.github/workflows/` | six callers from `harness/templates/caller/` (repo-watch, codeql, dependabot-auto-merge, full-scan, repo-nightly, pr-gate), each pinned to a release commit SHA with its `# vX.Y.Z` comment, and granting `packages: read` (HX-VERSIONS fails when the tag is missing, the SHA is not that release's commit, or the comment is missing: a pin to a commit that is not a release is a red nightly, 3.3.0) |
 | product repo `.harness/` | `app.yml`, `rollout.yml`, `suppressions.yml`, `estate.yml`, `updates.yml`, `alert-routes.yml`, `stack-manifest.yml` (required), `advisory-decisions.yml`, `accepted-access.yml`, `guard.yml` (allowlists only), `owners.yml` and `baseline.toml` (from `repo-baseline init`), `baselines/`, optional `semgrep-rules/` and `locked-rules.yml` |
 | product repo tests | its own security test projects (PR-06-SEC), found by `app.yml` `security_test_projects` |
 

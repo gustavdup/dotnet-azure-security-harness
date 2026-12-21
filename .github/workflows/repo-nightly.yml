@@ -4,11 +4,11 @@
 # 3.4.0: it checks only the repo. What is shared by the whole estate runs once, in the harness repo:
 # estate-github.yml (organisation, release tags, estate KEV sweep), estate-azure.yml (FortiGate diff
 # EST-04, deployed runtime EST-05, log exports EST-08: the only job with an Azure read identity) and
-# estate-watch.yml (advisories for estate components). Until 3.4.0 this file was nightly-estate.yml;
-# its row key is now repo-nightly, next to estate-github, estate-azure and estate-watch.
+# estate-watch.yml (advisories for estate components). Its workflow key (aggregate, notify,
+# heartbeat, the Azure row) is repo-nightly, next to estate-github, estate-azure and estate-watch.
 #
 #   EST-01        KEV full sweep of the repo's own components (scope: repo in the stack manifest;
-#                 reuses the advisory-watch KEV adapter and the watch's state)
+#                 reuses the advisory watch's KEV adapter and repo-watch's state)
 #   EST-02        .NET SDK and runtime currency (global.json and every TargetFramework)
 #   EST-06        default-branch dependency rescan (NuGet Audit, all mode)
 #   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary

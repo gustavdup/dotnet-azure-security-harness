@@ -8,12 +8,14 @@
 # for example the .NET runtime and the app's frameworks). Components the whole estate shares
 # (`scope: estate`: Entra ID, Azure services, FortiGate, GitHub Actions) are matched once, in the
 # harness repo, by estate-watch.yml; this run names them in one summary line and never alerts on
-# them. Until 3.4.0 this file was advisory-watch.yml; its row key is now repo-watch.
+# them. Its workflow key (aggregate, notify, heartbeat, the Azure row) is repo-watch; the check id
+# it writes stays advisory-watch.
 #
 # Cadence. Product repos: their caller (harness/templates/caller/repo-watch.yml) runs it every
 # 4 hours (17 */4 * * *); AW-HEARTBEAT's max_hours_since_success (10) and the UptimeRobot heartbeat
 # interval match that. This repo (the cron below, 3.2.0): once a day at 05:17 UTC. Its manifest is
-# the example stack, it never pages (notify.route_for) and its own AW-HEARTBEAT allows 30 hours.
+# the example stack, it never pages (notify.route_for: the harness repo's repo workflows never page;
+# its estate-watch.yml does) and its own AW-HEARTBEAT allows 30 hours.
 #
 # State (dedup, ERROR streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one ERROR alert naming

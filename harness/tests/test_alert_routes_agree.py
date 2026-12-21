@@ -66,9 +66,9 @@ def test_critical_internet_facing_never_pages_in_the_notify_step(monkeypatch):
     p = N.AWP.make(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                    title="t", summary="s", component_id="c", advisory_id="CVE-1", url=None, run_url=None,
                    dedup_key="advisory-watch:msrc:CVE-1:c", page=True, timestamp="2026-12-15T00:00:00Z")
-    assert N.route_for(p, routes, "advisory-watch", "schedule") == "teams"
+    assert N.route_for(p, routes, "repo-watch", "schedule") == "teams"
     kev = {**p, "source": "cisa_kev"}
-    assert N.route_for(kev, routes, "advisory-watch", "schedule") == "page"
+    assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"
 
 
 def test_notify_escalation_is_refused(tmp_path):

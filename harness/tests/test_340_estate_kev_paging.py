@@ -92,7 +92,7 @@ def test_an_est01_estate_fail_result_becomes_a_page(monkeypatch):
     reg = P.load_registry(CHECKS)
     cdef = next(c for c in reg.workflows["estate-github"] if c.id == "EST-01-ESTATE")
     assert cdef.page_on_fail
-    r = Result(check_id="EST-01-ESTATE", status="FAIL", reason="kev_match_not_alerted",
+    r = Result(check_id="EST-01-ESTATE", status="FAIL", reason="kev_match_not_recorded_by_watch",
                detail="fortigate-vpn CVE-2018-13379")
     p = N.payload_from_result(r, "FAIL", cdef, "estate-github", None)
     assert p["page"] is True and p["source"] == "EST-01-ESTATE"

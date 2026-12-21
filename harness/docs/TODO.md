@@ -160,7 +160,7 @@ ideas only: never copy its code, names or fixtures.
 |---|---|---|
 | 1.1 Close entry and persistence gaps | Deferred by design | Incident clean-up out of scope; the harness flags new privilege only |
 | 1.2 Shift-left CI | Done | `pr-gate.yml`, single required "Final verdict" |
-| 1.3 Daily checks | Done | `nightly-estate.yml` daily; `advisory-watch.yml` every 4 hours |
+| 1.3 Daily checks | Done | `repo-nightly.yml` daily; `repo-watch.yml` every 4 hours |
 | 1.4 Reuse reference harnesses | Partial | Patterns rebuilt; mapping table condensed |
 | 1.5 Lean, quick wins first | Done | Rollout modes in `rollout.yml`; free tier works |
 | D2 Mapping table | Done | `checks.yml` `protects` (the "which gap it closes" column), [CHECKS.md](CHECKS.md) |

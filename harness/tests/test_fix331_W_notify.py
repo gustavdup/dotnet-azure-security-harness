@@ -45,7 +45,7 @@ def test_watch_gate_does_not_save_the_state(tmp_path, routes):
 
 def test_watch_on_a_pull_request_is_not_counted(tmp_path, routes):
     st = N.NotifyState(tmp_path / "state.json")
-    assert N.notify([teams_fail()], routes, "advisory-watch", "pull_request", tmp_path / "a", st, env={}).exit_code == 0
+    assert N.notify([teams_fail()], routes, "repo-watch", "pull_request", tmp_path / "a", st, env={}).exit_code == 0
 
 
 def test_template_routes_send_it_to_teams_too(tmp_path, monkeypatch):
@@ -55,7 +55,7 @@ def test_template_routes_send_it_to_teams_too(tmp_path, monkeypatch):
     assert go(tmp_path, routes, [teams_fail()], 1, env={}).exit_code == 2
 
 
-@pytest.mark.parametrize("workflow, event", [("nightly-estate", "schedule"), ("pr-gate", "push"), ("pr-gate", "pull_request")])
+@pytest.mark.parametrize("workflow, event", [("repo-nightly", "schedule"), ("pr-gate", "push"), ("pr-gate", "pull_request")])
 def test_other_workflows_keep_exit_0_with_no_channel(tmp_path, routes, workflow, event):
     p = teams_fail(check_id="EST-02", source="EST-02", dedup_key=f"{workflow}:EST-02")
     st = N.NotifyState(tmp_path / "state.json")
@@ -113,7 +113,7 @@ def test_page_is_refused_in_a_new_severity_or_workflow_key(config_dir):
     import yaml
     f = config_dir / "alert-routes.yml"
     data = yaml.safe_load(f.read_text(encoding="utf-8"))
-    for g in ({"severity_route": {"medium": "page"}}, {"workflow_route": {"nightly-estate": {"schedule": "page"}}}):
+    for g in ({"severity_route": {"medium": "page"}}, {"workflow_route": {"repo-nightly": {"schedule": "page"}}}):
         d = {**data, "github": {**data["github"], **g}}
         f.write_text(yaml.safe_dump(d), encoding="utf-8")
         with pytest.raises(P.PolicyError, match="may not be page"):
