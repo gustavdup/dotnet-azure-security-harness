@@ -24,9 +24,13 @@ alert rule templates here, next to the harness's starter rules in the same resou
 4. Tell the on-call person first: writing an alert rule pages them once (the harness's
    monitoring-changed rule).
 
-Name rules `alert-<stem>-team-<what>`: the Azure and Entra dashboard lists every `alert-<stem>-*`
-alert. Tags are your choice: with `harness-part=estate` the rule shows in `harness/azure/setup.sh status`
-and is removed by `setup.sh teardown all`; without the harness tags nothing in the harness touches it.
+Name rules `alert-<stem>-team-<what>`. **Tag them**: the Azure and Entra dashboard lists the fired
+alerts of rules tagged `workload=security-harness` and `harness-part=estate` (through Resource Graph),
+so an untagged rule pages but never shows there. The example's default `tags` already carry both.
+With `harness-part=estate` the rule also shows in `harness/azure/setup.sh status` and is removed by
+`setup.sh teardown all`. To keep it out of every harness command, drop `harness-install` and keep
+your own tag (for example `owner=<team>`) next to `workload` and `harness-part`, or accept that it
+does not appear on the dashboard.
 
 The harness's own starter rules are in `harness/azure/estate/` (see its README.md, "Adding your own
 rule"). Edit those in the portal as you like; to reset one, run

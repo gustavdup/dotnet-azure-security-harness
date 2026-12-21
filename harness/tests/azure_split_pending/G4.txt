@@ -4,5 +4,3 @@
 # These wait for the Bicep side of the dashboard renames (naming-340 section 3; b340-notes-G4.md):
 test_grafana_dashboard.py::test_github_dashboards_bicep_replaces_all_four_markers  G2: github/dashboards.bicep must replace the four D1 link markers and the estate-repo marker, and drop the 3.3.1 markers
 test_grafana_dashboard.py::test_github_dashboard_resource_names_match_the_dashboard_files  G2: github/dashboards.bicep params actionNeededDashboardName, healthDashboardName, prsActionsDashboardName
-test_grafana_dashboard.py::test_estate_dashboard_bicep_loads_azure_entra_and_replaces_the_markers  G3: estate/dashboard.bicep (new) loads azure-entra.json and replaces the seven markers
-test_grafana_dashboard.py::test_estate_dashboard_resource_name_matches_the_dashboard_file  G3: estate/dashboard.bicep param azureEntraDashboardName

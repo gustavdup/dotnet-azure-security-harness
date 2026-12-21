@@ -433,6 +433,24 @@ def test_alerts_bicep_holds_estate_rules_only():
     assert "'harness-part': 'estate'" in ALERTS and "'managed-by': 'team'" in ALERTS
 
 
+def test_every_resource_carries_the_estate_tags():
+    """G4 contract: the Azure and Entra dashboard lists fired alerts of rules tagged harness-part=estate
+    (Resource Graph), so every resource the template creates carries the tags parameter."""
+    blocks = re.findall(r"^resource (\w+) '([^']+)' = (?!.*existing)[^\n]*\n(.*?)\n\}\]?$", ALERTS, re.M | re.S)
+    types = {t.split("@")[0] for _, t, _ in blocks}
+    assert {"Microsoft.Insights/scheduledQueryRules", "Microsoft.Insights/activityLogAlerts",
+            "Microsoft.Insights/webtests", "Microsoft.Insights/metricAlerts"} <= types
+    for name, _, body in blocks:
+        assert re.search(r"^  tags: (tags|union\(tags, )", body, re.M), name
+    default = ALERTS[ALERTS.index("param tags object = {"):]
+    default = default[:default.index("\n}")]
+    assert "workload: 'security-harness'" in default and "'harness-part': 'estate'" in default
+    # setup passes tags_json estate (workload, harness-part=estate, managed-by=team, ...)
+    assert 'tags="$(tags_json estate)"' in (AZURE / "steps" / "estate-alerts.sh").read_text()
+    ex = (ESTATE / "team-rule.example.bicep").read_text()
+    assert "'harness-part': 'estate'" in ex and "workload: 'security-harness'" in ex and "tags: tags" in ex
+
+
 def test_only_rules_selects_the_kit_or_exactly_the_named_rules():
     assert "param onlyRules array = []" in ALERTS and "var starterKit = empty(onlyRules)" in ALERTS
     assert "[for r in rules: if ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules))" in ALERTS

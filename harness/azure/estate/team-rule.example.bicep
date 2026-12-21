@@ -15,8 +15,10 @@
 // tell them before you deploy.
 //
 // Name: alert-<stem>-team-<what>, so the Azure and Entra dashboard's alert table lists it.
-// Tags: with harness-part=estate the rule shows in `setup.sh status` and goes with
-// `setup.sh teardown all`; leave the harness tags out and nothing in the harness ever touches it.
+// Tags: keep workload=security-harness and harness-part=estate: the Azure and Entra dashboard lists the
+// fired alerts of rules with those tags (Resource Graph); an untagged rule pages but is not shown there.
+// With harness-install as well the rule shows in `setup.sh status` and goes with `setup.sh teardown all`;
+// drop harness-install (keep your own tag, e.g. owner) to keep it out of every harness command.
 //
 // Build: az bicep build -f team-azure-alerts/<your-rule>.bicep
 
@@ -47,7 +49,7 @@ param page bool = false
 @allowed([ 5, 10, 15 ])
 param evaluationFrequencyMinutes int = 15
 
-@description('Tags. Keep harness-part=estate to see the rule in setup.sh status; drop the harness tags to keep it out of every harness command.')
+@description('Tags. Keep workload and harness-part=estate so the Azure and Entra dashboard lists the alerts; drop harness-install to keep the rule out of setup.sh status and teardown.')
 param tags object = {
   workload: 'security-harness'
   'harness-install': installStem

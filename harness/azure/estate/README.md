@@ -120,7 +120,8 @@ backup** (when escalation is on). Acknowledge in the Azure portal (Monitor > Ale
 alert > Change state > Acknowledged) or in the Azure mobile app (Alerts).
 
 Where to see them: the "Azure and Entra" dashboard (`<DASHBOARD_NAME>-azure-entra`, portal > Monitor >
-Dashboards with Grafana): every `alert-<stem>-*` alert of the last 30 days, with its state, the Entra
+Dashboards with Grafana): every fired alert of a rule tagged `harness-part=estate` (every starter rule
+carries it), with its state, the Entra
 and control-plane changes, and the VPN sign-ins.
 
 <a id="adding-your-own-rule"></a>
@@ -135,9 +136,10 @@ reads, deploys or upgrades that folder.
    `az deployment group create --subscription <sub> -g <rg> -n team-alerts -f team-azure-alerts/<what>.bicep -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> notifyActionGroupName=<AG_NOTIFY_NAME>`
    (the names are in `harness/azure/setup.env`). It uses the harness's action groups by name, so
    there is one paging path. Writing an alert rule pages the on-call person once: tell them first.
-3. Name it `alert-<stem>-team-<what>`, so the Azure and Entra dashboard lists it. Keep the tag
-   `harness-part=estate` to see it in `setup.sh status` (it then goes with `setup.sh teardown all`),
-   or leave the harness tags out and nothing in the harness ever touches it.
+3. Name it `alert-<stem>-team-<what>` and keep the tags `workload=security-harness` and
+   `harness-part=estate`: the Azure and Entra dashboard lists the fired alerts of rules with those
+   tags. With `harness-install` too it shows in `setup.sh status` (and goes with `setup.sh teardown all`);
+   drop `harness-install` to keep it out of every harness command.
 
 To reset a starter rule you edited, or to add one a later release ships:
 `harness/azure/setup.sh estate-alerts --rule NAME[,NAME]` deploys exactly those rules and nothing else.
