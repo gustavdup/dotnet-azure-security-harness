@@ -352,7 +352,9 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    `.harness/alert-routes.yml`, and adds the harness workflows
    (`OWNER/dotnet-security-harness/.github/workflows/*@*`) to the allowed actions. It also reads
    the repo's default branch and sets the callers' marked `branches:` lines to it (or says which
-   callers to set when they are not copied yet). It reads the
+   callers to set when they are not copied yet). It also writes the local secret hook
+   (`.githooks/` and the `Directory.Build.targets` import, 1.12; on by default, never blocks a
+   commit; `--no-hooks` leaves it out). It reads the
    harness source from the clone's `origin` remote; pass `--harness-source OWNER/REPO` when the
    clone has no such remote. Run every repo-baseline command from the app checkout: the tool
    looks for `.github/dependabot.yml` from the current folder first, so run from the harness
@@ -646,28 +648,35 @@ Exposure monitors (N-3, Teams only):
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
 
-### 1.12 Local secret hook (optional)
+### 1.12 Local secret hook (on by default, never blocks)
 
-**Where:** your machine, in the app repo. **Who:** any developer, reviewed by the dev lead and
-security owner (CODEOWNERS owns `/.githooks/`).
+**Where:** your machine, in the app repo. **Who:** written by `repo-baseline init` (1.3) into the
+onboarding pull request; reviewed by the dev lead and security owner (CODEOWNERS owns
+`/.githooks/`); each developer installs Gitleaks.
 
 A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
-caught before it is pushed (`harness/README.md#local-secret-hook`). The pull request gate stays
-the enforcement.
+caught before it is pushed (`harness/README.md#local-secret-hook`). It is part of every repo's
+onboarding and it never blocks anyone: without Gitleaks it prints how to install it and lets the
+commit through, `git commit --no-verify` skips it, and a clone that already has its own
+`pre-commit` hook or `core.hooksPath` (Husky, pre-commit and similar) is left alone with a hint.
+The pull request gate stays the enforcement: the light check runs Gitleaks on every pull request.
 
-1. From the app checkout, with the harness release tree cloned next to it (1.1):
+1. `repo-baseline init` (1.3) writes it: `.githooks/` (the hook, a copy of the PR-04 Gitleaks
+   config, the MSBuild snippet), the import in `Directory.Build.targets` (or it prints the line to
+   add when the file exists), and turns the hook on in that clone. `--no-hooks` leaves it out. To
+   write it on its own, from the app checkout with the harness release tree next to it (1.1):
    ```sh
    ../dotnet-security-harness/harness/bin/install-hooks.sh --target . --msbuild
    ```
-   It writes `.githooks/` (the hook, a copy of the PR-04 Gitleaks config, the MSBuild snippet),
-   turns the hook on in this clone, and adds the import to `Directory.Build.targets` (or prints the
-   line to add when the file exists).
 2. Commit `.githooks/` (on Windows also `git add --chmod=+x .githooks/pre-commit`) and
-   `Directory.Build.targets` in a pull request.
+   `Directory.Build.targets` with the other onboarding files.
 3. Tell the team to install Gitleaks 8.19 or later (`brew install gitleaks`, `winget install --id
-   Gitleaks.Gitleaks`). Their next local build turns the hook on; without Gitleaks the hook prints
-   how to install it and lets the commit through.
-4. After each harness upgrade, run step 1 again so the copied rules match the gate.
+   Gitleaks.Gitleaks`). Their next local build turns the hook on.
+4. After each harness upgrade, run step 1 again (init, or `install-hooks.sh`) so the copied rules
+   match the gate.
+
+`repo-baseline verify` shows a `local.githooks` row: PASS when `.githooks/pre-commit` is on the
+default branch, NOT_CONFIGURED otherwise. It is information only and never fails the baseline.
 
 **Check:** stage a file with `"SecurityKey": "<any 8+ characters>"` and run `git commit`. The commit
 is refused with the file, line and rule `abp-jwt-security-key`, and the value shows as `REDACTED`.

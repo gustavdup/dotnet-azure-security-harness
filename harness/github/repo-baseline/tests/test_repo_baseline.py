@@ -538,6 +538,7 @@ def compliant_routes(cfg: dict, admin=True, visibility="private") -> dict[str, R
     # The default branch's CODEOWNERS (3.3.0 fix A2: codeowners.floor).
     r[f"{b}/contents/.github/CODEOWNERS?ref=main"] = codeowners_response(G.codeowners(cfg))
     r[f"{b}/contents/?ref=main"] = Response(200, [{"name": "README.md", "type": "file"}])
+    r[f"{b}/contents/.githooks/pre-commit?ref=main"] = Response(200, {"name": "pre-commit", "type": "file"})
     # GitHub's own reading of it (3.3.0 final round, R2-I5) and who can write (R2-I7).
     r[f"{b}/codeowners/errors?ref=main"] = Response(200, {"errors": []})
     r[f"{b}/collaborators?permission=push&per_page=100"] = Response(200, [{"login": "lead", "type": "User"}])

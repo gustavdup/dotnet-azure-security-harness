@@ -533,6 +533,28 @@ def summary(a: Answers) -> str:
     ])
 
 
+def install_hooks(harness_dir: Path, repo_root: Path) -> bool:
+    """3.4.0: write the local secret hook into the product repo (harness/bin/install-hooks.sh
+    --msbuild): .githooks/ and the Directory.Build.targets import, for the onboarding pull request.
+    Never blocks: a clone with its own hook or core.hooksPath is left alone (the script says so), a
+    developer without Gitleaks gets a hint and the commit goes through, and --no-verify works. A
+    failure here prints a warning and init carries on. Returns True when the script ran cleanly."""
+    import subprocess
+    script = Path(harness_dir) / "bin" / "install-hooks.sh"
+    if not script.is_file():
+        print(f"WARNING: local secret hook not written ({script} missing); run harness/bin/install-hooks.sh "
+              "--target . --msbuild from the harness release tree", file=sys.stderr)
+        return False
+    p = subprocess.run(["sh", str(script), "--target", str(repo_root), "--msbuild"], capture_output=True, text=True)
+    sys.stdout.write(p.stdout)
+    if p.returncode != 0:
+        print(f"WARNING: local secret hook not written: {p.stderr.strip() or 'install-hooks.sh failed'}. "
+              "Nothing else depends on it; run harness/bin/install-hooks.sh --target . --msbuild later.",
+              file=sys.stderr)
+        return False
+    return True
+
+
 def harness_source_from(tree: Path) -> str:
     """owner/repo of the harness release checkout init runs from (its origin remote); '' if unknown."""
     import subprocess
