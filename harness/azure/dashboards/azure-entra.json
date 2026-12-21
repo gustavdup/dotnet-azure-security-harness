@@ -144,7 +144,7 @@
    "id": 2,
    "type": "stat",
    "title": "Azure alerts still new",
-   "description": "Alerts of the harness's Azure alert rules (30 days) in state New: nobody acknowledged or closed them. Azure Resource Graph, subscription from the Subscription variable. Click: Azure Monitor alerts.",
+   "description": "Alerts of the estate rules (30 days) in state New: nobody acknowledged or closed them. Azure Resource Graph, subscription from the Subscription variable. Click: Azure Monitor alerts.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -167,7 +167,7 @@
       "$sub"
      ],
      "azureResourceGraph": {
-      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$\", 2, RuleId)\n| where Rule startswith \"harness-\" or (Rule startswith \"alert-\" and Rule contains \"harness\")\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| where State == \"New\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\"",
+      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$\", 2, RuleId)\n| where Rule startswith \"harness-\" or (Rule startswith \"alert-\" and Rule contains \"harness\")\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| extend RuleKey = tolower(RuleId)\n| join kind=inner (resources\n    | where type in~ (\"microsoft.insights/scheduledqueryrules\", \"microsoft.insights/activitylogalerts\", \"microsoft.insights/metricalerts\")\n    | where tags[\"workload\"] == \"security-harness\" and tostring(tags[\"harness-part\"]) in (\"estate\")\n    | project RuleKey = tolower(id), Part = tostring(tags[\"harness-part\"])) on RuleKey\n| where State == \"New\"\n| summarize Value = count()\n| extend link_value = \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\"",
       "resultFormat": "table"
      }
     }
@@ -642,7 +642,7 @@
    "id": 8,
    "type": "table",
    "title": "Azure alerts per rule (30 days)",
-   "description": "Azure Resource Graph, subscription from the Subscription variable: scheduled query rules, the W-4c Activity Log alert and the escalation metric alerts. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert (acknowledge or close it there).",
+   "description": "Azure Resource Graph, subscription from the Subscription variable: the Azure and Entra rules (tag harness-part estate: Entra, Activity Log, W-4c, VPN and your own rules tagged estate). The harness's own rules (W-4, missed runs, paging health) are on Harness health. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert (acknowledge or close it there).",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -665,7 +665,7 @@
       "$sub"
      ],
      "azureResourceGraph": {
-      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$\", 2, RuleId)\n| where Rule startswith \"harness-\" or (Rule startswith \"alert-\" and Rule contains \"harness\")\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| summarize Fired30d = count(), StillNew = countif(State == \"New\"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule\n| project Rule, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = Fired, State, [\"Still new\"] = StillNew,\n    link_rule = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", RuleId), link_alert = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", id)\n| order by [\"Last fired\"] desc",
+      "query": "alertsmanagementresources\n| where type =~ \"microsoft.alertsmanagement/alerts\"\n| extend RuleId = tostring(properties.essentials.alertRule)\n| extend Rule = extract(@\"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$\", 2, RuleId)\n| where Rule startswith \"harness-\" or (Rule startswith \"alert-\" and Rule contains \"harness\")\n| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),\n    Fired = todatetime(properties.essentials.startDateTime)\n| extend RuleKey = tolower(RuleId)\n| join kind=inner (resources\n    | where type in~ (\"microsoft.insights/scheduledqueryrules\", \"microsoft.insights/activitylogalerts\", \"microsoft.insights/metricalerts\")\n    | where tags[\"workload\"] == \"security-harness\" and tostring(tags[\"harness-part\"]) in (\"estate\")\n    | project RuleKey = tolower(id), Part = tostring(tags[\"harness-part\"])) on RuleKey\n| summarize Fired30d = count(), StillNew = countif(State == \"New\"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId),\n    Part = take_any(Part) by Rule\n| project Rule, Part, Severity, [\"Fired (30 d)\"] = Fired30d, [\"Last fired\"] = Fired, State, [\"Still new\"] = StillNew,\n    link_rule = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", RuleId), link_alert = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", id)\n| order by [\"Last fired\"] desc",
       "resultFormat": "table"
      }
     }
@@ -908,7 +908,7 @@
        "type": "auto"
       }
      },
-     "noValue": "No harness alert fired in 30 days"
+     "noValue": "No Azure and Entra alert fired in 30 days"
     },
     "overrides": [
      {
