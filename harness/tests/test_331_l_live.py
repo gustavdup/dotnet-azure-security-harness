@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import pty
@@ -675,6 +674,7 @@ else: print("[]")
 def test_panel_queries_puts_the_workspace_resource_id_into_the_queries():
     """Harness health's change panels read the resource group from $workspace: on a live run the
     workspace resource id is put in, so they return the group's rows instead of nothing."""
+    import importlib.util  # noqa: PLC0415 (kept out of the header: line numbers of the file stay)
     spec = importlib.util.spec_from_file_location("panel_queries", LIVE / "panel_queries.py")
     pq = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pq)
