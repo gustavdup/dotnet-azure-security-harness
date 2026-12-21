@@ -234,19 +234,23 @@ def test_page_says_how_to_start_the_skill_and_skill_names_page_anchors():
 
 
 def test_every_check_entry_links_to_its_response_card():
-    import yaml
-    checks = (yaml.safe_load(CHECKS_YML.read_text(encoding="utf-8")) or {}).get("checks") or []
+    import sys
+    sys.path.insert(0, str(REPO / "harness" / "lib"))
+    from harnesslib import checktable
+    checks = checktable.load()
+    assert len([c for c in checks if c.get("card")]) >= 30, "checks.yml was not read"
     page = _visible_html()
     for card in (it["id"] for it in INVENTORY if it["kind"] == "card"):
         assert f'id="card-{card}"' in page, f"no anchor for response card {card}"
-    parts = re.split(r'id="check-', page)
+    parts = re.split(r'<a id="check-', page)
     entries = {p.split('"', 1)[0]: p for p in parts[1:]}
     assert len(entries) >= 30, "the checks reference has no check-ID anchors"
     for c in checks:
         if not c.get("card"):
             continue
         assert c["id"] in entries, f"no anchor #check-{c['id']} in the checks reference"
-        assert f'href="#card-{c["card"]}"' in entries[c["id"]], f"check {c['id']} does not link to response card {c['card']}"
+        entry = entries[c["id"]].split("</ul>", 1)[0]
+        assert f'href="#card-{c["card"]}"' in entry, f"check {c['id']} does not link to response card {c['card']}"
 
 
 def test_cards_table_links_back_to_the_checks():

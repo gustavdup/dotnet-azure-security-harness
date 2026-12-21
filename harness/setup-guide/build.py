@@ -426,7 +426,7 @@ LINK_RX = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 # A link or a code span, whichever starts first: a link's text may hold `code`, and code may hold [x](y).
 TOKEN_RX = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<url>[^)\s]+)\)|(?P<ticks>`+)(?P<code>.+?)(?P=ticks)")
 ANCHOR_LINE_RX = re.compile(r'^<a id="([A-Za-z0-9_-]+)"></a>\s*$')
-CHECK_SUB_RX = re.compile(r"^<sub>[^<]*?`([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)`[^<]*</sub>\s*$")
+CHECK_SUB_RX = re.compile(r"^<sub>[^<]*?`([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)`[^<]*</sub>\s*$")
 CARD_LINK_RX = re.compile(r"^`([a-z][a-z0-9-]*)`$")
 
 
@@ -536,7 +536,7 @@ def _table(rows: list[str], doc: Doc, docs: dict[Path, Doc]) -> str:
         m = CARD_LINK_RX.match(c) if cards and i == 0 else None
         cell = inline(c, doc, docs)
         if cards and i == 1:  # each check id links to its entry in the checks reference
-            cell = re.sub(r"(?<![\w-])([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)(?![\w-])",
+            cell = re.sub(r"(?<![\w#-])([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+)(?![\w-])",
                           lambda x: f'<a href="#check-{x.group(1)}">{x.group(1)}</a>' if x.group(1) in check_ids else x.group(1),
                           cell)
         return f'<td id="card-{esc(m.group(1))}">{cell}</td>' if m else f"<td>{cell}</td>"
