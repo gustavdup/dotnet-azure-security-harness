@@ -946,6 +946,9 @@ def cmd_wf_guard(a):
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
                 guards.gate_settings_dirs(base_files), used))
+        if getattr(a, "event_path", ""):
+            # A pull request: its title, body and commits must hold no skip-CI marker (3.3.1 K1).
+            both = guards.with_problems(both, _pr_skip_ci_problems(a.event_path, base))
         outs = guards.split_workflow_outcome(both, _wf_baseline(base))
     except tokens.TokenRejected as exc:
         o = scanners.Outcome("ERROR", "token_rejected", detail=str(exc)[:300])
@@ -956,6 +959,36 @@ def cmd_wf_guard(a):
     for cid in ("WF-01", "WF-02"):
         _finish(cid, outs[cid])
     return 0
+
+
+def _pr_skip_ci_problems(event_path: str, base: str) -> list:
+    """WF-01 wf-skip-ci-marker from the pull_request event payload (GITHUB_EVENT_PATH, passed by the
+    policy job on a pull request only) and the pull request's commits (base..head in this checkout).
+    The title and body are untrusted: read from the JSON file, never through the shell. Anything that
+    cannot be read raises, so WF-01 ends ERROR, never PASS."""
+    try:
+        event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise policy.PolicyError(f"the pull request event could not be read ({type(exc).__name__}), so skip-CI markers "
+                                 "were not checked") from None
+    pr = event.get("pull_request") if isinstance(event, dict) else None
+    if not isinstance(pr, dict):
+        raise policy.PolicyError("the event has no pull_request, so skip-CI markers were not checked")
+    head = str((pr.get("head") or {}).get("sha") or "")
+    base = base or str((pr.get("base") or {}).get("sha") or "")
+    if not (_SHA40.match(head) and _SHA40.match(base)):
+        raise policy.PolicyError("the pull request event names no base and head commit, so its commits were not checked "
+                                 "for skip-CI markers")
+    log = _git("log", "--format=%H%x1f%B%x1e", f"{base}..{head}")
+    if log.returncode != 0:
+        raise policy.PolicyError(f"the pull request's commits {base[:12]}..{head[:12]} could not be read (the job's checkout "
+                                 "needs fetch-depth: 0), so they were not checked for skip-CI markers")
+    commits = []
+    for rec in log.stdout.decode("utf-8", errors="replace").split("\x1e"):
+        sha, sep, msg = rec.strip("\n").partition("\x1f")
+        if sep and _SHA40.match(sha):
+            commits.append((sha, msg))
+    return guards.skip_ci_problems(str(pr.get("title") or ""), str(pr.get("body") or ""), commits)
 
 
 def _git_show(ref: str, rel: str) -> str | None:
@@ -1796,6 +1829,8 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_iac_scope)
     s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)")
     s.add_argument("--base-ref", default="", help="pull request base commit: read the WF-02 baseline from it")
+    s.add_argument("--event-path", default="", help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
+                                                    "checks its title, body and commits for skip-CI markers")
     s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")
     s.add_argument("--base-ref", default=""); s.set_defaults(fn=cmd_scope_changes)

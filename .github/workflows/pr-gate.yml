@@ -740,7 +740,9 @@ jobs:
           # On a pull request the WF-02 baseline is read from the base commit, so a pull request
           # cannot baseline its own new findings. A push reads the checkout.
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE"}
+        # On a pull request WF-01 also reads the event payload (GITHUB_EVENT_PATH, a file: the title
+        # and body are never put into the shell) for skip-CI markers in the title, body and commits.
+        run: python -m harnesslib wf-guard ${PR_BASE:+--base-ref "$PR_BASE" --event-path "$GITHUB_EVENT_PATH"}
       - name: Suppression audit (HX-SUPPRESS)
         if: always()
         run: python -m harnesslib suppression-audit

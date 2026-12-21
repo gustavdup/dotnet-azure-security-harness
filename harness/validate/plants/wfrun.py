@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -186,6 +187,8 @@ def main():
                     help="3.2.1: simulate a pull_request event with this draft flag; job-level if: is evaluated")
     ap.add_argument("--base-sha", default="", help="3.3.1: the pull request's base commit (github.event.pull_request.base.sha)")
     ap.add_argument("--input", action="append", default=[], help="KEY=true|false|value: a workflow_call input")
+    ap.add_argument("--pr-title", default="Planted change", help="3.3.1 K1: the pull request title in the event payload")
+    ap.add_argument("--pr-body", default="", help="3.3.1 K1: the pull request body in the event payload")
     ap.add_argument("jobs", nargs="+")
     a = ap.parse_args()
     tree, repo, work = Path(a.tree).resolve(), Path(a.repo).resolve(), Path(a.work).resolve()
@@ -225,6 +228,15 @@ def main():
             "WFRUN_SCRATCH": str(work.parent), "GITHUB_JOB": jname, "BASH_ENV": str(HERE / "bashenv.sh"),
         })
         (rt / "tmp").mkdir()
+        # The event payload (GITHUB_EVENT_PATH), as GitHub writes it: on a pull request its title, body,
+        # base and head (3.3.1 K1: WF-01 reads them for skip-CI markers). Never the host's own event file.
+        env.pop("GITHUB_EVENT_PATH", None)
+        if a.event == "pull_request":
+            evf = rt / "event.json"
+            evf.write_text(json.dumps({"action": "synchronize", "pull_request": {
+                "number": 1, "title": a.pr_title, "body": a.pr_body, "draft": a.pr_draft == "true",
+                "base": {"sha": a.base_sha}, "head": {"sha": env["GITHUB_SHA"]}}}), encoding="utf-8")
+            env["GITHUB_EVENT_PATH"] = str(evf)
         inputs = {"harness-image": "", "settings-dir": ".harness"}
         for kv in a.input:
             k, _, v = kv.partition("=")

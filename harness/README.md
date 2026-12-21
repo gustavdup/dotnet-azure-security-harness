@@ -1214,6 +1214,15 @@ check. What holds:
   not `Final verdict`) is reported for up to two nights after the upgrade. A repo with one maintainer cannot have
   that and verify reports it as NOT_CONFIGURED, never PASS. In an organisation, a ruleset that
   requires a workflow to pass from a central repo closes this fully (SETUP-GUIDE 1.8).
+- Skip-CI markers (3.3.1): GitHub runs no workflow on a commit whose message holds `[skip ci]`,
+  `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` or a `skip-checks: true` trailer, and a
+  squash merge's message is built from the pull request's title, body and commits. WF-01
+  `skip_ci_marker` (locked) blocks a pull request whose title, body or any commit message holds one,
+  in any case or spacing (the policy job reads the title and body from the event payload file,
+  never through the shell). Remove the marker; to write about one, leave out the brackets. Editing
+  the title or body does not start a new gate run (the callers run on `opened`, `synchronize`,
+  `reopened` and `ready_for_review`), and the merge dialog can still edit the squash message, so
+  GH-GATEPROOF `main_commit_without_gate_run` stays the backstop.
 
 <a id="trust-boundaries"></a>
 **How the verdict trusts the results.** Each check belongs to one job (`job:` in `checks.yml`).

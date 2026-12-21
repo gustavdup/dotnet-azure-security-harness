@@ -197,11 +197,30 @@ def _ok_runs():
         "npm_and_yarn in /src/HarnessSample.Web.Mvc - Update #6")]
 
 
+def _pinned(cid: str) -> str:
+    """The version the shipped repo pins for a component (a scanner Dockerfile's FROM tag, global.json),
+    so these tests follow every bump (Dependabot's semgrep 1.189.0 PR failed on a hard-coded 1.188.0)."""
+    c = next(c for c in V.load_inventory(REPO / "harness" / "versions.yml") if c.id == cid)
+    return V.resolve_pins(REPO, c, V.scan_usage(REPO))[0].version.lstrip("v")
+
+
+def _newer(version: str, minor: int = 0, patch: int = 0) -> str:
+    """A release after version: minor steps up the minor number (patch 0), else patch steps up the patch."""
+    major, mi, pa = V.vtuple(version)
+    return f"{major}.{mi + minor}.0" if minor else f"{major}.{mi}.{pa + patch}"
+
+
+def _tag(cid: str, version: str) -> str:
+    lf = next(c for c in V.load_inventory(REPO / "harness" / "versions.yml") if c.id == cid).latest_from
+    return (lf.get("tag_prefix") or "") + version
+
+
 def _dotnet(monkeypatch, newer_security=False):
     def fake(http_json, pinned):
         rels = [V.Release(pinned, V.vtuple(pinned), NOW - timedelta(days=20))]
         if newer_security:
-            rels.append(V.Release("10.0.406", (10, 0, 406), NOW - timedelta(days=3), security=True))
+            nxt = _newer(pinned, patch=1)
+            rels.append(V.Release(nxt, V.vtuple(nxt), NOW - timedelta(days=3), security=True))
         return rels
     monkeypatch.setattr(V, "dotnet_releases", fake)
 
@@ -246,9 +265,13 @@ def test_unreadable_titles_are_error_not_fail(monkeypatch):
 def test_security_fix_waiting_fails(monkeypatch):
     _dotnet(monkeypatch)
     rel = _current_releases()
-    rel["gitleaks/gitleaks"] = [{"tag_name": "v8.30.1", "published_at": _iso(100)}, {"tag_name": "v8.30.2", "published_at": _iso(3)}]
-    adv = {"github.com/zricethezav/gitleaks/v8@8.30.1": [{"ghsa_id": "GHSA-xxxx", "severity": "high", "vulnerabilities": [
-        {"package": {"name": "github.com/zricethezav/gitleaks/v8"}, "first_patched_version": "8.30.2"}]}]}
+    cur = _pinned("gitleaks")
+    fixed = _newer(cur, patch=1)
+    rel["gitleaks/gitleaks"] = [{"tag_name": _tag("gitleaks", cur), "published_at": _iso(100)},
+                                {"tag_name": _tag("gitleaks", fixed), "published_at": _iso(3)}]
+    pkg = f"github.com/zricethezav/gitleaks/v{V.vtuple(cur)[0]}"
+    adv = {f"{pkg}@{cur}": [{"ghsa_id": "GHSA-xxxx", "severity": "high", "vulnerabilities": [
+        {"package": {"name": pkg}, "first_patched_version": fixed}]}]}
     o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current(), advisories=adv))
     row = next(c for c in rep.components if c["id"] == "gitleaks")
     assert row["state"] == "FAIL" and "GHSA-xxxx" in row["note"]
@@ -264,11 +287,14 @@ def test_dotnet_security_release_fails(monkeypatch):
 def test_far_behind_warns_only(monkeypatch):
     _dotnet(monkeypatch)
     rel = _current_releases()
-    rel["semgrep/semgrep"] = [{"tag_name": "v1.188.0", "published_at": _iso(200)}, {"tag_name": "v1.190.0", "published_at": _iso(75)},
-                              {"tag_name": "v1.200.0", "published_at": _iso(10)}]
+    cur = _pinned("semgrep")
+    latest = _tag("semgrep", _newer(cur, minor=12))
+    rel["semgrep/semgrep"] = [{"tag_name": _tag("semgrep", cur), "published_at": _iso(200)},
+                              {"tag_name": _tag("semgrep", _newer(cur, minor=2)), "published_at": _iso(75)},
+                              {"tag_name": latest, "published_at": _iso(10)}]
     o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current()))
     row = next(c for c in rep.components if c["id"] == "semgrep")
-    assert row["state"] == "WARN" and row["days_behind"] == 75 and row["latest"] == "v1.200.0"
+    assert row["state"] == "WARN" and row["days_behind"] == 75 and row["latest"] == latest
     # FAIL with backlog only: rollout mode block-new turns it into a warning
     assert o.status == "FAIL" and o.new_findings == 0 and o.backlog_findings == 1
 
@@ -276,7 +302,9 @@ def test_far_behind_warns_only(monkeypatch):
 def test_recently_behind_is_not_a_finding(monkeypatch):
     _dotnet(monkeypatch)
     rel = _current_releases()
-    rel["semgrep/semgrep"] = [{"tag_name": "v1.188.0", "published_at": _iso(200)}, {"tag_name": "v1.189.0", "published_at": _iso(4)}]
+    cur = _pinned("semgrep")
+    rel["semgrep/semgrep"] = [{"tag_name": _tag("semgrep", cur), "published_at": _iso(200)},
+                              {"tag_name": _tag("semgrep", _newer(cur, minor=1)), "published_at": _iso(4)}]
     o, rep = _run(Fake(runs=_ok_runs(), releases=rel, pypi=_pypi_current()))
     assert next(c for c in rep.components if c["id"] == "semgrep")["state"] == "BEHIND"
     assert o.status == "PASS" and rep.summary["behind"] == 1

@@ -464,6 +464,8 @@ WF_RULES = (
     ("wf-yaml", "not valid YAML"),
     # 3.3.1 (G8): a caller passes another settings-dir than the base commit's callers.
     ("wf-settings-dir", "settings-dir"),
+    # 3.3.1 (K1): a pull request whose title, body or commits hold a GitHub skip-CI marker.
+    ("wf-skip-ci-marker", "GitHub would run no workflows on the merge commit"),
 )
 
 
@@ -505,7 +507,8 @@ def split_workflow_outcome(o: Outcome, baseline: set[str] | None = None) -> dict
 
     def text(fs):
         return "; ".join(f"{x['file']}: {x['message']}" if x.get("file") else str(x.get("message")) for x in fs[:8])[:900]
-    out = {"WF-01": Outcome("FAIL", "workflow_integrity", 0, n, new_findings=len(integ), detail=text(integ), findings=integ)
+    integ_reason = "skip_ci_marker" if integ and all(x.get("rule") == "wf-skip-ci-marker" for x in integ) else "workflow_integrity"
+    out = {"WF-01": Outcome("FAIL", integ_reason, 0, n, new_findings=len(integ), detail=text(integ), findings=integ)
            if integ else Outcome("PASS", "ok", n, n)}
     if hyg or backlog:
         reason = "dependabot_config_drift" if all(x.get("rule") == "wf-dependabot-drift" for x in hyg + backlog) else "workflow_hygiene"
@@ -570,6 +573,45 @@ def settings_dir_problems(head: dict[str, str], base: dict[str, str] | None, use
     if used and used not in allowed and not any(v == used for v in head.values()):
         out.append(_P("wf-settings-dir", None, f"this run reads settings-dir {used!r}, the base commit's callers pass "
                                                f"{', '.join(map(repr, allowed))}"))
+    return out
+
+
+# --------------------------------------------------------------------------- WF-01: skip-CI markers (3.3.1, K1)
+
+# GitHub starts no push or pull_request workflow for a commit whose message holds one of these
+# (GitHub docs, "Skipping workflow runs"); the skip-checks trailer skips the checks. A squash or
+# merge commit's message is built from the pull request's title, body and commits, so a marker
+# there merges with no gate run on main (16 Dec 2026: a squash merge quoting the marker in its
+# message). Matched in any case, with any spacing (and - or _) inside the brackets: a stricter
+# reading than GitHub's own, so no form GitHub honours gets through.
+_SKIP_BRACKET = re.compile(r"\[[\s_-]*(skip[\s_-]*ci|ci[\s_-]*skip|no[\s_-]*ci|skip[\s_-]*actions|actions[\s_-]*skip)[\s_-]*\]", re.I)
+_SKIP_CHECKS = re.compile(r"^[ \t]*skip-checks[ \t]*:[ \t]*true\b", re.I | re.M)
+
+
+def skip_ci_marker(text: str) -> str | None:
+    """The first skip marker in text, in its plain form ('[skip ci]', 'skip-checks: true'), or None.
+    The form is rebuilt from the matched words, never copied from the (untrusted) text."""
+    text = text or ""
+    m = _SKIP_BRACKET.search(text)
+    if m:
+        return "[" + " ".join(re.split(r"[\s_-]+", re.sub(r"(?i)(skip|ci|no|actions)", r" \1 ", m.group(1)).strip().lower())) + "]"
+    if _SKIP_CHECKS.search(text):
+        return "skip-checks: true"
+    return None
+
+
+def skip_ci_problems(title: str, body: str, commits: list[tuple[str, str]]) -> list:
+    """WF-01 wf-skip-ci-marker: a skip marker in the pull request's title, body or any of its commit
+    messages (commits: (sha, message)). GitHub would run no workflow on the merge commit, so main
+    would get a commit no gate ever judged."""
+    out = []
+    places = [("the pull request title", title), ("the pull request body", body)]
+    places += [(f"commit {sha[:12]}", msg) for sha, msg in commits]
+    for where, text in places:
+        marker = skip_ci_marker(text)
+        if marker:
+            out.append(_P("wf-skip-ci-marker", None, f"{where} contains {marker}: GitHub would run no workflows on the merge commit "
+                                                     "(the squash message is built from the title, body and commits); remove the marker"))
     return out
 
 
