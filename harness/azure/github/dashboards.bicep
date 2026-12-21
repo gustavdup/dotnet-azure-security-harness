@@ -7,21 +7,36 @@
 //   actionNeededDashboardName  "Action needed"              action-needed.json  (<base>-action-needed)
 //   healthDashboardName        "Harness health"             health.json         (<base>-health)
 //   prsActionsDashboardName    "Pull requests and Actions"  prs-actions.json    (<base>-prs-actions)
-// The fourth, "Azure and Entra" (<base>-azure-entra), is the team's: ../estate/dashboard.bicep. It
-// is named here only for the header links. Three explicit resources, not a loop: loadJsonContent
-// needs a literal path.
+// The fourth, "Azure and Entra" (<base>-azure-entra), is the team's: ../estate/dashboard.bicep.
 //
-// harness/azure/setup.sh github-dashboards deploys it. On its own:
+// The definitions come in as parameters, with their markers (tenant, subscription, workspace, the
+// four dashboard links, DAILY_WATCH_REPOS, ESTATE_REPO) already replaced by
+// ../lib/dashboard_definition.py. Azure Resource Manager refuses a string longer than 131072
+// characters made by a template function (replace(), string()), and Harness health is longer; a
+// parameter passed straight to serializedData has no such limit.
+//
+// harness/azure/setup.sh github-dashboards deploys it. On its own (per dashboard KEY and FILE):
 //   az provider register --subscription <sub> --namespace Microsoft.Dashboard --wait   (only when not registered)
+//   python3 harness/azure/lib/dashboard_definition.py /tmp/KEY.json harness/azure/dashboards/FILE \
+//     --tenant <tenant> --subscription <sub> --resource-group <rg> --workspace <workspace> \
+//     --name action-needed=<name> --name health=<name> --name prs-actions=<name> --name azure-entra=<name>
+//   python3 harness/azure/lib/deploy_params.py /tmp/p.json actionNeededJson:file=/tmp/action-needed.json \
+//     healthJson:file=/tmp/health.json prsActionsJson:file=/tmp/prs-actions.json 'tags:json={}'
 //   az deployment group create --subscription <sub> -g <rg> -n harness-github-dashboards \
-//     -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>
+//     -f harness/azure/github/dashboards.bicep -p @/tmp/p.json
 // Needs Contributor on the resource group, or the Azure Monitor Dashboards with Grafana
 // Contributor role (Microsoft.Dashboard/dashboards/write and dashboardDefinitions/write).
 
 targetScope = 'resourceGroup'
 
-@description('Name of the existing Log Analytics workspace that holds HarnessResults_CL (same resource group).')
-param workspaceName string
+@description('Action needed: the Grafana dashboard JSON with its markers replaced (lib/dashboard_definition.py, from ../dashboards/action-needed.json).')
+param actionNeededJson string
+
+@description('Harness health: the dashboard JSON with its markers replaced (from ../dashboards/health.json).')
+param healthJson string
+
+@description('Pull requests and Actions: the dashboard JSON with its markers replaced (from ../dashboards/prs-actions.json).')
+param prsActionsJson string
 
 @description('"Action needed" dashboard resource name: letters, digits and hyphens, 2 to 30 characters.')
 @minLength(2)
@@ -38,81 +53,11 @@ param healthDashboardName string = 'security-harness-health'
 @maxLength(30)
 param prsActionsDashboardName string = 'security-harness-prs-actions'
 
-@description('"Azure and Entra" dashboard resource name (estate part, deployed by ../estate/dashboard.bicep): only its header link is set here.')
-@minLength(2)
-@maxLength(30)
-param azureEntraDashboardName string = 'security-harness-azure-entra'
-
 @description('Region for the dashboards. Defaults to the resource group region.')
 param location string = resourceGroup().location
 
-@description('Repos (OWNER/REPO) whose repo watch runs once a day (the harness repo itself): their Heartbeat and Late workflows limit is 30 hours, not 10. setup.sh: DAILY_WATCH_REPOS.')
-param dailyWatchRepos array = []
-
-@description('The harness repo (OWNER/REPO) that runs the estate jobs (estate-github, estate-azure, estate-watch): Harness health expects their rows only from it. Empty: no estate job is expected. setup.sh: ESTATE_REPO (the same value as the estate-jobs-missed rule).')
-param estateRepo string = ''
-
 @description('Tags on the dashboards (setup.sh: tags_json github).')
 param tags object
-
-resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: workspaceName
-}
-
-// Header links: the JSON carries one marker per dashboard, https://portal.azure.com/#harness-dashboard-<key>,
-// replaced here with its portal URL. replace() matches substrings: no marker is a prefix of another
-// (action-needed, health, prs-actions, azure-entra).
-var portal = 'https://portal.azure.com/#@${tenant().tenantId}/resource'
-var dashboardsType = 'Microsoft.Dashboard/dashboards'
-var actionNeededUrl = '${portal}${resourceId(dashboardsType, actionNeededDashboardName)}'
-var healthUrl = '${portal}${resourceId(dashboardsType, healthDashboardName)}'
-var prsActionsUrl = '${portal}${resourceId(dashboardsType, prsActionsDashboardName)}'
-var azureEntraUrl = '${portal}${resourceId(dashboardsType, azureEntraDashboardName)}'
-
-// The Subscription and Workspace variables open on this deployment's subscription and workspace:
-// each JSON carries two markers that are replaced here (it names no workspace). loadJsonContent
-// (limit about 1 MB) rather than loadTextContent (131072 characters); string() writes it back as
-// compact JSON.
-var actionNeededJson = string(loadJsonContent('../dashboards/action-needed.json'))
-var healthJson = string(loadJsonContent('../dashboards/health.json'))
-var prsActionsJson = string(loadJsonContent('../dashboards/prs-actions.json'))
-
-// The daily-watch list (3.3.0 final, R3-8): the JSON carries dynamic(['harness-daily-watch-repos']),
-// a list that matches no repo (so a hand import works); it becomes 'owner/a','owner/b' here, or
-// nothing. Repo names hold letters, digits, '.', '_', '-' and one '/': never a quote.
-var dailyWatchMarker = '\'harness-daily-watch-repos\''
-var dailyWatchKql = join(map(dailyWatchRepos, r => '\'${r}\''), ',')
-
-// The estate repo (3.4.0): health.json carries 'harness-estate-repo' inside dynamic([...]); it becomes
-// 'owner/repo' (lower case), or nothing, so dynamic([]) matches no repo.
-var estateRepoMarker = '\'harness-estate-repo\''
-var estateRepoKql = empty(estateRepo) ? '' : '\'${toLower(estateRepo)}\''
-
-// The same nine replacements in each (plain variables, not a user-defined function, so the
-// compiled template keeps the classic language version).
-var sub = subscription().subscriptionId
-var tenantId = tenant().tenantId
-var actionNeededDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(actionNeededJson,
-  'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
-  'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
-  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
-  'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
-var healthDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(healthJson,
-  'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
-  'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
-  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
-  'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
-var prsActionsDefinitionJson = replace(replace(replace(replace(replace(replace(replace(replace(replace(prsActionsJson,
-  'harness-default-tenant', tenantId), 'harness-default-subscription', sub), 'harness-default-workspace', workspace.id),
-  'https://portal.azure.com/#harness-dashboard-action-needed', actionNeededUrl),
-  'https://portal.azure.com/#harness-dashboard-health', healthUrl),
-  'https://portal.azure.com/#harness-dashboard-prs-actions', prsActionsUrl),
-  'https://portal.azure.com/#harness-dashboard-azure-entra', azureEntraUrl),
-  dailyWatchMarker, dailyWatchKql), estateRepoMarker, estateRepoKql)
 
 var dashboardTags = union(tags, {
   GrafanaDashboardTags: 'security-harness'
@@ -133,7 +78,7 @@ resource actionNeededDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinit
   parent: actionNeeded
   name: 'default'
   properties: {
-    serializedData: actionNeededDefinitionJson
+    serializedData: actionNeededJson
   }
 }
 
@@ -150,7 +95,7 @@ resource healthDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinitions@2
   parent: health
   name: 'default'
   properties: {
-    serializedData: healthDefinitionJson
+    serializedData: healthJson
   }
 }
 
@@ -167,7 +112,7 @@ resource prsActionsDefinition 'Microsoft.Dashboard/dashboards/dashboardDefinitio
   parent: prsActions
   name: 'default'
   properties: {
-    serializedData: prsActionsDefinitionJson
+    serializedData: prsActionsJson
   }
 }
 

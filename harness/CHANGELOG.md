@@ -566,6 +566,13 @@ request), then these.
 
 ### Other changes
 
+- **The GitHub dashboards deploy whatever their size.** Azure refuses a string over 131072
+  characters made by a template function, and Harness health is longer. `setup.sh` now fills in the
+  dashboard JSON (`harness/azure/lib/dashboard_definition.py`: tenant, subscription, workspace, the
+  links between the dashboards, `DAILY_WATCH_REPOS`, `ESTATE_REPO`) and `github/dashboards.bicep`
+  takes the three definitions as parameters (`actionNeededJson`, `healthJson`, `prsActionsJson`;
+  `workspaceName`, `dailyWatchRepos`, `estateRepo` and `azureEntraDashboardName` are gone from it).
+  Azure and Entra stays in its template, and a test keeps it under the limit.
 - **Setup refusals come before anything is created.** A wrong GitHub environment, a repo variable
   that holds another value, a Teams setting without a webhook or an escalation without its outputs is
   a REFUSED line in the plan; a refused dry run exits 3. The escalation is deployed in one pass (core

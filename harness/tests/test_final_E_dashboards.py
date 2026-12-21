@@ -159,9 +159,13 @@ def test_daily_watch_repos_get_30_hours_in_grafana():
         assert "iff(repo in~ (dynamic(['harness-daily-watch-repos'])), 30, 10)" in q, title
     health = (AZ / "dashboards" / "health.json").read_text()
     assert health.count("dynamic(['harness-daily-watch-repos'])") == 3
-    bicep = (AZ / "github" / "dashboards.bicep").read_text()
-    assert bicep.count("dailyWatchMarker, dailyWatchKql)") == 3
-    assert "var dailyWatchMarker = '\\'harness-daily-watch-repos\\''" in bicep
+    # 3.4.0 (G10): setup replaces the marker (lib/dashboard_definition.py), not the template
+    dspec = importlib.util.spec_from_file_location("dashboard_definition_e", AZ / "lib" / "dashboard_definition.py")
+    dd = importlib.util.module_from_spec(dspec)
+    dspec.loader.exec_module(dd)
+    out = dd.definition(json.loads(health), tenant="t", subscription="s", resource_group="rg", workspace="w",
+                        names={k: k for k in dd.KEYS}, daily_watch=["o/daily"])
+    assert out.count("dynamic(['o/daily'])") == 3 and "harness-daily-watch-repos" not in out
 
 
 def test_open_page_alerts_reads_the_newest_row_over_every_route():

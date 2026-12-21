@@ -3,7 +3,8 @@
 
   deploy_params.py OUT NAME:TYPE=VALUE ...
 
-TYPE: str, int, bool (yes or true is true), csv (a,b -> ["a", "b"]), json (a JSON value).
+TYPE: str, int, bool (yes or true is true), csv (a,b -> ["a", "b"]), json (a JSON value), file (the
+text of the file VALUE names: a long value never goes through the command line).
 The file is created with mode 600 (values may name contacts in other steps). Standard library only.
 """
 from __future__ import annotations
@@ -24,6 +25,9 @@ def value(kind: str, text: str):
         return [x.strip() for x in text.split(",") if x.strip()]
     if kind == "json":
         return json.loads(text)
+    if kind == "file":
+        with open(text, encoding="utf-8") as fh:
+            return fh.read()
     raise SystemExit(f"deploy_params: unknown type {kind}")
 
 
