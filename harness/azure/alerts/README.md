@@ -29,9 +29,20 @@ Why it is in Azure and not in GitHub:
 > **W-4 and the Entra export:** a change to the Entra diagnostic setting itself is a tenant-level
 > operation, not written to any subscription's Activity Log, and Microsoft's Entra audit activity
 > reference lists no activity for it. W-4b catches it by its effect: no AuditLogs in the workspace
-> for a day (the export deleted, redirected or narrowed). W-4c does the same for the Activity Log
-> (two days: a quiet subscription can go a day without an entry). Keep the Security Administrator
-> role to few people and check the setting in the monthly review.
+> for 48 hours (the export deleted, redirected or narrowed). W-4c does the same for the Activity Log.
+> Keep the Security Administrator role to few people and check the setting in the monthly review.
+>
+> **W-4b and W-4c in a quiet tenant (known false alarm).** Both rules see only that no row arrived,
+> not why. A small tenant can go days without a directory event, and a subscription where nothing
+> is deployed writes no Activity Log entry at all (Azure writes nothing on a schedule there), so
+> both rules can fire with the export intact. A longer window would make that rarer at the price of
+> later detection of a broken export, but 48 hours is the most a log search alert can see: Azure
+> clips the query to 2 days even when it says `ago(7d)`, which is why the parameters stop at 48.
+> When one fires, check the diagnostic setting (`az monitor diagnostic-settings subscription list`
+> for the Activity Log; the Entra portal, Diagnostic settings, for AuditLogs). If it exists, sends
+> to this workspace and has the category on, the tenant was quiet: close the alert. Telling the two
+> apart without a person needs a heartbeat that travels the same export (planned, not in this
+> release).
 
 ## Files
 
@@ -63,8 +74,8 @@ Names: the table uses the names of installs from before 3.2.0, which are also th
 | `harness-w2-sp-credential-added` | W-2 | AuditLogs | 0 | ag-harness-page | [Entra admin] | Confirm with the app owner. Unconfirmed: delete the credential, review that principal's sign-ins. |
 | `harness-w3-app-change-outside-pipeline` | W-3 | AzureActivity | 0 | ag-harness-page | [Dev lead] | Record the deployment details first, redeploy the approved package, rotate the app's credentials. |
 | `harness-w4-diagnostic-settings-changed` | W-4 | AzureActivity | 0 | ag-harness-page | [Security owner] | Restore from Bicep, find who changed it, incident until explained. Covers diagnostic settings, alert rules, action groups, alert processing rules, the DCR, workspace tables, Logic Apps, metric alerts, web tests and federated credentials. |
-| `harness-w4b-audit-logs-silent` (3.3.0, hourly, stateful) | W-4b | AuditLogs | 1 | ag-harness-notify | [Security owner] | No AuditLogs for 48 hours (`auditLogsSilentHours`, 24 to 48): check the Entra diagnostic setting (deleted, redirected, AuditLogs off), restore it, find who changed it. |
-| `harness-w4c-activity-log-silent` (3.3.0, hourly, stateful) | W-4c | AzureActivity | 1 | ag-harness-notify | [Security owner] | No Activity Log for 48 hours (`activityLogSilentHours`, 24 to 48; Azure limits a log alert window to 2 days): check the subscription diagnostic setting, restore it, find who changed it. |
+| `harness-w4b-audit-logs-silent` (3.3.0, hourly, stateful) | W-4b | AuditLogs | 1 | ag-harness-notify | [Security owner] | No AuditLogs for 48 hours (`auditLogsSilentHours`, 24 to 48; Azure limits a log alert to 2 days): check the Entra diagnostic setting (deleted, redirected, AuditLogs off), restore it, find who changed it. Setting intact: a quiet tenant, close the alert (see the licence note above). |
+| `harness-w4c-activity-log-silent` (3.3.0, hourly, stateful) | W-4c | AzureActivity | 1 | ag-harness-notify | [Security owner] | No Activity Log for 48 hours (`activityLogSilentHours`, 24 to 48; Azure limits a log alert to 2 days): check the subscription diagnostic setting, restore it, find who changed it. Setting intact: a quiet subscription, close the alert. |
 | `harness-webtest-<prod name>` (optional) | W-5 | App Insights | 0 | ag-harness-page | [On call] | Check the last deployment; roll back if recent. |
 | `harness-w6-kev-page` (in `harness/azure`) | W-6 | HarnessResults_CL | 0 | ag-harness-page | [Network owner] / [Security owner] | Read the KEV entry, record affected or not, mitigate by the due date. |
 | `harness-n4-new-user-or-guest` | N-4 | AuditLogs | 2 | ag-harness-notify | [Entra admin] | Confirm with the inviter the same working day. |

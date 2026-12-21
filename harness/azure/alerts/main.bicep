@@ -858,6 +858,10 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 // tenant can go a day without a directory event and a quiet subscription a day or two without an
 // Activity Log entry. 48 hours is the most a log alert can see (its window is at most 2 days).
 // Notify, not page: a quiet table is not always an attack.
+// 3.3.1 (K3): do not raise the hours past 48 with ago() in the query: Azure clips every log alert
+// query to 2 days, so ago(7d) still sees 48 hours and the rule fires just the same. A tenant quiet
+// for more than 2 days fires these rules with the export intact (README, the quiet-tenant note);
+// only a heartbeat through the same export tells quiet from broken.
 var silentRules = [
   {
     legacy: 'harness-w4b-audit-logs-silent'

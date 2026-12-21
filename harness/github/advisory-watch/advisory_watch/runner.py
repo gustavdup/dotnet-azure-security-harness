@@ -36,7 +36,9 @@ from .sinks.base import SinkDeferred
 from .state import State, StateUnavailable, utcnow_iso
 
 EXIT_OK, EXIT_FAIL, EXIT_ERROR, EXIT_CONFIG = 0, 1, 2, 3
-LEVEL_RANK = {"low": 0, "high": 1, "page": 2}   # an alerted match is re-sent when its level rises
+# An alerted match is re-sent when its level rises. "info": a vendor-managed component's advisory
+# with no customer action (3.3.1, K2), re-sent as a finding if the vendor later asks for action.
+LEVEL_RANK = {"info": -1, "low": 0, "high": 1, "page": 2}
 CVE_INDEX_MAX = 5000                            # CVEs remembered per component for the KEV join
 NAMED_MAX, NAMED_CHARS = 25, 1200   # absorbed matches named in the Teams post; the summary JSON lists all
 
@@ -56,6 +58,10 @@ class RunOptions:
     # never moves when the dedup state is not saved (a delivery failed). Default: tracked.json next
     # to the state file; the workflow keeps it in its own cache entry.
     tracked_file: Path | None = None
+    # 3.3.1 (K2): True when this repo tracks the estate components (scope: estate in the manifest):
+    # the estate owner repo (config.yml estate_owner_repo, default the harness repo; cli.py decides).
+    # A repo that is not the owner still alerts KEV and paging matches on them, nothing else.
+    estate_owner: bool = True
 
 
 def _log(msg: str) -> None:
@@ -71,11 +77,23 @@ def write_result_file(path: Path | None, **kv) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def is_informational(m: Match) -> bool:
+    """A vendor-managed component (managed_by: vendor) and an advisory that is not in KEV and does
+    not say customer action is required: the vendor fixes it, the team has nothing to patch. It is
+    listed (severity info, summary route), never tracked, never a finding (3.3.1, K2)."""
+    return m.component.managed_by == "vendor" and not m.advisory.kev and m.advisory.customer_action is not True
+
+
 def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_url: str | None,
-                   notify: dict | None = None) -> dict:
+                   notify: dict | None = None, informational: bool = False) -> dict:
     adv, comp = m.advisory, m.component
     summary = adv.summary.strip()
     extra = f"Match: {m.basis}; confidence {m.confidence}. Owner: {comp.owner}."
+    if informational:
+        said = "the vendor says no customer action is required" if adv.customer_action is False \
+            else "the advisory does not say customer action is required"
+        summary = (f"Informational: {comp.id} is run and patched by the vendor (managed_by: vendor) and {said}. "
+                   f"Vendor severity {m.severity}. Not tracked, no due date. " + summary)
     if adv.kev:
         extra += " Listed in CISA KEV (exploited in the wild)."
     elif adv.exploited:
@@ -90,7 +108,7 @@ def _match_payload(m: Match, check_id: str, page: bool, rule: str | None, run_ur
     return P.make(
         check_id=check_id,
         source=adv.feed,
-        severity=m.severity,
+        severity="info" if informational else m.severity,
         status="FAIL",
         confidence=m.confidence,
         title=f"{comp.id}: {adv.title}"[:250],
@@ -134,6 +152,19 @@ def _escalation_span(t: dict) -> timedelta:
     except (KeyError, TypeError, ValueError):
         span = timedelta(0)
     return span if span > timedelta(0) else timedelta(hours=24)
+
+
+def _retire_reason(t: dict, comp: Component | None, estate_owner: bool) -> str | None:
+    """Why a tracked item is no longer this repo's to track (3.3.1, K2), or None. KEV items stay."""
+    if comp is None:
+        return f"component {t.get('component_id')} is no longer in the stack manifest"
+    if t.get("kev"):
+        return None
+    if comp.scope == "estate" and not estate_owner:
+        return f"{comp.id} is an estate component, tracked by the estate owner repo (config.yml estate_owner_repo)"
+    if comp.managed_by == "vendor" and t.get("customer_action") is not True:
+        return f"{comp.id} is run and patched by the vendor (managed_by: vendor) and the advisory asks no customer action"
+    return None
 
 
 def _deliver(sinks: list[Sink], p: dict, route: str) -> str:
@@ -189,6 +220,8 @@ def run(
     any_error = False
 
     absorbed: list[str] = []   # "<feed> <advisory> <component>" absorbed by a baseline, no alert
+    informational: list[str] = []   # "<feed> <advisory> <component>" listed as informational (K2)
+    not_owned: list[str] = []       # estate matches left to the estate owner repo (K2)
     alert_meta: dict[int, tuple[str, str]] = {}   # id(payload) -> (seen key, level)
     cve_index = state.data.setdefault("cve_index", {})   # component id -> {CVE: "<feed> <advisory>"}
     kev_run = None   # (advisories, baseline) from this run's cisa_kev fetch, for the CVE join
@@ -211,10 +244,15 @@ def run(
         review I10); KEV and paging matches are never absorbed (I5)."""
         key = f"{check}:{feed_id}:{m.advisory.advisory_id}:{m.component.id}"
         page, rule = should_page(m, rules)
-        level = "page" if page else ("high" if m.confidence == "high" else "low")
+        if m.component.scope == "estate" and not opts.estate_owner and not page and not m.advisory.kev:
+            # K2: tracked once, by the estate owner repo. KEV and paging matches still alert here.
+            not_owned.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
+            return None
+        info = not page and is_informational(m)
+        level = "page" if page else "info" if info else ("high" if m.confidence == "high" else "low")
         levels = state.feed(feed_id).setdefault("levels", {})
         prev = levels.get(key, "page")   # a key without a level is never re-sent
-        nrule = None if page else notify_rule(m, rules)
+        nrule = None if page or info else notify_rule(m, rules)
         hours = int((nrule or {}).get("escalate_if_open_hours") or 0)
         if hours and (m.advisory.advisory_id, m.component.id) not in opts.decisions and key not in tracked:
             # Tracked from the first run that sees it, alerted before or not (I13). due is fixed here.
@@ -222,8 +260,11 @@ def run(
             tracked[key] = {"check_id": check, "feed": feed_id, "advisory_id": m.advisory.advisory_id,
                             "component_id": m.component.id, "severity": m.severity, "title": m.advisory.title[:200],
                             "kev": bool(m.advisory.kev), "url": m.advisory.url or None, "rule": (nrule or {}).get("name", "unnamed rule"),
+                            "customer_action": m.advisory.customer_action,
                             "first_seen": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                             "due": due.isoformat().replace("+00:00", "Z")}
+        if key in tracked and "customer_action" not in tracked[key]:
+            tracked[key]["customer_action"] = m.advisory.customer_action   # items from before 3.3.1 (K2)
         upgrade = False
         if state.is_seen(feed_id, key):
             if LEVEL_RANK[level] <= LEVEL_RANK[prev]:
@@ -240,11 +281,17 @@ def run(
             levels[key] = level
             absorbed.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
             return "seeded"
-        p = _match_payload(m, check, page, rule, run_url, nrule)
+        p = _match_payload(m, check, page, rule, run_url, nrule, informational=info)
         if upgrade:
             p["dedup_key"] = f"{key}:{level}"   # a new key, so notify does not fold it into the open alert
             p["summary"] = (f"Now {level} (was {prev}). " + p["summary"])[:1500]
         alert_meta[id(p)] = (key, level)
+        if info:
+            # Listed (file sink, the run archive and HarnessResults_CL through notify, which routes
+            # severity info to summary): no Teams post, no finding-opened alert, no due.
+            informational.append(f"{feed_id} {m.advisory.advisory_id} {m.component.id}")
+            alerts.append((p, "status", feed_id))
+            return "info"
         alerts.append((p, "page" if page else "teams", feed_id))
         return "new"
 
@@ -308,10 +355,12 @@ def run(
         matches = match_all(result.advisories, components, rules.unknown_version_confidence)
         new = 0
         seeded = 0
+        listed = 0
         for m in matches:
             got = consider(feed_id, m, feed_baseline)
             new += got == "new"
             seeded += got == "seeded"
+            listed += got == "info"
             if m.confidence == "high" and not m.advisory.kev:
                 idx = cve_index.setdefault(m.component.id, {})
                 for cve in m.advisory.cves:
@@ -332,6 +381,7 @@ def run(
             "matches_high": sum(1 for m in matches if m.confidence == "high"),
             "new_alerts": new,
             "baseline_seeded": seeded,
+            "informational": listed,
             "full_history": full_history,
             "notes": result.notes,
         }
@@ -341,7 +391,8 @@ def run(
             _status_payload(
                 check, feed_id, status, worst if new else "info",
                 f"{feed_id}: {new} new match(es)" if new else f"{feed_id}: no new matches",
-                f"{result.items_fetched} items, {len(matches)} matches, {new} new, {seeded} seeded by baseline. {'; '.join(result.notes)}",
+                f"{result.items_fetched} items, {len(matches)} matches, {new} new, {seeded} seeded by baseline, "
+                f"{listed} informational (vendor-managed). {'; '.join(result.notes)}",
                 run_url,
             )
         )
@@ -420,6 +471,8 @@ def run(
     delivery_failed = 0
     deferred = 0
     for p, route, feed_id in alerts:
+        if route == "status" and p["status"] == "FAIL" and not any(s.accepts(route) for s in sinks):
+            continue   # an informational match (K2) with no sink to list it: kept unseen, not an error
         outcome = _deliver(sinks, p, route)
         if not any(s.accepts(route) for s in sinks):
             _log(f"no sink takes route {route!r}; {p['dedup_key']} was not sent anywhere")
@@ -431,7 +484,10 @@ def run(
                 key, level = alert_meta.get(id(p), (p["dedup_key"], "page"))
                 state.mark_seen(feed_id, key)
                 state.feed(feed_id).setdefault("levels", {})[key] = level
-                summary["alerts"] += 1
+                if level == "info":
+                    summary["informational_sent"] = summary.get("informational_sent", 0) + 1
+                else:
+                    summary["alerts"] += 1
                 summary["pages"] += int(p["page"])
             elif outcome == "deferred":
                 deferred += 1  # left unseen, sent on a later run; not ERROR
@@ -442,8 +498,21 @@ def run(
     # its decision holds; once the decision expires or is removed (3.3.1, W3) it is Open again with a
     # new due, so a decision made against one version never closes the item for good.
     items = []
+    by_comp = {c.id: c for c in components}
+    retired: list[str] = []
     for key, t in sorted(tracked.items()):
         dec = opts.decisions.get((t["advisory_id"], t["component_id"]))
+        why = _retire_reason(t, by_comp.get(t.get("component_id")), opts.estate_owner)
+        if why:
+            # K2: an item this repo no longer tracks is sent once as Resolved (same dedup_key and due,
+            # so the overdue rule sees the newer row) and dropped. Nothing re-opens it here: the match
+            # is now informational, the estate owner's, or gone from the manifest.
+            del tracked[key]
+            retired.append(key)
+            if not t.get("decided"):
+                items.append({**t, "dedup_key": key, "state": "Resolved",
+                              "summary": f"No longer tracked in this repo: {why}. First seen {t.get('first_seen')}."})
+            continue
         reopened = False
         if t.get("decided"):
             if dec:
@@ -460,8 +529,11 @@ def run(
                             else f"{lead}No decision yet in advisory-decisions.yml; first seen {t['first_seen']}, escalates after {t['due']}.")}
         items.append(item)
     for item in items:
-        if item["state"] == "Resolved":
+        if item["state"] == "Resolved" and item["dedup_key"] in tracked:
             tracked[item["dedup_key"]]["decided"] = True
+    summary["retired_items"] = retired
+    summary["informational"] = informational
+    summary["estate_not_owned"] = not_owned
     summary["open_items"] = sum(1 for i in items if i["state"] == "Open")
     summary["resolved_items"] = sum(1 for i in items if i["state"] == "Resolved")
     if opts.open_items_file is not None:

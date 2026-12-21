@@ -10,6 +10,9 @@ Checked 14 Dec 2026, no API key needed:
   (ProductID, Value, CPE) and Vulnerability[] with CVE, Title.Value, Notes,
   ProductStatuses (Type 3 = known affected), Threats (Type 3 = severity:
   Critical, Important, Moderate, Low; Type 1 = "Exploited:Yes|No" text).
+  Notes Type 6 titled "Customer Action Required" holds Yes or No (seen in the
+  Nov and Dec 2026 documents); it is read into Advisory.customer_action, and a
+  vulnerability without it reads as None (not stated).
 
 Documents are chosen by InitialReleaseDate within lookback_days (default 45),
 capped at max_documents (default 4). Sorting by CurrentReleaseDate does not
@@ -81,7 +84,11 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
         ids_missing += sum(1 for p in product_ids if p not in names)
         affected = [Affected(kind="product", vendor="Microsoft", name=names[p]) for p in sorted(product_ids) if p in names]
         desc = ""
+        action = None
         for n in v.get("Notes") or []:
+            if n.get("Type") == 6 and str(n.get("Title") or "").strip().lower() == "customer action required":
+                val = str(n.get("Value") or "").strip().lower()
+                action = True if val == "yes" else False if val == "no" else None
             if n.get("Type") == 7 and n.get("Value"):  # product family, e.g. "Microsoft Exchange Server"
                 affected.append(Affected(kind="product", vendor="Microsoft", name=n["Value"]))
             if n.get("Type") == 2 and not desc:
@@ -100,6 +107,7 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
                 exploited=exploited,
                 cves=[cve],
                 affected=affected,
+                customer_action=action,
             )
         )
     require(not ids_all or ids_missing / ids_all <= MAX_UNRESOLVED_SHARE,

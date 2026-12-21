@@ -1194,6 +1194,33 @@ def patch_draftstatus_says_pass(tree: Path):
     f.write_text(t)
 
 
+# ---- 3.3.1 K1: a GitHub skip-CI marker in the pull request title, body or a commit message. A squash
+# merge's message is built from them, so GitHub would run no workflow on the merge commit.
+
+def plant_skip_ci_commit(message: str):
+    def plant(r):
+        """A commit in the pull request (not its head: GitHub starts no run for a marked head) holds a marker."""
+        (r / "docs-note.txt").write_text("a planted change\n")
+        # Not commit(): its shell quoting keeps a newline as backslash-n, and the trailer form needs real lines.
+        subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+        subprocess.run(["git", "-c", "user.name=r", "-c", "user.email=r@example.invalid", "commit", "-q", "-m", message],
+                       cwd=r, check=True, capture_output=True)
+    plant.__doc__ = f"3.3.1 K1: a pull request commit message holds a skip-CI marker ({message!r})."
+    return plant
+
+
+def plant_nothing(r):
+    """3.3.1 K1: no file change; the marker (or the control's wording) is in the title or body."""
+
+
+def plant_skip_ci_mentions(r):
+    """3.3.1 K1 control: the words without brackets (and a skip-checks: false trailer) in a commit."""
+    plant_skip_ci_commit("Do not skip ci for this one\n\nskip-checks: false")(r)
+
+
+K1_BLOCK = ["BLOCK:WF-01:FAIL:skip_ci_marker", "DETAIL:WF-01:GitHub would run no workflows on the merge commit"]
+
+
 TREE_PATCHES = {"draft-helper-says-pass": patch_draftstatus_says_pass}
 
 
@@ -1344,6 +1371,16 @@ SCENARIOS = {
     "a2-matching-severity-ok": (plant_understated_severity("high"), ["build-test"], ["CTRL-RESULT:PR-01:PASS:ok"], PR_BASE),
     "a2-ca5351-exception-ok": (plant_ca5351_exception, ["build-test"], ["CTRL-RESULT:PR-01-CA:PASS:ok"], PR_BASE),
     "a2-offset-moved": (plant_offset_moved, ["policy", "verdict"], [f"TODAY:{BASE_OFFSET}"], PR_BASE),
+    # 3.3.1 K1: skip-CI markers in the title, body or commits block (WF-01, locked).
+    "k1-skipci-title": (plant_nothing, ["policy"], K1_BLOCK, [*PR_BASE, "--pr-title", "Bump semgrep [skip ci]"]),
+    "k1-ciskip-body": (plant_nothing, ["policy"], K1_BLOCK, [*PR_BASE, "--pr-body", "Routine bump.\n\n[CI Skip]"]),
+    "k1-skipactions-title": (plant_nothing, ["policy"], K1_BLOCK, [*PR_BASE, "--pr-title", "[skip  actions] docs only"]),
+    "k1-skipchecks-body": (plant_nothing, ["policy"], K1_BLOCK, [*PR_BASE, "--pr-body", "Docs only.\n\n\nskip-checks: true"]),
+    "k1-noci-commit": (plant_skip_ci_commit("Tidy the notes [no ci]"), ["policy"], K1_BLOCK, PR_BASE),
+    "k1-actionsskip-commit": (plant_skip_ci_commit("Tidy the notes\n\n[actions skip]"), ["policy"], K1_BLOCK, PR_BASE),
+    "k1-skipchecks-commit": (plant_skip_ci_commit("Tidy the notes\n\n\nskip-checks:true"), ["policy"], K1_BLOCK, PR_BASE),
+    "k1-skipci-mention-ok": (plant_skip_ci_mentions, ["policy"], ["CTRL-RESULT:WF-01:PASS:ok"],
+                             [*PR_BASE, "--pr-title", "Explain why we never skip ci", "--pr-body", "No skip actions marker here."]),
 }
 
 

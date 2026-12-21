@@ -87,4 +87,7 @@ def test_no_sink_for_the_route_is_never_seen(tmp_path, components, rules):
     sink = Collect(routes=("status",))
     code, summary, _ = go(tmp_path, components, rules, sink=sink)
     st = json.loads((tmp_path / "state.json").read_text())
-    assert all(not f["seen"] for f in st["feeds"].values()) and summary["delivery_failed"] > 0
+    # 3.3.1 (K2): informational matches (vendor-managed, severity info) go to the status route, which
+    # this sink takes: only those may be seen.
+    listed = {f"advisory-watch:{x.replace(' ', ':')}" for x in summary["informational"]}
+    assert all(set(f["seen"]) <= listed for f in st["feeds"].values()) and summary["delivery_failed"] > 0
