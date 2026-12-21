@@ -250,7 +250,7 @@ def test_upgrade_stops_when_a_needed_core_step_is_not_built(tmp_path):
     # every step is built in 3.4.0: the sandbox's core.sh defines no apply
     sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"}, steps={"core.sh": 'step_core_plan() { say "PLAN core"; }\n'})
     p, calls = sb.run(["upgrade"], env={"STUB_REV_harness_core": "0"})
-    assert p.returncode == 1 and "not built yet" in p.stderr
+    assert p.returncode == 1 and "has no implementation of step" in p.stderr
     assert writes(calls) == []
 
 
