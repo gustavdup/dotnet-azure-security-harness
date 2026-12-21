@@ -435,7 +435,7 @@
       "kind": "command",
       "optional": false,
       "title": "Upgrade",
-      "what": "Redeploys the GitHub part; env or notify too when their revision rose.",
+      "what": "Redeploys the GitHub part; core or notify too when their revision rose.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -449,7 +449,7 @@
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -956,7 +956,7 @@
         "# call rings CALL_VOICE and texts CALL_SMS (action group ag-<stem>-page), text texts TEXT_SMS (ag-<stem>-page-text),",
         "# notify reaches EMAILS and Teams. Each of CALL_VOICE, CALL_SMS and TEXT_SMS is optional: empty, it uses PAGE_VOICE",
         "# or PAGE_SMS, so a small team answers PAGE_SMS (and PAGE_VOICE) once. setup.sh refuses an install that would",
-        "# alert nobody (3.3.1): the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
+        "# alert nobody: the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
         "# The address below is a placeholder, which setup.sh also refuses: replace it."
       ],
       "targets": [
