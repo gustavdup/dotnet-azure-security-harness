@@ -35,7 +35,7 @@ SKILL_COMMAND = "/harness-setup"
 # Steps that write resources rule W-4 watches (action groups, alert rules, data collection rules,
 # tables, Logic Apps, diagnostic settings): running them pages the on-call person (3.4.0 VERIFY).
 # A step in setup-questions.json can say so itself with "pages": true or false.
-PAGING_STEPS = {"env", "notify", "logs", "github-alerts", "estate-alerts", "estate-vpn", "upgrade", "migrate"}
+PAGING_STEPS = {"core", "notify", "estate-logs", "github-alerts", "estate-alerts", "estate-vpn", "upgrade", "migrate"}
 PAGES_TEXT = (
     "Running this step pages the on-call person: alert rule W-4 sees the harness's own writes "
     "(action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings) "
@@ -218,6 +218,8 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
         + (esc(", ".join(titles.get(n, n) for n in needs)) if needs else "nothing")
         + "</dd>"
     )
+    if step.get("tools"):
+        meta.append("<dt>Tools</dt><dd>" + esc(", ".join(step["tools"])) + "</dd>")
     paging = [x for x in side if "W-4" in x]
     confirm = [x for x in side if "confirmation code" in x]
     other = [x for x in side if x not in paging and x not in confirm]
@@ -247,12 +249,15 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
         for b in by_hand:
             item = f"<li>{esc(b.get('text'))}"
             if b.get("az"):
-                item += cmdbox(b["az"])
+                # <KEY> placeholders are filled from the answers on the page (guide.js)
+                item += f'<div class="cmdbox" data-fill="{esc(b["az"])}">{esc(b["az"])}</div>'
             items.append(item + "</li>")
         self_parts.append(
-            '<details class="more"><summary>By hand, without setup.sh (portal or az)</summary>'
-            '<p class="note">Load your answers into the shell first: <code>set -a; . harness/azure/setup.env; set +a</code></p>'
-            f'<ol>{"".join(items)}</ol></details>'
+            "<h3>Or by hand, without setup.sh (portal or az)</h3>"
+            "<p class=\"note\">What setup.sh does for this step, one action at a time. Names in angle brackets "
+            "are filled in from your answers where the page knows them; setup.sh also checks, tags and records "
+            "what it creates, so prefer it when you can.</p>"
+            f'<ol class="plain">{"".join(items)}</ol>'
         )
     claude_parts = [
         "<p>In Claude Code, at the root of this repo, type:</p>",
@@ -314,7 +319,11 @@ def render(questions_path: Path = QUESTIONS) -> str:
         f"script-src '{script_hash(js)}' file: 'self'; "
         "style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
     )
-    common = keys_html([k for k in keys if k.get("step") in ("common", "", None)])
+    # Keys of no install step (place: subscription, group, region; common: shared) open the guide.
+    step_ids = {s["id"] for s in steps}
+    start = [k for k in keys if k.get("step") not in step_ids]
+    start.sort(key=lambda k: 0 if k.get("step") == "place" else 1)
+    common = keys_html(start)
     general_q = "\n".join(question_html(q) for q in questions if not q.get("step"))
     # The JSON is inlined as it is in the file; only "</" is escaped so it cannot close the tag.
     data_json = raw.strip().replace("</", "<\\/")

@@ -570,3 +570,30 @@ def test_guide_and_skill_explain_fortigate_onboarding():
     assert 'id="targets-block"' in page
     for needle in ("fortigate-vpn", "version: unknown", "fortigate_diff", "FortiOS advisory", "pull request"):
         assert needle in skill, needle
+
+
+# ---- do-it-myself path from the JSON (why, tools, by_hand) ---------------------------------------
+
+
+def test_each_step_shows_why_tools_and_its_by_hand_actions():
+    page = _page()
+    import html as _html
+    for s in _steps():
+        card = page.split(f'id="step-{s["id"]}"', 1)[1].split("</section>", 1)[0]
+        if s.get("why"):
+            assert _html.escape(s["why"], quote=True) in card, s["id"]
+        for t in s.get("tools") or []:
+            assert t in card
+        for b in s.get("by_hand") or []:
+            assert _html.escape(b["text"], quote=True) in card, (s["id"], b["text"])
+            if b.get("az"):
+                assert f'data-fill="{_html.escape(b["az"], quote=True)}"' in card
+
+
+def test_by_hand_placeholders_are_filled_from_the_answers():
+    res = _node(NODE_HEAD + """
+console.log(JSON.stringify([
+  G.fillPlaceholders('az group create -n <RESOURCE_GROUP> -l <LOCATION> --x <stem>', {RESOURCE_GROUP: 'rg-a', LOCATION: ''}),
+]));
+""")
+    assert res == ["az group create -n rg-a -l <LOCATION> --x <stem>"]

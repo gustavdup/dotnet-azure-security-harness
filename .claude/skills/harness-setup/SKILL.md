@@ -28,7 +28,8 @@ person's request, one confirmed step at a time.
 ## Where everything comes from
 
 Read `harness/azure/setup-questions.json` at the start. It is the only source of the steps
-(entries with `kind` `step`: id, number, part, title, what, roles, needs, commands, side effects,
+(entries with `kind` `step`: id, number, part, title, what, why, roles, needs, tools, commands,
+by_hand, side effects,
 `pages_w4`, `optional`; entries with `kind` `command` are tools such as status or doctor, not
 steps) and of the settings (key, step, ask, question, help, pattern, default, example, sensitive).
 Ask settings with the `question` and `help` text from that file, check answers with its `pattern`
@@ -66,9 +67,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    ask the person with that key's `question` and `help`, check the answer, and write the file in
    the `KEY='value'` form of `setup.env.example`, mode 600 (`chmod 600 harness/azure/setup.env`).
    Ask `advanced` keys only when the person wants to change a default. Keys marked `secret` are
-   never asked: see step 6. The guide-only `questions` (for example whether the team runs a
-   FortiGate) are asked once and set the keys their answers list; a key set to `(ask)` is then
-   asked with its own question.
+   never asked: see step 6.
    Keys with a `when` (for example `USES_FORTIGATE=yes`) are asked only when that holds: ask
    whether the team runs a FortiGate once, and skip every FortiGate and VPN key on no.
    **Answers that belong in other files.** A key whose `targets` name a file other than
@@ -78,8 +77,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
      `harness/templates/settings/stack-manifest.yml` (uncommented), then set the target fields.
      An empty FortiOS version is written as `version: unknown`; say that this matches every
      FortiOS advisory until the real version is set.
-   - estate.yml, section `fortigate_diff`: set the target fields, and `enabled: true` only when a
-     storage account is given (otherwise EST-04 stays off). Explain how scheduled configuration
+   - estate.yml, section `fortigate_diff`: set the target fields. A target with `value_when_set`
+     and `value_when_empty` writes that value instead of the answer (so `enabled` is true only when
+     a storage account is given; otherwise EST-04 stays off). Explain how scheduled configuration
      backups reach the storage, from that key's `help`.
    Make these edits on a new local branch, show the diff, and commit, push or open a pull request
    only after the person says yes to that (these files change by pull request).
@@ -88,7 +88,8 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `harness/azure/estate/VPN.md`, and keep the defaults (VPN log source `none`, FortiOS version
    empty). Both can be changed later by running the step again.
 6. **Each step, in the order of `number`** (or only the step the person named):
-   1. `progress.py step ID explaining`. Explain in plain words, from the JSON: what it does, why,
+   1. `progress.py step ID explaining`. Explain in plain words, from the JSON: what it does, why
+      (`why`), the tools it uses (`tools`),
       what it needs first, the rights it needs, and every side effect (for example that new
       contacts get a "you were added" message).
       If the step writes action groups, alert rules, data collection rules, tables, Logic Apps or
@@ -96,6 +97,9 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
       say plainly that running it pages the on-call person by SMS or voice through rule W-4, that
       the page is expected, and that they should tell whoever is on call first. List which writes
       in the plan will page.
+      If the person would rather do the step themselves, give them the step's `commands`, or its
+      `by_hand` actions (text and az command, with `<KEY>` filled from their answers), and wait
+      until they say it is done; then run the `check` command.
    2. Run the step's `plan` command. Show the important lines (what it creates, changes or skips,
       the cost line). If any line starts with REFUSED: `progress.py step ID failed`, explain the
       reason and the fix the line gives, and stop.

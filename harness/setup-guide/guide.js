@@ -133,7 +133,12 @@
           order.push(gid);
         }
         var v = values[k.id] !== undefined ? values[k.id] : (k.default || "");
-        groups[gid].fields.push({ field: t.field, value: v, key: k.id });
+        var raw = false;
+        if (t.value_when_set !== undefined || t.value_when_empty !== undefined) {
+          v = v !== "" ? t.value_when_set : t.value_when_empty;
+          raw = true;
+        }
+        groups[gid].fields.push({ field: t.field, value: v, key: k.id, raw: raw });
       });
     });
     return order.map(function (gid) {
@@ -154,13 +159,18 @@
       } else {
         lines.push("# " + (f.file || g.target) + ", section " + g.section + ":");
         lines.push(g.section + ":");
-        var on = g.fields.some(function (x) { return x.field === "storage_account" && x.value !== ""; });
-        if (g.section === "fortigate_diff") {
-          lines.push("  enabled: " + (on ? "true" : "false") + (on ? "" : "        # no storage account yet: EST-04 stays off"));
-        }
-        g.fields.forEach(function (x) { lines.push("  " + x.field + ": " + yamlStr(x.value)); });
+        g.fields.forEach(function (x) {
+          lines.push("  " + x.field + ": " + (x.raw ? String(x.value) : yamlStr(x.value)));
+        });
       }
       return { target: g.target, file: f.file || g.target, what: f.what || "", text: lines.join("\n") };
+    });
+  }
+
+  /* by_hand commands: <KEY> placeholders become the answer when there is one. */
+  function fillPlaceholders(text, values) {
+    return String(text).replace(/<([A-Z][A-Z0-9_]*)>/g, function (m, key) {
+      return values[key] ? values[key] : m;
     });
   }
 
@@ -239,7 +249,7 @@
   }
 
   var Guide = {
-    validate: validate, installSteps: installSteps, whenMet: whenMet, targetSnippets: targetSnippets, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    validate: validate, fillPlaceholders: fillPlaceholders, installSteps: installSteps, whenMet: whenMet, targetSnippets: targetSnippets, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
     dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
   };
 
@@ -352,6 +362,11 @@
         return '<p class="note">' + esc(t.file) + (t.what ? ": " + esc(t.what) : "") + "</p>" +
           '<div class="cmdbox"><span class="label">Paste into ' + esc(t.file) + "</span>" + esc(t.text) + "</div>";
       }).join("");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-fill]"), function (el) {
+        var btn = el.querySelector("button.copy");
+        el.textContent = fillPlaceholders(el.getAttribute("data-fill"), v);
+        if (btn) { el.appendChild(btn); }
+      });
       var dl = document.getElementById("dashboard-links");
       var links = dashboardLinks(v, data);
       dl.innerHTML = links.length
