@@ -55,13 +55,14 @@ jobs:
       contents: read           # this repo's tags and history (HX-RELEASE)
       actions: read            # release runs and their artifact (HX-RELEASE), estate watch runs (AW-HEARTBEAT-ESTATE)
       pull-requests: read      # HX-RELEASE: the pull request that merged each release commit
+      checks: read             # HX-RELEASE: its "Final verdict" (as release.yml's publish job)
       attestations: read       # HX-RELEASE: build provenance and SBOM attestations of the release image
       packages: read           # HX-RELEASE: the release image when its package is private
       id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
     env:
       CI: "true"
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
-      HEARTBEAT_URL: ${{ secrets.ESTATE_HEARTBEAT_URL }}
+      HEARTBEAT_URL: ${{ secrets.ESTATE_GITHUB_HEARTBEAT_URL }}
       AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
       MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
