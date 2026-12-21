@@ -147,6 +147,8 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
     mode, job = collect._gate_job(jobs)
     if mode == "draft":
         return "DRAFT"
+    if mode == "branch":
+        return "OTHER_BASE"   # 3.4.0 "Branch verdict": a run for another base branch proves nothing here
     if job is None:
         return "MISSING"
     return collect.CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")

@@ -32,7 +32,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 # 3.4.0: light (a draft, or a base branch outside HARNESS_GATE_BRANCHES) comes from the mode job; a
 # failed mode job is full mode, where the skipped jobs' missing results block.
 DRAFT_EXPR = "${{ needs.mode.result == 'success' && needs.mode.outputs.light == 'true' }}"
-NAME_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
+NAME_EXPR = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || github.event_name == 'pull_request' && github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}"
 REQUIRED = "Final verdict"
 DRAFT_NAME = "Draft verdict"
 # The 3.3.0 development form (before the rename): an old caller with it must fail WF-01.
@@ -45,9 +45,11 @@ def _jobs(path):
     return yaml.safe_load(path.read_text())["jobs"]
 
 
-def _render_name(result: str) -> str:
+def _render_name(result: str, event: str = "pull_request", base: str = "main", default: str = "main") -> str:
     """GitHub's rendering of NAME_EXPR (startsWith is case-insensitive in GitHub expressions)."""
-    return DRAFT_NAME if result.lower().startswith("draft-") else REQUIRED
+    if result.lower().startswith("draft-"):
+        return DRAFT_NAME
+    return "Branch verdict" if event == "pull_request" and base != default else REQUIRED
 
 
 def _run_outer(job: dict, result: str) -> int:
@@ -315,7 +317,7 @@ def test_the_required_check_names_agree_everywhere():
     from harnesslib import updates as U
     assert G.REQUIRED_CHECK == U.REQUIRED_CHECK == D.FINAL_CHECK_NAME == REQUIRED
     assert D.DRAFT_CHECK_NAME == DRAFT_NAME
-    assert f"'{DRAFT_NAME}' || '{REQUIRED}'" in NAME_EXPR
+    assert f"'{DRAFT_NAME}' ||" in NAME_EXPR and NAME_EXPR.endswith(f"'Branch verdict' || '{REQUIRED}' }}}}")
     for toml in (ROOT / ".harness" / "baseline.toml", ROOT / "harness" / "github" / "repo-baseline" / "baseline.toml"):
         cfg = tomllib.loads(toml.read_text())
         assert cfg["branch_ruleset"]["required_status_checks"] == [REQUIRED], toml

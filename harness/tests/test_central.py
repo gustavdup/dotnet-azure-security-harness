@@ -243,8 +243,10 @@ def test_the_caller_verdict_reads_the_harness_verdict_output():
     for f in (TPL / "caller" / "pr-gate.yml", ROOT / ".github" / "workflows" / "gate.yml"):
         v = yaml.safe_load(f.read_text())["jobs"]["verdict"]
         # 3.3: "Final verdict" on a full run, "Draft verdict" on a draft (test_draft_check_name.py).
-        assert v["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && "
-                             "'Draft verdict' || 'Final verdict' }}")
+        # 3.4.0: "Branch verdict" on a full run into a base that is not the default branch.
+        assert v["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || "
+                             "github.event_name == 'pull_request' && github.event.pull_request.base.ref != "
+                             "github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}")
         assert v["needs"] == ["harness"] and v["if"] == "always()"
         assert "needs.harness.outputs.verdict" in str(v["steps"])
         assert "needs.harness.outputs.fixit-summary" in str(v["steps"]) and "GITHUB_STEP_SUMMARY" in str(v["steps"])

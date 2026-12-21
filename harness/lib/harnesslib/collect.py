@@ -300,17 +300,20 @@ def pages(api, path: str, key: str | None = None, max_pages: int = 10):
 # archive. "Final verdict" is the required check; "Draft verdict" a draft run's. Anything else (a
 # caller from before 3.3.0 included) is MISSING: shown as ERROR, never a pass.
 FINAL_CHECK, DRAFT_CHECK = "Final verdict", "Draft verdict"
+# 3.4.0: a full run on a pull request into a base other than the default branch reports under this
+# name, so it can never satisfy the default branch's required "Final verdict".
+BRANCH_CHECK = "Branch verdict"
 
 
 def _gate_job(jobs) -> tuple[str | None, dict | None]:
-    """(mode, job): "full" or "draft" from exactly one recognised outer job; else (None, None)
-    (none ran, or several: never trusted)."""
-    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK)}
+    """(mode, job): "full", "draft" or "branch" from exactly one recognised outer job; else (None,
+    None) (none ran, or several: never trusted)."""
+    named = {n: [j for j in jobs or [] if j.get("name") == n] for n in (FINAL_CHECK, DRAFT_CHECK, BRANCH_CHECK)}
     found = [(n, js) for n, js in named.items() if js]
     if len(found) != 1 or len(found[0][1]) != 1:
         return None, None
     name, (job,) = found[0]
-    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft"}[name], job
+    return {FINAL_CHECK: "full", DRAFT_CHECK: "draft", BRANCH_CHECK: "branch"}[name], job
 
 
 def _verdict_on_head(api, repo: str, sha: str) -> str:
@@ -335,6 +338,8 @@ def _verdict_on_head(api, repo: str, sha: str) -> str:
     mode, job = _gate_job(jobs)
     if mode == "draft":
         return "DRAFT"
+    if mode == "branch":
+        return "OTHER_BASE"   # a run for a pull request into another branch: never the required check
     if job is None:
         return "MISSING"   # never the run's conclusion: a run can succeed without the required job
     return CONCLUSIONS.get(str(job.get("conclusion")), "UNKNOWN")
