@@ -53,6 +53,11 @@ def _data() -> dict:
     return json.loads(QUESTIONS.read_text(encoding="utf-8"))
 
 
+def _steps() -> list[dict]:
+    """Install steps; commands (status, teardown, ...) are in the JSON too but are not steps."""
+    return [s for s in _data()["steps"] if s.get("kind", "step") == "step"]
+
+
 def _page() -> str:
     return INDEX.read_text(encoding="utf-8")
 
@@ -126,12 +131,12 @@ def test_no_field_for_a_secret_or_a_key_that_is_never_asked():
 def test_every_step_and_every_asked_key_appears():
     page = _page()
     data = _data()
-    for s in data["steps"]:
+    for s in _steps():
         assert f'id="step-{s["id"]}"' in page, s["id"]
         assert f'data-nav="{s["id"]}"' in page, s["id"]
         assert f'id="state-{s["id"]}"' in page, s["id"]
     for k in data["keys"]:
-        if k.get("ask") in ("always", "advanced") and k.get("sensitive") != "secret":
+        if k.get("ask") in ("always", "advanced") and k.get("sensitive") != "secret" and k.get("saved", True):
             assert f'data-key="{k["id"]}"' in page, k["id"]
     for q in data.get("questions") or []:
         assert f'data-question="{q["id"]}"' in page, q["id"]
@@ -139,10 +144,24 @@ def test_every_step_and_every_asked_key_appears():
 
 def test_every_step_offers_both_paths():
     page = _page()
-    for s in _data()["steps"]:
+    for s in _steps():
         assert f'id="self-{s["id"]}"' in page and f'id="claude-{s["id"]}"' in page
         assert f"/harness-setup {s['id']}" in page
-        assert f'data-remove-for="{s["id"]}"' in page
+    for s in _data()["steps"]:
+        if s.get("kind") == "command":
+            assert f'id="step-{s["id"]}"' not in page, f'{s["id"]} is a command, not an install step'
+
+
+def test_role_removal_commands_name_real_azure_roles():
+    assert build.removable_roles({"roles": ["Owner on the resource group (Contributor on the subscription if new)"]}) == [
+        {"role": "Owner", "scope": "group"}]
+    assert build.removable_roles({"roles": ["Monitoring Contributor or Owner on the subscription",
+                                            "Entra Security Administrator", "GitHub repo admin"]}) == [
+        {"role": "Monitoring Contributor", "scope": "subscription"}, {"role": "Owner", "scope": "subscription"}]
+    page = _page()
+    for s in _steps():
+        if build.removable_roles(s):
+            assert f'data-remove-for="{s["id"]}"' in page
 
 
 def test_contact_fields_are_marked_so_they_are_not_remembered_by_default():
@@ -216,9 +235,27 @@ console.log(JSON.stringify(G.buildEnv(data, v, 'test')));
         assert k.get("sensitive") != "secret" and k.get("ask") in ("always", "advanced")
         if val and k.get("pattern"):
             assert re.fullmatch(k["pattern"], val), (kid, val)
-        if val and k.get("valid"):
-            assert val in [str(x) for x in k["valid"]], (kid, val)
     assert "TEAMS_WEBHOOK_URL" not in written
+
+
+def test_javascript_accepts_and_refuses_what_python_does():
+    """Each key's valid and invalid samples give the same answer in the page as in Python."""
+    res = _node(NODE_HEAD + """
+const out = {};
+for (const k of data.keys) {
+  out[k.id] = {valid: (k.valid || []).map(v => G.validate(k, String(v))), invalid: (k.invalid || []).map(v => G.validate(k, String(v)))};
+}
+console.log(JSON.stringify(out));
+""")
+    for k in _data()["keys"]:
+        for v, err in zip(k.get("valid") or [], res[k["id"]]["valid"]):
+            if k.get("pattern"):
+                assert re.fullmatch(k["pattern"], str(v)), (k["id"], v)
+            assert err == "", (k["id"], v, err)
+        for v, err in zip(k.get("invalid") or [], res[k["id"]]["invalid"]):
+            if k.get("pattern") and str(v) != "":
+                assert not re.fullmatch(k["pattern"], str(v)), (k["id"], v)
+                assert err != "", (k["id"], v)
 
 
 def test_env_builder_refuses_quotes_and_line_breaks():
@@ -238,7 +275,7 @@ def test_page_shows_every_progress_state():
     }
     res = _node(NODE_HEAD + "const sample = " + json.dumps(sample) + """;
 const out = {};
-const ids = data.steps.map(s => s.id);
+const ids = G.installSteps(data).map(s => s.id);
 for (const st of G.STATES) {
   const p = JSON.parse(JSON.stringify(sample));
   p.current = ids[0]; p.steps[ids[0]] = {state: st}; p.waiting_for_yes = st === 'waiting-for-yes';
@@ -271,7 +308,7 @@ def test_page_escapes_progress_text():
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_progress_written_by_progress_py_is_what_the_page_reads(tmp_path):
     f = tmp_path / "setup-progress.js"
-    sid = _data()["steps"][0]["id"]
+    sid = _steps()[0]["id"]
     assert progress.main(["--file", str(f), "step", sid, "waiting-for-yes", "--message", "Plan shown"]) == 0
     script = NODE_HEAD + "global.window = {}; require(" + json.dumps(str(f)) + """);
 console.log(JSON.stringify(G.progressView(window.HARNESS_PROGRESS, data)));
@@ -294,7 +331,7 @@ def test_real_browser_shows_live_progress_from_disk(tmp_path):
     """Opened from disk (file://, the way people use it) under its own CSP, the page loads the
     progress file and draws the state of each step."""
     shutil.copy(INDEX, tmp_path / "index.html")
-    steps = [s["id"] for s in _data()["steps"]]
+    steps = [s["id"] for s in _steps()]
     f = tmp_path / "setup-progress.js"
     progress.main(["--file", str(f), "step", steps[0], "done", "--message", "first done"])
     progress.main(["--file", str(f), "step", steps[1], "waiting-for-yes", "--message", "Plan shown"])
@@ -442,15 +479,17 @@ def test_skill_names_only_real_states():
 
 def test_steps_that_write_w4_resources_warn_that_they_page():
     page = _page()
-    for s in _data()["steps"]:
-        pages = s["pages"] if "pages" in s else s["id"] in build.PAGING_STEPS
+    for s in _steps():
+        pages = build.pages(s)
+        if "pages_w4" in s:
+            assert pages == s["pages_w4"]
         assert (f'data-pages="{s["id"]}"' in page) == bool(pages), s["id"]
     assert 'id="pages-note"' in page
 
 
 def test_notify_step_tells_about_the_e_mail_confirmation_code():
     page = _page()
-    if any(s["id"] == "notify" for s in _data()["steps"]):
+    if any(s["id"] == "notify" for s in _steps()):
         assert 'data-email-confirm="notify"' in page
     assert "within 30 minutes" in page
     assert "within 30 minutes" in SKILL.read_text(encoding="utf-8")

@@ -16,6 +16,7 @@ import base64
 import hashlib
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -48,9 +49,45 @@ EMAIL_CONFIRM_TEXT = (
 
 
 def pages(step: dict) -> bool:
-    if "pages" in step:
-        return bool(step["pages"])
+    for field in ("pages_w4", "pages"):
+        if field in step:
+            return bool(step[field])
     return step.get("id") in PAGING_STEPS
+
+
+def install_steps(data: dict) -> list[dict]:
+    """The install steps (kind "step"); commands such as status or teardown are not steps."""
+    steps = [s for s in data.get("steps") or [] if s.get("kind", "step") == "step"]
+    return sorted(steps, key=lambda s: (s.get("number") is None, s.get("number") or 0))
+
+
+ROLE_RX = re.compile(r"^(?P<role>[A-Za-z][A-Za-z ]*?) on the (?P<scope>resource group|subscription)\b")
+
+
+def removable_roles(step: dict) -> list[dict]:
+    """Azure roles a step needs, as {role, scope}, from strings like "Owner on the resource group"
+    or "Monitoring Contributor or Owner on the subscription". Other rights (GitHub admin, an Entra
+    role, a provider) have no removal command here."""
+    out = []
+    for r in step.get("roles") or []:
+        if isinstance(r, dict):
+            out.append({"role": r.get("role", ""), "scope": r.get("scope", "group")})
+            continue
+        m = ROLE_RX.match(str(r))
+        if not m:
+            continue
+        scope = "group" if m.group("scope") == "resource group" else "subscription"
+        for role in m.group("role").split(" or "):
+            entry = {"role": role.strip(), "scope": scope}
+            if entry not in out:
+                out.append(entry)
+    return out
+
+
+def enum_of(key: dict) -> list[str]:
+    """Choices when the pattern is a plain list, for example ^(none|entra-signin)$."""
+    m = re.fullmatch(r"\^\(([A-Za-z0-9_|-]+)\)\$", key.get("pattern") or "")
+    return m.group(1).split("|") if m else []
 
 
 def esc(value: object) -> str:
@@ -58,17 +95,13 @@ def esc(value: object) -> str:
 
 
 def askable(key: dict) -> bool:
-    return key.get("ask") in ("always", "advanced") and key.get("sensitive") != "secret"
+    return (key.get("ask") in ("always", "advanced") and key.get("sensitive") != "secret"
+            and key.get("saved", True) is not False)
 
 
-def roles_of(step: dict) -> list[dict]:
-    out = []
-    for r in step.get("roles") or []:
-        out.append({"role": r, "scope": "group"} if isinstance(r, str) else dict(r))
-    return out
-
-
-def role_text(r: dict) -> str:
+def role_text(r) -> str:
+    if isinstance(r, str):
+        return r
     text = r.get("role", "")
     scope = r.get("scope")
     if scope:
@@ -89,15 +122,18 @@ def field_html(key: dict) -> str:
     help_text = key.get("help") or ""
     default = key.get("default")
     extra = ' data-contact="yes" autocomplete="off"' if key.get("sensitive") == "contact" else ' autocomplete="off"'
-    if key.get("valid"):
+    choices = enum_of(key)
+    if choices:
         opts = "".join(
             f'<option value="{esc(v)}"{" selected" if str(v) == str(default) else ""}>{esc(v)}</option>'
-            for v in key["valid"]
+            for v in choices
         )
         control = f'<select id="f-{esc(kid)}" data-key="{esc(kid)}"{extra}>{opts}</select>'
     else:
         ph = key.get("example") or ""
         val = "" if default in (None, "") else str(default)
+        if val.startswith("="):
+            ph, val = "empty: the same as " + val[1:], ""
         control = (
             f'<input type="text" id="f-{esc(kid)}" data-key="{esc(kid)}" value="{esc(val)}" '
             f'placeholder="{esc(ph)}" spellcheck="false"{extra}>'
@@ -134,12 +170,23 @@ def keys_html(keys: list[dict]) -> str:
     return "\n".join(parts)
 
 
+def answers_of(q: dict) -> list[tuple[str, str]]:
+    out = []
+    for a in q.get("answers") or []:
+        if isinstance(a, dict):
+            out.append((str(a.get("value")), str(a.get("label") or a.get("value"))))
+        else:
+            out.append((str(a), str(a).capitalize()))
+    return out
+
+
 def question_html(q: dict) -> str:
     name = "q-" + q["id"]
+    default = str(q.get("default", ""))
     radios = "".join(
-        f'<label><input type="radio" name="{esc(name)}" value="{esc(a.get("value"))}" data-question="{esc(q["id"])}"> '
-        f'{esc(a.get("label") or a.get("value"))}</label>'
-        for a in q.get("answers") or []
+        f'<label><input type="radio" name="{esc(name)}" value="{esc(v)}" data-question="{esc(q["id"])}"'
+        f'{" data-default=\"yes\"" if v == default else ""}> {esc(label)}</label>'
+        for v, label in answers_of(q)
     )
     help_html = f'<div class="help">{esc(q.get("help"))}</div>' if q.get("help") else ""
     return (
@@ -151,7 +198,8 @@ def question_html(q: dict) -> str:
 def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[str, str]) -> str:
     sid = step["id"]
     cmds = step.get("commands") or {}
-    roles = roles_of(step)
+    roles = step.get("roles") or []
+    removable = removable_roles(step)
     needs = step.get("needs") or []
     side = step.get("side_effects") or []
     badges = f'<span class="badge">{esc(PART_LABEL.get(step.get("part"), step.get("part") or ""))}</span>'
@@ -169,13 +217,18 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
         + (esc(", ".join(titles.get(n, n) for n in needs)) if needs else "nothing")
         + "</dd>"
     )
-    if side:
-        meta.append("<dt>Good to know</dt><dd>" + "<br>".join(esc(s) for s in side) + "</dd>")
+    paging = [x for x in side if "W-4" in x]
+    confirm = [x for x in side if "confirmation code" in x]
+    other = [x for x in side if x not in paging and x not in confirm]
+    if other:
+        meta.append("<dt>Good to know</dt><dd>" + "<br>".join(esc(x) for x in other) + "</dd>")
     warn = ""
     if pages(step):
-        warn += f'<div class="warnbox" data-pages="{esc(sid)}"><strong>Pages the on-call person.</strong> {esc(PAGES_TEXT)}</div>'
-    if sid == "notify" or step.get("email_confirm"):
-        warn += f'<div class="warnbox" data-email-confirm="{esc(sid)}"><strong>E-mail receivers must confirm.</strong> {esc(EMAIL_CONFIRM_TEXT)}</div>'
+        text = " ".join(paging) or PAGES_TEXT
+        warn += f'<div class="warnbox" data-pages="{esc(sid)}"><strong>Pages the on-call person.</strong> {esc(text)}</div>'
+    if sid == "notify" or step.get("email_confirm") or confirm:
+        text = " ".join(confirm) or EMAIL_CONFIRM_TEXT
+        warn += f'<div class="warnbox" data-email-confirm="{esc(sid)}"><strong>E-mail receivers must confirm.</strong> {esc(text)}</div>'
     settings = keys_html([k for k in keys if k.get("step") == sid])
     qs = "\n".join(question_html(q) for q in questions if q.get("step") == sid)
     settings_block = f"<h3>Settings for this step</h3>{qs}{settings}" if (settings or qs) else ""
@@ -211,12 +264,13 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
         "Your account needs: " + (esc("; ".join(role_text(r) for r in roles)) if roles else "nothing extra")
         + ". Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p>",
         "<p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p>",
-        f'<div class="cmdbox" data-remove-for="{esc(sid)}"></div>',
+        (f'<div class="cmdbox" data-remove-for="{esc(sid)}" data-roles="{esc(json.dumps(removable))}"></div>'
+         if removable else "<p class=\"note\">No Azure role to remove for this step.</p>"),
     ]
     return f"""<section class="card" id="step-{esc(sid)}">
   <h2><span class="num">{esc(step.get("number", ""))}</span> {esc(step.get("title") or sid)} {badges}</h2>
   <p class="lead">{esc(step.get("what"))}</p>
-  <p class="why">{esc(step.get("why"))}</p>
+  {f'<p class="why">{esc(step["why"])}</p>' if step.get("why") else ""}
   <dl class="meta">{"".join(meta)}</dl>
   {warn}
   {settings_block}
@@ -248,7 +302,7 @@ def script_hash(js: str) -> str:
 def render(questions_path: Path = QUESTIONS) -> str:
     raw = questions_path.read_text(encoding="utf-8")
     data = json.loads(raw)
-    steps = sorted(data.get("steps") or [], key=lambda s: (s.get("number") is None, s.get("number") or 0))
+    steps = install_steps(data)
     keys = data.get("keys") or []
     questions = data.get("questions") or []
     titles = {s["id"]: s.get("title") or s["id"] for s in steps}

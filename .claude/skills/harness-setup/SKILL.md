@@ -27,12 +27,15 @@ person's request, one confirmed step at a time.
 
 ## Where everything comes from
 
-Read `harness/azure/setup-questions.json` at the start. It is the only source of the steps (id,
-number, part, title, what, why, roles, needs, commands, side effects) and of the settings (key,
-question, help, pattern, default, example, sensitive). Ask settings with the `question` and `help`
-text from that file, check answers with its `pattern` (the whole answer must match) and `valid`
-list, and never invent a question of your own. Run the step commands exactly as its `commands`
-give them.
+Read `harness/azure/setup-questions.json` at the start. It is the only source of the steps
+(entries with `kind` `step`: id, number, part, title, what, roles, needs, commands, side effects,
+`pages_w4`, `optional`; entries with `kind` `command` are tools such as status or doctor, not
+steps) and of the settings (key, step, ask, question, help, pattern, default, example, sensitive).
+Ask settings with the `question` and `help` text from that file, check answers with its `pattern`
+(the whole answer must match), and never invent a question of your own. A default of `=OTHER_KEY`
+means "the same as OTHER_KEY". Run the step commands exactly as its `commands` give them; add
+only `--yes` to an `apply` command, after the person's yes in the chat (there is no terminal for
+setup.sh to ask in).
 
 Keep the guide in step: after every action below, run
 `python3 harness/setup-guide/progress.py step STEP STATE --message "SHORT PLAIN TEXT"` with STATE
@@ -64,7 +67,8 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    the `KEY='value'` form of `setup.env.example`, mode 600 (`chmod 600 harness/azure/setup.env`).
    Ask `advanced` keys only when the person wants to change a default. Keys marked `secret` are
    never asked: see step 6. The guide-only `questions` (for example whether the team runs a
-   FortiGate) are asked once and set the keys their answers list.
+   FortiGate) are asked once and set the keys their answers list; a key set to `(ask)` is then
+   asked with its own question.
    If the person does not know how VPN users sign in, whether the tenant has Entra ID P1, or the
    FortiOS version: point them to "Things you may need to find out first" in the guide and to
    `harness/azure/estate/VPN.md`, and keep the defaults (VPN log source `none`, FortiOS version
@@ -74,8 +78,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
       what it needs first, the rights it needs, and every side effect (for example that new
       contacts get a "you were added" message).
       If the step writes action groups, alert rules, data collection rules, tables, Logic Apps or
-      diagnostic settings (the guide marks it "Pages the on-call person"; in the JSON `pages`, or
-      when unset: env, notify, logs, github-alerts, estate-alerts, estate-vpn, upgrade, migrate),
+      diagnostic settings (`pages_w4` true in the JSON; the guide marks it "Pages the on-call person"),
       say plainly that running it pages the on-call person by SMS or voice through rule W-4, that
       the page is expected, and that they should tell whoever is on call first. List which writes
       in the plan will page.
@@ -85,7 +88,7 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    3. `progress.py step ID waiting-for-yes --message "Plan shown, waiting for yes"`. Ask:
       "Apply step NUMBER, TITLE, as planned? Answer yes to apply it, or no to skip it."
    4. Only on a clear yes for this step: `progress.py step ID running`, then run the step's
-      `apply` command. A step that needs a `secret` key in the environment (for example
+      `apply` command with `--yes`. A step that needs a `secret` key in the environment (for example
       `TEAMS_WEBHOOK_URL` when `USE_TEAMS='yes'`) is run by the person in their own terminal:
       give them `read -rs KEY && export KEY` and the apply command, and wait until they say it ran.
    5. After the notify step: tell the person that every newly added e-mail receiver (list them

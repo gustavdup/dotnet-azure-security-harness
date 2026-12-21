@@ -35,7 +35,12 @@
   }
 
   function askable(key) {
-    return (key.ask === "always" || key.ask === "advanced") && key.sensitive !== "secret";
+    return (key.ask === "always" || key.ask === "advanced") && key.sensitive !== "secret" && key.saved !== false;
+  }
+
+  /* Install steps only: commands such as status or teardown are listed in the JSON too. */
+  function installSteps(data) {
+    return (data.steps || []).filter(function (s) { return (s.kind || "step") === "step"; });
   }
 
   function keyById(data) {
@@ -51,9 +56,6 @@
     }
     if (/['\n\r]/.test(value)) {
       return "A single quote or a line break cannot be saved in setup.env. Remove it.";
-    }
-    if (key.valid && key.valid.length && key.valid.indexOf(value) < 0) {
-      return "Use one of: " + key.valid.join(", ") + ".";
     }
     if (key.pattern) {
       var re;
@@ -79,21 +81,21 @@
       if (!askable(k)) { return; }
       var v = Object.prototype.hasOwnProperty.call(values, k.id) ? values[k.id] : "";
       if (v === "" && k.default !== undefined && k.default !== null) { v = String(k.default); }
+      if (v.charAt(0) === "=") {
+        /* "=OTHER_KEY": the same as that key, as setup.sh does */
+        var ref = v.slice(1);
+        v = values[ref] || "";
+      }
       var err = validate(k, v);
       if (err) { errors.push(k.id + ": " + err); return; }
-      if (v === "" && k.ask === "always" && k.required !== false) {
+      if (v === "" && k.ask === "always" && k.required !== false &&
+          !(k.pattern && new RegExp("^(?:" + k.pattern + ")$").test(""))) {
         errors.push(k.id + ": not filled in yet (" + (k.question || k.id) + ").");
       }
       if (k.step !== step) { step = k.step; lines.push("# " + step); }
       lines.push(k.id + "='" + v + "'");
     });
     return { text: lines.join("\n") + "\n", errors: errors };
-  }
-
-  function normRoles(roles) {
-    return (roles || []).map(function (r) {
-      return typeof r === "string" ? { role: r, scope: "group" } : r;
-    });
   }
 
   function scopeOf(scope, values) {
@@ -113,10 +115,11 @@
       "\" --scope \"" + s + "\"";
   }
 
-  function dashboardLinks(values) {
+  function dashboardLinks(values, data) {
     if (!values.SUBSCRIPTION_ID || !values.RESOURCE_GROUP) { return []; }
     var base = values.DASHBOARD_NAME || "security-harness";
-    return DASHBOARDS.map(function (d) {
+    var list = data && data.dashboards && data.dashboards.length ? data.dashboards : DASHBOARDS;
+    return list.map(function (d) {
       return {
         label: d.title,
         url: "https://portal.azure.com/#resource/subscriptions/" + values.SUBSCRIPTION_ID +
@@ -134,7 +137,7 @@
   /* Progress written by the skill (progress.py) into a view model the page draws. */
   function progressView(progress, data) {
     var view = { connected: false, states: {}, banner: null, log: [], links: [], access: [] };
-    (data.steps || []).forEach(function (s) { view.states[s.id] = "pending"; });
+    installSteps(data).forEach(function (s) { view.states[s.id] = "pending"; });
     if (!progress || typeof progress !== "object") { return view; }
     view.connected = true;
     var steps = progress.steps || {};
@@ -147,7 +150,7 @@
     var cur = progress.current || "";
     var curState = cur && view.states[cur] ? view.states[cur] : "";
     var title = cur;
-    (data.steps || []).forEach(function (s) { if (s.id === cur) { title = s.title || s.id; } });
+    installSteps(data).forEach(function (s) { if (s.id === cur) { title = s.title || s.id; } });
     var msg = progress.message || "";
     var cls = "";
     var head = "Claude";
@@ -178,7 +181,7 @@
   }
 
   var Guide = {
-    validate: validate, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    validate: validate, installSteps: installSteps, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
     dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
   };
 
@@ -283,13 +286,13 @@
       document.getElementById("env-errors").innerHTML = env.errors.length
         ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
       var dl = document.getElementById("dashboard-links");
-      var links = dashboardLinks(v);
+      var links = dashboardLinks(v, data);
       dl.innerHTML = links.length
         ? links.map(function (l) { return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + "</a></li>"; }).join("")
         : "<li>Fill in the subscription id and the resource group to see the links.</li>";
       var acc = [];
-      (data.steps || []).forEach(function (s) {
-        normRoles(s.roles).forEach(function (r) {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-roles]"), function (el) {
+        JSON.parse(el.getAttribute("data-roles")).forEach(function (r) {
           var cmd = removeCommand(r, v);
           if (acc.indexOf(cmd) < 0) { acc.push(cmd); }
         });
@@ -297,19 +300,16 @@
       var box = document.getElementById("access-remove");
       box.innerHTML = '<p class="note">Only for roles that were granted just for the setup and that <code>access check</code> lists as new:</p>' +
         '<div class="cmdbox"><span class="label">Run by the admin who granted the role</span>' + acc.map(esc).join("\n") + "</div>";
-      Array.prototype.forEach.call(document.querySelectorAll("[data-remove-for]"), function (el) {
-        var s = null;
-        (data.steps || []).forEach(function (x) { if (x.id === el.getAttribute("data-remove-for")) { s = x; } });
-        if (!s) { return; }
-        el.textContent = normRoles(s.roles).map(function (r) { return removeCommand(r, v); }).join("\n");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-roles]"), function (el) {
+        el.textContent = JSON.parse(el.getAttribute("data-roles")).map(function (r) { return removeCommand(r, v); }).join("\n");
       });
       addCopyButtons(document);
     }
 
     function refreshProgress() {
-      var total = (data.steps || []).filter(function (s) { return !s.optional; }).length;
+      var total = installSteps(data).filter(function (s) { return !s.optional; }).length;
       var done = 0;
-      (data.steps || []).forEach(function (s) {
+      installSteps(data).forEach(function (s) {
         var state = claudeStates[s.id] && claudeStates[s.id] !== "pending" ? claudeStates[s.id] : (st.done[s.id] ? "done" : "pending");
         if (state === "done" && !s.optional) { done += 1; }
         var nav = document.querySelector('[data-nav="' + s.id + '"]');
@@ -336,18 +336,31 @@
 
     /* guide-only questions set several keys at once */
     Array.prototype.forEach.call(document.querySelectorAll("[data-question]"), function (r) {
-      if (st.answers && st.answers[r.name] === r.value) { r.checked = true; }
+      if (st.answers && st.answers[r.name] !== undefined) {
+        r.checked = st.answers[r.name] === r.value;
+      } else if (r.getAttribute("data-default") === "yes") {
+        r.checked = true;
+      }
       r.addEventListener("change", function () {
         var q = null;
         (data.questions || []).forEach(function (x) { if ("q-" + x.id === r.name) { q = x; } });
         st.answers = st.answers || {};
         st.answers[r.name] = r.value;
+        var sets = {};
         (q && q.answers || []).forEach(function (a) {
-          if (String(a.value) !== r.value) { return; }
-          Object.keys(a.sets || {}).forEach(function (id) {
-            var f = document.querySelector('[data-key="' + id + '"]');
-            if (f) { f.value = a.sets[id]; check(f); }
-          });
+          if (a && typeof a === "object" && String(a.value) === r.value) { sets = a.sets || {}; }
+        });
+        if (q && q.sets && q.sets[r.value]) { sets = q.sets[r.value]; }
+        Object.keys(sets).forEach(function (id) {
+          var f = document.querySelector('[data-key="' + id + '"]');
+          if (!f) { return; }
+          if (sets[id] === "(ask)") {
+            var d = f.closest("details");
+            if (d) { d.open = true; }
+            return;
+          }
+          f.value = sets[id];
+          check(f);
         });
         persist();
         refreshOutputs();
