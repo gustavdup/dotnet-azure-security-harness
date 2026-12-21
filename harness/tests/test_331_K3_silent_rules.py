@@ -59,3 +59,17 @@ def test_readme_names_the_quiet_tenant_false_alarm_and_the_limit():
     assert "quiet tenant (known false alarm)" in text
     assert "ago(7d)" in text and "48 hours is the most a log search alert can see" in text
     assert text.count("Setting intact") == 2
+
+
+def test_silent_rules_left_the_starter_kit_and_stay_on_request():
+    """3.4.0 (decision D7): EST-08 (nightly) and the W-4c Activity Log alert replace them in the kit;
+    a team that runs no estate job still gets them with estate-alerts --rule."""
+    import json
+    text = (ALERTS / "alerts.bicep").read_text()
+    assert "[for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules))" in text
+    rules = json.loads((ROOT / "harness" / "azure" / "setup-questions.json").read_text())["rules"]
+    assert set(rules["estate_on_request"]) == {"w4b-entra-audit-log-silent", "w4c-activity-log-silent"}
+    assert not set(rules["estate_on_request"]) & set(rules["estate"])
+    readme = (ALERTS / "README.md").read_text()
+    assert "left the starter kit" in readme and "--rule w4b-entra-audit-log-silent,w4c-activity-log-silent" in readme
+    assert "EST-08" in readme
