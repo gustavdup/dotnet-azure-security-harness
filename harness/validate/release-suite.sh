@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The offline release tests (harness/docs/TESTING.md): T1 unit suites, T2 planted scenarios, T7 docs.
+# The offline release tests (harness/docs/TESTING.md): T1 unit suites, T2 planted scenarios, T7 docs
+# (docs_check.py, plus the Setup and usage guide's staleness and coverage tests).
 # Nothing is pushed or posted; no GitHub or Azure call is made.
 #
 # usage: harness/validate/release-suite.sh [--quick] [--jobs N] [--out DIR] [--tier T1,T2,T7]
@@ -25,7 +26,7 @@ while [ $# -gt 0 ]; do
     --jobs) JOBS=$2; shift ;;
     --out) OUT=$2; shift ;;
     --tier) TIERS=$2; shift ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -75,8 +76,13 @@ if want T7; then
   t7extra=(); [ "$QUICK" = 1 ] && t7extra+=(--skip-names)
   "$PY" "$ROOT/harness/validate/docs_check.py" --root "$ROOT" ${t7extra[@]+"${t7extra[@]}"} | tee "$OUT/t7.log"
   code=${PIPESTATUS[0]}
-  [ "$code" = 0 ] && record T7 PASS "$(grep -v '^T7' "$OUT/t7.log" | grep -E '^[a-z]' | tr -s ' ' | paste -sd ';' -)" \
-                  || record T7 FAIL "see $OUT/t7.log"
+  # The Setup and usage guide (3.4.0): index.html is what setup-guide/build.py makes from its sources
+  # (staleness), and every item of the code inventory has a guide entry (coverage).
+  "$PY" "$ROOT/harness/setup-guide/build.py" --check > "$OUT/t7-guide.log" 2>&1 || code=1
+  (cd "$ROOT/harness" && "$PY" -m pytest -q -p no:cacheprovider tests/test_guide_coverage.py) >> "$OUT/t7-guide.log" 2>&1 || code=1
+  guide=$(grep -E '(passed|failed|error)' "$OUT/t7-guide.log" | tail -1)
+  [ "$code" = 0 ] && record T7 PASS "$(grep -v '^T7' "$OUT/t7.log" | grep -E '^[a-z]' | tr -s ' ' | paste -sd ';' -); guide: ${guide:-no result}" \
+                  || record T7 FAIL "see $OUT/t7.log and $OUT/t7-guide.log"
 fi
 
 {

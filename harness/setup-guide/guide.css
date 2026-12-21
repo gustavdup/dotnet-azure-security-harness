@@ -226,3 +226,15 @@ ul.plain li { margin: 3px 0; }
   nav.steps, .tabs, button { display: none; }
   .tabpanel[hidden] { display: block; }
 }
+
+/* Setup and usage guide: the rendered documents (USING.md, SETUP-GUIDE.md, CHECKS.md) */
+nav.steps h2.navgroup { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 18px 0 6px; }
+nav.steps ol.docnav li a { font-size: 0.86rem; padding: 4px 8px; }
+nav.steps ol.docnav li.sub a { padding-left: 20px; font-size: 0.82rem; color: var(--muted); }
+section.card.doc h2.doctitle { font-size: 1.35rem; }
+section.card.doc h3 { margin-top: 1.4em; }
+section.card.doc pre.cmdbox { white-space: pre-wrap; }
+.tablewrap { overflow-x: auto; margin: 0.8em 0; }
+.tablewrap table { border-collapse: collapse; font-size: 0.86rem; width: 100%; }
+.tablewrap th, .tablewrap td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.tablewrap th { background: var(--wash); }

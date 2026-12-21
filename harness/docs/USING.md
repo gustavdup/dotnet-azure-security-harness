@@ -1,0 +1,1200 @@
+# Security harness: how to use it
+
+The usage half of the **Setup and usage guide**. It is for anyone on the team: a developer opening a
+pull request, the person on call, the dev lead who owns the settings, and whoever installs or
+upgrades the harness. The setup half is [SETUP-GUIDE.md](SETUP-GUIDE.md) (with the step-by-step Azure
+part built from `harness/azure/setup-questions.json`); every check is in [CHECKS.md](CHECKS.md).
+
+Three ways to read it, all from the same text:
+
+- the local page `harness/setup-guide/index.html` (open it from disk; it works offline and sends
+  nothing anywhere);
+- in Claude Code, `/harness-setup` followed by a question ("how do I add a suppression?"), which
+  answers from this file and the setup guide and names the section;
+- this file on GitHub.
+
+The deep reference for each topic is the operator guide, [harness/README.md](../README.md). This guide
+says what you need to know and do, and links there for the detail. Role names in square brackets
+(`[Dev lead]`, `[Security owner]`, `[Entra admin]`, `[Network owner]`, `[On call]`) are filled in per
+repo by `repo-baseline init` (`.harness/owners.yml`).
+
+## 1. Overview: architecture and data flow
+
+The harness has three places where things run.
+
+| Where | What runs there | Who owns it |
+| --- | --- | --- |
+| The **harness repo** (this repo) | The reusable workflows, the harness code (the Python package `harnesslib`, shipped as a container image pinned by digest), the Azure templates and `setup.sh`, the templates a product repo copies, the docs. It also runs the three estate jobs once for every repo | [Security owner] and [Dev lead] (CODEOWNERS) |
+| Each **product repo** | Six short caller workflows (pinned to a harness release), the settings folder `.harness/`, its own security tests | The product team |
+| **Azure** (optional) | The results table `HarnessResults_CL`, the alert rules, the action groups that page, the four dashboards, the Azure and Entra starter kit | The Azure admin; the Azure and Entra part is the team's after install |
+
+How data moves:
+
+1. A workflow run in GitHub (gate, nightly, watch, estate job) writes its results to files, decides a
+   verdict and uploads a **run archive** artefact. Pull request runs get no secrets and no cloud
+   identity, so nothing leaves GitHub from a pull request except the pull request comment.
+2. On the default branch, and in the scheduled jobs, the `notify` step sends each alert to its route
+   (`.harness/alert-routes.yml`): a Teams post through `TEAMS_WEBHOOK_URL`, and a row in Azure
+   (`HarnessResults_CL`) through the data collection rule, signed in with the GitHub identity
+   `id-<stem>-github` (OIDC, no stored secret). Optional heartbeat pings go to UptimeRobot.
+3. In Azure, alert rules read those rows and the Azure and Entra logs (Activity Log, Entra audit
+   logs, optionally sign-in or VPN logs), and send pages (SMS and voice) or notices (e-mail, Teams)
+   through the action groups. The dashboards read the same tables.
+
+What leaves GitHub: result rows (check id, result, short detail, repo, run link, harness version; never
+a secret value, never source code), Teams cards with the same text, heartbeat pings. What leaves Azure:
+the SMS, voice and e-mail alerts, and Teams posts from the Teams Logic App. The harness never sends code,
+tokens or contact details anywhere else. Advisory feeds (CISA KEV, Fortinet PSIRT, MSRC, .NET, the GitHub
+Advisory Database) are only read.
+
+Without Azure the harness still runs the full gate, the nightly and the watch, with Teams posts, job
+summaries, run archives and an offline HTML dashboard; there is no SMS, voice or escalation, and a page
+is a Teams post marked `[PAGE]`.
+
+## 2. Day-to-day developer workflow
+
+### Opening a pull request: what the gate does
+
+1. Open the pull request as a **draft** (Create draft pull request). Each push runs the quick checks:
+   secrets and key files, Semgrep, the workflow and policy guards. The caller reports **Draft verdict**.
+2. Fix what it finds (the pull request comment says what, where and how).
+3. Mark it ready for review (`gh pr ready`). The full gate runs and reports **Final verdict**, the only
+   required check. Every later push runs the full gate again.
+4. Merge when "Final verdict" is green and the reviews the ruleset asks for are in.
+
+Coding agents follow the same rule: paste `harness/templates/agents/draft-pull-requests.md` (the file
+`draft-pull-requests.md`) into `AGENTS.md`, `CLAUDE.md` or the Copilot instructions. Details:
+[SETUP-GUIDE 1.13](SETUP-GUIDE.md#113-work-in-drafts-mark-ready-to-merge).
+
+### Gate modes
+
+Which checks run on a pull request, and which verdict it reports:
+
+| Mode | When | What runs | Reports |
+| --- | --- | --- | --- |
+| **light gate** | A draft pull request (the caller passes `draft-quick-checks: true`), or a pull request into a branch that is not the default branch and is not listed in `HARNESS_GATE_BRANCHES` | The quick checks only: secrets and key files (PR-04, PR-04-KEYS), Semgrep (PR-02, PR-02-HX, PR-05), the workflow and policy guards (PR-09, WF-01, WF-02, HX-SUPPRESS, HX-POLICY, HX-RESULTS). Other rows read "not run: draft" or "not run: light" | **Draft verdict** (green or red), never a pass |
+| **full gate** | A pull request that is not a draft, into the default branch or a branch in `HARNESS_GATE_BRANCHES`; every push to the default branch | Every check of the pull request gate | **Final verdict** (into the default branch, or a push); **Branch verdict** (into another listed branch: same checks and report, but it can never satisfy the default branch's ruleset) |
+
+The first job of every run, "Gate mode (light or full)", says which mode ran and why. The light gate
+cannot be switched off: every pull request into any branch gets at least the secret check. The mode
+comes from GitHub's event payload, never from the pull request's content.
+
+Each check then has a **rollout mode** in `.harness/rollout.yml`, which decides whether a finding
+blocks:
+
+| Rollout mode | Meaning |
+| --- | --- |
+| `block` | A finding blocks. The default for every gate not listed |
+| `block-new` | A new finding blocks; findings in a dated baseline warn until `backlog_blocks_from`, then block too |
+| `warn-until` (`warn-until:YYYY-MM-DD`) | Warns before the date, blocks from 00:00 on it. At most 90 days ahead |
+| `warn` | Always warns, never blocks. Only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05, with a note |
+
+The lock table limits these: secrets, injection rules, gate wiring and the estate checks always
+`block`. The table and every rule: [README section 5](../README.md#rollout-dates).
+
+### Reading a verdict and the report
+
+Start with the pull request's checks list. The job that found the problem is red; a job whose check is
+still in warn mode stays green with a warning. Then read, in this order:
+
+- **The pull request comment** (one comment, edited on every push): the verdict, the blocking checks
+  with what is wrong, where (file and line) and how to fix it, the checks that could not run (ERROR),
+  warnings with the date each starts blocking, and a table of every check. Earlier runs are folded
+  below, newest first.
+- **The run's Summary page**: the same fix-it summary, under "Results and fix-it summary" and the
+  caller's verdict job.
+- **The run archive** artefact (`harness-run-pr-gate-<run id>`): raw results, findings, the verdict as
+  JSON and the report.
+
+Results you will see:
+
+| Result | Meaning | What to do |
+| --- | --- | --- |
+| PASS | Ran, found nothing that blocks | Nothing |
+| BLOCK (bold FAIL) | Found something, and the gate is in a blocking mode | Fix it, or add a suppression |
+| WARN | Found something, gate still in warn mode | Fix it before the date shown |
+| ERROR | Could not run: a crash, a feed down, a token without permission. Never a pass | Re-run; if it repeats, see Troubleshooting |
+| BASELINE | A first run recorded what exists today (GH-ACCESS, a new advisory feed) | Review what was recorded |
+| NOT_CONFIGURED | An optional module is switched off | Nothing, unless you meant to switch it on |
+
+"Final verdict" reads the result files, not the job colours: a missing result, a skipped test or a
+crashed job fails it. Exit codes and every row type: [README section 2](../README.md#2-reading-the-verdict).
+
+### Fixing a finding
+
+Each check names a **response card** (section 5 below): what the finding means and the first thing to
+do. The comment's fix text comes from `harness/config/fix-hints.yml`. Typical fixes:
+
+- a secret (PR-04): treat it as leaked, rotate it at the source today, then remove it from the code;
+- a vulnerable package (PR-01, PR-01-MED, PR-03): upgrade to the fixed version, then
+  `dotnet restore --force-evaluate` to update the lock file;
+- a code finding (PR-02, PR-02-HX, PR-05, PR-01-CA): read the rule message and change the code; PR-05
+  wants `[AbpAuthorize(...)]` on the method or class;
+- a failing test (PR-06, PR-06-SEC): a security test failing is a real finding, not a flaky test;
+- an infrastructure finding (PR-07, PR-07-BASICAUTH): fix the Bicep in the infra folder;
+- a workflow finding (WF-01, WF-02): undo the change, or follow the exact fix the comment gives.
+
+To see the result before pushing, run the scanners locally (Local tools, below).
+
+### Handling a false positive: the suppression lifecycle
+
+A finding that cannot be fixed yet, or is wrong, gets a time-limited exception. Secrets (PR-04) never
+do: rotate them.
+
+1. **Add** an entry to `.harness/suppressions.yml`: the check, the finding (advisory id, rule, file or
+   fingerprint, depending on the check), `severity`, `reason`, `compensating_control`, `owner`,
+   `approved_by` (someone other than the owner), `created`, `expires` (at most 7 days for critical, 30
+   for high, 90 for medium, 180 for low; PR-05 up to 365).
+2. **Review**: open a pull request. CODEOWNERS asks the [Security owner].
+3. **Live**: the gate applies the entry on every run, only where it has a way to (the table of which
+   check takes which finding is in [README section 3](../README.md#suppressions)). An entry for any
+   other check fails HX-POLICY.
+4. **Expiring**: 14 days before `expires` the entry is listed under "Suppressions expiring soon" in the
+   summary and the dashboards.
+5. **Expired**: on the date the verdict fails (HX-POLICY). Fix the finding, or renew the entry with a
+   new review.
+
+Scanner-level suppressions do not count and are themselves findings (HX-SUPPRESS): `.gitleaksignore`,
+`.semgrepignore`, `.checkov.yaml`, `NoWarn` of NuGet Audit codes, analyser rules switched off, and so
+on. Backlog that you plan to fix goes into a dated baseline instead (`baselines:` in `rollout.yml`).
+An advisory that does not affect you is recorded in `.harness/advisory-decisions.yml`; expected access
+for GH-ACCESS in `.harness/accepted-access.yml`.
+
+### The pre-commit hook (local secret hook)
+
+A Git pre-commit hook runs Gitleaks on your staged changes with the same rules as PR-04, so a secret is
+caught before it leaves your machine and never needs rotating. Since 3.4.0 it is part of every repo's
+onboarding (`repo-baseline init` writes `.githooks/`, the `githooks.targets` import and a
+`.gitattributes` that keeps LF line endings). It **never blocks you**:
+
+- no Gitleaks installed: it prints how to install it and lets the commit through;
+- `git commit --no-verify` skips it for one commit; `git config core.hooksPath .git/hooks` turns it off
+  in one clone; `-p:HarnessGitHooks=false` stops a build from turning it on;
+- a clone with its own hook or `core.hooksPath` is left alone.
+
+The pull request gate is still the enforcement. Each developer installs Gitleaks 8.19 or later
+(`brew install gitleaks`, `winget install --id Gitleaks.Gitleaks`, or a release binary). The first
+local build turns the hook on through `Directory.Build.targets`; without that import run
+`git config core.hooksPath .githooks` once. Install or refresh it with `harness/bin/install-hooks.sh`
+(re-run after each harness upgrade). `repo-baseline verify` shows whether `.githooks/pre-commit` is on
+the default branch (information only). Details: [README, Local secret hook](../README.md#local-secret-hook).
+
+### Skip-CI markers are blocked
+
+GitHub runs no workflow on a commit whose message holds a skip marker (skip ci, ci skip, no ci, skip
+actions or actions skip, each in square brackets) or a `skip-checks: true` trailer, and a squash merge's
+message is built from the pull request's title, body and commits. So WF-01 (`skip_ci_marker`, always
+blocks) fails a pull request whose title, body or any commit message holds one, in any case or spacing.
+Remove the marker; to write about one, leave out the brackets. Editing the title or body does not start
+a new run: push a commit, or close and reopen the pull request. A Dependabot pull request that quotes
+one in its release notes: edit its body, then close and reopen it. The nightly GH-GATEPROOF also
+catches a merge that got past the gate this way.
+
+### Local tools: running the scanners locally
+
+- `harness/validate/run-local.sh <repo dir> <out dir> [<base ref>]` runs the pull request gate's checks
+  with Docker, with the gate's own flags, and writes the results and the verdict to the output folder.
+  Nothing is posted. PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result.
+- Gitleaks alone: the pre-commit hook, or `gitleaks git --staged` with the copied
+  `.githooks/gitleaks.toml`.
+- Semgrep backlog sizing and the PR-02-HX fingerprints: `python -m harnesslib locked-findings` on a
+  full Semgrep run ([README section 5](../README.md#rollout-dates)).
+- The **Full security scan** (Actions, "Full security scan (run by hand)") scans every commit of every
+  branch for secrets and the whole tree with every current-code check. Run it at install and whenever
+  you want the whole picture.
+
+## 3. Scheduled jobs: nightly, watch and estate jobs
+
+None of these ever blocks a merge. They post to Teams, write rows to Azure, and page for KEV matches.
+
+| Job | Runs in | What it does |
+| --- | --- | --- |
+| `repo-nightly` | Every product repo and the harness repo | KEV sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of the default branch (EST-06), Dependabot and GitHub security alerts with due dates (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF) |
+| `repo-watch` | Every product repo (every 4 hours) and the harness repo (once a day) | New advisories that match the repo's `.harness/stack-manifest.yml` (`advisory-watch`). A KEV match pages (W-6); other matches go to Teams |
+| `estate-github` | Harness repo only | Once for the whole estate: KEV sweep of shared services (EST-01-ESTATE), every estate component a product repo lists is watched (EST-09), the GitHub organisation (GH-ORG, optional), every harness release is genuine (HX-RELEASE), the estate watch heartbeat (AW-HEARTBEAT-ESTATE) |
+| `estate-azure` | Harness repo only | The only job that reads Azure, with the read-only estate identity: log exports in place and rows arriving (EST-08); optional FortiGate configuration diff (EST-04) and deployed runtime (EST-05) |
+| `estate-watch` | Harness repo only | New advisories for shared services (`scope: estate`: Entra ID, Azure services, the FortiGate, GitHub Actions); its KEV matches page (W-6) |
+| Collectors | Inside the nightly | Dependabot pull requests, Actions runs and each gate run's archive, for the dashboards |
+
+Run any of them by hand: Actions, pick the workflow, **Run workflow**.
+
+### Schedules and time zones
+
+All schedules are in **UTC** (GitHub cron). Scheduled runs start off the hour, because GitHub delays
+runs at the start of an hour; a run can still start a few minutes late.
+
+| Workflow | Cron (UTC) | When |
+| --- | --- | --- |
+| `repo-nightly.yml` | `23 0 * * *` | Every night at 00:23 (same in the product caller template) |
+| `repo-watch.yml` | `17 5 * * *` | Once a day at 05:17 in the harness repo; the product caller template runs `17 */4 * * *` (every 4 hours) |
+| `estate-github.yml` | `53 0 * * *` | Every night at 00:53 |
+| `estate-azure.yml` | `23 1 * * *` | Every night at 01:23 |
+| `estate-watch.yml` | `47 */4 * * *` | Every 4 hours at minute 47 |
+| `codeql.yml` | `41 1 * * 1` | Mondays at 01:41, plus pull requests and pushes |
+| `mirror-scanners.yml` | `17 4 * * 1` | Mondays at 04:17, plus pushes that change the image pins |
+| `ghcr-cleanup.yml` | `41 3 * * 0` | Sundays at 03:41 (lists only) |
+
+Other clocks: `timezone_offset_hours` in `rollout.yml` decides "today" for every rollout date and
+suppression expiry (default 0, UTC); `schedule.timezone` in `updates.yml` sets Dependabot's time zone;
+`VPN_UTC_OFFSET` sets the VPN working hours (V-4). Azure alert rules evaluate every
+`FREQUENCY_MINUTES` (default 15) or hourly. Dates in the docs are local time.
+
+### Workflows reference
+
+Every workflow file in `.github/workflows/`, its triggers and its inputs. A product repo calls the
+reusable ones from short callers in `harness/templates/caller/` (same file names).
+
+#### `pr-gate.yml`
+
+The pull request gate ("Security gate"). Triggers: `workflow_call` only; the product caller runs it on
+`pull_request` (opened, synchronize, reopened, ready_for_review) and `push` to the default branch.
+Inputs: `settings-dir` (the settings folder, default `.harness`), `draft-quick-checks` (true in the
+caller template: drafts run the light gate), `selftest` (harness repo only: the harness's own tests and
+actionlint), `harness-image` (set by the release; never edit). Secret: `TEAMS_WEBHOOK_URL`. Its caller
+job "Final verdict" is the only required check.
+
+#### `gate.yml`
+
+This repo's own caller of `pr-gate.yml`. Triggers: `pull_request` (any base branch, draft mode) and
+`push` to `main`. For a pull request it builds the harness image from the pull request and runs the gate
+with it (the integration test), with `selftest: true`.
+
+#### `repo-nightly.yml`
+
+The repo nightly check. Triggers: `schedule`, `workflow_dispatch` (run by hand) and `workflow_call`
+(the product caller). Input: `settings-dir`. Secrets: `TEAMS_WEBHOOK_URL`, `HEARTBEAT_URL`,
+`BASELINE_TOKEN`, `ESTATE_READER_TOKEN`. Environment: `harness-main`.
+
+#### `repo-watch.yml`
+
+The repo advisories watch. Triggers: `schedule`, `workflow_dispatch` and `workflow_call`. Inputs:
+`settings-dir`, `baseline` (true: hold back the non-KEV history in one post on a first run; KEV and
+paging matches still alert, and the run reports ERROR so it is never mistaken for a pass). Secrets:
+`TEAMS_WEBHOOK_URL`, `ADVISORY_WATCH_HEARTBEAT_URL`.
+
+#### `estate-github.yml`
+
+Harness repo only, not reusable. Triggers: `schedule` and `workflow_dispatch`. Secrets:
+`ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09), `ESTATE_GITHUB_HEARTBEAT_URL`.
+
+#### `estate-azure.yml`
+
+Harness repo only. Triggers: `schedule` and `workflow_dispatch` (default branch only). Signs in with the
+read-only estate identity (`AZURE_ESTATE_CLIENT_ID`) in the environment `harness-estate`. Secrets:
+`ESTATE_DEPLOYMENTS_TOKEN` (EST-05), `ESTATE_AZURE_HEARTBEAT_URL`.
+
+#### `estate-watch.yml`
+
+Harness repo only. Triggers: `schedule` and `workflow_dispatch`. Input: `baseline` (as for the repo
+watch). Secret: `ESTATE_WATCH_HEARTBEAT_URL`.
+
+#### `codeql.yml`
+
+CodeQL for C#. Triggers: `pull_request`, `push`, `schedule` and `workflow_call`. Runs only when
+`HARNESS_CODE_SECURITY` is `true`; it reports to code scanning, not to the verdict.
+
+#### `dependabot-auto-merge.yml`
+
+Labels Dependabot pull requests (`security-update` or `routine-update`) and, only when `updates.yml`
+allows it, turns on auto-merge. Triggers: `pull_request` and `workflow_call`. Inputs: `settings-dir`.
+
+#### `full-scan.yml`
+
+The Full security scan, by hand only. Trigger: `workflow_call` (the product caller runs it on
+`workflow_dispatch`). Input: `settings-dir`. Never blocks, never scheduled.
+
+#### `full-scan-harness.yml`
+
+The same scan for the harness repo itself. Trigger: `workflow_dispatch`.
+
+#### `release.yml`
+
+Releases a harness version in two approved steps. Trigger: `workflow_dispatch`. Inputs: `version` (as
+in `harness/VERSION`, no leading v) and `step` (`build` or `publish`). Environment: `harness-release`
+(each run waits for a reviewer).
+
+#### `mirror-scanners.yml`
+
+Copies the Docker Hub scanner images to ghcr.io so jobs do not hit Docker Hub's rate limit. Triggers:
+`push` (when `harness/images` changes on `main`), `schedule` and `workflow_dispatch`.
+
+#### `ghcr-cleanup.yml`
+
+Lists old `ci-<commit>` test images that may be deleted; never deletes. Triggers: `schedule` and
+`workflow_dispatch`. The package admin deletes from a laptop ([README, Package roles and
+housekeeping](../README.md#ghcr-housekeeping)).
+
+## 4. Alerts and pages
+
+### What reaches whom
+
+| Route | How | When |
+| --- | --- | --- |
+| **Page** (wake-up list) | SMS and voice to the on-call numbers (`ag-<stem>-page`), any hour. Without Azure: a Teams post marked `[PAGE]` | W-1 to W-6, V-3b, V-6b |
+| **Notify** (not wake-up) | Teams and e-mail (`ag-<stem>-notify`), working hours | N-1 to N-10, V-0 to V-6, EST-08 and the other harness rules |
+| **Summary** | Job summary, run archive and a row in Azure only | Pull request failures (the author sees the red check) |
+
+The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml` in the harness
+repo). A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
+internet-facing component that is not in KEV (`critical-internet-facing`) goes to Teams and is escalated
+after 24 hours if nobody records a decision.
+
+### Incident and page response: what to do when paged
+
+1. **Acknowledge within 15 minutes**, or the escalation Logic App pages the backup person. In the Azure
+   portal: Monitor, Alerts, the alert, Change state, **Acknowledged**; or in the Azure mobile app. You
+   need Monitoring Contributor on the resource group (or subscription) to do it.
+2. Read the alert's code (W-1, W-6, V-3b, ...) and find it in the table below: it names the owner and
+   the first step.
+3. Do the first step. If nobody can explain the change, treat it as an incident: contain first
+   (remove the role, delete the credential, disable the account, roll back), then find who did it in the
+   Activity Log or the Entra audit log.
+4. Close the alert in Azure when it is handled (Change state, **Closed**). GitHub-side alerts resolve by
+   themselves, with a `[RESOLVED]` Teams post, when the same check passes again.
+
+Expected pages: a harness `setup.sh` step or `upgrade` that writes alert rules, action groups, data
+collection rules, tables, Logic Apps or diagnostic settings pages W-4 once, by design. The plan says
+so; tell the on-call person first. Missed-run rules fire once on a new install until the first rows
+arrive.
+
+### Alert routes reference
+
+Wake-up (page, any hour):
+
+| Id | What | Owner | First step |
+| --- | --- | --- | --- |
+| W-1 | Privileged directory role added | [Entra admin] | Ask the actor to confirm now; unconfirmed: remove the role, revoke sessions |
+| W-2 | Credential, secret or certificate added to an app or service principal | [Entra admin] | Confirm with the app owner; unconfirmed: delete the credential |
+| W-3 | App Service or Function changed by an identity that is not the pipeline | [Dev lead] | Record the deployment details, redeploy the approved package, rotate the app's credentials |
+| W-4 | Monitoring changed or deleted (diagnostic settings, rules, action groups) | [Security owner] | If nobody ran setup: restore with `setup.sh`, find who changed it |
+| W-4c | The subscription's Activity Log export written or deleted | [Security owner] | `setup.sh estate-logs` restores it; find who changed it |
+| W-5 | Production down for 5 minutes or more | [On call] | Check the last deployment, roll back if recent |
+| W-6 | KEV match on a component we run or ship | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by its due date |
+| V-3b | VPN: a successful sign-in right after a burst of failures | [Network owner] | Treat the account as compromised until the user confirms |
+| V-6b | FortiGate administrator login from outside the allowed countries | [Network owner] | Treat the account as compromised until confirmed |
+
+Not wake-up (Teams and e-mail):
+
+| Id | What | Owner |
+| --- | --- | --- |
+| N-1 | Pull request gate failure (a secret in a pull request: rotate the same day) | PR author; [Security owner] for secrets |
+| N-2 | Nightly FAIL or ERROR | The check's owner (`checks.yml`) |
+| N-3 | Exposure URL finding (Swagger, Hangfire) | [Dev lead] |
+| N-4 | New user or guest invite | [Entra admin] |
+| N-5 | Role assignment at resource group scope | [Entra admin] |
+| N-6 | Key Vault access policy or RBAC change | [Security owner] |
+| N-7 | Advisory match that is not in KEV | [Security owner]; [Network owner] for Fortinet |
+| N-8 | Role assignment at subscription scope, new app registration or consent | [Entra admin] |
+| N-9 | Critical advisory on an internet-facing component, not in KEV | [Security owner]; [Network owner] for Fortinet |
+| N-10 | Dependabot alert overdue, or a failed Dependabot security update | [Security owner] |
+| W-4b | Entra audit log went silent (on request only) | [Security owner] |
+| W-4c-silent | Activity Log went silent (on request only) | [Security owner] |
+| EST-08 | A log export is missing or no rows arrive | [Security owner] |
+| V-0 | VPN log source silent | [Network owner] |
+| V-1 | VPN sign-in from a country not allowed | [Network owner] |
+| V-2 | VPN impossible travel | [Network owner] |
+| V-3 | VPN repeated failures or password spray | [Network owner] |
+| V-4 | VPN sign-in out of hours (off by default) | [Network owner] |
+| V-5 | VPN sign-in from an unmanaged device (off by default) | [Network owner] |
+| V-6 | A listed admin user signed in over VPN | [Network owner] |
+
+The full text with sources: [README section 6](../README.md#alert-routes).
+
+### Azure alert rules reference
+
+Each rule is named `alert-<stem>-<name>`; its display name starts with "Security harness:" and ends with
+its code.
+
+| Rule | Part | What fires it |
+| --- | --- | --- |
+| `page-not-acknowledged` | core (`notify`) | A page not acknowledged in time (with escalation) |
+| `teams-run-failed` | core (`notify`) | The Teams Logic App failed to post |
+| `escalation-run-failed` | core (`notify`) | The escalation Logic App failed |
+| `w6-exploited-vulnerability` | github | A KEV row from GitHub (W-6): pages |
+| `repo-watch-missed` | github | A repo's `repo-watch` has no completed run in 10 hours (30 for a repo in `DAILY_WATCH_REPOS`) |
+| `repo-nightly-missed` | github | A repo's `repo-nightly` has no completed run in 26 hours |
+| `collector-missed` | github | A nightly collector (Dependabot pull requests, Actions runs) sent no marker for 26 hours |
+| `main-verdict-missing` | github | A gate run on a push to the default branch sent no result |
+| `main-verdict-failed` | github | The gate failed on the default branch (deploys are held) |
+| `finding-opened` | github | A new or changed critical or high finding from a scheduled job, or a scheduled check in ERROR |
+| `item-overdue` | github | A tracked item passed its due date |
+| `exploited-vulnerability-overdue` | github | A KEV item passed its KEV due date |
+| `w4-monitoring-changed` | github | W-4: a diagnostic setting, rule, action group, DCR, table, Logic App or federated credential written or deleted |
+| `estate-jobs-missed` | github | An estate job has no completed run in time: `estate-github` and `estate-azure` 26 hours, `estate-watch` 10 hours |
+| `w1-privileged-role-added` | Azure and Entra | W-1 |
+| `w2-app-credential-added` | Azure and Entra | W-2 |
+| `w3-app-changed-outside-pipeline` | Azure and Entra | W-3 (list the pipeline identities in `PIPELINE_CALLER_IDS`) |
+| `n4-user-or-guest-added` | Azure and Entra | N-4 |
+| `n5-role-assigned` | Azure and Entra | N-5 |
+| `n6-key-vault-access-changed` | Azure and Entra | N-6 |
+| `n8-app-or-consent-added` | Azure and Entra | N-8 |
+| `w4c-activity-export-changed` | Azure and Entra | W-4c (an Activity Log alert, free) |
+| `w4b-entra-audit-log-silent` | Azure and Entra, on request | W-4b |
+| `w4c-activity-log-silent` | Azure and Entra, on request | W-4c-silent |
+| `v0-vpn-source-silent` | VPN kit | V-0 |
+| `v1-vpn-country-not-allowed` | VPN kit | V-1 (`VPN_ALLOWED_COUNTRIES`) |
+| `v2-vpn-impossible-travel` | VPN kit | V-2 |
+| `v3-vpn-repeated-failures` | VPN kit | V-3 |
+| `v3b-vpn-success-after-failures` | VPN kit | V-3b (pages) |
+| `v4-vpn-outside-work-hours` | VPN kit | V-4 (`VPN_WORK_HOURS`, off by default) |
+| `v5-vpn-unmanaged-device` | VPN kit | V-5 (off by default; `entra-signin` only) |
+| `v6-vpn-admin-user-signin` | VPN kit | V-6 (`VPN_ADMIN_USERS`) |
+| `v6b-firewall-admin-login-outside-countries` | VPN kit | V-6b (pages) |
+
+The github rules are redeployed by every `upgrade`; the Azure and Entra and VPN rules are the team's
+after install (tune them in `harness/azure/estate/alerts.parameters.json`; add your own in
+`team-azure-alerts/`). Turn on an "on request" rule with `setup.sh estate-alerts --rule NAME`.
+
+## 5. Response cards
+
+Each check names one card in `harness/config/checks.yml`. The card says what to do first; the full card
+text is in [README section 7](../README.md#response-cards).
+
+| Card | Checks | First step |
+| --- | --- | --- |
+| `secret-found` | PR-04, PR-04-KEYS, secret scanning alerts in EST-07 | Treat it as leaked: rotate at the source the same day, then remove it from the code and move it to Key Vault or a GitHub secret |
+| `vulnerable-dependency` | PR-01, PR-01-MED, PR-03, EST-06, EST-07 | Upgrade to the fixed version, regenerate the lock file; no fix: a suppression with a compensating control |
+| `code-finding` | PR-01-CA, PR-02, PR-02-HX, PR-05 | Read the rule message and fix the code; PR-05: add the authorization attribute, or a PR-05 suppression plus the login allowlist line |
+| `test-failure` | PR-06, PR-06-SEC | A failing security test is a real finding; skipped tests fail too |
+| `iac-finding` | PR-07, PR-07-BASICAUTH | Fix the Bicep; for basic auth add the two `basicPublishingCredentialsPolicies` children |
+| `runtime-behind` | PR-09, EST-02 | Raise `global.json` to the newest SDK of the band, or move off an unsupported channel |
+| `gate-drift` | WF-01, WF-02, GH-BASELINE, HX-RELEASE | Someone weakened a workflow, a repo setting or a release: undo it; GH-BASELINE: `repo-baseline plan`, then `--apply` |
+| `access-change` | GH-ACCESS, GH-ORG | Ask whoever added the access; unexpected: remove it and treat as an incident; expected: accept it in `accepted-access.yml` (GH-ORG: `estate.yml` `github_org`) |
+| `advisory-match` | advisory-watch, EST-01, estate-watch, EST-01-ESTATE | KEV: see W-6; otherwise N-7. Record affected or not in `advisory-decisions.yml` |
+| `watch-missed` | AW-HEARTBEAT, AW-HEARTBEAT-ESTATE | Check whether the watch was disabled or failed, run it by hand |
+| `fortigate-change` | EST-04 | Confirm with the [Network owner]; revert if not approved |
+| `unknown-deployment` | EST-05 | Treat like W-3 |
+| `log-export-missing` | EST-08 | Find who removed or redirected the export; restore with `setup.sh estate-logs` |
+| `manifest-gap` | EST-09 | Add the shared service to the harness repo's manifest with `scope: estate` |
+| `versions-behind` | HX-VERSIONS | Fix the missed update job, merge the waiting security update, list new components in `harness/versions.yml`, rotate an expiring token |
+
+Checks with no card of their own (HX-SELFTEST, HX-ACTIONLINT, HX-SUPPRESS, GH-GATEPROOF and similar)
+are explained in the checks reference.
+
+## 6. Dashboards
+
+With Azure, four dashboards (Azure Monitor dashboards with Grafana, free in the portal), each named by
+what it shows:
+
+| Dashboard | Resource | What you use it for | Deployed by |
+| --- | --- | --- | --- |
+| **Action needed** | `<DASHBOARD_NAME>-action-needed` | Start here every morning: open findings, overdue items, pages, suppressions expiring, gates about to block | `setup.sh github-dashboards`, redeployed by every upgrade |
+| **Harness health** | `<DASHBOARD_NAME>-health` | Is the harness itself working: missed runs, ERRORs, versions and updates, drifted harness resources | `setup.sh github-dashboards` |
+| **Pull requests and Actions** | `<DASHBOARD_NAME>-prs-actions` | Gate runs, Dependabot pull requests, Actions usage | `setup.sh github-dashboards` |
+| **Azure and Entra** | `<DASHBOARD_NAME>-azure-entra` | Azure and Entra alerts, the log tables' newest rows, the W-4c watch | `setup.sh estate-dashboard`, then the team's |
+
+Find them in the portal under Monitor, Dashboards with Grafana (tag `security-harness`), or from the links
+`harness/azure/setup.sh status` prints. Give the team Reader (or Monitoring Reader) on the resource group
+to see them ([SETUP-GUIDE 3.2](SETUP-GUIDE.md#32-team-access)).
+
+Without Azure: each nightly and watch run uploads `dashboard/dashboard.html` in its run archive. Download
+it and open it in a browser; it is one file with no external requests. Never publish it with GitHub Pages.
+
+## 7. Who to ask
+
+| Question | Ask |
+| --- | --- |
+| A red check on my pull request | The fix text in the comment; then the check's owner in `harness/config/checks.yml` ([Dev lead] or [Security owner]) |
+| A secret was found | [Security owner], the same day |
+| A suppression, a rollout date or a gate setting | [Security owner] and [Dev lead] (both are code owners of `.harness/`) |
+| A page I do not understand | The owner named in the alert routes table above; [Security owner] when in doubt |
+| Entra roles, users, apps | [Entra admin] |
+| The FortiGate, VPN or a Fortinet advisory | [Network owner] |
+| Azure setup, rights, the dashboards | The Azure admin who installed the harness |
+| The harness itself (a bug, a new check, a release) | The harness repo's code owners (`.github/CODEOWNERS`) |
+
+The real people behind each role are in `.harness/owners.yml` of each repo.
+
+## 8. Settings reference
+
+Every setting: what it does, its default, where it is set and when to change it. Secrets are listed by
+name only; their values never go in a file, a document or a chat.
+
+### Repository and organisation variables
+
+Set in GitHub: Settings, Secrets and variables, Actions, Variables. `repo-baseline` and `setup.sh` set
+most of them; do not set the tier variables by hand.
+
+| Variable | What it does | Default | Set by | When to change |
+| --- | --- | --- | --- | --- |
+| `HARNESS_CODE_SECURITY` | `true`: CodeQL runs, the ruleset gets the code scanning rule, PR-03 dependency review runs, the nightly reads code scanning alerts | off | repo-baseline from `tier` in `baseline.toml` | When GitHub Code Security is bought, or the repo is public |
+| `HARNESS_SECRET_PROTECTION` | `true`: the nightly reads secret scanning alerts; repo-baseline verifies push protection | off | repo-baseline from `tier` | When GitHub Secret Protection is bought, or the repo is public |
+| `HARNESS_GATE_BRANCHES` | Base branches whose pull requests get the full gate besides the default branch (comma separated names or globs such as `feature/**`) | `main` | `repo-baseline init` asks; `[harness_variables] gate_branches` | When the team merges into long-lived branches that should be fully checked |
+| `AZURE_CLIENT_ID` | Client id of `id-<stem>-github`, the identity that writes result rows | none | `setup.sh core` / `add-repo` | Never by hand |
+| `AZURE_TENANT_ID` | Tenant id | none | `setup.sh core` | Never by hand |
+| `AZURE_SUBSCRIPTION_ID` | Subscription id | none | `setup.sh core` | Never by hand |
+| `AZURE_MONITOR_DCR_ENDPOINT` | The data collection rule's ingestion endpoint | none | `setup.sh core` | Never by hand |
+| `AZURE_MONITOR_DCR_ID` | The data collection rule's immutable id | none | `setup.sh core` | Never by hand |
+| `HARNESS_AZURE_SCHEMA` | The results table's schema version | none | `setup.sh core` | Never by hand |
+| `AZURE_ESTATE_CLIENT_ID` | Client id of the read-only `id-<stem>-estate-reader` (environment `harness-estate`, harness repo only) | none | `setup.sh core-reader` | Never by hand |
+
+Setup never overwrites an `AZURE_*` variable that holds another value (the repo's own deploys may use the
+same names); it stops and names it.
+
+### Secrets (names only)
+
+| Secret | Where | What for | Required? |
+| --- | --- | --- | --- |
+| `TEAMS_WEBHOOK_URL` | Environment `harness-main` | Teams posts from the gate, nightly and watch | Required without Azure; recommended otherwise |
+| `HEARTBEAT_URL` | `harness-main` | UptimeRobot heartbeat of the nightly | Optional |
+| `ADVISORY_WATCH_HEARTBEAT_URL` | `harness-main` | Heartbeat of the repo watch | Optional |
+| `BASELINE_TOKEN` | `harness-main` (or a repo secret) | The nightly's reader token: GH-BASELINE, GH-ACCESS, EST-07 | Recommended (without it parts show ERROR) |
+| `ESTATE_READER_TOKEN` | `harness-main` | A separate token for the alerts read (EST-07) | Optional |
+| `ESTATE_GITHUB_TOKEN` | Harness repo | GH-ORG and EST-09 | For those checks |
+| `ESTATE_DEPLOYMENTS_TOKEN` | Environment `harness-estate`, harness repo | EST-05 (Deployments: read) | For EST-05 |
+| `ESTATE_GITHUB_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-github` | Optional |
+| `ESTATE_AZURE_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-azure` | Optional |
+| `ESTATE_WATCH_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-watch` | Optional |
+
+Permissions of each token: [SETUP-GUIDE Appendix B](SETUP-GUIDE.md#appendix-b-every-variable-and-secret).
+
+### Environments
+
+| Environment | Where | Purpose |
+| --- | --- | --- |
+| `harness-main` | Every repo | The scheduled jobs' secrets and the Azure write login; deployment branch: the default branch only |
+| `harness-estate` | Harness repo | The `estate-azure` job's read-only Azure login and `ESTATE_DEPLOYMENTS_TOKEN`; default branch only |
+| `harness-release` | Harness repo | The release workflow; each run waits for a reviewer |
+
+### Workflow inputs
+
+| Input | Workflows | What it does | Default |
+| --- | --- | --- | --- |
+| `settings-dir` | pr-gate, repo-nightly, repo-watch, full-scan, dependabot-auto-merge | The settings folder in the calling repo | `.harness` |
+| `draft-quick-checks` | pr-gate | Drafts run the light gate and report "Draft verdict" | false in the workflow, true in the caller template |
+| `selftest` | pr-gate | Harness repo only: the harness's own tests (HX-SELFTEST) and actionlint (HX-ACTIONLINT) | false |
+| `baseline` | repo-watch, estate-watch | First run: hold back the non-KEV history in one post | false |
+| `version`, `step` | release | The version to release; `build` or `publish` | none |
+| `harness-image` | pr-gate, repo-nightly, repo-watch, full-scan, dependabot-auto-merge | Set by the release to the pinned image; never edit | empty |
+
+### setup.env keys (Azure setup answers)
+
+`harness/azure/setup.env` (gitignored, mode 600) holds the answers `setup.sh` reads; the local page writes
+it. Every key, its question, help and check come from `harness/azure/setup-questions.json`; the
+step-by-step part of this guide shows each asked key as a field. "Recorded" keys are written by setup
+itself so a later run finds the same resources: never change them by hand.
+
+| Key | What it does | Default | When to change |
+| --- | --- | --- | --- |
+| `SUBSCRIPTION_ID` | The subscription to install into | the current `az` one | Always set |
+| `TENANT_ID` | The tenant (recorded) | recorded | Never |
+| `LOCATION` | Region of a new resource group | `eastus` | Your region |
+| `RESOURCE_GROUP` | The resource group; every other name derives from it | `rg-harness` | A second install, your naming |
+| `WORKSPACE_MODE` | `new` creates the workspace; `existing` uses `WORKSPACE_ID` | `new` | To reuse a workspace |
+| `WORKSPACE_NAME` | The workspace name (recorded) | recorded | Never |
+| `WORKSPACE_ID` | Existing workspace resource id | empty | With `WORKSPACE_MODE=existing` |
+| `RETENTION_DAYS` | Workspace default retention (AzureActivity, AuditLogs) | 30 | Longer audit history (costs more) |
+| `HARNESS_TABLE_RETENTION_DAYS` | Days to keep harness rows | 365 | Longer trends |
+| `HARNESS_ACTIVITY_RETENTION_DAYS` | AzureActivity retention | workspace default | Longer Activity Log history |
+| `FREQUENCY_MINUTES` | How often harness and starter rules run: 5, 10 or 15 | 15 | 5 for faster pages (costs more) |
+| `EMAILS` | Alert e-mail addresses for all three action groups | none | Always set; new ones must confirm within 30 minutes |
+| `PAGE_SMS` | On-call SMS numbers, `countrycode:number` | none | Always set; when the on-call person changes |
+| `PAGE_VOICE` | On-call voice numbers | same as `PAGE_SMS` | Different numbers for calls |
+| `BACKUP_SMS` | Backup SMS numbers (escalation only) | empty | With escalation |
+| `BACKUP_VOICE` | Backup voice numbers | same as `BACKUP_SMS` | With escalation |
+| `USE_TEAMS` | Post Azure alerts to Teams through a Logic App | no | When the team lives in Teams (needs `TEAMS_WEBHOOK_URL` in your shell) |
+| `ESCALATION` | Escalation Logic App: page the backup when nobody acknowledges | no | Recommended for real on-call |
+| `ESCALATION_WAIT_MINUTES` | Minutes before escalating | 15 | Team policy |
+| `PIPELINE_CALLER_IDS` | Deploy pipeline identities W-3 ignores | empty (every deploy pages) | Set before going live |
+| `GITHUB_REPO` | The repo the GitHub identity trusts | the repo `gh` sees | Always set |
+| `DAILY_WATCH_REPOS` | Repos whose watch runs once a day (longer missed-run window) | empty | For repos that run the watch daily |
+| `GITHUB_ENVIRONMENT` | The GitHub environment of the harness jobs | `harness-main` | Rarely |
+| `IDENTITY_NAME` | `id-<stem>-github` (recorded) | recorded | Never |
+| `DCR_NAME` | `dcr-<stem>-results` (recorded) | recorded | Never |
+| `AG_PAGE_NAME` | `ag-<stem>-page` (recorded) | recorded | Never |
+| `AG_BACKUP_NAME` | `ag-<stem>-page-backup` (recorded) | recorded | Never |
+| `AG_NOTIFY_NAME` | `ag-<stem>-notify` (recorded) | recorded | Never |
+| `LOGIC_TEAMS_NAME` | `logic-<stem>-teams` (recorded) | recorded | Never |
+| `LOGIC_ESCALATION_NAME` | `logic-<stem>-escalation` (recorded) | recorded | Never |
+| `DASHBOARD_NAME` | Start of the dashboard names (2 to 16 characters) | `security-harness` | Two installs in one group |
+| `ACTIVITY_LOG_EXPORT` | Export the Activity Log to the workspace | yes | No only if another export already sends it |
+| `ACTIVITY_LOG_SETTING` | The Activity Log export's name (recorded) | recorded | Never |
+| `ACTIVITY_LOG_SETTING_CREATED` | Whether setup created that export (recorded; teardown deletes only its own) | recorded | Never |
+| `ACTIVITY_LOG_IN_WORKSPACE` | Whether the Activity Log reaches the workspace (recorded; W-4 depends on it) | recorded | Never |
+| `ENTRA_EXPORT` | Export Entra audit logs (Entra ID Free is enough) | yes | No when the team cannot get an Entra admin |
+| `ENTRA_SETTING` | The Entra export's name (recorded) | recorded | Never |
+| `ENTRA_SETTING_CREATED` | Whether setup created it (recorded) | recorded | Never |
+| `ENTRA_SIGNIN_LOGS` | Also export SignInLogs (needs Entra ID P1 or P2) | no | For the VPN `entra-signin` source |
+| `MISSED_RUN_RULES` | Turn on the missed-run rules now | yes | No on a brand new install, then yes once rows arrive |
+| `SECURITY_ALERT_RULES` | Rules for open critical or high findings and overdue items | yes | Rarely |
+| `RECOMMENDED` | Use the recommended settings (never asked; `--advanced` asks every key) | yes | Never |
+| `ESTATE_PARTS` | `all` installs the Azure and Entra starter rules and dashboard; `none` skips them | all | When another team owns Azure alerting |
+| `ESTATE_REPO` | The repo that runs the estate jobs | `GITHUB_REPO` | Set to the harness repo |
+| `ESTATE_ENVIRONMENT` | The estate jobs' GitHub environment | `harness-estate` | Rarely |
+| `ESTATE_READER_IDENTITY_NAME` | `id-<stem>-estate-reader` (recorded) | recorded | Never |
+| `USES_FORTIGATE` | Does the team run a FortiGate? Turns on the FortiGate questions | no | Yes when it does |
+| `FORTIGATE_OWNER` | Who patches the FortiGate (owner of FortiOS advisories) | empty | With a FortiGate |
+| `FORTIOS_VERSION` | Installed FortiOS version | empty (every FortiOS advisory matches) | Set it, and after every firmware upgrade |
+| `FORTIGATE_BACKUP_STORAGE_ACCOUNT` | Storage account of the configuration backups (EST-04) | empty (EST-04 off) | To turn on the nightly configuration diff |
+| `FORTIGATE_BACKUP_CONTAINER` | Blob container of the backups | `fortigate-backups` | Your container |
+| `FORTIGATE_BACKUP_PREFIX` | Folder of the backups in the container | empty | Your folder |
+| `VPN_LOG_SOURCE` | VPN sign-in source: `none`, `entra-signin`, `fortigate-syslog`, `fortigate-cef` | none | When the VPN kit is wanted; run `estate-vpn` again to switch |
+| `VPN_ENTRA_APP` | The VPN's Entra enterprise app (display name) | empty | `entra-signin` only |
+| `VPN_OPTIONAL_RULES` | Turn on V-4 (out of hours) and V-5 (unmanaged device) | empty | When wanted |
+| `VPN_FORWARDER_MACHINE` | Resource id of the Linux syslog forwarder | empty | FortiGate sources |
+| `VPN_FORWARDER_ASSOCIATED` | The machine setup associated with the forwarder rule (recorded) | recorded | Never |
+| `VPN_ALLOWED_COUNTRIES` | Countries VPN sign-ins may come from (V-1, V-6b) | empty | Set for V-1 |
+| `VPN_ADMIN_USERS` | VPN users whose every sign-in is reported (V-6) | empty | Admin accounts |
+| `VPN_WORK_HOURS` | Working hours for V-4, `HH-HH` local time | empty | With V-4 |
+| `VPN_UTC_OFFSET` | Offset from UTC for `VPN_WORK_HOURS` | empty | With V-4 |
+| `TEAMS_WEBHOOK_URL` | A secret: read from your shell for `USE_TEAMS`, never saved | not saved | Never put it in `setup.env` |
+
+How to find the VPN sign-in method, whether the tenant has Entra ID P1 and the FortiOS version: "Things
+you may need to find out first" in the step-by-step part of this guide.
+
+### Setup questions
+
+`setup.sh` asks only six things on a first install (subscription, resource group, region when the group
+is new, alert e-mails, on-call SMS, GitHub repo) plus "Does the team run a FortiGate?"; every other key
+has a recommended default (`RECOMMENDED`), and `--advanced` asks all of them. The local page asks the same
+questions with the same checks.
+
+### setup.sh commands and flags
+
+Run from the root of the harness repo, signed in with `az login` and `gh auth login`. `plan` and the
+read-only commands change nothing.
+
+| Command | What it does |
+| --- | --- |
+| `harness/azure/setup.sh all` (or no command) | First install: every step in order, one plan, one yes |
+| `harness/azure/setup.sh plan [STEP]` | The plan only, nothing changed; exit 3 when something is REFUSED |
+| `harness/azure/setup.sh core` | Results table, workspace, GitHub identity, GitHub variables |
+| `harness/azure/setup.sh notify` | Action groups, Teams and escalation Logic Apps, paging-health rules |
+| `harness/azure/setup.sh estate-logs` | Activity Log and Entra audit exports |
+| `harness/azure/setup.sh github-alerts` | The harness alert rules |
+| `harness/azure/setup.sh github-dashboards` | Action needed, Harness health, Pull requests and Actions |
+| `harness/azure/setup.sh estate-alerts` | The Azure and Entra starter rules |
+| `harness/azure/setup.sh estate-dashboard` | The Azure and Entra dashboard |
+| `harness/azure/setup.sh estate-vpn` | Optional VPN sign-in rules from `VPN_LOG_SOURCE` |
+| `harness/azure/setup.sh core-reader` | Optional read-only identity of the estate jobs |
+| `harness/azure/setup.sh upgrade` | After a harness release: the github part, and core or notify when their revision rose |
+| `harness/azure/setup.sh add-repo OWNER/REPO` | Connect one more product repo |
+| `harness/azure/setup.sh teardown github\|harness\|all` | Remove a part (asks for the resource group name); bare: deletes nothing |
+| `harness/azure/setup.sh status` | What is installed, drift, next step, dashboard links |
+| `harness/azure/setup.sh doctor` | Tools, sign-in, subscription, providers, rights per step |
+| `harness/azure/setup.sh access snapshot` / `access check` | Your role assignments before and after setup |
+
+| Flag | Meaning |
+| --- | --- |
+| `--config F` | The answers file (default `harness/azure/setup.env`) |
+| `--yes` | No questions, no confirmation (answers from the file) |
+| `--dry-run` | Show the plan, change nothing |
+| `--advanced` | Ask every setting |
+| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules |
+| `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
+| `--overwrite-drift` | Allow overwriting a harness rule or dashboard changed in the portal |
+| `--lower-retention` | Allow a lower retention (deletes older rows) |
+| `--remove-stale-rules` | Allow deleting rules whose log source no longer reaches the workspace |
+| `--keep-github` | `teardown`: keep the GitHub variables and environment |
+| `--confirm-group NAME` | `teardown` with `--yes`: the resource group name, typed |
+| `--snapshot FILE` | `status`: write a snapshot of the install |
+
+Each step's rights, side effects and the exact commands are in the step-by-step part of this guide and
+[SETUP-GUIDE 2.2](SETUP-GUIDE.md#22-run-the-commands).
+
+### Settings files a team edits
+
+A product repo's settings live in `.harness/` (copied from `harness/templates/settings/`); the harness
+repo's defaults are in `harness/config/`. Every change goes through a reviewed pull request (CODEOWNERS
+owns `.harness/`). Files marked "harness only" cannot be overridden by a product repo.
+
+#### `app.yml`
+
+Where the app lives. Keys: `root` (folder with the solution), `global_json` (the SDK pin), `infra_dir`
+(the Bicep folder Checkov scans, or `none`), `test_globs` (unit test projects), `security_test_projects`
+(PR-06-SEC patterns); optional `solution`, `nuget_config`, `require_unit_tests`, `projects_not_built`,
+`anonymous_allowlist_file`. Scope keys are read from the base commit: a change applies from the next
+pull request.
+
+#### `rollout.yml`
+
+Gate modes and dates. Keys: `timezone_offset_hours` (what "today" means), `default` (must be `block`),
+`gates` (one mode per check, with `owner` and `note`), `baselines` (dated baselines for Semgrep, Checkov
+and workflows, each with `expires`).
+
+#### `suppressions.yml`
+
+Time-limited exceptions. Key: `suppressions` (the list; see the suppression lifecycle above).
+
+#### `alert-routes.yml`
+
+What pages and what waits. Keys: `wake_up`, `not_wake_up` (the routes tables above), `github` (which
+checks and sources may page, and the routes for severity, workflow, pass and error results, plus
+`retry`), `advisory_watch` (`page_when`, `notify_when`, escalation of watch errors).
+
+#### `estate.yml`
+
+Nightly settings. Keys: `kev` (catalogue age and size limits), `dotnet_currency` (grace and end-of-life
+warning days), `github_alerts` (due dates per severity, `closed_lookback_days`, code and secret scanning
+switches), `advisory_watch_heartbeat` (the watch workflow and its 10-hour window; in the harness repo also
+`estate_watch_heartbeat` for `estate-watch`), `versions` (HX-VERSIONS
+limits, token expiry warning). In the harness repo only: `repos` (the product repos), `log_exports`
+(EST-08), `fortigate_diff` (EST-04), `deployed_runtime` (EST-05), `github_org` (GH-ORG); enabled in a
+product repo they are a configuration error.
+
+#### `updates.yml`
+
+Dependabot policy. Keys: `semgrep_rules` (`live` fetches the rule packs each run), `schedule` (interval,
+day, time, timezone, cooldown, pull request limits), `jobs` (per update job: `kind`, `auto_merge`,
+`app_version_updates`, `app_security_updates`). Must match `.github/dependabot.yml`.
+
+#### `stack-manifest.yml`
+
+What the team runs, for the advisory watch and EST-01. Key: `components` (products, versions,
+`match` patterns, `kev_product_patterns`, `kev_canary`, `managed_by: vendor`, `scope: estate`).
+Required in a product repo: without it HX-POLICY blocks every pull request.
+
+#### `advisory-decisions.yml`
+
+Affected or not, per advisory and component. Key: `decisions` (each with owner, `approved_by`, `date`,
+`expires` at most 365 days later).
+
+#### `accepted-access.yml`
+
+Expected access for GH-ACCESS. Keys: `accepted` (each entry with owner, approver and expiry) and the
+`baseline_recorded_at` marker the first nightly asks you to commit.
+
+#### `guard.yml`
+
+Allowlists. Keys in `.harness/guard.yml`: `harness_anonymous_allowlist` (methods allowed without login,
+each with a PR-05 suppression) and `key_file_allowlist` (key files that may stay, each with a PR-04-KEYS
+suppression). Harness only: `key_file_extensions`, `pem_private_key_marker`,
+`content_checked_key_extensions`, `ca_security_rule_pattern`.
+
+#### `checks.yml`
+
+Harness only. Keys: `workflows` (every check per workflow, with owner, response card, job and title) and
+`skip_allowlist` (checks allowed to report SKIPPED, each with a reason and expiry).
+
+#### `fix-hints.yml`
+
+Harness only. The fix text in the pull request comment. Keys: `rules`, `tests`, `reasons`, `checks`,
+`dependabot`.
+
+#### `locked-rules.yml`
+
+Community Semgrep rules that move into PR-02-HX (always blocks) on their dates. Key: `steps`. A product
+repo may add rule ids in `.harness/locked-rules.yml` (`add:`), never remove one.
+
+#### `release.yml`
+
+Harness repo only (`harness/config/release.yml`): how a release is attested. Keys: `attestation`
+(`required`, or `unavailable` once the harness repo is private without GitHub Enterprise Cloud) and
+`attestation_unavailable_reason`.
+
+#### `versions.product.yml`
+
+Harness only: what HX-VERSIONS tracks in a product repo (the harness release in its callers). Key:
+`components`. The harness repo itself uses `harness/versions.yml`.
+
+#### `baseline.toml`
+
+The repo settings `repo-baseline` applies and verifies (GH-BASELINE): `[repo]`, `[harness_variables]`
+(`tier`, `gate_branches`), `[security]`, `[branch_ruleset]`, `[tag_ruleset]`, `[environments.*]`,
+`[actions]`, `[access]`, `[oidc]`, `[codeowners]`, `[labels]`. Written by `repo-baseline init` with
+`.harness/owners.yml`.
+
+#### Other files a team copies
+
+- The callers in `harness/templates/caller/`: `pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
+  `codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml`, each pinned to a release.
+- `harness/templates/dependabot/dependabot.yml` to `.github/dependabot.yml`.
+- `harness/templates/githooks/`: `pre-commit`, `githooks.targets`, `.gitattributes` (the local secret
+  hook, installed by `install-hooks.sh`).
+- `harness/templates/agents/draft-pull-requests.md` for coding agents.
+- `team-azure-alerts/` (harness repo root): the team's own Azure alert rules; the harness never reads it.
+- `setup.env` (Azure answers, gitignored); the FortiGate answers also go to the harness repo's
+  `stack-manifest.yml` and `estate.yml` (by pull request).
+
+## 9. Recommended setups
+
+| Setup | What you get | What it needs | Cost |
+| --- | --- | --- | --- |
+| **Minimal: gate only** | The pull request gate with every check, the local secret hook, the Full security scan | Part 1 of the setup guide: callers, `.harness/`, `repo-baseline`, "Final verdict" required. No Azure, no tokens | GitHub Actions minutes only |
+| **Standard: gate, nightly, watch, alerts and dashboards** | Minimal plus the nightly and the watch (KEV pages as Teams `[PAGE]` posts without Azure), then Azure: SMS and voice paging, the harness alert rules, the three GitHub dashboards | Part 1 with `BASELINE_TOKEN` and `TEAMS_WEBHOOK_URL`; Azure steps `core`, `notify`, `github-alerts`, `github-dashboards` (`estate-logs` for W-4) | About USD 6 to 10 a month in Azure at 15-minute rules, plus SMS and voice cents |
+| **Full: plus Azure and Entra, VPN and FortiGate** | Standard plus the Azure and Entra starter rules and dashboard, the estate jobs in the harness repo, optionally the VPN kit and the FortiGate onboarding | Every Azure step, `core-reader`, an Entra admin for the export, a Global Administrator once for EST-08's Entra read; FortiGate answers | About USD 9 to 13 a month at 15 minutes (about USD 20 at 5 minutes), plus about USD 3.50 and a small forwarder VM (USD 8 to 10) for the VPN kit |
+
+Recommended for a real team: **Standard** on day one, **Full** once the Entra admin is available. Turn on
+escalation (`ESCALATION=yes`) as soon as there is a backup person. Leave auto-merge off until the gate
+has run green for a few weeks.
+
+## 10. How the harness is installed
+
+- **What lives where.** The harness repo holds everything that runs; a product repo holds six callers,
+  `.harness/` and its own security tests ([README section 11](../README.md#central-harness)).
+- **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
+  `ghcr.io/<owner>/dotnet-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
+  harness code always runs from that image, never from the product repo.
+- **Callers pinned to a version.** Each caller calls the harness workflow at the release's full commit
+  SHA with a `# vX.Y.Z` comment. HX-VERSIONS fails a pin that is not a release; WF-01 fails a call to a
+  branch, a tag or another repo.
+- **Installing in a product repo**: copy the callers and settings, run `repo-baseline init`, set the
+  secrets and variables, open the pull request, make "Final verdict" required ([SETUP-GUIDE part
+  1](SETUP-GUIDE.md#1-github)).
+- **Azure**: `harness/azure/setup.sh` once per install, then `add-repo` per product repo (SETUP-GUIDE
+  part 2, or the step-by-step part of this guide).
+
+## 11. How the harness updates
+
+1. **A new release** is made in the harness repo (release process below). Read its `harness/CHANGELOG.md`
+   entry: "Breaking changes" and "Upgrading from" say what a team must do; patch releases are fixes,
+   minor releases add checks or options, major releases need a change from the team.
+2. **Each product repo gets a Dependabot harness-bump pull request** from its `github-actions` update
+   job: it moves the callers' SHA and `# vX.Y.Z` comment. It is an ordinary pull request, gated by the
+   repo's own "Final verdict". Check the release first (`harnesslib.releasecheck verify`, [README,
+   Verifying a harness release](../README.md#verifying-a-harness-release)), then merge.
+3. **Settings changes** the CHANGELOG lists (a new key, a new caller line) go into the same pull request.
+   Re-run `install-hooks.sh` so the hook's rules follow the gate.
+4. **Azure**: from a clone of the harness at the new tag, run `harness/azure/setup.sh plan upgrade`,
+   then `upgrade`. It redeploys the github part (rules and dashboards), and core or notify only when
+   their revision rose; it pages W-4 once. A harness rule or dashboard edited in the portal is
+   **drift**: the plan shows a table and refuses until you pass `--overwrite-drift`. The Azure and Entra
+   part is never touched by an upgrade.
+
+Updates in the harness repo (its own Dependabot pull requests, merged changes) do not change installed
+repos until a release is cut and each repo merges its bump.
+
+## 12. Dependabot
+
+Two separate things, often confused:
+
+- **The harness's own Dependabot** (in the harness repo): keeps the harness's pins current (actions,
+  Python packages, scanner images). Its pull requests are reviewed and merged in the harness repo, then
+  ship in the next release.
+- **The product repo's Dependabot** (`.github/dependabot.yml` copied from
+  `harness/templates/dependabot/dependabot.yml`, policy in `.harness/updates.yml`): six update jobs.
+  `github-actions`, `pip-harness`, `pip-tools`, `docker-scanners` are harness jobs, always on;
+  `github-actions` is the one that brings the harness-bump pull request. `nuget` and `npm` are app jobs:
+  security updates always on (grouped, never auto-merged), version updates weekly by default
+  (`app_version_updates: off | weekly | monthly`).
+
+**How to turn it on per repo**: Settings, Code security, turn on Dependabot alerts and Dependabot
+security updates (repo-baseline sets and verifies them), commit `.github/dependabot.yml` and
+`.harness/updates.yml`, then check that the update jobs ran (Insights, Dependency graph, Dependabot).
+
+**How it creates pull requests**: security updates arrive as soon as a fix exists, grouped per job
+(`<job>-security`; npm split into production and development); version updates arrive on the schedule in
+`updates.yml`, grouped (`<job>-minor-patch`, `<job>-major`, and the NuGet groups `nuget-abp`,
+`nuget-microsoft`, `nuget-test-tools`), after a 7-day cooldown. The `dependabot-auto-merge` workflow labels
+each one `security-update` or `routine-update`. The gate runs on them like on any pull request.
+
+**Auto-merge rules**: off by default (`auto_merge: off` per job). With `patch` or `patch-and-minor`, the
+workflow arms GitHub auto-merge, which merges only after "Final verdict" and the required approvals.
+Never auto-merged: majors, unknown update types, scanner images, app security groups, pull requests not
+from Dependabot, and any repo where "Final verdict" is not required. Also needs "Allow auto-merge" in the
+repo settings and `allow_auto_merge = true` in `baseline.toml`.
+
+HX-VERSIONS checks every night that the update jobs run, that `updates.yml` and `dependabot.yml` agree,
+and that no manifest is uncovered. EST-07 reports open Dependabot alerts with due dates whether or not a
+pull request exists. Full detail: [README section 10](../README.md#versions-and-updates) and
+[SETUP-GUIDE 1.4](SETUP-GUIDE.md#14-dependabot).
+
+## 13. FortiGate
+
+The FortiGate is an estate component: it is watched once, from the harness repo.
+
+- **Onboarding settings**: `USES_FORTIGATE=yes`, `FORTIGATE_OWNER`, `FORTIOS_VERSION` (Dashboard, Status,
+  System Information in the FortiGate web interface, or `get system status`), and for EST-04 the backup
+  storage keys. Setup writes them to the harness repo's `.harness/stack-manifest.yml` (component
+  `fortigate-vpn`; an empty version is `version: unknown`, which matches every FortiOS advisory) and
+  `.harness/estate.yml` (`fortigate_diff`), by pull request ([SETUP-GUIDE
+  2.20](SETUP-GUIDE.md#220-fortigate-onboarding)).
+- **What the estate watch does**: `estate-watch` reads the Fortinet PSIRT feed and CISA KEV every 4 hours
+  and matches the FortiOS version; `EST-01-ESTATE` sweeps KEV every night.
+- **The KEV pages**: a FortiOS entry in KEV pages the [Network owner] (W-6) at any hour. Apply the vendor
+  workaround now, then record the decision in `advisory-decisions.yml`. A non-KEV match goes to Teams
+  (N-7, or N-9 for a critical internet-facing one).
+- **EST-04 backup diff**: schedule configuration backups on the FortiGate to a host that copies them into
+  the storage container; the estate reader gets Storage Blob Data Reader on it (`setup.sh core-reader`).
+  Every night EST-04 compares the two newest backups; an unapproved change of a watched section is
+  `fortigate-change`.
+- **VPN sign-ins**: the optional VPN kit (`setup.sh estate-vpn`, `VPN_LOG_SOURCE`), with rules V-0 to
+  V-6b ([harness/azure/estate/VPN.md](../azure/estate/VPN.md)).
+
+## 14. Paid GitHub features
+
+| Feature | Plan | What it adds | Without it |
+| --- | --- | --- | --- |
+| Rulesets and environments on a private repo | GitHub Team or higher | The required "Final verdict", code owner review, the `harness-main` environment | Public repos get them on Free |
+| GitHub Code Security | Per active committer (free on public repos) | CodeQL (`codeql.yml`), the ruleset's code scanning rule, dependency review (PR-03), code scanning alerts in EST-07 | `HARNESS_CODE_SECURITY` off: no CodeQL, no PR-03; Semgrep, NuGet Audit and the analysers still run |
+| GitHub Secret Protection | Per active committer (free on public repos) | Push protection, secret scanning alerts in EST-07 | `HARNESS_SECRET_PROTECTION` off: Gitleaks (PR-04) and the local hook still catch secrets |
+| Required reviewers on a private repo's environments | GitHub Enterprise | A person approves each production deploy and each harness release | `repo-baseline verify` shows NOT_CONFIGURED; tag rulesets and `releasecheck` still guard releases |
+| Artifact attestations on a private repo | GitHub Enterprise Cloud | Attested release images | Set `attestation: unavailable` in `release.yml` when the harness repo goes private |
+| Organisation required workflows | Organisation plan | The gate cannot be switched off by a pull request | GH-GATEPROOF detects it every night instead |
+
+`repo-baseline` sets both tier variables from `tier` in `baseline.toml` (`auto`, `ghas`, `free`).
+Details: [SETUP-GUIDE 0.3](SETUP-GUIDE.md#03-licences-and-plans) and 1.5, [README section
+4](../README.md#tier-switches).
+
+## 15. Identities and permissions
+
+| Identity | Where | Roles | Why |
+| --- | --- | --- | --- |
+| `id-<stem>-github` (user-assigned managed identity) | Azure, one federated credential per connected repo (`harness-main`) | Monitoring Metrics Publisher on the results DCR only | Writes result rows; it can read nothing |
+| `id-<stem>-estate-reader` | Azure, one federated credential for the harness repo's `harness-estate` environment | Monitoring Reader on the subscription, Log Analytics Reader on the workspace, Storage Blob Data Reader on the FortiGate backup container (when set), Reader at `/providers/Microsoft.aadiam` (granted once by a Global Administrator) | EST-08, EST-04: reads only |
+| Escalation Logic App (system identity) | Azure | Monitoring Reader on the subscription, Monitoring Metrics Publisher on the DCR | Reads alert state, writes its delivery rows |
+| `BASELINE_TOKEN` / `ESTATE_READER_TOKEN` | GitHub secret | Fine-grained token, read only | The nightly's readers |
+| `ESTATE_GITHUB_TOKEN`, `ESTATE_DEPLOYMENTS_TOKEN` | GitHub secrets, harness repo | Read only | GH-ORG, EST-09, EST-05 |
+| The job token (`GITHUB_TOKEN`) | Every job | Least privilege per job; pull request jobs read only | Set by GitHub |
+| The person running setup | Their own sign-in | Per step (SETUP-GUIDE 2.1); temporary rights removed after `access check` | Setup never stores their credentials |
+
+Nobody, Claude included, ever needs your password or a token: you sign in yourself.
+
+## 16. Azure resources
+
+Every resource type the templates in `harness/azure/` create:
+
+| Type | What |
+| --- | --- |
+| `Microsoft.OperationalInsights/workspaces` | The Log Analytics workspace `log-<stem>` |
+| `Microsoft.OperationalInsights/workspaces/tables` | The results table `HarnessResults_CL` |
+| `Microsoft.OperationalInsights/workspaces/savedSearches` | The `HarnessSignin()` parser of the VPN kit |
+| `Microsoft.Insights/dataCollectionRules` | The results DCR `dcr-<stem>-results`; the VPN forwarder rule |
+| `Microsoft.Insights/diagnosticSettings` | The Activity Log export |
+| `microsoft.aadiam/diagnosticSettings` | The Entra audit (and optional sign-in) export |
+| `Microsoft.Insights/actionGroups` | `ag-<stem>-page`, `ag-<stem>-page-backup`, `ag-<stem>-notify` |
+| `Microsoft.Insights/scheduledQueryRules` | The log alert rules (`alert-<stem>-<name>`) |
+| `Microsoft.Insights/activityLogAlerts` | W-4c, the Activity Log export watch |
+| `Microsoft.Insights/metricAlerts` | `RunsFailed` alerts on the Logic Apps |
+| `Microsoft.Insights/webtests` | Optional exposure tests (Swagger, Hangfire) |
+| `Microsoft.Logic/workflows` | `logic-<stem>-teams` and `logic-<stem>-escalation` |
+| `Microsoft.ManagedIdentity/userAssignedIdentities` | `id-<stem>-github`, `id-<stem>-estate-reader` |
+| `Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials` | One per connected repo (OIDC, no secret) |
+| `Microsoft.Authorization/roleAssignments` | The roles in section 15 |
+| `Microsoft.Dashboard/dashboards` | The four dashboards |
+| `Microsoft.Dashboard/dashboards/dashboardDefinitions` | Each dashboard's panels |
+| `Microsoft.Storage/storageAccounts` | Not created: the team's own account with the FortiGate backups, read as `existing` to grant the role |
+| `Microsoft.Storage/storageAccounts/blobServices` | Its blob service (read only, as above) |
+| `Microsoft.Storage/storageAccounts/blobServices/containers` | The backup container: Storage Blob Data Reader for the estate reader (EST-04) |
+
+Every resource is tagged `workload=security-harness`, `harness-install=<stem>`, `harness-part` and
+`managed-by`; `harness/azure/setup.sh status` lists them, with drift.
+
+## 17. Secrets and token rotation
+
+- **Reader tokens** (`BASELINE_TOKEN`, `ESTATE_READER_TOKEN`, `ESTATE_GITHUB_TOKEN`,
+  `ESTATE_DEPLOYMENTS_TOKEN`) are fine-grained personal access tokens or a GitHub App. HX-VERSIONS warns
+  14 days before one expires. Rotate: create the new token with the same read permissions, then
+  `gh secret set NAME --env harness-main` (or the scope in the secrets table), and run the nightly by
+  hand. A GitHub App is better for a team: not tied to one person.
+- **`TEAMS_WEBHOOK_URL`**: a bearer secret. Rotate by creating a new Workflows webhook, updating the
+  GitHub secret and, with Azure Teams posts, running `setup.sh notify` with the new value in your shell
+  (`read -rs TEAMS_WEBHOOK_URL && export TEAMS_WEBHOOK_URL`), then `unset TEAMS_WEBHOOK_URL`.
+- **Heartbeat URLs**: replace the secret when the UptimeRobot monitor changes.
+- **Azure**: there is no stored Azure secret. The identities use federated credentials (OIDC).
+- **A secret found in code** is leaked: rotate it at the source the same day (`secret-found`).
+
+## 18. Cost
+
+| Item | Cost a month |
+| --- | --- |
+| GitHub Actions | Minutes per pull request and night; drafts run only the quick checks |
+| Harness alert rules (`github-alerts`) | About USD 5.50 at 15 minutes, about USD 9.50 at 5 minutes |
+| Azure and Entra starter rules (`estate-alerts`) | About USD 3.50 at 15 minutes; W-4c is free |
+| Paging path (`notify`) | About USD 0.10 per Logic App alert; SMS and voice a few cents each |
+| VPN kit | About USD 3.50 for the rules; a forwarder VM about USD 8 to 10 |
+| Log Analytics | Harness rows are small (cents); AuditLogs and AzureActivity depend on the tenant; retention beyond 31 days about USD 0.10 per GB |
+| Dashboards | Free |
+| GitHub Code Security, Secret Protection | Per active committer (see section 14) |
+
+Each `setup.sh plan` prints the cost of exactly the rules it is about to create. Prices are list prices;
+check them for your region.
+
+## 19. Onboarding a new product repo
+
+1. Follow [SETUP-GUIDE part 1](SETUP-GUIDE.md#1-github): copy the callers and `.harness/`, fill in
+   `app.yml`, `stack-manifest.yml` and `rollout.yml`, run `repo-baseline init`, set the secrets and the
+   `harness-main` environment.
+2. Run the Full security scan and set the rollout dates from its counts.
+3. Open the onboarding pull request, merge it, run `repo-baseline --config .harness/baseline.toml plan
+   --repo OWNER/APP --apply`, then `verify`.
+4. Connect Azure: `harness/azure/setup.sh add-repo OWNER/APP` from the harness repo (pages W-4 once).
+5. Add the repo to the harness repo's `.harness/estate.yml` `repos:` and any shared service it uses to the
+   harness repo's `stack-manifest.yml` with `scope: estate` (EST-09).
+6. After the first nightly: review the GH-ACCESS baseline and commit `baseline_recorded_at`.
+
+## 20. Onboarding a new developer
+
+1. Read sections 2 and 5 of this guide (ten minutes).
+2. Install Gitleaks 8.19 or later; build the solution once so the pre-commit hook turns on.
+3. Open pull requests as drafts; mark them ready when done.
+4. Know where the response cards are (section 5) and who to ask (section 7).
+5. With on-call duty: get Monitoring Contributor on the harness resource group, install the Azure mobile
+   app, and read "Incident and page response" above. Add the person's number with `PAGE_SMS` and
+   `setup.sh notify` ([SETUP-GUIDE 6.4](SETUP-GUIDE.md#64-rotate-the-on-call-person)).
+
+## 21. Offboarding and teardown
+
+- **A person leaves**: remove their numbers and address from `setup.env` and run `setup.sh notify`;
+  rotate any token they created; remove their GitHub access and update `.harness/owners.yml` and
+  CODEOWNERS; GH-ACCESS shows what is left.
+- **A product repo leaves**: remove its callers and `.harness/`, remove it from `estate.yml` `repos:`,
+  delete its federated credential (`setup.sh status` lists them) and its GitHub variables.
+- **Removing Azure parts**: `harness/azure/setup.sh teardown github` (rules and dashboards of the github
+  part), `teardown harness` (the GitHub part and the core part), `teardown all` (everything, the Azure and
+  Entra part too). A bare `teardown` prints the three plans and deletes nothing. It asks for the resource
+  group name; with `--yes` it needs `--confirm-group NAME`. `--keep-github` keeps the GitHub variables.
+  The Entra read role at `/providers/Microsoft.aadiam` is removed by a Global Administrator with the
+  command teardown prints.
+
+## 22. Logs and retention
+
+| What | Where | Kept |
+| --- | --- | --- |
+| Harness rows | `HarnessResults_CL` | `HARNESS_TABLE_RETENTION_DAYS` (365) |
+| Activity Log | `AzureActivity` | `HARNESS_ACTIVITY_RETENTION_DAYS`, else the workspace default (`RETENTION_DAYS`, 30) |
+| Entra audit and sign-in logs | `AuditLogs`, `SigninLogs` | Workspace default |
+| VPN sign-ins | `Syslog` (FortiGate syslog), `CommonSecurityLog` (only with Microsoft Sentinel), or `SigninLogs` | Workspace default |
+| Run archives | GitHub artefacts of each run | GitHub's artefact retention (90 days by default) |
+| Dashboard history without Azure | The Actions cache | 30 days |
+| Delivery records | `deliveries.jsonl` in the run archive and `RecordType=delivery` rows | As above |
+
+Retention is never lowered unless you pass `--lower-retention`. Example queries:
+[SETUP-GUIDE 2.11](SETUP-GUIDE.md#211-confirm-rows-arrive) and [6.5](SETUP-GUIDE.md#65-where-results-live).
+
+## 23. Testing the harness
+
+- **Unit tests**: `(cd harness && python -m pytest -q)` plus the advisory watch and repo-baseline suites;
+  in the harness repo they run on every pull request as HX-SELFTEST.
+- **Planted scenarios** (`harness/validate/plants/run.py`): every security fix has a plant that was
+  BYPASSED before the fix and BLOCKED after.
+- **The release suite** (`harness/validate/release-suite.sh`): T1 the three unit suites, T2 the plants,
+  T7 the docs check (`docs_check.py`) and this guide's staleness and coverage tests.
+- **Live tiers** (test repos and test installs only, each step confirmed by the owner):
+  `harness/validate/live/drills.sh` (T3, gate drills), `azure.sh` (T4, the Azure install, with
+  `rules_kql.py`, `panel_queries.py` and `vpn_kql.py` read-only against the workspace), `release.sh` (T5)
+  and `upgrade.sh` (T6, upgrade path and fresh install).
+- **The fire drill** after an install: [SETUP-GUIDE part 5](SETUP-GUIDE.md#5-how-to-test-fire-drill).
+
+How to run each: [TESTING.md](TESTING.md).
+
+## 24. Harness release process and versioning
+
+`harness/VERSION` holds one semver value, shown in every summary, row and dashboard. Every change adds a
+`harness/CHANGELOG.md` entry: patch for a fix, minor for a new check or option, major when a team must
+change something. Until the hand-over a release may still carry breaking changes, listed under "Breaking
+changes" and "Upgrading from".
+
+A release: (1) merge the change with VERSION and CHANGELOG; (2) run the release suite on that commit;
+(3) run `release.yml` step `build` (approved in `harness-release`; builds and attests the image);
+(4) a repo admin pastes the tag command from the build summary (`harness/bin/pin-image.sh` pins the image,
+the tag is pushed only after `releasecheck verify` says OK; tags are permanent); (5) run `release.yml` step
+`publish`. Details: [README, Releasing the harness](../README.md#releasing-the-harness).
+
+## 25. Scripts and tools reference
+
+| Script | For | What it does |
+| --- | --- | --- |
+| `harness/azure/setup.sh` | Azure admin | The Azure setup, upgrade, status and teardown (section 8) |
+| `repo-baseline` (`harness/github/repo-baseline/repo-baseline`) | Repo admin | `init`, `plan`, `plan --apply`, `verify`, `oidc`: repo settings, rulesets, environments, CODEOWNERS |
+| `install-hooks.sh` (`harness/bin/`) | Dev lead | Installs or refreshes the local secret hook in a product repo |
+| `mirror-images.sh` (`harness/bin/`) | Harness maintainer | Copies the scanner images to ghcr.io (the `mirror-scanners` workflow runs it) |
+| `pin-image.sh` (`harness/bin/`) | Repo admin, release step 3 | Writes the released image pin into the workflows |
+| `run-local.sh` (`harness/validate/`) | Developer | Runs the gate's checks locally with Docker |
+| `docs_check.py` (`harness/validate/`) | Maintainer | Links, anchors, dashes and denied names in the docs |
+| `release-suite.sh` (`harness/validate/`) | Maintainer | Every offline test tier on one commit |
+| `harness/validate/plants/run.py` | Maintainer | The planted scenarios |
+| `drills.sh`, `azure.sh`, `release.sh`, `upgrade.sh` (`harness/validate/live/`) | Owner, test installs only | Live tiers T3 to T6 |
+| `rules_kql.py`, `panel_queries.py`, `vpn_kql.py` (`harness/validate/live/`) | Maintainer | Read-only checks of the alert rules, dashboard panels and VPN parsers against a workspace |
+| `build.py` (`harness/setup-guide/`) | Anyone changing the guide | Rebuilds `index.html` from its sources (`--check` compares) |
+| `progress.py` (`harness/setup-guide/`) | The Claude skill | Writes the live progress the page shows |
+| `inventory.py` (`harness/setup-guide/`) | Maintainer | Lists everything the guide must cover (the coverage test uses it) |
+| `build_dashboard.py` (`harness/azure/dashboards/`) | Maintainer | Generates the four dashboards' JSON |
+| `questions.py` (`harness/azure/lib/`) | Maintainer | Reads `setup-questions.json`; `--write-example` regenerates `setup.env.example` |
+| `make_samples.py` (`harness/github/repo-baseline/`) | Maintainer | Regenerates the repo-baseline samples (`--check` compares) |
+
+Job-internal scripts (`setup-job.sh`, `notify.sh`, `archive-digest.sh`) are run by the workflows, never
+by people.
+
+## 26. Troubleshooting and FAQ
+
+| Problem | Fix |
+| --- | --- |
+| "Final verdict" fails with "missing result" | A job crashed or was skipped; open the run, read the first red job, re-run. [SETUP-GUIDE 7.7](SETUP-GUIDE.md#77-final-verdict-fails-with-missing-result) |
+| "Final verdict" stays "expected" | The pull request is a draft (or into a branch with the light gate): mark it ready, or check `HARNESS_GATE_BRANCHES` |
+| PR-01 fails with NU1004 or "lock file out of date" | `dotnet restore --force-evaluate`, commit the lock file ([7.9](SETUP-GUIDE.md#79-pr-01-fails-with-nu1004-or-lock-file-out-of-date)) |
+| PR-06 or PR-06-SEC ERROR `no_trx_files`, or `no_security_tests_found` | Name the security test project `*.SecurityTests` or add it to `security_test_projects` ([7.8](SETUP-GUIDE.md#78-pr-06-or-pr-06-sec-error-no_trx_files-or-pr-06-sec-fail-no_security_tests_found)) |
+| WF-01 `skip_ci_marker` | Remove the skip marker from the title, body or commit messages; push a commit |
+| ERROR from missing token permissions | Give `BASELINE_TOKEN` the read permissions in Appendix B ([7.3](SETUP-GUIDE.md#73-error-from-missing-token-permissions)) |
+| `AADSTS700213` or "No matching federated identity record found" | The repo is not connected or the subject changed: `setup.sh add-repo` ([7.1](SETUP-GUIDE.md#71-aadsts700213-or-no-matching-federated-identity-record-found)) |
+| Rows do not arrive in `HarnessResults_CL` | [7.2](SETUP-GUIDE.md#72-rows-do-not-arrive-in-harnessresults_cl) |
+| Scheduled workflows stopped running | A public repo with 60 days of no activity: re-enable them ([7.10](SETUP-GUIDE.md#710-scheduled-workflows-stopped-running)) |
+| W-3 fires for every deploy | Set `PIPELINE_CALLER_IDS` ([7.12](SETUP-GUIDE.md#712-rule-w-3-fires-for-every-pipeline-deploy)) |
+| Entra rules never fire | The Entra export is missing: `setup.sh estate-logs` ([7.11](SETUP-GUIDE.md#711-entra-rules-never-fire)) |
+| A setup plan says REFUSED | Read the line: it names the cause and the fix (drift, a stale rule, a lower retention, a name in use) |
+| I was paged while someone ran setup | Expected: W-4 pages once for setup writes. Acknowledge it |
+| An e-mail receiver gets no alerts | The 30-minute confirmation code was missed: run `setup.sh notify` again |
+| EST-07 ERROR `no_codeql_analysis_on_default_branch` | Clears after CodeQL's first run on the default branch |
+| GH-ACCESS FAIL `baseline_marker_missing` | Commit the `baseline_recorded_at` line the detail gives |
+| The watch stays red with no Teams channel | Without Azure a match must reach Teams: set `TEAMS_WEBHOOK_URL` |
+| Teams returns 429 | Teams throttling; the post is retried on the next run ([7.5](SETUP-GUIDE.md#75-teams-returns-429-too-many-requests)) |
+
+## 27. Limitations: what the harness does not catch
+
+- It checks code, dependencies, settings and logs it can read; it is not a penetration test and does not
+  find business-logic flaws.
+- Semgrep and CodeQL find known patterns only; a security test the team did not write proves nothing.
+- Without GitHub Code Security there is no CodeQL and no dependency review; without Secret Protection no
+  push protection on private repos.
+- A pull request can carry a fake "Final verdict" posted by another workflow; GH-GATEPROOF finds it the
+  next night, only an organisation required workflow prevents it.
+- Without Azure there is no SMS, voice or escalation, and no Entra or Azure activity alerts.
+- A change to the Entra diagnostic setting is not in any subscription's Activity Log: EST-08 checks it
+  nightly, not in minutes.
+- App Dockerfiles have no update job yet; the Semgrep rule packs are fetched live and are not pinned.
+- Known gaps per release: the CHANGELOG's "Not changed, known" and [TODO.md](TODO.md).
+
+## 28. Hand-over checklist
+
+Before the harness is handed to the team ([TO-CONFIGURE.md](TO-CONFIGURE.md) has each item):
+
+- [ ] Harness repo and product repos private; callers' access to the private harness repo and the
+  harness image and scanner packages granted
+- [ ] `harness/config/release.yml` set to `attestation: unavailable` (with the reason) in the same pull
+      request as the visibility change, if the plan has no GitHub Enterprise Cloud
+- [ ] Real owners in `.github/CODEOWNERS`, `owners.yml` and `rollout.yml`; two different people as code
+      owners
+- [ ] Team values in `baseline.toml` (no `# TEST REPO` lines), `repo-baseline plan --apply`, `verify` all PASS
+- [ ] Reader tokens created by the team (a GitHub App preferred), expiry dates noted
+- [ ] Rollout dates set from the real backlog
+- [ ] Azure installed with the team's values; on-call numbers and e-mails confirmed; escalation on
+- [ ] The setup person's temporary rights removed (`setup.sh access check`)
+- [ ] The fire drill passed
+
+## 29. Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Gate | The pull request checks (`pr-gate.yml`) |
+| Final verdict | The one required check; only a full gate run into the default branch (or a push) reports it |
+| Draft verdict | What a light gate run reports; never a pass |
+| Branch verdict | A full gate run into a branch listed in `HARNESS_GATE_BRANCHES` |
+| Light gate, full gate | The quick checks only, or every check |
+| Rollout mode | `block`, `block-new`, `warn-until`, `warn` per check |
+| Baseline (dated) | Known backlog findings that warn until a date |
+| Suppression | A reviewed, time-limited exception in `suppressions.yml` |
+| KEV | CISA's Known Exploited Vulnerabilities catalogue; a KEV match pages |
+| Response card | The first steps for a check's finding |
+| Estate | Shared services (Entra ID, Azure, the FortiGate, GitHub Actions) watched once from the harness repo |
+| Stem | The install's short name, from the resource group (`rg-harness` gives `harness`) |
+| Part | core, github, or Azure and Entra: who owns a resource and what `upgrade` touches |
+| Drift | A harness resource changed outside setup |
+| W-, N-, V- items | Wake-up, not wake-up and VPN alert routes |
+| Run archive | The artefact every run uploads with its results and report |
+| Harness bump | The Dependabot pull request that moves a product repo to a new release |
+
+## 30. Keeping this guide current
+
+This guide is part of every change. Any pull request that changes behaviour, a setting, a setup step, a
+workflow, a check, an alert rule or a script updates, in the same pull request:
+
+1. the sources: this file (`harness/docs/USING.md`) for usage, `harness/docs/SETUP-GUIDE.md` and
+   `harness/azure/setup-questions.json` for setup (`harness/docs/CHECKS.md` is generated from
+   `checks.yml`);
+2. the page: `python3 harness/setup-guide/build.py`;
+3. the pull request template's line "Setup and usage guide updated (or not needed because ...)".
+
+`harness/tests/test_guide_coverage.py` enforces it: it fails when `index.html` is not what `build.py`
+makes, and when anything in the code inventory (`python3 harness/setup-guide/inventory.py`) has no entry
+here. The release suite's T7 runs it. The `/harness-setup` skill reads these same files and follows the
+same rule.
