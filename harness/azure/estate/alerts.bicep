@@ -1,4 +1,4 @@
-// Azure alert rules (harness/azure/alerts): Azure-native, near-real-time alerting on identity and control-plane changes.
+// Azure alert rules (harness/azure/estate): Azure-native, near-real-time alerting on identity and control-plane changes.
 // Standalone package. GitHub Actions never deploys or runs it, and GitHub holds no identity
 // that can read the directory (see harness/docs/BUILD-NOTES.md, "Why identity monitoring left the nightly").
 //
@@ -12,7 +12,7 @@
 //   - activity-log.bicep   (subscription scope)
 //   - entra-diagnostics.bicep (tenant scope; AuditLogs work on Entra ID Free, SignInLogs need P1)
 //
-// Build only here: az bicep build -f harness/azure/alerts/main.bicep
+// Build only here: az bicep build -f harness/azure/estate/alerts.bicep
 
 targetScope = 'resourceGroup'
 
@@ -506,7 +506,7 @@ resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalatio
 }
 
 // Read alert state across the subscription (Alerts Management API).
-module escalationReader 'modules/subscription-role.bicep' = if (enableEscalation) {
+module escalationReader '../notify/modules/subscription-role.bicep' = if (enableEscalation) {
   name: 'harness-escalation-reader'
   scope: subscription()
   params: {
@@ -516,7 +516,7 @@ module escalationReader 'modules/subscription-role.bicep' = if (enableEscalation
 }
 
 // Write its delivery rows into HarnessResults_CL.
-module escalationPublisher 'modules/dcr-role.bicep' = if (enableEscalation && !empty(harnessDcrResourceId)) {
+module escalationPublisher '../notify/modules/dcr-role.bicep' = if (enableEscalation && !empty(harnessDcrResourceId)) {
   name: 'harness-escalation-publisher'
   scope: resourceGroup(split(harnessDcrResourceId, '/')[2], split(harnessDcrResourceId, '/')[4])
   params: {
@@ -824,7 +824,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
   tags: tags
   properties: {
     displayName: r.display
-    description: '${r.item}: see harness/azure/alerts/README.md for the owner and the response card.'
+    description: '${r.item}: see harness/azure/estate/README.md for the owner and the response card.'
     severity: r.severity
     enabled: true
     scopes: [ ws ]
@@ -889,7 +889,7 @@ resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
   tags: tags
   properties: {
     displayName: r.display
-    description: '${r.item}: see harness/azure/alerts/README.md for the owner and the response card.'
+    description: '${r.item}: see harness/azure/estate/README.md for the owner and the response card.'
     severity: 1
     enabled: true
     scopes: [ ws ]

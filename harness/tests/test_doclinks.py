@@ -7,7 +7,8 @@ from pathlib import Path
 from harnesslib import doclinks
 
 ROOT = Path(__file__).resolve().parents[2]
-DASHBOARDS = sorted((ROOT / "harness" / "azure" / "grafana").glob("dashboard-*.json"))
+DASHBOARDS = sorted((ROOT / "harness" / "azure" / "dashboards").glob("*.json"))
+assert len(DASHBOARDS) >= 3, "no dashboard JSON found: the glob matches nothing"
 MD_ANCHOR = re.compile(r"((?:harness/)?[A-Za-z0-9_./-]*README\.md)#([A-Za-z0-9_-]+)")
 
 

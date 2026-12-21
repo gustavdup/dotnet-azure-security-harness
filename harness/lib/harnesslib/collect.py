@@ -28,7 +28,7 @@ checked against a fixed set or pattern and anything else is dropped. Its rows ar
 no alert rule reads pr_run or pr_check.
 
 Every row is a new RecordType (COLLECTOR_TYPES). The alert rules in
-harness/azure/results/main.bicep read RecordType check or alert, or need a due date, which no
+harness/azure/core/results.bicep read RecordType check or alert, or need a due date, which no
 collector row carries (SEND_COLUMNS): none of them can be kept quiet by these rows, and only one
 can fire on them (main-verdict-missing, 3.3.0: a pr-gate push run's workflow_run row with no check
 row of that run; it notifies, never pages).

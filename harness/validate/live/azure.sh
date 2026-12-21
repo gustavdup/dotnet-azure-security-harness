@@ -151,7 +151,7 @@ elif kind == "a2":
 elif kind == "a3":
     rules, metric, groups = load(files[0]), load(files[1]), load(files[2])
     pairs = {}
-    for f in ("results/main.bicep", "alerts/main.bicep"):
+    for f in ("core/results.bicep", "estate/alerts.bicep"):
         for legacy, suffix in re.findall(r"legacy: '([^']+)'\s*\n\s*suffix: '([^']+)'", (azure / f).read_text()):
             pairs[suffix] = legacy
     def find(items, suffix, legacy):

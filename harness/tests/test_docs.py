@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "harness"
 DOCS = [HARNESS / "README.md", HARNESS / "docs" / "SETUP-GUIDE.md"]
 # Files a person creates locally from an *.example and never commits (ignored by .gitignore).
-LOCAL_ONLY = {"setup.env", "main.parameters.json"}
+LOCAL_ONLY = {"setup.env", "results.parameters.json", "alerts.parameters.json"}
 PATH_IN_CODE = re.compile(r"(?<![\w/.-])((?:\.github|harness)/[\w./-]*)")
 CHECK_ID = re.compile(r"(?<![\w-])((?:PR|EST|WF|HX|GH|AW)-[A-Z0-9]+(?:-[A-Z0-9]+)*)(?![\w-])")
 SYNTHETIC = {"HX-POLICY", "HX-RESULTS"}  # rows the aggregator adds; not in the registry

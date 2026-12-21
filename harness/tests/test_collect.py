@@ -298,7 +298,7 @@ def test_no_collector_column_can_satisfy_an_alert_rule():
 
 
 def _rules():
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     base = re.search(r"var overdueBase = '(.*?)'\n", text).group(1)
     out = {}
     for m in re.finditer(r"legacy: '([\w-]+)'.*?query: '(.*?)'\n", text, re.S):
@@ -321,7 +321,7 @@ def test_no_alert_rule_can_fire_on_collector_rows():
     assert len(rules) == 9 and "harness-verdict-failed-main" in rules
     health = rules[COLLECTOR_HEALTH]
     assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     block = text[text.index(f"legacy: '{COLLECTOR_HEALTH}'"):]
     assert "actionGroup: notifyActionGroupId" in block[:block.index("\n  }")]
     for name, q in rules.items():
@@ -444,7 +444,7 @@ def test_pr_run_conclusion_is_the_verdict_job_not_the_archive():
     rows, _ = C.run_rows(api, REPO, NOW)
     run = next(r for r in rows if r["RecordType"] == "pr_run" and r["run_id"] == "1001")
     assert run["overall"] == "PASS" and run["conclusion"] == "failure"
-    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     rule = 'overall == "PASS" and (conclusion != "success" or mode != "full"), "ERROR"'
@@ -539,7 +539,7 @@ def test_verdict_on_head_from_the_gate_job():
 
 
 def test_dashboard_gate_rule_matches_the_python_mirror():
-    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "grafana" / "build_dashboard.py")
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
     bd = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(bd)
     q = bd.PR_RUNS
@@ -552,7 +552,7 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
 
 
 def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages():
-    text = (ROOT / "harness" / "azure" / "results" / "main.bicep").read_text()
+    text = (ROOT / "harness" / "azure" / "core" / "results.bicep").read_text()
     q = _rules()[FIRED_BY_COLLECTOR]
     fire, _, quiet = q.partition("join kind=leftanti")
     assert re.findall(r'RecordType == "(\w+)"', fire) == ["workflow_run"]

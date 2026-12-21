@@ -3,7 +3,7 @@
 The Logs Ingestion stream drops a column HarnessResults_CL does not declare, silently: advisory_item
 rows sent "title" (renamed on the wire) and no kev, so a KEV item could never reach overdue-kev.
 This test reads every row builder in the harness code (any dict literal with a RecordType key) and
-checks each key, after the wire renames, against the columns in harness/azure/results/main.bicep."""
+checks each key, after the wire renames, against the columns in harness/azure/core/results.bicep."""
 from __future__ import annotations
 
 import ast
@@ -14,7 +14,7 @@ from pathlib import Path
 from harnesslib import notify
 
 ROOT = Path(__file__).resolve().parents[2]
-BICEP = ROOT / "harness" / "azure" / "results" / "main.bicep"
+BICEP = ROOT / "harness" / "azure" / "core" / "results.bicep"
 
 
 def declared() -> set[str]:

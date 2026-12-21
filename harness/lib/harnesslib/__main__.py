@@ -1624,7 +1624,7 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
     """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
 
     dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
-    harness/azure/results/main.bicep (overdueBase) see one item per alert. due is the end of the
+    harness/azure/core/results.bicep (overdueBase) see one item per alert. due is the end of the
     due day as a datetime: EST-07 calls an alert overdue when today is after its due date, so the
     row carries <due date + 1 day>T00:00:00Z and `due < TimeGenerated` turns true on the first run
     after the due day, the same night EST-07 fails. Suppressed alerts are state Acknowledged (the

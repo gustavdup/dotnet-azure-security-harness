@@ -6,7 +6,7 @@ parameters file only.
 M12: before any identity or federated credential is created, the harness-main environment must be
 limited to the default branch: a new one is created limited; an existing one with no limit, with
 "protected branches", or with more than the default branch stops setup (non-zero, with the
-environment and the fix named), on the full run and on --add-repo.
+environment and the fix named), on the full run and on add-repo.
 
 Every process the script starts goes through a logging wrapper (az, gh and python3 stubs; real
 sed, awk, grep, tr, mktemp and the rest), so "never an argument" is checked for all of them."""
@@ -184,10 +184,26 @@ echo "repo:o/app:environment:harness-main"
 '''
 
 
+def copy_setup(src: Path, dst: Path) -> None:
+    """setup.sh and what it sources (3.4.0): lib/, steps/, setup-questions.json."""
+    shutil.copy(src / "setup.sh", dst / "setup.sh")
+    for d in ("lib", "steps"):
+        if (src / d).is_dir():
+            shutil.copytree(src / d, dst / d, dirs_exist_ok=True)
+    if (src / "setup-questions.json").exists():
+        shutil.copy(src / "setup-questions.json", dst / "setup-questions.json")
+
+
+def setup_text(azure: Path = SETUP.parent) -> str:
+    """The setup code as text (3.4.0): setup.sh plus lib/*.sh plus steps/*.sh, for tests that read it."""
+    files = [azure / "setup.sh"] + sorted((azure / "lib").glob("*.sh")) + sorted((azure / "steps").glob("*.sh"))
+    return "\n".join(f.read_text() for f in files if f.exists())
+
+
 def _sandbox(tmp_path: Path, env_state, policies=(), use_teams="no", wrap_all=False, cfg_over=None, repo_vars=None):
     tree = tmp_path / "tree"
     (tree / "harness" / "azure").mkdir(parents=True)
-    shutil.copy(SETUP, tree / "harness" / "azure" / "setup.sh")
+    copy_setup(SETUP.parent, tree / "harness" / "azure")
     rb = tree / "harness" / "github" / "repo-baseline"
     rb.mkdir(parents=True)
     (rb / "repo-baseline").write_text(BASELINE)
@@ -263,7 +279,7 @@ PROTECTED = {"protected_branches": True, "custom_branch_policies": False}
     (SELECTED, ("branch:main", "tag:v*"), "allows more than main"),
 ], ids=["no-limit", "protected-branches", "wildcard", "tag"])
 def test_unlimited_environment_stops_before_any_credential(tmp_path, state, policies, why):
-    args = ["--add-repo", REPO]
+    args = ["add-repo", REPO]
     p, calls, after = _run(tmp_path, args, state, policies)
     assert p.returncode != 0, p.stdout + p.stderr
     assert not _created_credentials(calls), "a credential was created for an environment any branch can use"
@@ -279,7 +295,7 @@ def test_full_run_stops_before_anything_is_created_in_azure(tmp_path):
     assert not [c for c in calls if c["tool"] == "az" and ("create" in c["argv"] or "delete" in c["argv"])]
 
 
-@pytest.mark.parametrize("args", [[], ["--add-repo", REPO]], ids=["full", "add-repo"])
+@pytest.mark.parametrize("args", [[], ["add-repo", REPO]], ids=["full", "add-repo"])
 def test_new_environment_is_limited_before_the_credential(tmp_path, args):
     p, calls, after = _run(tmp_path, args, None)
     assert p.returncode == 0, p.stdout + p.stderr
@@ -292,14 +308,14 @@ def test_new_environment_is_limited_before_the_credential(tmp_path, args):
 
 
 def test_limited_environment_is_left_alone(tmp_path):
-    p, calls, after = _run(tmp_path, ["--add-repo", REPO], SELECTED, ("branch:main",))
+    p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ("branch:main",))
     assert p.returncode == 0, p.stdout + p.stderr
     assert not [c for c in calls if c["tool"] == "gh" and ("PUT" in c["argv"] or "POST" in c["argv"])]
     assert _created_credentials(calls)
 
 
 def test_selected_branches_with_none_listed_gets_main_first(tmp_path):
-    p, calls, after = _run(tmp_path, ["--add-repo", REPO], SELECTED, ())
+    p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ())
     assert p.returncode == 0, p.stdout + p.stderr
     assert after["policies"] == ["branch:main"]
 
@@ -338,10 +354,10 @@ def test_no_teams_sends_no_webhook_parameter(tmp_path):
 
 def test_legacy_rule_list_names_every_rule_the_templates_create():
     """setup.sh finds and tears down rules by these exact names: a rule missing here is left behind."""
-    text = (ROOT / "harness/azure/setup.sh").read_text()
+    text = setup_text()
     listed = set(re.search(r'LEGACY_RULES="([^"]*)"', text).group(1).split())
     want = set()
-    for f in ("harness/azure/results/main.bicep", "harness/azure/alerts/main.bicep"):
+    for f in ("harness/azure/core/results.bicep", "harness/azure/estate/alerts.bicep"):
         b = (ROOT / f).read_text()
         want |= set(re.findall(r"legacy: '([a-z0-9-]+)'", b)) | set(re.findall(r"legacyNames \? '([a-z0-9-]+)'", b))
     assert "harness-gate-result-missing" in want and "harness-escalate-to-backup" in want

@@ -501,12 +501,12 @@ def _access_rows():
 
 
 def test_alert_rules_do_not_fire_on_access_entry_rows():
-    """Every scheduled query in harness/azure/results/main.bicep either filters on another RecordType
+    """Every scheduled query in harness/azure/core/results.bicep either filters on another RecordType
     (check, alert) or is the overdue base, which needs a due date and state Open. access_entry rows
     carry neither, so harness-verdict-failed-main, the overdue rules and the paging rule cannot fire
     on them (Baseline and Accepted rows included)."""
     import re
-    bicep = (Path(__file__).resolve().parents[1] / "azure" / "results" / "main.bicep").read_text(encoding="utf-8")
+    bicep = (Path(__file__).resolve().parents[1] / "azure" / "core" / "results.bicep").read_text(encoding="utf-8")
     overdue = re.search(r"var overdueBase = '(.*)'", bicep).group(1)
     assert "isnotnull(due)" in overdue and 'state == "Open"' in overdue
     queries = re.findall(r"^\s*query: '(.*)'$", bicep, flags=re.M)

@@ -1,7 +1,7 @@
 """Every repo file and Markdown anchor that harness output links to, in one place.
 
 Used by the PR comment (prcomment.py) and the Grafana dashboard generator
-(harness/azure/grafana/build_dashboard.py). Links are built from the repo the harness runs in
+(harness/azure/dashboards/build_dashboard.py). Links are built from the repo the harness runs in
 (GITHUB_SERVER_URL and GITHUB_REPOSITORY, or a dashboard row's `repo`) and point at HEAD, the
 default branch, never at a row's commit: old rows carry commits from before a file moved, and a
 link must not 404. harness/tests/test_doclinks.py checks that every path exists and every anchor

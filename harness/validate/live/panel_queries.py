@@ -85,7 +85,7 @@ def main() -> int:
     ap.add_argument("--workspace-id", required=True, help="the workspace customerId (GUID)")
     ap.add_argument("--subscription", required=True)
     ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--dashboards", default=str(ROOT / "harness/azure/grafana"))
+    ap.add_argument("--dashboards", default=str(ROOT / "harness/azure/dashboards"))
     a = ap.parse_args()
     errors = 0
 
@@ -94,7 +94,7 @@ def main() -> int:
                                "-w", a.workspace_id, "--analytics-query", q, "-o", "json"],
                               capture_output=True, text=True)
 
-    for dash in sorted(Path(a.dashboards).glob("dashboard-*.json")):
+    for dash in sorted(Path(a.dashboards).glob("*.json")):
         need = link_panels(dash)
         for title, q in queries(dash):
             p = run(plain(q, a.days, a.subscription))

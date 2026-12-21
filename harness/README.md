@@ -2,7 +2,7 @@
 
 This folder and `.github/` hold the security harness. What GitHub Actions runs is in `.github/`
 and `harness/github/`; what is deployed to Azure is in `harness/azure/` (alert rules in
-`harness/azure/alerts/`, the results table and its rules in `harness/azure/results/`).
+`harness/azure/estate/`, the results table and its rules in `harness/azure/core/`).
 Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is for running it day to day.
 
 <a id="what-runs-when"></a>
@@ -18,7 +18,7 @@ Setting it all up step by step is in `harness/docs/SETUP-GUIDE.md`. This page is
 | `dependabot-auto-merge` | Dependabot pull requests to `main` | Labels every Dependabot pull request (security-update or routine-update). Merges nothing while every update job's `auto_merge` is `off` (the default); otherwise turns on auto-merge for allowed patch or minor updates. See section 10. | No; it relies on "Final verdict" |
 | `full-scan` (Full security scan) | By hand only (Actions > Full security scan (run by hand) > Run workflow); never scheduled, never on a pull request | Secrets in every commit of every branch and tag, and every current-code check above over the whole tree. A digestible report: headline, "do this first", findings by severity and area. See [Full security scan](#full-security-scan). | No; informational |
 | `ghcr-cleanup` (harness repo only) | Sundays 03:41 UTC, and by hand | Lists `ci-<commit>` images of this repo's package older than 30 days (all tags `ci-*`, not pinned by a `v*` release, never untagged versions). Never deletes: the package admin deletes from a laptop ([GHCR housekeeping](#ghcr-housekeeping)), so this repo keeps the Write role on the package. Stops when the protected release digests are not complete. An old package under another name is not touched: delete it in its package settings. | No |
-| `harness/azure/alerts/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
+| `harness/azure/estate/` alert rules | Every 5 minutes, in Azure | Privileged roles, credentials on apps, app changes outside the pipeline, diagnostic settings, users and guests, role assignments, Key Vault access | No; they page or post to Teams |
 
 ### Workflows
 
@@ -97,7 +97,7 @@ NVD asks clients not to poll more often than every 2 hours. At every 4 hours the
 that without any extra throttling.
 
 Identity and Azure control-plane changes are not checked by GitHub. They are alerted in Azure,
-within minutes, by `harness/azure/alerts/`. GitHub holds no identity that can read the directory.
+within minutes, by `harness/azure/estate/`. GitHub holds no identity that can read the directory.
 
 <a id="reading-the-results"></a>
 
@@ -720,7 +720,7 @@ Teams only, never a page.
   (`https://<prod>/swagger/index.html`, `https://<prod>/hangfire`), keyword `swagger-ui` and
   `Hangfire Dashboard`, alert type **"keyword exists"**. Send its alerts to the Teams channel
   only.
-- **After deploy, Azure alternative:** `harness/azure/alerts/main.bicep` parameter `exposureUrls`
+- **After deploy, Azure alternative:** `harness/azure/estate/alerts.bicep` parameter `exposureUrls`
   creates App Insights standard tests that expect 404 (Swagger) or 401 (Hangfire) and fail if
   the page text appears. They route to `ag-harness-notify`.
 
@@ -858,7 +858,7 @@ the Dependabot pull request, or bump the pin by hand (for a scanner image, chang
 ## 8. Dashboards
 
 - **With Azure:** three Grafana dashboards (Azure Monitor dashboards with Grafana, free in the portal;
-  deployed by `harness/azure/results/main.bicep`) show `HarnessResults_CL` and the Azure alert tables
+  deployed by `harness/azure/core/results.bicep`) show `HarnessResults_CL` and the Azure alert tables
   together: `security-harness-action` (Action needed), `security-harness-health` (Harness health) and
   `security-harness-activity` (Pull requests and Actions). Before 3.3.1 the first was named
   `security-harness`; an upgrade does not delete it, so delete the old resource by hand in the portal. Three nightly collector jobs add the data
@@ -903,7 +903,7 @@ in `.harness/`. Files marked "harness only" come with the release and cannot be 
 | `harness/lib/harnesslib/` | Result contract, aggregator, per-job status, parsers, notify, report, pull request comment (`prcomment.py`) |
 | `harness/github/pr-gate/PR-06-SEC-security-tests/README.md`, [`examples/security-tests/`](../examples/security-tests/README.md) | How the harness runs security tests and how to add your own; the example security tests |
 | `harness/report/build_dashboard.py` | Offline dashboard |
-| `harness/azure/` | `setup.sh`; `alerts/` (Entra and control-plane alert rules, action groups); `results/` (table, DCR, harness alert rules); `grafana/` (the three dashboards) |
+| `harness/azure/` | `setup.sh`; `lib/` (shared helpers); `steps/` (one file per setup command); `core/` (table, DCR, harness alert rules until 3.4.0 moves them to `github/`); `notify/` (paging modules); `github/` (the GitHub dashboards); `estate/` (Entra and control-plane alert rules, action groups until 3.4.0 moves them to `notify/`); `dashboards/` (generator and JSON of the dashboards) |
 | `harness/github/advisory-watch/`, `harness/github/repo-baseline/` | Vendored `advisory-watch` and `repo-baseline` |
 | `harness/validate/run-local.sh` | Run the PR gate's checks locally with Docker, with the gate's flags (PR-03, HX-SELFTEST and HX-ACTIONLINT have no local result) |
 | `harness/validate/` (the rest) | `release-suite.sh` (all offline tiers on one commit), `docs_check.py` (links, anchors, dashes, denied names), `plants/` (planted scenarios for every security fix) and `live/` (drills and runners against test installs). How to use them: [harness/docs/TESTING.md](docs/TESTING.md) |

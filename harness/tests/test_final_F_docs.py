@@ -23,7 +23,7 @@ INSTALL_DOCS = [ROOT / "README.md", HARNESS / "README.md", HARNESS / "docs" / "S
 CURRENT_DOCS = INSTALL_DOCS + [
     HARNESS / "github" / "repo-baseline" / "README.md",
     HARNESS / "github" / "advisory-watch" / "README.md",
-    HARNESS / "azure" / "alerts" / "README.md",
+    HARNESS / "azure" / "estate" / "README.md",
     HARNESS / "docs" / "TO-CONFIGURE.md",
     HARNESS / "docs" / "TO-TEST.md",
     HARNESS / "docs" / "TODO.md",

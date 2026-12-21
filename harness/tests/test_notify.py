@@ -137,7 +137,7 @@ AZURE_ENV = {"AZURE_MONITOR_DCR_ENDPOINT": "https://dcr-x.westeurope-1.ingest.mo
 
 def _bicep_columns() -> dict:
     import re
-    text = (Path(__file__).resolve().parents[1] / "azure" / "results" / "main.bicep").read_text(encoding="utf-8")
+    text = (Path(__file__).resolve().parents[1] / "azure" / "core" / "results.bicep").read_text(encoding="utf-8")
     return dict(re.findall(r"\{ name: '([A-Za-z_]+)', type: '([a-z]+)' \}", text))
 
 

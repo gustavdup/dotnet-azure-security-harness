@@ -1,0 +1,38 @@
+# Pending for G1 (G0 commit 3: no fallback to the 3.3.1 flow). Strict xfail:
+# G1 deletes a line when it ports or deletes the test.
+test_331_S_setup.py::test_no_receivers_at_all_is_refused  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_page_group_with_e_mail_only_is_refused  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_notify_group_with_no_e_mail_and_no_teams_is_refused  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_teams_alone_is_enough_for_the_notify_group  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_placeholder_address_is_refused_also_next_to_a_real_one  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_escalation_without_backup_numbers_is_a_warning  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_rerun_with_escalation_never_deploys_it_off  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_new_install_turns_escalation_on_after_the_dcr_and_says_so_when_it_stops  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_a_lone_identity_in_an_old_group_is_never_adopted  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_331_S_setup.py::test_stage_a_retries_a_transient_failure_once  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core/notify
+test_final_E_setup.py::test_a_repos_own_client_id_stops_setup_before_any_write  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_final_E_setup.py::test_the_dry_run_shows_each_variable_state  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_final_E_setup.py::test_another_tenant_or_subscription_value_is_refused_too  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_final_E_setup.py::test_this_installs_own_values_are_rewritten  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_final_E_setup.py::test_results_deploy_gets_the_expected_and_daily_watch_repos  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_final_E_setup.py::test_daily_watch_repos_is_validated  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_fix330_F_setup.py::test_unlimited_environment_stops_before_any_credential[no-limit]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_unlimited_environment_stops_before_any_credential[protected-branches]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_unlimited_environment_stops_before_any_credential[wildcard]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_unlimited_environment_stops_before_any_credential[tag]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_full_run_stops_before_anything_is_created_in_azure  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_new_environment_is_limited_before_the_credential[full]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_new_environment_is_limited_before_the_credential[add-repo]  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_limited_environment_is_left_alone  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_selected_branches_with_none_listed_gets_main_first  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_dry_run_shows_the_refusal_and_changes_nothing  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_webhook_url_is_never_an_argument_or_in_a_trace  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup.py::test_no_teams_sends_no_webhook_parameter  G1: runs the 3.3.1 full flow or add-repo (no fallback since review fix); port to core/notify/add-repo
+test_fix330_F_setup_exports.py::test_unattended_run_without_a_resource_group_stops  G1: runs the 3.3.1 full flow (placement checks); port to core
+test_fix330_F_setup_exports.py::test_a_tenant_in_the_file_that_is_not_the_subscriptions_stops  G1: runs the 3.3.1 full flow (placement checks); port to core
+test_layout.py::test_setup_keeps_harness_rows_a_year_and_leaves_azure_activity_alone  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_layout.py::test_setup_passes_retention_and_security_rules_to_the_results_template  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_layout.py::test_setup_new_install_gets_derived_names_and_tags  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_layout.py::test_setup_existing_install_keeps_its_names  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_layout.py::test_setup_unclear_names_are_never_saved_as_a_choice  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core
+test_layout.py::test_setup_refuses_when_an_existing_group_cannot_be_listed  G1: runs the 3.3.1 full flow (no fallback since review fix); port to core

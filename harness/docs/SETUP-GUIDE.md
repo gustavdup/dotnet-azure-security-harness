@@ -737,7 +737,7 @@ two ways to do it, and both do the same stages in the same order:
 | A | Resource group and Log Analytics workspace | 2.3 |
 | B1 | Activity Log export (subscription) | 2.4 |
 | B2 | Entra audit log export (tenant) | 2.5 |
-| C | Action groups and identity and control-plane alert rules (`harness/azure/alerts/`) | 2.6 |
+| C | Action groups and identity and control-plane alert rules (`harness/azure/estate/`) | 2.6 |
 | E1 | Managed identity for GitHub Actions and its federated credential | 2.7 |
 | D | Table `HarnessResults_CL`, data collection rule, Grafana dashboard, harness alert rules, role on the DCR | 2.8 |
 | C2 | Escalation Logic App (optional) | 2.9 |
@@ -799,7 +799,7 @@ the cheaper choice; an alert can then arrive up to 15 minutes later.
   resolve themselves when the first nightly and watch rows arrive. To avoid that, set
   `missedRunRulesEnabled` (script: "Turn on the missed-run rules now") to false until 2.11 passes,
   then turn them on with `harness/azure/setup.sh --config harness/azure/setup.env --yes --only missed-run-rules`
-  (it redeploys `harness/azure/results` only and saves `MISSED_RUN_RULES='yes'`; by hand: set
+  (it redeploys `harness/azure/core/results.bicep` only and saves `MISSED_RUN_RULES='yes'`; by hand: set
   `missedRunRulesEnabled` to `true` in your copy of the results parameters and re-run the 2.8 deploy).
   It writes alert rules, so W-4 pages once.
 - **A second install in the same subscription or tenant** (another workspace, for example a test
@@ -937,7 +937,7 @@ the current value when `setup.env` asks for less (shrinking deletes older rows).
 loaded; an invalid one stops the run with the key to fix. `--keep-github` leaves the six GitHub
 variables. `--only dashboard` deploys just the Grafana dashboard (3.1), for example after changing
 it; it touches no rule, action group or GitHub setting. `--only missed-run-rules` turns on the
-missed-run rules after 2.11 passes (2.1); it redeploys `harness/azure/results` only.
+missed-run rules after 2.11 passes (2.1); it redeploys `harness/azure/core/results.bicep` only.
 
 **Add a second repo to an existing install.** Several product repos can send their rows to one
 workspace. For each extra repo, from a clone holding the first install's answers:
@@ -951,7 +951,7 @@ It adds a federated credential for that repo's `harness-main` environment on the
 (`github-<owner>-<repo>-<environment>-<8-character hash>`; a credential made before 3.3.0 keeps its
 name), creates the environment limited to the default branch if it is missing, and sets the six
 variables (2.10) to the same values as the first repo. Since 3.3.1 it also redeploys
-`harness/azure/results` (the table, the DCR, the dashboards and every harness rule at this version),
+`harness/azure/core/results.bicep` (the table, the DCR, the dashboards and every harness rule at this version),
 so the missed-run rules list the new repo at once; the action groups are not redeployed, so no
 action group sends its "you were added" message. The redeploy writes alert rules, so W-4 pages
 once: tell the on-call person. `setup.env` is not changed. Like the
@@ -993,7 +993,7 @@ Export Activity Logs > Add diagnostic setting > all categories > Send to `law-ha
 
 ```sh
 az deployment sub create --subscription $SUB -n harness-activity-log-$RG-$WS -l $LOC \
-  -f harness/azure/alerts/activity-log.bicep -p workspaceId=$WS_ID settingName=harness-activity-log-$RG-$WS
+  -f harness/azure/estate/activity-log.bicep -p workspaceId=$WS_ID settingName=harness-activity-log-$RG-$WS
 ```
 
 Name the setting after your workspace. First list the existing ones
@@ -1025,7 +1025,7 @@ az rest --method put --body @/tmp/harness-entra.json \
   --url "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/harness-entra-$RG-$WS?api-version=2017-04-01"
 ```
 
-`harness/azure/alerts/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
+`harness/azure/estate/entra-diagnostics.bicep` (`az deployment tenant create`) does the same, but a
 tenant-scope deployment also needs rights at the tenant root ("/"), which normally means
 elevating a Global Administrator. Without that it fails with `AuthorizationFailed`. Prefer the
 PUT. `az rest` has no `--subscription`: this setting belongs to the tenant, not a subscription.
@@ -1041,7 +1041,7 @@ never fire.
 
 1. Copy the example parameters, then fill in the copy:
    ```sh
-   cp harness/azure/alerts/main.parameters.example.json ~/harness-monitoring.parameters.json
+   cp harness/azure/estate/alerts.parameters.example.json ~/harness-monitoring.parameters.json
    ```
    - `workspaceName`: `law-harness`.
    - `pageSmsReceivers`, `pageVoiceReceivers`: the primary on-call person. `countryCode` without
@@ -1050,7 +1050,7 @@ never fire.
    - `backupSmsReceivers`, `backupVoiceReceivers`: the backup person, or `[]`.
    - `emailReceivers`: the alert mailbox.
    - `pipelineCallerIds`: the deploy pipeline's identity as it appears in the Activity Log
-     (see `harness/azure/alerts/README.md`, "Pipeline identities"), or `[]` (then every App Service
+     (see `harness/azure/estate/README.md`, "Pipeline identities"), or `[]` (then every App Service
      deploy pages).
    - `enableEntraRules`: `false` if 2.5 is not done.
    - `enableActivityRules`: `false` if no Activity Log reaches this workspace (2.4 not done and no
@@ -1066,7 +1066,7 @@ never fire.
    read -rs TEAMS_URL && export TEAMS_URL   # paste the Teams Workflows URL, then Enter (or leave empty: no Teams)
    TEAMS_PARAMS=$(umask 077; mktemp)
    python3 -c 'import json, os, sys; json.dump({"contentVersion": "1.0.0.0", "parameters": {"teamsWebhookUrl": {"value": os.environ["TEAMS_URL"]}}}, open(sys.argv[1], "w"))' "$TEAMS_PARAMS"
-   az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f harness/azure/alerts/main.bicep \
+   az deployment group create --subscription $SUB -g $RG -n harness-monitoring -f harness/azure/estate/alerts.bicep \
      -p @$HOME/harness-monitoring.parameters.json -p @"$TEAMS_PARAMS"
    rm -f "$TEAMS_PARAMS"; unset TEAMS_URL
    PAGE_AG=$(az deployment group show --subscription $SUB -g $RG -n harness-monitoring --query properties.outputs.pageActionGroupId.value -o tsv)
@@ -1077,7 +1077,7 @@ never fire.
 from the subscription Activity Log. A change to the **Entra** diagnostic setting
 (`microsoft.aadiam`) is a tenant-level operation and is not in any subscription's Activity Log, so
 W-4 cannot see it. Protect that setting with Entra roles (few Security Administrators) and check
-it in the monthly review; see `harness/azure/alerts/README.md`.
+it in the monthly review; see `harness/azure/estate/README.md`.
 
 **Check:** portal > Monitor > Alerts > **Alert rules**: the `harness-*` rules are Enabled.
 Monitor > Alerts > **Action groups**: `ag-harness-page`, `ag-harness-page-backup`,
@@ -1142,11 +1142,11 @@ Contributor on the subscription; it is done once per subscription.
    (`$PAGE_AG`), `notifyActionGroupId` (`$NOTIFY_AG`), `evaluationFrequencyMinutes`. Leave
    `harnessPrincipalId` empty (the role is granted in step 3).
    ```sh
-   cp harness/azure/results/main.parameters.example.json ~/harness.parameters.json
+   cp harness/azure/core/results.parameters.example.json ~/harness.parameters.json
    ```
 2. Deploy:
    ```sh
-   az deployment group create --subscription $SUB -g $RG -n harness-results -f harness/azure/results/main.bicep \
+   az deployment group create --subscription $SUB -g $RG -n harness-results -f harness/azure/core/results.bicep \
      -p @$HOME/harness.parameters.json
    DCR_ENDPOINT=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv)
    DCR_IMMUTABLE_ID=$(az deployment group show --subscription $SUB -g $RG -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv)
@@ -1160,7 +1160,7 @@ Contributor on the subscription; it is done once per subscription.
 
 This creates the custom table `HarnessResults_CL` (365 days retention by default, `retentionDays`), the data
 collection rule `dcr-harness-results` (kind Direct, so no data collection endpoint), the Grafana
-dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` (module `harness/azure/grafana/dashboard.bicep`), and six alert rules on the harness rows (plus three security rules, below): W-6 KEV page and verdict failed on
+dashboards `security-harness-action`, `security-harness-health` and `security-harness-activity` (module `harness/azure/github/dashboards.bicep`), and six alert rules on the harness rows (plus three security rules, below): W-6 KEV page and verdict failed on
 main (every `evaluationFrequencyMinutes`), and, per repo (3.3.0), advisory watch missed (no completed run
 in 10 hours, 30 for a repo in `dailyWatchRepos`) and nightly missed (no completed run in 26 hours; a run that ends in ERROR every time counts as late, 3.3.1), and, from 3.3.1, collector missed (hourly, notify, per repo: a nightly collector, Dependabot pull requests or Actions runs, with no PASS or WARN marker for 26 hours, or an ERROR marker), and, from 3.3.0, a push to main with no gate result (the
 nightly collector saw a pr-gate push run that sent no check row: its verdict and notify jobs both
@@ -1337,7 +1337,7 @@ and Status means no filter (rows with an empty value are kept).
 dashboards (the portal says "The Dynamic Dashboard feature is temporarily disabled" and shows tabs
 as rows). The generator can already write the same panels as tabs (Overview, one tab per row,
 glossary): when Azure turns the feature back on, run
-`python3 harness/azure/grafana/build_dashboard.py --layout tabs` (or set `LAYOUT = "tabs"` in the
+`python3 harness/azure/dashboards/build_dashboard.py --layout tabs` (or set `LAYOUT = "tabs"` in the
 script) and redeploy.
 
 **Links.** A blue cell opens what it names, always in a new tab:
@@ -1388,17 +1388,17 @@ words ("Teams: not set up" when `TEAMS_WEBHOOK_URL` is empty, "Teams: sent 17:32
 history", and its **Azure alert** cell links to the portal's Alert history, which a Log Analytics
 query cannot join.
 
-**Changing them.** The dashboards are generated by `harness/azure/grafana/build_dashboard.py` into
-`dashboard-action.json`, `dashboard-health.json` and `dashboard-activity.json`; never edit them by
+**Changing them.** The dashboards are generated by `harness/azure/dashboards/build_dashboard.py` into
+`action-needed.json`, `harness-health.json` and `prs-and-actions.json`; never edit them by
 hand, and do not rely on edits saved in the portal: the next deploy of stage D replaces them.
 Change the script, run it with the harness's Python packages installed (`pip install --require-hashes -r harness/requirements.txt`: it reads the check titles through the harness's own checks.yml reader), check every query offline with `--queries`, and redeploy:
 ```sh
-python3 harness/azure/grafana/build_dashboard.py
-python3 harness/azure/grafana/build_dashboard.py --queries > /dev/null
+python3 harness/azure/dashboards/build_dashboard.py
+python3 harness/azure/dashboards/build_dashboard.py --queries > /dev/null
 harness/azure/setup.sh --config harness/azure/setup.env --yes --only dashboard
 ```
 `--only dashboard` deploys the three dashboards and nothing else (no rule, action group or GitHub
-change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-dashboard -f harness/azure/grafana/dashboard.bicep -p workspaceName=<workspace>`.
+change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-dashboard -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>`.
 `DASHBOARD_NAME` in `setup.env` is the shared start of the three names (`<name>-action`,
 `<name>-health`, `<name>-activity`; default `security-harness`), so it can have at most 21
 characters. Teardown removes the old `security-harness` dashboard of an earlier install (it carries
@@ -1407,8 +1407,8 @@ the install tag).
 **Import by hand instead** (another organisation, or no script), once per file:
 
 1. Portal > Monitor > **Dashboards with Grafana** > **New** > **Import**.
-2. Select `harness/azure/grafana/dashboard-action.json` (then `dashboard-health.json` and
-   `dashboard-activity.json`), then **Load**.
+2. Select `harness/azure/dashboards/action-needed.json` (then `harness-health.json` and
+   `prs-and-actions.json`), then **Load**.
 3. Name: `security-harness-action` (then `security-harness-health`, `security-harness-activity`). Choose
    the subscription, the resource group that holds the workspace, and its region. Import.
 4. Open the dashboard. In the top bar pick the **Subscription** and the **Workspace** that holds
@@ -1456,7 +1456,7 @@ Never publish it with GitHub Pages: on the Team plan, Pages from a private repo 
 
 ## 4. Azure alerts and GitHub results together
 
-The Azure alert rules (`harness/azure/alerts/`) read `AuditLogs` and `AzureActivity` in the same workspace, and the
+The Azure alert rules (`harness/azure/estate/`) read `AuditLogs` and `AzureActivity` in the same workspace, and the
 escalation writes its rows into `HarnessResults_CL`. The Grafana dashboard shows both. Once 2.11 passes
 there is nothing more to connect. Part 5 tests every path.
 
@@ -1701,7 +1701,7 @@ Pull request jobs are refused on purpose.
 - It says `404`: `AZURE_MONITOR_DCR_ID` must be the immutable id (`dcr-...`), not the resource id.
 - It says `not_configured`: one of the six variables in 2.10 is empty.
 - It says `400` with "invalid or reserved" columns: a custom table refuses the names `title` and
-  `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/results/main.bicep`
+  `latest`. The harness sends `alert_title` and `latest_version`; redeploy `harness/azure/core/results.bicep`
   from this version so the table and the DCR use the same names.
 - The first rows into a new table can take 15 minutes or more.
 
@@ -1772,7 +1772,7 @@ the workflow > Enable. AW-HEARTBEAT and the UptimeRobot heartbeat tell you when 
 ### 7.12 Rule W-3 fires for every pipeline deploy
 
 `pipelineCallerIds` does not match what the Activity Log records. Run the KQL in
-`harness/azure/alerts/README.md` ("Pipeline identities") after one pipeline deploy and use that value.
+`harness/azure/estate/README.md` ("Pipeline identities") after one pipeline deploy and use that value.
 
 ---
 
@@ -1844,8 +1844,8 @@ Part 5, Fire drill
 | `GITHUB_TOKEN` | Automatic | Job | Always | all | Set by GitHub; read-only per job |
 
 Azure deployment settings (not GitHub settings): the answers in `harness/azure/setup.env`
-(from `setup.env.example`), or by hand copies of `harness/azure/alerts/main.parameters.example.json`
-and `harness/azure/results/main.parameters.example.json`. All three real files are gitignored. The Teams
+(from `setup.env.example`), or by hand copies of `harness/azure/estate/alerts.parameters.example.json`
+and `harness/azure/core/results.parameters.example.json`. All three real files are gitignored. The Teams
 webhook URL for Azure is asked for hidden (script) or read into a temporary parameters file that only
 you can read and that is deleted after the deploy (by hand, 2.6). It is never on the command line and
 never saved in `setup.env`.

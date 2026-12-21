@@ -1,0 +1,16 @@
+# Pending for G3 (G0 commit 3: no fallback to the 3.3.1 flow). Strict xfail:
+# G3 deletes a line when it ports or deletes the test.
+test_331_S_setup.py::test_rules_whose_source_has_gone_are_never_deleted_on_a_rerun  G3: stale_rules of the 3.3.1 flow (owner of the guard: estate-alerts)
+test_331_S_setup.py::test_the_entra_family_is_kept_the_same_way  G3: stale_rules of the 3.3.1 flow (owner of the guard: estate-alerts)
+test_331_S_setup.py::test_the_override_deletes_them_after_the_plan_shows_it  G3: stale_rules of the 3.3.1 flow (owner of the guard: estate-alerts)
+test_331_S_setup.py::test_no_rules_and_no_source_is_not_a_refusal  G3: stale_rules of the 3.3.1 flow (owner of the guard: estate-alerts)
+test_final_E_setup.py::test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_final_E_setup.py::test_an_export_name_this_install_created_is_still_written  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_final_E_setup.py::test_b2_sends_back_every_property_of_the_existing_setting  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_fix330_F_setup_exports.py::test_another_teams_entra_export_is_used_as_the_source_and_never_changed  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_fix330_F_setup_exports.py::test_another_teams_activity_log_export_is_used_as_the_source_and_never_redeployed  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_fix330_F_setup_exports.py::test_this_installs_existing_entra_export_keeps_the_categories_that_are_on  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_fix330_F_setup_exports.py::test_a_new_export_is_recorded_as_created  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_layout.py::test_setup_names_exports_per_install_and_refuses_to_redirect  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_layout.py::test_setup_default_export_names_differ_per_resource_group  G3: runs the 3.3.1 full flow (exports); port to estate-logs
+test_layout.py::test_setup_refuses_when_exports_cannot_be_read  G3: runs the 3.3.1 full flow (exports); port to estate-logs

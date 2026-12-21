@@ -8,7 +8,7 @@
 // This tenant-scope template does the same, but a tenant deployment also needs rights at the
 // tenant root ("/"), normally an elevated Global Administrator; without them it fails with
 // AuthorizationFailed:
-//   az deployment tenant create -l <region> -f harness/azure/alerts/entra-diagnostics.bicep -p workspaceId=<id>
+//   az deployment tenant create -l <region> -f harness/azure/estate/entra-diagnostics.bicep -p workspaceId=<id>
 targetScope = 'tenant'
 
 @description('Resource id of the Log Analytics workspace.')

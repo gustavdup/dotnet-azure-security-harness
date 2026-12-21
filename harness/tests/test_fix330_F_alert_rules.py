@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RESULTS = ROOT / "harness/azure/results/main.bicep"
-ALERTS = ROOT / "harness/azure/alerts/main.bicep"
+RESULTS = ROOT / "harness/azure/core/results.bicep"
+ALERTS = ROOT / "harness/azure/estate/alerts.bicep"
 
 
 # --------------------------------------------------------------------------- M29: overlap between runs
@@ -46,7 +46,7 @@ def test_every_rule_id_the_comments_and_readme_name_exists():
     text = ALERTS.read_text()
     have = _items(text) | {"W-5", "N-3", "W-6", "N-2"}     # web tests (W-5, N-3); W-6 and N-2 are rules in harness/azure
     named = set(re.findall(r"\b([WN]-\d+[a-z]?)\b", "\n".join(l for l in text.splitlines() if l.strip().startswith("//"))))
-    readme = (ROOT / "harness/azure/alerts/README.md").read_text()
+    readme = (ROOT / "harness/azure/estate/README.md").read_text()
     named |= set(re.findall(r"\| `harness-[\w-]+`[^|]*\| ([WN]-\d+[a-z]?) \|", readme))
     assert {"W-4b", "W-4c"} <= named
     assert named <= have, named - have
