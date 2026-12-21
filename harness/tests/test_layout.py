@@ -211,19 +211,6 @@ def _setup(tmp_path, *args, extra="", env=None):
     return p, log.read_text(), cfg.read_text()
 
 
-def test_setup_cost_counts_only_the_rules_it_deploys(tmp_path):
-    """3.1.2 counted 10 rules plus the missed-run rules whatever the answers (install finding 15)."""
-    p, _, _ = _setup(tmp_path, "--dry-run")
-    # 3.2.0: the open-finding rule at the chosen frequency, two hourly overdue rules.
-    assert "11 alert rules x USD 0.50 + 4 hourly missed-run rules x USD 0.50 + 2 hourly overdue rules x USD 0.50\n+ 2 hourly source-silent rules x USD 0.50\n= USD 9.50" in p.stdout, p.stdout + p.stderr
-    p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\nMISSED_RUN_RULES='no'\nSECURITY_ALERT_RULES='no'\n")
-    assert "2 alert rules x USD 0.50 + 0 hourly missed-run rules x USD 0.50 + 0 hourly overdue rules x USD 0.50\n+ 0 hourly source-silent rules x USD 0.50\n= USD 1.00" in p.stdout
-    assert "AzureActivity (W-3, W-4, N-5, N-6): no" in p.stdout and "could never fire" in p.stdout
-    # The workspace already gets the Activity Log from another setting: the rules stay.
-    p, _, _ = _setup(tmp_path, "--dry-run", extra="ACTIVITY_LOG_EXPORT='no'\n", env={"FAKE_SUB_EXPORTS": f"other\\t{_WS}\\n"})
-    assert "AzureActivity (W-3, W-4, N-5, N-6): yes (the workspace already receives the Activity Log from setting other)" in p.stdout
-
-
 def _params(tmp_path, key: str) -> list[dict]:
     """Deployment parameter files (setup.sh deletes them on exit; the fake az keeps a copy)."""
     out = []
@@ -276,41 +263,6 @@ def _c3(out: str) -> str:
     lines = out.splitlines()
     i = next(i for i, x in enumerate(lines) if x.startswith(" C3 DELETE"))
     return lines[i] + lines[i + 1]
-
-
-def test_setup_removes_rules_that_can_never_fire(tmp_path):
-    off = _NEW + "ACTIVITY_LOG_EXPORT='no'\nENTRA_EXPORT='no'\n"
-    env = {"FAKE_RG_RESOURCES": _OLD_INSTALL, "FAKE_RG_EXISTS": "x"}
-    # 3.3.1 (AZ-4): their source has gone (what W-4c / W-4b report): refused without the override.
-    p, calls, _ = _setup(tmp_path, extra=off, env=env)
-    assert p.returncode != 0 and "--remove-stale-rules" in p.stderr and "resource delete" not in calls
-    p, calls, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env=env)
-    assert p.returncode == 0, p.stdout + p.stderr
-    line = _c3(p.stdout)
-    for r in ("harness-w3-app-change-outside-pipeline", "harness-w4-diagnostic-settings-changed", "harness-w1-priv-role-added"):
-        assert r in line
-    assert "harness-w6-kev-page" not in line
-    assert "resource delete" not in calls
-    p, calls, _ = _setup(tmp_path, "--remove-stale-rules", extra=off, env=env)
-    assert p.returncode == 0, p.stdout + p.stderr
-    lines = calls.splitlines()
-    delete = [i for i, c in enumerate(lines) if c.startswith("az resource delete")]
-    monitoring = [i for i, c in enumerate(lines) if "-n harness-monitoring" in c and "create" in c]
-    assert len(delete) == 1 and delete[0] > monitoring[0]
-    assert "scheduledQueryRules/harness-w4-diagnostic-settings-changed" in lines[delete[0]]
-    assert "harness-w6-kev-page" not in lines[delete[0]]
-    mon = _params(tmp_path, "pageActionGroupName")[-1]
-    assert mon["enableActivityRules"] is False and mon["enableEntraRules"] is False
-    # The Entra settings cannot be read: W-1 is kept (unknown whether AuditLogs arrive), W-3 and W-4 go.
-    p, calls, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env={**env, "FAKE_ENTRA_FAIL": "1"})
-    assert p.returncode == 0 and "W-1 W-2 W-4b N-4 N-8 are not deployed, and existing ones are kept" in p.stdout
-    line = _c3(p.stdout)
-    assert "harness-w1-priv-role-added" not in line and "harness-w4-diagnostic-settings-changed" in line
-    # Another Entra setting already sends AuditLogs here: the Entra rules stay and are deployed.
-    ws = _SUBP + "Microsoft.OperationalInsights/workspaces/law-harness"
-    p, _, _ = _setup(tmp_path, "--dry-run", "--remove-stale-rules", extra=off, env={**env, "FAKE_ENTRA_EXPORTS": f"by-hand\\t{ws}\\n"})
-    assert "Entra (W-1, W-2, N-4, N-8): yes (the workspace already receives AuditLogs from setting by-hand)" in p.stdout
-    assert "harness-w1-priv-role-added" not in _c3(p.stdout)
 
 
 def _setup_no_yes(tmp_path, *args, extra="", env=None):

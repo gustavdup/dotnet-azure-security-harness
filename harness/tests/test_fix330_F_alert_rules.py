@@ -1,12 +1,19 @@
-"""3.3.0 review, bucket F (part 2): Azure alert rules (M29, I14, M30, I13, D5)."""
+"""3.3.0 review, bucket F (part 2): Azure alert rules (M29, I14, M30, I13, D5).
+
+3.4.0: harness rules in github/alerts.bicep, the paging path in notify/notify.bicep, the starter rules
+in estate/alerts.bicep (one file per part)."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RESULTS = ROOT / "harness/azure/core/results.bicep"
+GITHUB = ROOT / "harness/azure/github/alerts.bicep"
+NOTIFY = ROOT / "harness/azure/notify/notify.bicep"
 ALERTS = ROOT / "harness/azure/estate/alerts.bicep"
+RULE_FILES = (GITHUB, NOTIFY, ALERTS)
+QUESTIONS = json.loads((ROOT / "harness/azure/setup-questions.json").read_text())
 
 
 # --------------------------------------------------------------------------- M29: overlap between runs
@@ -14,18 +21,18 @@ ALERTS = ROOT / "harness/azure/estate/alerts.bicep"
 def test_every_freshness_cutoff_is_longer_than_the_rule_period():
     """A rule that keeps only rows ingested since its previous run looks back its period plus an
     overlap, never exactly one period (a row between two runs would be in neither)."""
-    for f in (RESULTS, ALERTS):
+    for f in RULE_FILES:
         text = f.read_text()
         overlap = int(re.search(r"var overlapMinutes = (\d+)", text).group(1))
         assert overlap >= 2
         assert "var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + overlapMinutes}m)'" in text
         assert "ingestion_time() > ago(${evaluationFrequencyMinutes}m)" not in text
-    text = RESULTS.read_text()
+    text = GITHUB.read_text()
     # The hourly rules that alert once per item or run: their "first seen" cutoff is 60 + overlap.
     assert "first_overdue > ago(${60 + overlapMinutes}m)" in text
     assert "first_seen > ago(${60 + overlapMinutes}m)" in text
     assert not re.search(r"first_\w+ > ago\(1h\)", text)
-    for f in (RESULTS, ALERTS):
+    for f in RULE_FILES:
         assert not re.search(r"ingestion_time\(\) > ago\(\d+m\)", f.read_text())   # no hard-coded window
 
 
@@ -67,11 +74,17 @@ BLINDING = [
 
 
 def test_w4_watches_every_way_to_blind_the_alerts():
-    w4 = _block(ALERTS.read_text(), "harness-w4-diagnostic-settings-changed")
+    text = GITHUB.read_text()
+    i = text.index("suffix: 'w4-monitoring-changed'")
+    w4 = text[i:text.index("\n  }", i)]
     ops = set(re.findall(r'"(MICROSOFT\.[A-Z0-9/.]+)"', w4))
     assert set(BLINDING) <= ops, set(BLINDING) - ops
     assert "OperationNameValue in~" in w4                      # the Activity Log writes some names in lower case
     assert "page: true" in w4 and "severity: 0" in w4
+    # 3.4.0 (group V): a Tags API write is not a blinding change (its own row and the resource's write)
+    assert '| where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"' in w4
+    assert "deploy: activityRulesEnabled" in w4
+    assert "w4-monitoring-changed" not in ALERTS.read_text()   # one file per part
 
 
 def test_source_silent_rules():
@@ -90,13 +103,19 @@ def test_source_silent_rules():
     assert "autoMitigate: true" in res and "evaluationFrequency: 'PT1H'" in res and "agNotify.id" in res
 
 
-def test_setup_counts_and_retires_the_silent_rules():
-    s = (ROOT / "harness/azure/setup.sh").read_text()
-    legacy = re.search(r'LEGACY_RULES="([^"]*)"', s).group(1).split()
-    assert {"harness-w4b-audit-logs-silent", "harness-w4c-activity-log-silent"} <= set(legacy)
+def test_the_silent_rules_are_on_request_and_counted_as_hourly():
+    """3.4.0 (D7): W-4b and W-4c silent left the starter kit; estate-alerts deploys them only with --rule,
+    counts them as hourly rules and keeps them in the stale-rule families with their source."""
+    from test_fix330_F_setup import setup_text
+    text = ALERTS.read_text()
+    silent = text[text.index("var silentRules = ["):text.index("resource silentAlertRules")]
+    assert set(re.findall(r"suffix: '([\w-]+)'", silent)) == set(QUESTIONS["rules"]["estate_on_request"]) \
+        == {"w4b-entra-audit-log-silent", "w4c-activity-log-silent"}
+    assert "contains(onlyRules, r.suffix)" in text[text.index("resource silentAlertRules"):]
+    s = setup_text()
     assert "harness-w4b-audit-logs-silent:w4b-entra-audit-log-silent" in s      # with the Entra rules
     assert "harness-w4c-activity-log-silent:w4c-activity-log-silent" in s       # with the Activity Log rules
-    assert "$nsilent hourly source-silent rules" in s
+    assert "w4b-*|w4c-activity-log-silent) say \"      $r (hourly, notify)\"" in s
 
 
 # --------------------------------------------------------------------------- M30: W-1, W-2, W-3 coverage
