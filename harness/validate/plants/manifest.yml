@@ -345,6 +345,8 @@ suites:
     - C-E1
     - P-S1
     - P-S2
+    - P-U1
+    - P-T1
   collect:
     - "collect: forged archive, traversal member"
     - "collect: forged archive, absolute member"
