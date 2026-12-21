@@ -227,6 +227,7 @@ ul.plain li { margin: 3px 0; }
   .meta { grid-template-columns: minmax(0, 1fr); }
   .meta dt { margin-top: 6px; }
   code { overflow-wrap: anywhere; }
+  .tablewrap code { overflow-wrap: normal; }  /* a table scrolls inside its card instead of breaking names */
   .cmdbox { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 14px; padding-top: 34px; }
   .totop { right: 12px; bottom: 12px; }
 }
@@ -265,7 +266,7 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
 nav.steps ol.docnav li.sub2 { display: none; }
 nav.steps ol.docnav li.sub2 a { padding-left: 32px; font-size: 0.8rem; color: var(--muted); }
 nav.steps.filtering ol.docnav li.sub2 { display: list-item; }
-nav.steps li.nomatch, nav.steps.filtering li.sub2.nomatch, nav.steps h2.navgroup.nomatch { display: none; }
+nav.steps li.nomatch, nav.steps h2.navgroup.nomatch { display: none !important; }
 .see { margin: 14px 0 0; font-size: 0.9rem; }
 .see ul.plain { margin-top: 2px; }
 .totop { position: fixed; right: 20px; bottom: 20px; z-index: 6; background: var(--paper); border: 1px solid var(--line);
