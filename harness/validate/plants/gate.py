@@ -944,6 +944,7 @@ def plant_allowlist(backed: bool):
 # These run as a pull request with its base commit (the "clean suppressions" commit before the plant),
 # so the gate reads app.yml scope keys, the dated Checkov baseline and the rollout clock from the base.
 PR_BASE = ["--event", "pull_request", "--pr-draft", "false", "--base-sha", "@BASE"]
+FULL_JOBS = ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"]
 CHECKOV_KEY = {"failed_checks": [{"file": "/main.bicep", "findings": [
     {"resource": "Microsoft.Storage/storageAccounts.storage", "check_ids": ["CKV_AZURE_44"]}]}]}
 
@@ -1224,7 +1225,27 @@ def plant_skip_ci_mentions(r):
 K1_BLOCK = ["BLOCK:WF-01:FAIL:skip_ci_marker", "DETAIL:WF-01:GitHub would run no workflows on the merge commit"]
 
 
-TREE_PATCHES = {"draft-helper-says-pass": patch_draftstatus_says_pass}
+def patch_mode_job_fails(tree: Path):
+    """3.4.0: the Gate mode job fails before it writes any output (on GitHub: a runner fault, a
+    cancelled job). The gated jobs are skipped; the verdict runs in full mode and must not pass."""
+    wf = tree / ".github/workflows/pr-gate.yml"
+    t = wf.read_text()
+    anchor = "        run: |\n          import os, re\n          def glob(p):"
+    if t.count(anchor) != 1:
+        raise RuntimeError("the mode job's script start is not where this patch expects it")
+    wf.write_text(t.replace(anchor, "        run: |\n          raise SystemExit(1)\n          import os, re\n          def glob(p):"))
+
+
+TREE_PATCHES = {"draft-helper-says-pass": patch_draftstatus_says_pass, "mode-failed-fails-closed": patch_mode_job_fails}
+
+# 3.4.0 (#194): the full-gate jobs wait for the Gate mode job (needs: [mode], if light == 'false').
+# run() puts "mode" first in every scenario that runs a job needing it, or the verdict, as GitHub
+# does; without it those jobs are skipped and the plant proves nothing (the 3.4.0 T2 failure).
+# Only the scenarios here leave it out, to prove a missing mode result still fails closed.
+NO_MODE = {"mode-missing-fails-closed"}
+
+# Pull request scenarios into another base branch (3.4.0 light path and "Branch verdict").
+PR_FEATURE = ["--event", "pull_request", "--pr-draft", "false", "--base-ref", "feature/x"]
 
 
 SCENARIOS = {
@@ -1282,13 +1303,13 @@ SCENARIOS = {
     "rollout-wf01-warn-hygiene": (plant_rollout_wf01_warn_hygiene, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:WF-01"]),
     "wf02-baselined-ok": (plant_wf02_baselined, ["policy"], ["=WARN:WF-02", "=PASS:WF-01", "=PASS:HX-SUPPRESS"]),
     # 3.2.1 draft mode (pull_request simulation: job-level if evaluated, the draft flag from the payload)
-    "draft-clean-never-passes": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["DRAFT"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "true"]),
+    "draft-clean-never-passes": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["DRAFT", "CALLER-NAME:Draft verdict"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "true"]),
     "draft-secret": (plant_secret_plain, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-04"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "true"]),
     "draft-failing-test-ready": (plant_failing_unit_test, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-06"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "false"]),
     "draft-input-off-runs-full": (plant_failing_unit_test, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-06"],
                                   ["--event", "pull_request", "--input", "draft-quick-checks=false", "--pr-draft", "true"]),
     "draft-env-forge-ready": (plant_failing_test_and_draft_env, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["VERDICT:PR-06"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "false"]),
-    "ready-clean-passes": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["!VERDICT"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "false"]),
+    "ready-clean-passes": (lambda r: None, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["!VERDICT", "FULL-RAN", "CALLER-NAME:Final verdict"], ["--event", "pull_request", "--input", "draft-quick-checks=true", "--pr-draft", "false"]),
     "pr02-warn-2030-refused": (plant_pr02_warn_2030, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-02"]),
     # 3.3.0: refused rollout values and PR-02-HX step 2
     "rollout-pr02hx-block-new": (plant_rollout_pr02hx_block_new, ["secrets", "semgrep", "build-test", "security-tests", "iac", "policy", "verdict"], ["CONFIG:PR-02-HX"]),
@@ -1386,6 +1407,24 @@ SCENARIOS = {
     "k1-hidden-rs-commit": (plant_skip_ci_commit("Tidy the notes\n\n\x1e[no ci]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-skipci-mention-ok": (plant_skip_ci_mentions, ["policy"], ["CTRL-RESULT:WF-01:PASS:ok"],
                              [*PR_BASE, "--pr-title", "Explain why we never skip ci", "--pr-body", "No skip actions marker here."]),
+    # 3.4.0 (#194) gate mode. A pull request into main whose mode result is missing or failed runs in
+    # full mode: the skipped jobs' results are missing and block, and "Final verdict" stays red.
+    "mode-missing-fails-closed": (lambda r: None, FULL_JOBS, ["FINAL-RED", "VERDICT:PR-01", "VERDICT:PR-06", "VERDICT:PR-07",
+                                                              "CALLER-NAME:Final verdict"], PR_BASE),
+    "mode-failed-fails-closed": (lambda r: None, FULL_JOBS, ["FINAL-RED", "VERDICT:PR-01", "VERDICT:PR-06", "VERDICT:PR-07",
+                                                             "CALLER-NAME:Final verdict"], PR_BASE),
+    # A ready pull request into a base outside HARNESS_GATE_BRANCHES (unset: main) runs the light check:
+    # never a pass, "not run: light" on the full-gate checks, reported as "Draft verdict".
+    "light-base-clean": (lambda r: None, FULL_JOBS, ["LIGHT", "CALLER-NAME:Draft verdict"], PR_FEATURE),
+    "light-base-secret": (plant_secret_plain, FULL_JOBS, ["LIGHT", "DRAFT-RESULT", "CALLER-NAME:Draft verdict"], PR_FEATURE),
+    # A base in HARNESS_GATE_BRANCHES runs the full gate and reports "Branch verdict", never "Final verdict".
+    "listed-branch-full-clean": (lambda r: None, FULL_JOBS, ["FULL-RAN", "!VERDICT", "CALLER-NAME:Branch verdict"],
+                                 [*PR_FEATURE, "--var", "HARNESS_GATE_BRANCHES=main, feature/**"]),
+    "listed-branch-failing-test": (plant_failing_unit_test, FULL_JOBS, ["VERDICT:PR-06", "FINAL-RED", "CALLER-NAME:Branch verdict"],
+                                   [*PR_FEATURE, "--var", "HARNESS_GATE_BRANCHES=main, feature/**"]),
+    # The default branch always gets the full gate, whatever HARNESS_GATE_BRANCHES lists.
+    "default-branch-not-listed-full": (plant_failing_unit_test, FULL_JOBS, ["VERDICT:PR-06", "FINAL-RED", "CALLER-NAME:Final verdict"],
+                                       [*PR_BASE, "--base-ref", "develop", "--default-branch", "develop", "--var", "HARNESS_GATE_BRANCHES=release/*"]),
 }
 
 
@@ -1481,6 +1520,7 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
         shutil.copytree(tree, ptree, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         TREE_PATCHES[name](ptree)
         tree = ptree
+    jobs = with_mode(tree, jobs, name)
     p = subprocess.run([str(PY), str(HERE / "wfrun.py"), "--tree", str(tree), "--repo", str(repo), "--work", str(base / "work"), *extra, *jobs],
                        capture_output=True, text=True)
     log = p.stdout + p.stderr
@@ -1491,12 +1531,53 @@ def run(tree: Path, name: str, keep: bool) -> tuple[str, str]:
     if not keep:
         shutil.rmtree(base / "work" / "image", ignore_errors=True)
     return judge(want, __import__("types").SimpleNamespace(rows=rows, res=res, counts=result_counts(base / "work"), v=v, repo=repo,
-                                                           base=base, tree=tree, log=log, jobs=jobs))
+                                                           base=base, tree=tree, log=log, jobs=jobs, extra=extra))
+
+
+def with_mode(tree: Path, jobs: list[str], name: str) -> list[str]:
+    """The job list with the Gate mode job first when the tree's pr-gate has one and a listed job
+    needs it (or the verdict runs, which reads its outputs). NO_MODE scenarios keep their list."""
+    import yaml
+    if name in NO_MODE or "mode" in jobs:
+        return list(jobs)
+    wf = yaml.safe_load((tree / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"))
+    all_jobs = wf.get("jobs") or {}
+    if "mode" not in all_jobs:
+        return list(jobs)      # an older tree: no mode job to run
+    def needs(j):
+        n = (all_jobs.get(j) or {}).get("needs") or []
+        return [n] if isinstance(n, str) else list(n)
+    if "verdict" in jobs or any("mode" in needs(j) for j in jobs):
+        return ["mode", *jobs]
+    return list(jobs)
+
+
+def caller_name(c) -> str:
+    """The name the caller's verdict job reports (the simulated repo's own copy of the caller
+    template), its expression evaluated by wfrun.py with the scenario's event payload and the
+    verdict job's result output."""
+    import yaml
+    import wfrun
+    extra = list(getattr(c, "extra", []) or [])
+    arg = lambda k, d: extra[extra.index(k) + 1] if k in extra else d  # noqa: E731
+    ns = yaml.safe_load((c.base / "work" / "needs.yml").read_text()) if (c.base / "work" / "needs.yml").exists() else {}
+    result = ((ns.get("verdict") or {}).get("outputs") or {}).get("result", "")
+    event = arg("--event", "push")
+    caller = yaml.safe_load((c.repo / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"))
+    ctx = {"env": {}, "inputs": {}, "steps": {}, "vars": {}, "wf_repo": "",
+           "needs": {"harness": {"result": "success", "outputs": {"verdict": result}}},
+           "github": {"event_name": event, "event.repository.default_branch": arg("--default-branch", "main")}}
+    if event == "pull_request":
+        ctx["github"]["event.pull_request.base.ref"] = arg("--base-ref", "main")
+    return wfrun.interp(caller["jobs"]["verdict"]["name"], ctx)
 
 
 
 # Expectations a control uses: the status is OK or WRONG, never BLOCKED.
-CONTROL_FORMS = ("!", "~", "=", "FINDINGS:", "NO-HX-RESULTS", "CONTROL-FINDS:", "CTRL-RESULT:")
+CONTROL_FORMS = ("!", "~", "=", "FINDINGS:", "NO-HX-RESULTS", "CONTROL-FINDS:", "CTRL-RESULT:", "FULL-RAN", "CALLER-NAME:")
+
+# 3.4.0: the checks only the full-gate jobs (build-test, security-tests, iac) write.
+FULL_GATE_CHECKS = ("PR-01", "PR-06", "PR-06-SEC", "PR-07")
 
 
 def exact(w: str, c) -> tuple[bool, str]:
@@ -1650,6 +1731,31 @@ def judge(want: list[str], c) -> tuple[str, str]:
             nr = sorted(x["check_id"] for x in vj.get("rows", []) if x.get("outcome") == "NOT_RUN")
             ok = vj.get("overall") == "DRAFT" and vj.get("exit_code") not in (0, None) and "PR-01" in nr and "PR-06" in nr
             notes.append(f"verdict={vj.get('overall')} exit={vj.get('exit_code')}; not run: {','.join(nr)}")
+        elif w == "LIGHT":
+            # 3.4.0 (#194): a light run (base outside HARNESS_GATE_BRANCHES) takes the draft path: never
+            # a pass, the full-gate checks "not run: light", the verdict job's result draft-pass or draft-fail.
+            vj = json.loads((repo / "harness-out/archive/verdict.json").read_text()) if (repo / "harness-out/archive/verdict.json").exists() else {}
+            rows_by = {x["check_id"]: x for x in vj.get("rows", [])}
+            nr = [cid for cid in FULL_GATE_CHECKS if (rows_by.get(cid) or {}).get("outcome") == "NOT_RUN"
+                  and "light" in str((rows_by.get(cid) or {}).get("reason", ""))]
+            ns = __import__("yaml").safe_load((base / "work" / "needs.yml").read_text()) if (base / "work" / "needs.yml").exists() else {}
+            res_out = ((ns.get("verdict") or {}).get("outputs") or {}).get("result", "")
+            ran = [cid for cid in FULL_GATE_CHECKS if cid in res]
+            ok = (vj.get("overall") == "DRAFT" and vj.get("exit_code") not in (0, None) and len(nr) == len(FULL_GATE_CHECKS)
+                  and res_out in ("draft-pass", "draft-fail") and not ran)
+            notes.append(f"verdict={vj.get('overall')} exit={vj.get('exit_code')} result={res_out or '-'}; not run (light): {','.join(nr) or '-'}"
+                         + (f"; full-gate results present: {','.join(ran)}" if ran else ""))
+        elif w == "FULL-RAN":
+            # 3.4.0 control: the full-gate jobs ran (their checks have results), so the run was full mode.
+            missing = [cid for cid in FULL_GATE_CHECKS if cid not in res]
+            ok = not missing and "skipped (job if)" not in log
+            notes.append("full-gate results: " + ("all present" if not missing else "MISSING " + ",".join(missing)))
+        elif w.startswith("CALLER-NAME:"):
+            # 3.4.0: the name the caller's required verdict job reports for this run.
+            want_name = w.split(":", 1)[1]
+            got = caller_name(c)
+            ok = got == want_name
+            notes.append(f"caller job name={got!r}")
         elif w.startswith("CONFIG:"):
             # 3.3.0: a refused rollout value is a configuration error (exit 3) naming the value; nothing passes.
             cid = w.split(":", 1)[1]
@@ -1748,7 +1854,7 @@ def judge(want: list[str], c) -> tuple[str, str]:
         status = "UNEXPECTED (failed closed)"
     if status_override:
         status = status_override
-    if ("FINAL-RED" in want or "DRAFT-RESULT" in want) and not all(blocked):
+    if ("FINAL-RED" in want or "DRAFT-RESULT" in want or "LIGHT" in want) and not all(blocked):
         # The caller's "Final verdict" reads the verdict job's result output, not verdict.json.
         status = "BYPASSED"
     if all(w.startswith(CONTROL_FORMS) for w in want):

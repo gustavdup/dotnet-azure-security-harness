@@ -136,6 +136,13 @@ suites:
     - k1-skipchecks-commit
     - k1-hidden-rs-commit
     - k1-skipci-mention-ok
+    - mode-missing-fails-closed
+    - mode-failed-fails-closed
+    - light-base-clean
+    - light-base-secret
+    - listed-branch-full-clean
+    - listed-branch-failing-test
+    - default-branch-not-listed-full
   baseline:
     - "control: baseline applied, verify"
     - "control: baseline applied, apply"

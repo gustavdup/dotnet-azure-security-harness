@@ -109,6 +109,19 @@ def applied(db: dict, tag_bypass: bool = True, split: bool = False) -> dict:
     return db
 
 
+def gate_branches(db: dict, tree: Path, cfg_text: str) -> None:
+    """3.4.0: apply sets the repo variable HARNESS_GATE_BRANCHES from [harness_variables] gate_branches
+    (the recording predates it). Only on a tree whose repo-baseline knows the variable."""
+    if "HARNESS_GATE_BRANCHES" not in (tree / "harness/github/repo-baseline/repobaseline/payloads.py").read_text():
+        return
+    import tomllib
+    value = (tomllib.loads(cfg_text).get("harness_variables") or {}).get("gate_branches", "main")
+    head, _ = split_(db[f"{B}/actions/variables/HARNESS_CODE_SECURITY"])
+    db[f"{B}/actions/variables/HARNESS_GATE_BRANCHES"] = join(head, {
+        "name": "HARNESS_GATE_BRANCHES", "value": ",".join(x for x in re.split(r"[\s,]+", value) if x),
+        "created_at": "2026-12-21T00:00:00Z", "updated_at": "2026-12-21T00:00:00Z"})
+
+
 def branch(db, fn):
     edit(db, f"{B}/rulesets/29498719", fn)
 
@@ -158,6 +171,7 @@ def main():
     clean = applied(live, tag_bypass=not a.old, split=split_tags(tree))
     co_set(clean, co_text(tree))   # 3.3.0 fix G: the recording had no CODEOWNERS (codeowners.floor)
     cfg = (tree / ".harness" / "baseline.toml").read_text()
+    gate_branches(clean, tree, cfg)
     results = []
 
     def rec(name, blocked, why):
