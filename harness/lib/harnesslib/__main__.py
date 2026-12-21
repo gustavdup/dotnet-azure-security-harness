@@ -946,9 +946,13 @@ def cmd_wf_guard(a):
             both = guards.with_problems(both, guards.settings_dir_problems(
                 guards.gate_settings_dirs({k.split("/")[-1]: v for k, v in files.items()}),
                 guards.gate_settings_dirs(base_files), used))
-        if getattr(a, "event_path", ""):
+        event_path = getattr(a, "event_path", None)
+        if event_path is not None and not event_path.strip():
+            # The workflow passes --event-path only on a pull request: empty means the payload is missing (K4).
+            raise policy.PolicyError("--event-path is empty, so the pull request was not checked for skip-CI markers")
+        if event_path:
             # A pull request: its title, body and commits must hold no skip-CI marker (3.3.1 K1).
-            both = guards.with_problems(both, _pr_skip_ci_problems(a.event_path, base))
+            both = guards.with_problems(both, _pr_skip_ci_problems(event_path, base))
         outs = guards.split_workflow_outcome(both, _wf_baseline(base))
     except tokens.TokenRejected as exc:
         o = scanners.Outcome("ERROR", "token_rejected", detail=str(exc)[:300])
@@ -979,16 +983,37 @@ def _pr_skip_ci_problems(event_path: str, base: str) -> list:
     if not (_SHA40.match(head) and _SHA40.match(base)):
         raise policy.PolicyError("the pull request event names no base and head commit, so its commits were not checked "
                                  "for skip-CI markers")
-    log = _git("log", "--format=%H%x1f%B%x1e", f"{base}..{head}")
-    if log.returncode != 0:
+    # The raw commit objects, never git log's formatted text (3.3.1 K4): a record separator in a
+    # message cut the record, an encoding header re-coded %B, and author, committer and trailer
+    # names were not read. Each whole object (headers and message) is scanned, never echoed.
+    revs = _git("rev-list", f"{base}..{head}")
+    if revs.returncode != 0:
         raise policy.PolicyError(f"the pull request's commits {base[:12]}..{head[:12]} could not be read (the job's checkout "
                                  "needs fetch-depth: 0), so they were not checked for skip-CI markers")
     commits = []
-    for rec in log.stdout.decode("utf-8", errors="replace").split("\x1e"):
-        sha, sep, msg = rec.strip("\n").partition("\x1f")
-        if sep and _SHA40.match(sha):
-            commits.append((sha, msg))
+    for sha in revs.stdout.decode("ascii", errors="replace").split():
+        if not _SHA40.match(sha):
+            raise policy.PolicyError("git rev-list returned an unexpected line, so the commits were not checked for skip-CI markers")
+        obj = _git("cat-file", "commit", sha)
+        if obj.returncode != 0 or not obj.stdout:
+            raise policy.PolicyError(f"commit {sha[:12]} could not be read, so it was not checked for skip-CI markers")
+        commits.append((sha, _commit_object_text(obj.stdout)))
     return guards.skip_ci_problems(str(pr.get("title") or ""), str(pr.get("body") or ""), commits)
+
+
+def _commit_object_text(raw: bytes) -> str:
+    """A raw commit object as text to scan: decoded as UTF-8, again with NUL bytes removed (UTF-16 text
+    stores ASCII with a NUL beside each byte), and the message again in the codec its encoding header
+    names. Joined by newlines, so a marker in any reading is found."""
+    texts = [raw.decode("utf-8", errors="replace"), raw.replace(b"\0", b"").decode("utf-8", errors="replace")]
+    head, _, msg = raw.partition(b"\n\n")
+    for line in head.split(b"\n"):
+        if line.startswith(b"encoding "):
+            try:
+                texts.append(msg.decode(line[9:].strip().decode("ascii"), errors="replace"))
+            except (LookupError, UnicodeError, ValueError, TypeError):
+                pass   # an unknown codec: the readings above still cover its ASCII bytes
+    return "\n".join(texts)
 
 
 def _git_show(ref: str, rel: str) -> str | None:
@@ -1863,7 +1888,7 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_iac_scope)
     s = sub.add_parser("wf-guard", help="WF-01 (gate integrity) and WF-02 (workflow hygiene)")
     s.add_argument("--base-ref", default="", help="pull request base commit: read the WF-02 baseline from it")
-    s.add_argument("--event-path", default="", help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
+    s.add_argument("--event-path", default=None, help="pull request only: the event payload (GITHUB_EVENT_PATH); WF-01 "
                                                     "checks its title, body and commits for skip-CI markers")
     s.set_defaults(fn=cmd_wf_guard)
     s = sub.add_parser("scope-changes", help="warn (display only) about what this pull request changes in what the gate checks")

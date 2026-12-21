@@ -65,5 +65,10 @@ def test_no_legacy_workflow_name_in_code_workflows_templates_or_plants():
     ("repo-nightly", False, 26), ("estate-github", True, 26), ("estate-azure", True, 26),
 ])
 def test_report_freshness_limit_per_workflow(wf, central, limit):
-    from report import build_dashboard as B   # noqa: PLC0415
+    # Loaded by path under its own name: harness/report and harness/azure's dashboard generator are both
+    # build_dashboard.py, and "report" is only importable when another test put harness/ on sys.path.
+    import importlib.util   # noqa: PLC0415
+    spec = importlib.util.spec_from_file_location("report_build_dashboard_s6", HARNESS / "report" / "build_dashboard.py")
+    B = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(B)
     assert B.workflow_limit_hours(wf, central) == limit

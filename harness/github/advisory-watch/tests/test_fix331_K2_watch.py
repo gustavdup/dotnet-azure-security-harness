@@ -30,7 +30,8 @@ SSSD_CVRF = {
         "Notes": [{"Type": 2, "Title": "Description",
                    "Value": "<p>The SSSD idp provider maps Entra ID (Azure AD) groups by display name, so a user can "
                             "be placed in a group of the same name.</p>"},
-                  {"Type": 7, "Title": "Azure Linux", "Value": "Azure Linux"}],
+                  {"Type": 7, "Title": "Azure Linux", "Value": "Azure Linux"},
+                  {"Type": 6, "Title": "Customer Action Required", "Value": "Yes"}],
         "ProductStatuses": [{"Type": 3, "ProductID": ["20001", "20002"]}],
         "Threats": [{"Type": 3, "Description": {"Value": "Important"}, "ProductID": ["20001"]}],
     }],
@@ -64,7 +65,8 @@ def test_msrc_customer_action_required_is_read():
     nov = {a.advisory_id: a for a in parse_cvrf(json.loads((FIX / "msrc_cvrf_2026_nov.json").read_text()), "msrc")}
     assert dec["CVE-2026-139934"].customer_action is True
     assert dec["CVE-2026-118743"].customer_action is False
-    assert nov["CVE-2026-109490"].customer_action is None
+    assert nov["CVE-2026-109490"].customer_action is False     # the live November value
+    assert nov["CVE-2026-105544"].customer_action is None      # no note: unknown
 
 
 # --------------------------------------------------------------------------- runner helpers

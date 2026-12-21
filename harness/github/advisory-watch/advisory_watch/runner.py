@@ -267,10 +267,14 @@ def run(
     if tracked_note:
         _log(tracked_note)
     state.data.pop("tracked", None)   # 3.3.0 kept it in the state file
+    # managed_by, scope and this run's --scope are in the hash (3.3.1 K4; 3.4.0 replaced the estate owner
+    # flag with --scope): a change in what this watch tracks reads the long history once, like a new component.
     manifest_hash = hashlib.sha256(json.dumps(
-        [{"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
-          "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
-          "channel": c.dotnet_channel, "keywords": c.keywords} for c in components],
+        {"run_scope": opts.scope, "components": [
+            {"id": c.id, "version": c.version, "vendors": c.vendors, "products": c.products, "patterns": c.product_patterns,
+             "kev": c.kev_product_patterns, "cpe": c.cpe, "packages": c.packages, "repos": c.github_repos,
+             "channel": c.dotnet_channel, "keywords": c.keywords, "managed_by": c.managed_by, "scope": c.scope}
+            for c in components]},
         sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
     def consider(feed_id: str, m: Match, feed_baseline: bool) -> str | None:
