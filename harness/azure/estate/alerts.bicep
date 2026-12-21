@@ -105,10 +105,6 @@ param activityExportName string = ''
 @description('Stem of this install (the resource group name without rg-, with harness in it), e.g. harness-app. Used in the rule names: alert-<installStem>-<suffix>.')
 param installStem string = 'harness'
 
-@description('caf: alert-<installStem>-w1-privileged-role-added, ... (every install since 3.2.0). legacy: the names from before 3.2.0, kept only until lib/names.sh drops RULE_NAMES.')
-@allowed([ 'legacy', 'caf' ])
-param ruleNameStyle string = 'caf'
-
 @description('The page action group (part core, step notify; setup.sh: AG_PAGE_NAME). Must exist.')
 param pageActionGroupName string
 @description('The notify action group (part core, step notify; setup.sh: AG_NOTIFY_NAME). Must exist.')
@@ -122,7 +118,6 @@ param tags object = {
   'managed-by': 'team'
 }
 
-var legacyNames = ruleNameStyle == 'legacy'
 var rulePrefix = 'alert-${installStem}'
 var starterKit = empty(onlyRules)
 
@@ -160,7 +155,6 @@ var pipelineList = string(pipelineCallerIds)
 
 var rules = [
   {
-    legacy: 'harness-w1-priv-role-added'
     suffix: 'w1-privileged-role-added'
     item: 'W-1'
     entra: true
@@ -201,7 +195,6 @@ AuditLogs
 ''', '__ROLES__', roleList), '__GROUPS__', groupList), '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-w2-sp-credential-added'
     suffix: 'w2-app-credential-added'
     item: 'W-2'
     entra: true
@@ -227,7 +220,6 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-w3-app-change-outside-pipeline'
     suffix: 'w3-app-changed-outside-pipeline'
     item: 'W-3'
     entra: false
@@ -256,7 +248,6 @@ AzureActivity
 ''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-n4-new-user-or-guest'
     suffix: 'n4-user-or-guest-added'
     item: 'N-4'
     entra: true
@@ -272,7 +263,6 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-n8-app-or-consent'
     suffix: 'n8-app-or-consent-added'
     item: 'N-8'
     entra: true
@@ -289,7 +279,6 @@ AuditLogs
 ''', '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-n5-role-assignment'
     suffix: 'n5-role-assigned'
     item: 'N-5 / N-8'
     entra: false
@@ -308,7 +297,6 @@ AzureActivity
 ''', '__FRESH__', fresh)
   }
   {
-    legacy: 'harness-n6-key-vault-access'
     suffix: 'n6-key-vault-access-changed'
     item: 'N-6'
     entra: false
@@ -328,7 +316,7 @@ AzureActivity
 ]
 
 resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules)) {
-  name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
+  name: '${rulePrefix}-${r.suffix}'
   location: location
   tags: tags
   properties: {
@@ -374,7 +362,6 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
 // still deploy them: setup.sh estate-alerts --rule w4b-entra-audit-log-silent,w4c-activity-log-silent
 var silentRules = [
   {
-    legacy: 'harness-w4b-audit-logs-silent'
     suffix: 'w4b-entra-audit-log-silent'
     item: 'W-4b'
     entra: true
@@ -383,7 +370,6 @@ var silentRules = [
     window: 'P2D'
   }
   {
-    legacy: 'harness-w4c-activity-log-silent'
     suffix: 'w4c-activity-log-silent'
     item: 'W-4c'
     entra: false
@@ -394,7 +380,7 @@ var silentRules = [
 ]
 
 resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules)) {
-  name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
+  name: '${rulePrefix}-${r.suffix}'
   location: location
   tags: tags
   properties: {
@@ -491,14 +477,14 @@ var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: 
 var tests = concat(prodTests, exposureTests)
 
 resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
-  name: legacyNames ? 'wt-harness-${t.name}' : 'webtest-${installStem}-${t.name}'
+  name: 'webtest-${installStem}-${t.name}'
   location: location
   kind: 'standard'
   tags: union(tags, {
     'hidden-link:${appInsightsId}': 'Resource'
   })
   properties: {
-    SyntheticMonitorId: legacyNames ? 'wt-harness-${t.name}' : 'webtest-${installStem}-${t.name}'
+    SyntheticMonitorId: 'webtest-${installStem}-${t.name}'
     Name: 'harness ${t.name}'
     Enabled: true
     Frequency: 300
@@ -530,7 +516,7 @@ resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if
 }]
 
 resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
-  name: legacyNames ? 'harness-webtest-${t.name}' : (t.page ? '${rulePrefix}-w5-site-down-${t.name}' : '${rulePrefix}-n3-exposed-${t.name}')
+  name: t.page ? '${rulePrefix}-w5-site-down-${t.name}' : '${rulePrefix}-n3-exposed-${t.name}'
   location: 'global'
   tags: tags
   properties: {

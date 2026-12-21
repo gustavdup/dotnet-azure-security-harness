@@ -38,9 +38,9 @@ def test_every_freshness_cutoff_is_longer_than_the_rule_period():
 
 # --------------------------------------------------------------------------- I14: W-4, W-4b, W-4c
 
-def _block(text, legacy):
-    i = text.index(f"legacy: '{legacy}'")
-    j = text.find("legacy: '", i + 1)
+def _block(text, suffix):
+    i = text.index(f"suffix: '{suffix}'")
+    j = text.find("suffix: '", i + 1)
     return text[i:j if j > 0 else len(text)]
 
 
@@ -92,7 +92,7 @@ def test_source_silent_rules():
     silent = text[text.index("var silentRules = ["):text.index("resource silentAlertRules")]
     res = text[text.index("resource silentAlertRules"):]
     res = res[:res.index("\n}]")]
-    b, c = _block(silent, "harness-w4b-audit-logs-silent"), _block(silent, "harness-w4c-activity-log-silent")
+    b, c = _block(silent, "w4b-entra-audit-log-silent"), _block(silent, "w4c-activity-log-silent")
     # 3.3.0 final (R3-20): the silence is a parameter (hours, 48 by default), the window the 2-day maximum.
     assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(${auditLogsSilentHours}h)" in b and "window: 'P2D'" in b
     assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(${activityLogSilentHours}h)" in c and "window: 'P2D'" in c
@@ -126,20 +126,20 @@ def test_w1_lists_the_privileged_roles_and_role_assignable_groups():
     for r in ("Domain Name Administrator", "External Identity Provider Administrator", "Partner Tier2 Support",
               "Helpdesk Administrator", "Password Administrator", "Directory Writers", "Global Administrator"):
         assert f"'{r}'" in roles
-    w1 = _block(text, "harness-w1-priv-role-added")
+    w1 = _block(text, "w1-privileged-role-added")
     assert '"Add member to group"' in w1 and "__GROUPS__" in w1 and "'__GROUPS__', groupList" in w1
 
 
 def test_w2_sees_a_federated_credential_on_an_application():
-    w2 = _block(ALERTS.read_text(), "harness-w2-sp-credential-added")
+    w2 = _block(ALERTS.read_text(), "w2-app-credential-added")
     # 3.3.0 final: the property name is confirmed (no VERIFY left on W-2); W-1's group field keeps one.
     assert 'has "FederatedIdentityCredentials"' in w2 and "VERIFY" not in w2 and "confirmed" in w2
-    w1 = _block(ALERTS.read_text(), "harness-w1-priv-role-added")
+    w1 = _block(ALERTS.read_text(), "w1-privileged-role-added")
     assert "VERIFY the\n    // property name Group.DisplayName" in w1 and "PIM activation)\" is a PIM service event" in w1
 
 
 def test_w3_sees_publish_profile_keys_and_functions():
-    w3 = _block(ALERTS.read_text(), "harness-w3-app-change-outside-pipeline")
+    w3 = _block(ALERTS.read_text(), "w3-app-changed-outside-pipeline")
     for op in ("MICROSOFT.WEB/SITES/PUBLISH/ACTION", "MICROSOFT.WEB/SITES/PUBLISHXML/ACTION", "MICROSOFT.WEB/SITES/HOST/LISTKEYS/ACTION",
                "MICROSOFT.WEB/SITES/FUNCTIONS/WRITE", "MICROSOFT.WEB/SITES/CONFIG/LIST/ACTION", "MICROSOFT.WEB/SITES/SLOTS/PUBLISH/ACTION"):
         assert f'"{op}"' in w3

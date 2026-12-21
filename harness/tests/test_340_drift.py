@@ -146,10 +146,10 @@ def _edit(sb, name_part, **fields):
 def test_an_edited_rule_is_refused_with_a_table_and_a_report(tmp_path):
     sb = T.Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
     assert sb.run(["github-alerts"])[0].returncode == 0
-    _edit(sb, "nightly-check-missed", enabled=False)
+    _edit(sb, "repo-nightly-missed", enabled=False)
     p, calls = sb.run(["plan", "github-alerts"])
     assert p.returncode == 3, p.stdout + p.stderr
-    assert re.search(r"^   alert-harness-nightly-check-missed\s+rule\s+enabled: true -> false$", p.stdout, re.M), p.stdout
+    assert re.search(r"^   alert-harness-repo-nightly-missed\s+rule\s+enabled: true -> false$", p.stdout, re.M), p.stdout
     assert "REFUSED:" in p.stdout and "--overwrite-drift" in p.stdout
     report = tmp_path / "drift-report-harness-github-alerts.html"
     assert report.exists() and str(report) in p.stdout and stat.S_IMODE(os.stat(report).st_mode) == 0o600
@@ -160,7 +160,7 @@ def test_an_edited_rule_is_refused_with_a_table_and_a_report(tmp_path):
 def test_overwrite_drift_proceeds_and_records_the_new_state(tmp_path):
     sb = T.Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
     assert sb.run(["github-alerts"])[0].returncode == 0
-    _edit(sb, "nightly-check-missed", enabled=False)
+    _edit(sb, "repo-nightly-missed", enabled=False)
     p, calls = sb.run(["github-alerts", "--overwrite-drift"])
     assert p.returncode == 0, p.stdout + p.stderr
     assert "--overwrite-drift: this run sets the 1 changed resource(s) back" in p.stdout

@@ -636,7 +636,7 @@ def test_harness_row_rules_keep_their_filters():
         return re.search(rf"suffix: '{suffix}'.*?query: '(.*?)'\n", text, re.S).group(1)
     verdict = query("main-verdict-failed")
     assert 'RecordType == "check"' in verdict and '(isempty(event) or event == "push")' in verdict
-    for name in ("advisory-watch-missed", "nightly-check-missed"):
+    for name in ("repo-watch-missed", "repo-nightly-missed"):
         q = query(name)
         assert 'RecordType == "check"' in q and "by repo = tolower(repo)" in q
     opened = query("finding-opened")

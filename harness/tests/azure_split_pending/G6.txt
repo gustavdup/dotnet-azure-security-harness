@@ -1,3 +1,0 @@
-# Pending for G6 (split from G0 commit 2: dispatcher, lib/ split, removed flags, D1 names). Strict xfail:
-# G6 deletes a line when it ports or deletes the test.
-# Added by G0 commit 3 (no fallback to the 3.3.1 flow).

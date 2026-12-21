@@ -403,7 +403,7 @@ def test_teardown_github_also_removes_the_331_dashboards_by_exact_name(tmp_path)
 
 def test_selection_is_by_tag_or_exact_name_never_a_prefix_or_another_install(tmp_path):
     other = [res("alert-harness-api-latency", "Microsoft.Insights/metricAlerts", None, install=""),
-             res("alert-harness-nightly-check-missed-copy", T_RULE, None, install=""),
+             res("alert-harness-repo-nightly-missed-copy", T_RULE, None, install=""),
              res("alert-harness-w6-exploited-vulnerability", T_RULE, "github", install="harness-two")]   # another install's tag
     st = install_state(untagged=[])
     st["resources"] = [r for r in st["resources"] if r["name"] != "alert-harness-w6-exploited-vulnerability"] + other
@@ -415,7 +415,7 @@ def test_selection_is_by_tag_or_exact_name_never_a_prefix_or_another_install(tmp
     assert p.returncode == 0, p.stdout + p.stderr
     d = deleted_ids(calls)
     assert "/alert-harness-main-verdict-failed" in d
-    for kept in ("alert-harness-api-latency", "alert-harness-nightly-check-missed-copy", "alert-harness-w6-exploited-vulnerability"):
+    for kept in ("alert-harness-api-latency", "alert-harness-repo-nightly-missed-copy", "alert-harness-w6-exploited-vulnerability"):
         assert kept in g.names(), kept
     assert "another install" in p.stdout and "not the harness's" in p.stdout
 

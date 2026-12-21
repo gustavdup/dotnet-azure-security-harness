@@ -114,10 +114,9 @@ def _unbuilt():
 
 
 def test_an_unbuilt_step_stops_and_changes_nothing(tmp_path):
-    todo = _unbuilt()
-    if not todo:
-        pytest.skip("every step is built")
-    p, calls = run(tmp_path, [todo[0]])
+    """Every step is built in 3.4.0, so the sandbox makes one unbuilt: its file defines no apply."""
+    assert _unbuilt() == [], _unbuilt()
+    p, calls = run(tmp_path, ["notify"], steps={"notify.sh": 'step_notify_plan() { say "PLAN notify"; }\n'})
     assert p.returncode == 1 and "not built yet" in p.stderr, p.stderr
     assert writes(calls) == []
 
@@ -239,14 +238,16 @@ def test_a_failing_apply_stops_the_run(tmp_path):
 
 def test_all_with_some_steps_unbuilt_stops_and_lists_them(tmp_path):
     """No fallback to the 3.3.1 flow: all needs every step of run_order built."""
-    p, calls = run(tmp_path, ["--dry-run"], steps=fake_steps(["core"]))
+    steps = fake_steps(["core"])
+    steps["notify.sh"] = 'step_notify_plan() { say "PLAN notify"; }\n'   # no apply: not built
+    p, calls = run(tmp_path, ["--dry-run"], steps=steps)
     assert p.returncode == 1 and "not built yet" in p.stderr and "notify" in p.stderr, p.stderr
     assert writes(calls) == [] and "PLAN" not in p.stdout
 
 
 def test_a_need_without_a_deployment_and_no_installed_function_stops(tmp_path):
     """estate-logs has no deployment: a step that needs it cannot run until step_estate_logs_installed exists."""
-    steps = fake_steps(["estate-alerts"])
+    steps = fake_steps(["estate-alerts", "estate-logs"])   # the fake estate-logs defines no _installed
     p, _ = run(tmp_path, ["estate-alerts", "--dry-run"], steps=steps)
     assert p.returncode == 1 and "no deployment and no step_estate_logs_installed" in p.stderr, p.stdout + p.stderr
 

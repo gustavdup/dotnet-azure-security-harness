@@ -275,7 +275,7 @@ def main(argv: list[str]) -> int:
             print("   " + line)
         for line in changed:
             print("   " + line)
-        print(f"   {len(changed)} change(s) that a migration must not make, {len(info)} expected change(s).")
+        print(f"   {len(changed)} change(s) to ids, credentials or contacts, {len(info)} expected change(s).")
         return 1 if changed else 0
     cmds = {"doctor": doctor_verdict, "access-save": access_save, "access-diff": access_diff, "teardown-select": teardown_select}
     if argv and argv[0] in cmds:
