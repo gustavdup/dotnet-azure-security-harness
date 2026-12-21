@@ -1,0 +1,3715 @@
+<!DOCTYPE html>
+<!-- Source of harness/setup-guide/index.html. Edit this file, guide.css, guide.js or
+     harness/azure/setup-questions.json, then run: python3 harness/setup-guide/build.py
+     (the page does not name the harness version, so a release bump does not change it) -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-he2+mgg25XSB4mnZEAEdDtmOuhIVh6M4v2NlR3Z9x9k=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security harness: Azure setup guide</title>
+<style>
+/* Style of the local setup guide. build.py inlines this file into index.html. */
+:root {
+  --ink: #1d2433;
+  --muted: #5b6475;
+  --line: #e3e6ec;
+  --paper: #ffffff;
+  --wash: #f6f7f9;
+  --accent: #2f5bd3;
+  --accent-wash: #eaf0ff;
+  --good: #1f7a4d;
+  --good-wash: #e6f4ec;
+  --warn: #9a5b00;
+  --warn-wash: #fff4e0;
+  --bad: #b3261e;
+  --bad-wash: #fdecea;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html { font-size: 16px; }
+body {
+  margin: 0;
+  font-family: var(--sans);
+  color: var(--ink);
+  background: var(--wash);
+  line-height: 1.55;
+}
+a { color: var(--accent); }
+code, pre, .cmd, .cmdbox { font-family: var(--mono); font-size: 0.86rem; }
+.layout {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  min-height: 100vh;
+}
+nav.steps {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 28px 18px;
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+}
+nav.steps h1 { font-size: 1.05rem; margin: 0 0 4px; letter-spacing: 0.01em; }
+nav.steps .sub { color: var(--muted); font-size: 0.85rem; margin: 0 0 18px; }
+.progressbar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 6px 0 4px; }
+.progressbar span { display: block; height: 100%; width: 0; background: var(--good); transition: width 0.3s; }
+.progresstext { font-size: 0.8rem; color: var(--muted); margin-bottom: 16px; }
+nav.steps ol { list-style: none; margin: 0; padding: 0; }
+nav.steps li a {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+nav.steps li a:hover { background: var(--wash); }
+nav.steps li a.current { background: var(--accent-wash); }
+.dot {
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--paper);
+}
+.st-done .dot { background: var(--good); border-color: var(--good); color: #fff; }
+.st-running .dot, .st-explaining .dot { border-color: var(--accent); color: var(--accent); }
+.st-waiting-for-yes .dot { border-color: var(--warn); color: var(--warn); background: var(--warn-wash); }
+.st-failed .dot { border-color: var(--bad); color: #fff; background: var(--bad); }
+.st-skipped .dot { border-style: dashed; }
+nav .optional { color: var(--muted); font-size: 0.75rem; }
+main { padding: 32px 40px 80px; max-width: 980px; }
+.live {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: -32px -40px 24px;
+  padding: 12px 40px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-wash);
+  font-size: 0.93rem;
+}
+.live.on { display: block; }
+.live.waiting { background: var(--warn-wash); }
+.live.failed { background: var(--bad-wash); }
+.live strong { margin-right: 6px; }
+.live .when { color: var(--muted); font-size: 0.8rem; margin-left: 8px; }
+section.card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 24px 28px;
+  margin: 0 0 22px;
+}
+section.card h2 { margin: 0 0 6px; font-size: 1.3rem; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+section.card h3 { font-size: 1rem; margin: 22px 0 8px; }
+.num { color: var(--muted); font-weight: 500; }
+.badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.badge.state { text-transform: none; letter-spacing: 0; }
+.badge.st-done { background: var(--good-wash); color: var(--good); border-color: transparent; }
+.badge.st-running, .badge.st-explaining { background: var(--accent-wash); color: var(--accent); border-color: transparent; }
+.badge.st-waiting-for-yes { background: var(--warn-wash); color: var(--warn); border-color: transparent; }
+.badge.st-failed { background: var(--bad-wash); color: var(--bad); border-color: transparent; }
+.lead { font-size: 1.02rem; margin: 6px 0; }
+.why { color: var(--muted); margin: 4px 0 0; }
+.meta { display: grid; grid-template-columns: 140px 1fr; gap: 4px 14px; font-size: 0.9rem; margin: 14px 0 0; }
+.meta dt { color: var(--muted); }
+.meta dd { margin: 0; }
+.field { margin: 14px 0; }
+.field label { display: block; font-weight: 600; font-size: 0.93rem; margin-bottom: 4px; }
+.field .key { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.field input[type=text], .field select {
+  width: 100%;
+  max-width: 560px;
+  padding: 9px 11px;
+  border: 1px solid #c9ced8;
+  border-radius: 8px;
+  font: inherit;
+  background: var(--paper);
+}
+.field input:focus, .field select:focus { outline: 2px solid var(--accent-wash); border-color: var(--accent); }
+.field input.invalid { border-color: var(--bad); background: var(--bad-wash); }
+.field .help { font-size: 0.85rem; color: var(--muted); margin-top: 4px; white-space: pre-line; }
+.field .err { font-size: 0.85rem; color: var(--bad); margin-top: 4px; }
+.radio { display: flex; gap: 16px; flex-wrap: wrap; }
+.radio label { font-weight: 400; display: inline-flex; gap: 6px; align-items: center; }
+.secret, .warnbox {
+  border-left: 3px solid var(--warn);
+  background: var(--warn-wash);
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+.warnbox { margin: 14px 0; }
+details.more { margin: 12px 0; }
+details.more summary { cursor: pointer; color: var(--accent); font-size: 0.92rem; }
+.tabs { display: flex; gap: 4px; margin: 20px 0 0; border-bottom: 1px solid var(--line); }
+.tabs button {
+  font: inherit;
+  font-size: 0.92rem;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: none;
+  cursor: pointer;
+  color: var(--muted);
+}
+.tabs button[aria-selected=true] { background: var(--paper); border-color: var(--line); color: var(--ink); margin-bottom: -1px; font-weight: 600; }
+.tabpanel { border: 1px solid var(--line); border-top: none; padding: 16px 18px; border-radius: 0 0 10px 10px; }
+.tabpanel[hidden] { display: none; }
+.cmdbox {
+  position: relative;
+  background: #0f1729;
+  color: #e6ebf5;
+  border-radius: 8px;
+  padding: 12px 84px 12px 14px;
+  margin: 8px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cmdbox .label { display: block; color: #8b97b0; font-family: var(--sans); font-size: 0.75rem; margin-bottom: 2px; }
+button.copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font: inherit;
+  font-family: var(--sans);
+  font-size: 0.75rem;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #3a4666;
+  background: #1c2742;
+  color: #e6ebf5;
+  cursor: pointer;
+}
+button.copy.ok { background: var(--good); border-color: var(--good); }
+button.primary, button.secondary {
+  font: inherit;
+  font-size: 0.92rem;
+  padding: 9px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--accent);
+}
+button.primary { background: var(--accent); color: #fff; }
+button.secondary { background: var(--paper); color: var(--accent); }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.check { display: inline-flex; gap: 8px; align-items: center; font-size: 0.92rem; }
+.note { font-size: 0.88rem; color: var(--muted); }
+ul.plain { padding-left: 20px; margin: 6px 0; }
+ul.plain li { margin: 3px 0; }
+.findout { border-left: 3px solid var(--accent); background: var(--accent-wash); padding: 10px 16px; border-radius: 6px; margin: 12px 0; }
+.findout h4 { margin: 4px 0; font-size: 0.95rem; }
+.errors { color: var(--bad); font-size: 0.9rem; }
+.log { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); max-height: 160px; overflow-y: auto; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  nav.steps { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
+  main { padding: 20px; }
+  .live { margin: -20px -20px 20px; padding: 12px 20px; }
+}
+@media print {
+  nav.steps, .tabs, button { display: none; }
+  .tabpanel[hidden] { display: block; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="steps" aria-label="Setup steps">
+  <h1>Azure setup guide</h1>
+  <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
+  <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
+  <div class="progresstext" id="progress-text">0 of 7 steps done</div>
+  <ol>
+    <li><a href="#start" data-nav="start"><span class="dot">0</span>Before you start</a></li>
+    <li><a href="#step-core" data-nav="core"><span class="dot">1</span>Core: results pipeline and GitHub connection</a></li>
+    <li><a href="#step-notify" data-nav="notify"><span class="dot">2</span>Who gets alerts</a></li>
+    <li><a href="#step-estate-logs" data-nav="estate-logs"><span class="dot">3</span>Azure and Entra logs into the workspace</a></li>
+    <li><a href="#step-github-alerts" data-nav="github-alerts"><span class="dot">4</span>Harness alert rules</a></li>
+    <li><a href="#step-github-dashboards" data-nav="github-dashboards"><span class="dot">5</span>GitHub dashboards</a></li>
+    <li><a href="#step-estate-alerts" data-nav="estate-alerts"><span class="dot">6</span>Azure and Entra alert rules (starter kit)</a></li>
+    <li><a href="#step-estate-dashboard" data-nav="estate-dashboard"><span class="dot">7</span>Azure and Entra dashboard</a></li>
+    <li><a href="#step-estate-vpn" data-nav="estate-vpn"><span class="dot">8</span>VPN sign-in alerts (optional) <span class="optional">optional</span></a></li>
+    <li><a href="#step-core-reader" data-nav="core-reader"><span class="dot">9</span>Read-only identity for the estate jobs (optional, core part) <span class="optional">optional</span></a></li>
+    <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
+    <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
+  </ol>
+</nav>
+<main>
+<div class="live" id="live" role="status" aria-live="polite"></div>
+
+<section class="card" id="start">
+  <h2><span class="num">0</span> Before you start</h2>
+  <p class="lead">This guide sets up the harness's alerting and dashboards in Azure, one step at a time.
+  Each step says what it does, why, and which rights it needs. For every step you choose a path:</p>
+  <ul class="plain">
+    <li><strong>I do it myself:</strong> copy the exact commands (or follow the portal steps) and run them in your own terminal.</li>
+    <li><strong>Let Claude do it:</strong> type one line in Claude Code in this repo. Claude explains the step, shows the plan,
+      and changes nothing until you say yes in the chat. This page then follows along live.</li>
+  </ul>
+
+  <h3>1. Tools and sign-in (preflight)</h3>
+  <p>You sign in yourself. Nobody, Claude included, ever needs your password or a token.</p>
+  <div class="cmdbox"><span class="label">In a terminal at the root of the harness repo</span>az login
+gh auth login
+harness/azure/setup.sh doctor</div>
+  <p class="note"><code>doctor</code> only reads. It checks the tools, your sign-in, the subscription, the resource
+  providers and which steps your account has the rights to run. Fix what it reports before step 1.</p>
+  <div class="cmdbox"><span class="label">Record your rights now, so you can see later what was added for the setup</span>harness/azure/setup.sh access snapshot</div>
+
+  <div class="warnbox" id="pages-note"><strong>Expect pages while you set up.</strong> Alert rule W-4 pages the
+  on-call person (SMS or voice) whenever alert rules, action groups, data collection rules, tables, Logic Apps or
+  diagnostic settings are written, and the harness's own steps write them too. Steps that do this are marked
+  "Pages the on-call person". Tell whoever is on call before you start.</div>
+
+  <h3>2. Your answers</h3>
+  <p>Fill in the settings below and in each step. Every field is checked as you type, with the same rules
+  <code>setup.sh</code> uses. Contact details stay in this browser tab only, unless you tick the box.</p>
+<div class="field"><label for="f-SUBSCRIPTION_ID">Subscription id<span class="key">SUBSCRIPTION_ID</span></label><input type="text" id="f-SUBSCRIPTION_ID" data-key="SUBSCRIPTION_ID" value="" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" autocomplete="off"><div class="help">The current az subscription is offered; with --yes it must be set here.</div><div class="err" id="err-SUBSCRIPTION_ID"></div></div>
+<div class="field"><label for="f-LOCATION">Region for the new resource group (all resources)<span class="key">LOCATION</span></label><input type="text" id="f-LOCATION" data-key="LOCATION" value="eastus" placeholder="eastus" spellcheck="false" autocomplete="off"><div class="help">Asked only when the resource group does not exist yet.</div><div class="err" id="err-LOCATION"></div></div>
+<div class="field"><label for="f-RESOURCE_GROUP">Resource group (created if missing; every other name is derived from it)<span class="key">RESOURCE_GROUP</span></label><input type="text" id="f-RESOURCE_GROUP" data-key="RESOURCE_GROUP" value="rg-harness" placeholder="rg-harness" spellcheck="false" autocomplete="off"><div class="err" id="err-RESOURCE_GROUP"></div></div>
+<div class="field"><label for="f-USES_FORTIGATE">Does the team run a FortiGate firewall or VPN?<span class="key">USES_FORTIGATE</span></label><select id="f-USES_FORTIGATE" data-key="USES_FORTIGATE" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="help">Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.</div><div class="err" id="err-USES_FORTIGATE"></div></div>
+<div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_OWNER">Who patches the FortiGate (team or person, as the advisory watch should name them)<span class="key">FORTIGATE_OWNER</span></label><input type="text" id="f-FORTIGATE_OWNER" data-key="FORTIGATE_OWNER" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.</div><div class="err" id="err-FORTIGATE_OWNER"></div></div>
+<div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIOS_VERSION">Installed FortiOS version (optional; for example 7.4.5)<span class="key">FORTIOS_VERSION</span></label><input type="text" id="f-FORTIOS_VERSION" data-key="FORTIOS_VERSION" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">FortiGate GUI: Dashboard &gt; Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.</div><div class="err" id="err-FORTIOS_VERSION"></div></div>
+<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-WORKSPACE_MODE">new: create the group and workspace; existing: use WORKSPACE_ID<span class="key">WORKSPACE_MODE</span></label><select id="f-WORKSPACE_MODE" data-key="WORKSPACE_MODE" autocomplete="off"><option value="new" selected>new</option><option value="existing">existing</option></select><div class="err" id="err-WORKSPACE_MODE"></div></div><div class="field"><label for="f-WORKSPACE_ID">Existing workspace resource id<span class="key">WORKSPACE_ID</span></label><input type="text" id="f-WORKSPACE_ID" data-key="WORKSPACE_ID" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-WORKSPACE_ID"></div></div><div class="field"><label for="f-ESTATE_PARTS">Install the Azure and Entra starter rules and dashboard with `all` (all), or skip them (none)<span class="key">ESTATE_PARTS</span></label><select id="f-ESTATE_PARTS" data-key="ESTATE_PARTS" autocomplete="off"><option value="all" selected>all</option><option value="none">none</option></select><div class="help">none skips only estate-alerts and estate-dashboard (another team owns those). estate-logs still runs: it has its own switches (ACTIVITY_LOG_EXPORT, ENTRA_EXPORT) and W-4 needs the Activity Log in the workspace.</div><div class="err" id="err-ESTATE_PARTS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_STORAGE_ACCOUNT">Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)<span class="key">FORTIGATE_BACKUP_STORAGE_ACCOUNT</span></label><input type="text" id="f-FORTIGATE_BACKUP_STORAGE_ACCOUNT" data-key="FORTIGATE_BACKUP_STORAGE_ACCOUNT" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric &gt; Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager&#x27;s scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step core-reader).</div><div class="err" id="err-FORTIGATE_BACKUP_STORAGE_ACCOUNT"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_CONTAINER">Blob container of the FortiGate backups<span class="key">FORTIGATE_BACKUP_CONTAINER</span></label><input type="text" id="f-FORTIGATE_BACKUP_CONTAINER" data-key="FORTIGATE_BACKUP_CONTAINER" value="fortigate-backups" placeholder="fortigate-backups" spellcheck="false" autocomplete="off"><div class="err" id="err-FORTIGATE_BACKUP_CONTAINER"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-FORTIGATE_BACKUP_PREFIX">Blob prefix (folder) of the backups inside the container (empty: the container root)<span class="key">FORTIGATE_BACKUP_PREFIX</span></label><input type="text" id="f-FORTIGATE_BACKUP_PREFIX" data-key="FORTIGATE_BACKUP_PREFIX" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-FORTIGATE_BACKUP_PREFIX"></div></div></details>
+
+
+  <h3>3. Things you may need to find out first</h3>
+  <div class="findout" id="findout-vpn">
+    <h4>How do VPN users sign in?</h4>
+    <p>This decides where VPN sign-ins are read from (the VPN log source setting). It can be changed later:
+    run the VPN step again with the new value.</p>
+    <ul class="plain">
+      <li>In the Microsoft Entra admin center, look under Enterprise applications for a FortiGate SSL VPN
+        (or similar) application with recent sign-ins. If there is one, VPN users sign in through Entra (SAML).</li>
+      <li>On the FortiGate, look in the SAML or single sign-on settings under User and Authentication. A SAML
+        server pointing at login.microsoftonline.com means Entra. Local, LDAP or RADIUS users mean the FortiGate
+        logs the sign-ins itself (use a FortiGate log source).</li>
+      <li>Not sure: leave the setting at none. Nothing is deployed for VPN until it is set.</li>
+    </ul>
+    <h4>Does the tenant have Entra ID P1 or P2?</h4>
+    <ul class="plain">
+      <li>In the Microsoft Entra admin center, the Overview page shows the license (Free, P1 or P2).</li>
+      <li>Or, signed in with <code>az login</code>, list the tenant's licences and look for AAD_PREMIUM (P1) or AAD_PREMIUM_P2:</li>
+    </ul>
+    <div class="cmdbox"><span class="label">Read only</span>az rest --method get --url https://graph.microsoft.com/v1.0/subscribedSkus --query "value[].skuPartNumber" -o tsv</div>
+    <p class="note">Sign-in logs from Entra need P1 or P2. Without it, use a FortiGate log source. A FortiGate
+    source sends syslog to a small Linux forwarder and lands in the Syslog table; the CommonSecurityLog table is
+    only used when Microsoft Sentinel is already on the workspace.</p>
+    <h4>Which FortiOS version does the firewall run?</h4>
+    <ul class="plain">
+      <li>In the FortiGate web interface, the Dashboard (Status) page shows it in the System Information
+        widget as the firmware version, for example v7.4.4.</li>
+      <li>Or in the FortiGate CLI: <code>get system status</code> (the first line names the version).</li>
+      <li>Not known yet: leave it empty. The advisory watch then matches every FortiOS advisory until it is set.</li>
+    </ul>
+    <h4>Scheduled FortiGate configuration backups (for the nightly configuration diff, EST-04)</h4>
+    <ul class="plain">
+      <li>EST-04 compares the two newest configuration backups in an Azure Storage container every night.
+        FortiOS cannot write to Azure Storage itself: schedule a backup on the FortiGate (an automation stitch
+        with a schedule trigger, or FortiManager's scheduled backups) to a host that copies the file into the
+        container, for example with azcopy.</li>
+      <li>Leave the storage account empty to keep EST-04 off; set it later and paste the new settings.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="card" id="step-core">
+  <h2><span class="num">1</span> Core: results pipeline and GitHub connection <span class="badge">Core</span><span class="badge state" id="state-core">not started</span></h2>
+  <p class="lead">Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.</p>
+  <p class="why">Every harness job writes its results to this table through this data collection rule; GitHub signs in with this identity (no secret). Without it nothing reaches Azure.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>core</code></dd><dt>Rights needed</dt><dd>Owner on the resource group (Contributor on the subscription if the group is new); GitHub repo admin</dd><dt>Do first</dt><dd>nothing</dd><dt>Tools</dt><dd>az, gh</dd></dl>
+  <div class="warnbox" data-pages="core"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it.</div>
+  <h3>Settings for this step</h3><div class="field"><label for="f-GITHUB_REPO">GitHub repository (owner/name)<span class="key">GITHUB_REPO</span></label><input type="text" id="f-GITHUB_REPO" data-key="GITHUB_REPO" value="" placeholder="your-org/your-repo" spellcheck="false" autocomplete="off"><div class="help">Offered: the repo gh sees in this folder.</div><div class="err" id="err-GITHUB_REPO"></div></div>
+<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-RETENTION_DAYS">Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)<span class="key">RETENTION_DAYS</span></label><input type="text" id="f-RETENTION_DAYS" data-key="RETENTION_DAYS" value="30" placeholder="30" spellcheck="false" autocomplete="off"><div class="err" id="err-RETENTION_DAYS"></div></div><div class="field"><label for="f-HARNESS_TABLE_RETENTION_DAYS">Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)<span class="key">HARNESS_TABLE_RETENTION_DAYS</span></label><input type="text" id="f-HARNESS_TABLE_RETENTION_DAYS" data-key="HARNESS_TABLE_RETENTION_DAYS" value="365" placeholder="365" spellcheck="false" autocomplete="off"><div class="help">Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history.</div><div class="err" id="err-HARNESS_TABLE_RETENTION_DAYS"></div></div><div class="field"><label for="f-DAILY_WATCH_REPOS">Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)<span class="key">DAILY_WATCH_REPOS</span></label><input type="text" id="f-DAILY_WATCH_REPOS" data-key="DAILY_WATCH_REPOS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-DAILY_WATCH_REPOS"></div></div><div class="field"><label for="f-GITHUB_ENVIRONMENT">GitHub environment the harness jobs use<span class="key">GITHUB_ENVIRONMENT</span></label><input type="text" id="f-GITHUB_ENVIRONMENT" data-key="GITHUB_ENVIRONMENT" value="harness-main" placeholder="harness-main" spellcheck="false" autocomplete="off"><div class="err" id="err-GITHUB_ENVIRONMENT"></div></div></details>
+  <div class="tabs" role="tablist" data-step="core">
+    <button type="button" role="tab" data-path="self" aria-controls="self-core">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-core">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-core"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the resource group and workspace (portal: Resource groups &gt; Create; Log Analytics workspaces &gt; Create).<div class="cmdbox" data-fill="az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;">az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;</div></li><li>Create the identity GitHub signs in with and its federated credential for the repo&#x27;s harness-main environment.<div class="cmdbox" data-fill="az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github">az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github</div></li><li>Deploy the results table and data collection rule.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json</div></li><li>Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings &gt; Secrets and variables &gt; Actions &gt; Variables).<div class="cmdbox" data-fill="gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;">gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-core" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group (Contributor on the subscription if the group is new); GitHub repo admin. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="core"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-notify">
+  <h2><span class="num">2</span> Who gets alerts <span class="badge">Core</span><span class="badge state" id="state-notify">not started</span></h2>
+  <p class="lead">Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.</p>
+  <p class="why">Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>notify</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; Owner on the subscription only with ESCALATION=yes</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
+  <div class="warnbox" data-pages="notify"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.</div><div class="warnbox" data-email-confirm="notify"><strong>E-mail receivers must confirm.</strong> Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers.</div>
+  <h3>Settings for this step</h3><div class="field"><label for="f-EMAILS">Alert e-mail addresses, comma separated (all three action groups)<span class="key">EMAILS</span></label><input type="text" id="f-EMAILS" data-key="EMAILS" value="" placeholder="security-owner@example.invalid" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.</div><div class="err" id="err-EMAILS"></div></div>
+<div class="field"><label for="f-PAGE_SMS">On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)<span class="key">PAGE_SMS</span></label><input type="text" id="f-PAGE_SMS" data-key="PAGE_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.</div><div class="err" id="err-PAGE_SMS"></div></div>
+<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PAGE_VOICE">On-call voice numbers (same format)<span class="key">PAGE_VOICE</span></label><input type="text" id="f-PAGE_VOICE" data-key="PAGE_VOICE" value="" placeholder="empty: the same as PAGE_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-PAGE_VOICE"></div></div><div class="field"><label for="f-BACKUP_SMS">Backup SMS numbers (paged by the escalation only)<span class="key">BACKUP_SMS</span></label><input type="text" id="f-BACKUP_SMS" data-key="BACKUP_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_SMS"></div></div><div class="field"><label for="f-BACKUP_VOICE">Backup voice numbers<span class="key">BACKUP_VOICE</span></label><input type="text" id="f-BACKUP_VOICE" data-key="BACKUP_VOICE" value="" placeholder="empty: the same as BACKUP_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_VOICE"></div></div><div class="field"><label for="f-USE_TEAMS">Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)<span class="key">USE_TEAMS</span></label><select id="f-USE_TEAMS" data-key="USE_TEAMS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-USE_TEAMS"></div></div><div class="field"><label for="f-ESCALATION">Deploy the escalation Logic App (page the backup when nobody acknowledges)<span class="key">ESCALATION</span></label><select id="f-ESCALATION" data-key="ESCALATION" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ESCALATION"></div></div><div class="field"><label for="f-ESCALATION_WAIT_MINUTES">Minutes to wait for an acknowledgement<span class="key">ESCALATION_WAIT_MINUTES</span></label><input type="text" id="f-ESCALATION_WAIT_MINUTES" data-key="ESCALATION_WAIT_MINUTES" value="15" placeholder="15" spellcheck="false" autocomplete="off"><div class="err" id="err-ESCALATION_WAIT_MINUTES"></div></div></details>
+<div class="field secret"><strong>TEAMS_WEBHOOK_URL</strong> (<code>TEAMS_WEBHOOK_URL</code>) is a secret. This page has no field for it and setup.env never holds it. Set it in your own shell just before you run the step, without it landing in your shell history:<div class="cmdbox">read -rs TEAMS_WEBHOOK_URL &amp;&amp; export TEAMS_WEBHOOK_URL</div>A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.</div>
+  <div class="tabs" role="tablist" data-step="notify">
+    <button type="button" role="tab" data-path="self" aria-controls="self-notify">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-notify">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-notify"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan notify</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh notify</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the action groups and Logic Apps. Each new e-mail receiver must enter Azure&#x27;s confirmation code within 30 minutes.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-notify" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup notify</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group; Owner on the subscription only with ESCALATION=yes. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="notify" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="notify"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-estate-logs">
+  <h2><span class="num">3</span> Azure and Entra logs into the workspace <span class="badge">Azure and Entra, yours after install</span><span class="badge state" id="state-estate-logs">not started</span></h2>
+  <p class="lead">Exports the subscription Activity Log and the Entra audit log to the workspace (one time).</p>
+  <p class="why">The Azure and Entra alert rules and W-4 read the Activity Log and the Entra audit log from the workspace; they are not there unless exported.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>estate-logs</code></dd><dt>Rights needed</dt><dd>Monitoring Contributor or Owner on the subscription; Entra Security Administrator</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
+  <div class="warnbox" data-pages="estate-logs"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it. Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription&#x27;s diagnostic settings, so Owner on the group is enough there).</div>
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-HARNESS_ACTIVITY_RETENTION_DAYS">AzureActivity retention in days (empty: the workspace default)<span class="key">HARNESS_ACTIVITY_RETENTION_DAYS</span></label><input type="text" id="f-HARNESS_ACTIVITY_RETENTION_DAYS" data-key="HARNESS_ACTIVITY_RETENTION_DAYS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-HARNESS_ACTIVITY_RETENTION_DAYS"></div></div><div class="field"><label for="f-ACTIVITY_LOG_EXPORT">Export the subscription Activity Log to the workspace<span class="key">ACTIVITY_LOG_EXPORT</span></label><select id="f-ACTIVITY_LOG_EXPORT" data-key="ACTIVITY_LOG_EXPORT" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-ACTIVITY_LOG_EXPORT"></div></div><div class="field"><label for="f-ENTRA_EXPORT">Export Entra audit logs (needs Security Administrator or Global Administrator)<span class="key">ENTRA_EXPORT</span></label><select id="f-ENTRA_EXPORT" data-key="ENTRA_EXPORT" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="help">AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created.</div><div class="err" id="err-ENTRA_EXPORT"></div></div><div class="field"><label for="f-ENTRA_SIGNIN_LOGS">Also export SignInLogs (needs Entra ID P1 or P2, more ingestion cost)<span class="key">ENTRA_SIGNIN_LOGS</span></label><select id="f-ENTRA_SIGNIN_LOGS" data-key="ENTRA_SIGNIN_LOGS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ENTRA_SIGNIN_LOGS"></div></div></details>
+  <div class="tabs" role="tablist" data-step="estate-logs">
+    <button type="button" role="tab" data-path="self" aria-controls="self-estate-logs">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-logs">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-logs"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-logs</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-logs</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Export the subscription Activity Log to the workspace (portal: Monitor &gt; Activity log &gt; Export Activity Logs).<div class="cmdbox" data-fill="az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep">az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep</div></li><li>Export the Entra audit log to the workspace (Entra admin center &gt; Monitoring &gt; Diagnostic settings; needs Security Administrator).</li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-logs" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-logs</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Monitoring Contributor or Owner on the subscription; Entra Security Administrator. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-logs" data-roles="[{&quot;role&quot;: &quot;Monitoring Contributor&quot;, &quot;scope&quot;: &quot;subscription&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="estate-logs"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-github-alerts">
+  <h2><span class="num">4</span> Harness alert rules <span class="badge">GitHub part, upgraded with the harness</span><span class="badge state" id="state-github-alerts">not started</span></h2>
+  <p class="lead">The alert rules on the harness&#x27;s own rows (missed runs, failed verdicts, findings, overdue items) and W-4 (monitoring changed). Redeployed by every upgrade.</p>
+  <p class="why">These rules page or notify when a harness job stops reporting, the main branch fails, a finding opens or an item is overdue, and W-4 when monitoring is changed.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>github-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection, Who gets alerts</dd><dt>Tools</dt><dd>az, gh</dd></dl>
+  <div class="warnbox" data-pages="github-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-FREQUENCY_MINUTES">Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)<span class="key">FREQUENCY_MINUTES</span></label><select id="f-FREQUENCY_MINUTES" data-key="FREQUENCY_MINUTES" autocomplete="off"><option value="5">5</option><option value="10">10</option><option value="15" selected>15</option></select><div class="help">15 means an alert can arrive up to 15 minutes later.</div><div class="err" id="err-FREQUENCY_MINUTES"></div></div><div class="field"><label for="f-MISSED_RUN_RULES">Turn on the missed-run rules now (they fire once until GitHub sends its first rows)<span class="key">MISSED_RUN_RULES</span></label><select id="f-MISSED_RUN_RULES" data-key="MISSED_RUN_RULES" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-MISSED_RUN_RULES"></div></div><div class="field"><label for="f-SECURITY_ALERT_RULES">Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)<span class="key">SECURITY_ALERT_RULES</span></label><select id="f-SECURITY_ALERT_RULES" data-key="SECURITY_ALERT_RULES" autocomplete="off"><option value="yes" selected>yes</option><option value="no">no</option></select><div class="err" id="err-SECURITY_ALERT_RULES"></div></div></details>
+  <div class="tabs" role="tablist" data-step="github-alerts">
+    <button type="button" role="tab" data-path="self" aria-controls="self-github-alerts">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-github-alerts">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-github-alerts"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the harness alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-github-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="github-alerts"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-github-dashboards">
+  <h2><span class="num">5</span> GitHub dashboards <span class="badge">GitHub part, upgraded with the harness</span><span class="badge state" id="state-github-dashboards">not started</span></h2>
+  <p class="lead">The dashboards Action needed, Harness health and Pull requests and Actions. Redeployed by every upgrade.</p>
+  <p class="why">One place to see what needs action, whether the harness itself is healthy, and how pull requests and Actions runs go.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>github-dashboards</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group; Microsoft.Dashboard registered</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
+  
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-DASHBOARD_NAME">Start of the dashboard resource names (2 to 16 characters)<span class="key">DASHBOARD_NAME</span></label><input type="text" id="f-DASHBOARD_NAME" data-key="DASHBOARD_NAME" value="security-harness" placeholder="security-harness" spellcheck="false" autocomplete="off"><div class="help">Dashboards: &lt;name&gt;-action-needed, &lt;name&gt;-health, &lt;name&gt;-prs-actions, &lt;name&gt;-azure-entra (Azure allows 30 characters).</div><div class="err" id="err-DASHBOARD_NAME"></div></div></details>
+  <div class="tabs" role="tablist" data-step="github-dashboards">
+    <button type="button" role="tab" data-path="self" aria-controls="self-github-dashboards">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-github-dashboards">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-github-dashboards"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-dashboards</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-dashboards</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=&lt;workspace&gt;">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=&lt;workspace&gt;</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-github-dashboards" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-dashboards</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Microsoft.Dashboard registered. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-dashboards" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="github-dashboards"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-estate-alerts">
+  <h2><span class="num">6</span> Azure and Entra alert rules (starter kit) <span class="badge">Azure and Entra, yours after install</span><span class="badge state" id="state-estate-alerts">not started</span></h2>
+  <p class="lead">Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.</p>
+  <p class="why">Starter rules for the changes an attacker makes first in Azure and Entra: privileged roles, app credentials, deploys outside the pipeline, Key Vault access. The team tunes and owns them.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>estate-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra logs into the workspace</dd><dt>Tools</dt><dd>az</dd></dl>
+  <div class="warnbox" data-pages="estate-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PIPELINE_CALLER_IDS">Deploy pipeline identities for W-3 (object or app ids, comma separated)<span class="key">PIPELINE_CALLER_IDS</span></label><input type="text" id="f-PIPELINE_CALLER_IDS" data-key="PIPELINE_CALLER_IDS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md.</div><div class="err" id="err-PIPELINE_CALLER_IDS"></div></div></details>
+  <div class="tabs" role="tablist" data-step="estate-alerts">
+    <button type="button" role="tab" data-path="self" aria-controls="self-estate-alerts">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-alerts">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-alerts"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the starter alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="estate-alerts"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-estate-dashboard">
+  <h2><span class="num">7</span> Azure and Entra dashboard <span class="badge">Azure and Entra, yours after install</span><span class="badge state" id="state-estate-dashboard">not started</span></h2>
+  <p class="lead">The Azure and Entra dashboard (alerts fired, Entra changes, control-plane changes, VPN sign-ins). The team owns it after install.</p>
+  <p class="why">One place for the Azure and Entra alerts and changes, kept apart from the harness&#x27;s own dashboards because the team owns it.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>estate-dashboard</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
+  
+  
+  <div class="tabs" role="tablist" data-step="estate-dashboard">
+    <button type="button" role="tab" data-path="self" aria-controls="self-estate-dashboard">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-dashboard">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-dashboard"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-dashboard</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-dashboard</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the Azure and Entra dashboard.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-dashboard" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-dashboard</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-dashboard" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="estate-dashboard"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-estate-vpn">
+  <h2><span class="num">8</span> VPN sign-in alerts (optional) <span class="badge">Azure and Entra, yours after install</span><span class="badge">optional</span><span class="badge state" id="state-estate-vpn">not started</span></h2>
+  <p class="lead">Alert rules on VPN sign-ins from the source in VPN_LOG_SOURCE. Run again after changing VPN_LOG_SOURCE.</p>
+  <p class="why">VPN sign-ins from an unexpected country, impossible travel or password spraying are early signs of a stolen account.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>estate-vpn</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra dashboard</dd><dt>Tools</dt><dd>az</dd></dl>
+  <div class="warnbox" data-pages="estate-vpn"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it.</div>
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_LOG_SOURCE">Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef<span class="key">VPN_LOG_SOURCE</span></label><select id="f-VPN_LOG_SOURCE" data-key="VPN_LOG_SOURCE" autocomplete="off"><option value="none" selected>none</option><option value="entra-signin">entra-signin</option><option value="fortigate-syslog">fortigate-syslog</option><option value="fortigate-cef">fortigate-cef</option></select><div class="help">entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center &gt; Overview &gt; License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.</div><div class="err" id="err-VPN_LOG_SOURCE"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ENTRA_APP">Entra enterprise app of the VPN (display name), entra-signin only<span class="key">VPN_ENTRA_APP</span></label><input type="text" id="f-VPN_ENTRA_APP" data-key="VPN_ENTRA_APP" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">entra-signin only. That source also needs ENTRA_SIGNIN_LOGS=yes (step estate-logs, Entra ID P1 or P2). The display name only: the rules filter on AppDisplayName.</div><div class="err" id="err-VPN_ENTRA_APP"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_OPTIONAL_RULES">Rules that are off by default to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)<span class="key">VPN_OPTIONAL_RULES</span></label><input type="text" id="f-VPN_OPTIONAL_RULES" data-key="VPN_OPTIONAL_RULES" value="" placeholder="out-of-hours,unmanaged-device" spellcheck="false" autocomplete="off"><div class="help">V-4 and V-5 are off by default (noisy). unmanaged-device needs VPN_LOG_SOURCE=entra-signin.</div><div class="err" id="err-VPN_OPTIONAL_RULES"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_FORWARDER_MACHINE">Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef<span class="key">VPN_FORWARDER_MACHINE</span></label><input type="text" id="f-VPN_FORWARDER_MACHINE" data-key="VPN_FORWARDER_MACHINE" value="" placeholder="/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1" spellcheck="false" autocomplete="off"><div class="help">The machine with Azure Monitor Agent that receives the FortiGate syslog (VPN.md).</div><div class="err" id="err-VPN_FORWARDER_MACHINE"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ALLOWED_COUNTRIES">Countries VPN sign-ins may come from (country names as Azure writes them, comma separated)<span class="key">VPN_ALLOWED_COUNTRIES</span></label><input type="text" id="f-VPN_ALLOWED_COUNTRIES" data-key="VPN_ALLOWED_COUNTRIES" value="" placeholder="United States" spellcheck="false" autocomplete="off"><div class="help">See the names in your data: HarnessSignin() | summarize count() by Country (VPN.md)</div><div class="err" id="err-VPN_ALLOWED_COUNTRIES"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_ADMIN_USERS">VPN users whose every sign-in is reported (sign-in names, comma separated)<span class="key">VPN_ADMIN_USERS</span></label><input type="text" id="f-VPN_ADMIN_USERS" data-key="VPN_ADMIN_USERS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-VPN_ADMIN_USERS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_WORK_HOURS">Working hours for V-4, HH-HH in local time (V-4 is off by default)<span class="key">VPN_WORK_HOURS</span></label><input type="text" id="f-VPN_WORK_HOURS" data-key="VPN_WORK_HOURS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_WORK_HOURS"></div></div><div class="field" data-when="USES_FORTIGATE=yes"><label for="f-VPN_UTC_OFFSET">Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)<span class="key">VPN_UTC_OFFSET</span></label><input type="text" id="f-VPN_UTC_OFFSET" data-key="VPN_UTC_OFFSET" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="err" id="err-VPN_UTC_OFFSET"></div></div></details>
+  <div class="tabs" role="tablist" data-step="estate-vpn">
+    <button type="button" role="tab" data-path="self" aria-controls="self-estate-vpn">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-vpn">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-vpn"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-vpn</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-vpn</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the VPN rules for the source in VPN_LOG_SOURCE (harness/azure/estate/VPN.md).<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-vpn" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-vpn</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-vpn" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="estate-vpn"> This step is done</label></div>
+</section>
+
+<section class="card" id="step-core-reader">
+  <h2><span class="num">9</span> Read-only identity for the estate jobs (optional, core part) <span class="badge">Core</span><span class="badge">optional</span><span class="badge state" id="state-core-reader">not started</span></h2>
+  <p class="lead">A second identity, read only, used by the estate jobs in ESTATE_REPO alone.</p>
+  <p class="why">The estate jobs need to read Azure and Entra settings. A separate read-only identity, trusted only by the harness repo, keeps that read away from product repos.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>core-reader</code></dd><dt>Rights needed</dt><dd>Owner on the subscription (role assignments); Global Administrator once, for the Entra read</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az, gh</dd></dl>
+  
+  <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-ESTATE_REPO">Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)<span class="key">ESTATE_REPO</span></label><input type="text" id="f-ESTATE_REPO" data-key="ESTATE_REPO" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).</div><div class="err" id="err-ESTATE_REPO"></div></div><div class="field"><label for="f-ESTATE_ENVIRONMENT">GitHub environment of the estate jobs<span class="key">ESTATE_ENVIRONMENT</span></label><input type="text" id="f-ESTATE_ENVIRONMENT" data-key="ESTATE_ENVIRONMENT" value="harness-estate" placeholder="harness-estate" spellcheck="false" autocomplete="off"><div class="err" id="err-ESTATE_ENVIRONMENT"></div></div></details>
+  <div class="tabs" role="tablist" data-step="core-reader">
+    <button type="button" role="tab" data-path="self" aria-controls="self-core-reader">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-core-reader">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-core-reader"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core-reader</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core-reader</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the read-only identity, its federated credential for ESTATE_REPO&#x27;s estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.<div class="cmdbox" data-fill="az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-estate-reader">az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-estate-reader</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-core-reader" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core-reader</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the subscription (role assignments); Global Administrator once, for the Entra read. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core-reader" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="core-reader"> This step is done</label></div>
+</section>
+
+<section class="card" id="entra-read">
+  <h2><span class="num">+</span> Let the nightly check read Entra's log settings <span class="badge">optional</span></h2>
+  <p class="lead">The nightly Azure and Entra check (EST-08) confirms that Entra's audit and sign-in logs still reach
+  the workspace. Reading Entra's diagnostic settings needs a role at the Entra scope, <code>/providers/Microsoft.aadiam</code>,
+  which only a Global Administrator can grant, once. Without it the check says "not configured" and explains this; nothing fails.</p>
+  <p class="why">Claude cannot do this step: it needs a Global Administrator to raise their own access for a few minutes.
+  Give these steps to that person.</p>
+  <ol>
+    <li>Raise access: in the Microsoft Entra admin center, Properties, set "Access management for Azure resources" to Yes
+      (or run the first command below), then sign in again with <code>az login</code>.</li>
+    <li>Grant Reader at the Entra scope to the harness's read-only identity (its object id is shown by
+      <code>harness/azure/setup.sh status</code> as the estate reader).</li>
+    <li>Lower access again: set the same switch back to No (or run the last command).</li>
+  </ol>
+  <div class="cmdbox"><span class="label">Run by a Global Administrator</span>az rest --method post --url "/providers/Microsoft.Authorization/elevateAccess?api-version=2016-07-01"
+az role assignment create --assignee &lt;object id of the estate reader identity&gt; --role Reader --scope /providers/Microsoft.aadiam
+az role assignment delete --assignee &lt;object id of the Global Administrator&gt; --role "User Access Administrator" --scope /</div>
+  <div class="row"><label class="check"><input type="checkbox" data-done-extra="entra-read"> Done, or not needed</label></div>
+</section>
+
+<section class="card" id="finish">
+  <h2><span class="num">&#10003;</span> Finish and tidy up</h2>
+  <h3>1. Save your answers as setup.env</h3>
+  <p>The file holds your settings and contact details (no passwords). Save it as <code>harness/azure/setup.env</code>;
+  git ignores that file. Claude reads it from there when you ask it to set things up.</p>
+  <div class="row">
+    <button class="primary" type="button" id="env-download">Download setup.env</button>
+    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
+    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
+  </div>
+  <div class="errors" id="env-errors"></div>
+  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
+chmod 600 harness/azure/setup.env
+harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
+  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+
+  <div id="targets-block">
+  <h3>FortiGate settings for the harness repo</h3>
+  <p>These answers belong in the harness repo's own settings, which change by pull request.
+  Paste each snippet into the file it names (or let Claude make the change and open the pull request after your yes).</p>
+  <div id="targets"></div>
+  </div>
+
+  <h3>2. Your dashboards</h3>
+  <p class="note">Links use your subscription, resource group and dashboard name above. They work once the dashboard steps are done.</p>
+  <ul class="plain" id="dashboard-links"></ul>
+
+  <h3>3. Remove the rights you only needed for the setup</h3>
+  <p>Compare your rights now with the snapshot from the start. It only reads.</p>
+  <div class="cmdbox"><span class="label">Read only</span>harness/azure/setup.sh access check</div>
+  <p>For each temporary role it lists, the admin who granted it removes it. Setup never removes a role itself.
+  Your object id for the admin: <code>az ad signed-in-user show --query id -o tsv</code>.</p>
+  <div id="access-remove"></div>
+
+  <h3>4. Last checks</h3>
+  <ul class="plain">
+    <li><code>harness/azure/setup.env</code> is mode 600 and not committed (<code>git status</code> does not list it).</li>
+    <li><code>TEAMS_WEBHOOK_URL</code> is no longer set in your shell: <code>unset TEAMS_WEBHOOK_URL</code>.</li>
+    <li>No federated credential exists beyond the repos you connected: <code>harness/azure/setup.sh status</code>.</li>
+    <li><code>harness/azure/setup.sh status</code> shows every step you ran as installed, with no drift.</li>
+    <li>Sign out: <code>az logout</code>.</li>
+  </ul>
+  <h3>Claude's log</h3>
+  <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
+</section>
+</main>
+</div>
+<script type="application/json" id="setup-data">{
+  "$schema": "./setup-questions.schema.json",
+  "version": 1,
+  "about": "One definition of the Azure setup: steps, keys, settings and rule lists. setup.sh reads it at run time through lib/questions.py; the HTML guide and the Claude skill read it too. Edit here, then run: python3 harness/azure/lib/questions.py --write-example",
+  "run_order": [
+    "core",
+    "notify",
+    "estate-logs",
+    "github-alerts",
+    "github-dashboards",
+    "estate-alerts",
+    "estate-dashboard"
+  ],
+  "example_header": [
+    "# Answers for harness/azure/setup.sh. Copy to harness/azure/setup.env (gitignored) and fill in,",
+    "# or run setup.sh without --config and answer the questions (it writes setup.env for you).",
+    "#   harness/azure/setup.sh --config harness/azure/setup.env --yes",
+    "# Empty value: not used. Lists are comma separated. Phone numbers: countrycode:number, without",
+    "# the + and without the leading 0 (for example 1:XXXXXXXXXX, with your own country code). Never",
+    "# commit real numbers or addresses: this file is an example; your answers go in setup.env."
+  ],
+  "steps": [
+    {
+      "id": "core",
+      "number": 1,
+      "part": "core",
+      "kind": "step",
+      "optional": false,
+      "title": "Core: results pipeline and GitHub connection",
+      "what": "Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.",
+      "needs": [],
+      "roles": [
+        "Owner on the resource group (Contributor on the subscription if the group is new)",
+        "GitHub repo admin"
+      ],
+      "deployment": "harness-core",
+      "template_files": [
+        "harness/azure/core/results.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan core",
+        "apply": "harness/azure/setup.sh core",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Create the resource group and workspace (portal: Resource groups > Create; Log Analytics workspaces > Create).",
+          "az": "az group create -n <RESOURCE_GROUP> -l <LOCATION> && az monitor log-analytics workspace create -g <RESOURCE_GROUP> -n log-<stem>"
+        },
+        {
+          "text": "Create the identity GitHub signs in with and its federated credential for the repo's harness-main environment.",
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github"
+        },
+        {
+          "text": "Deploy the results table and data collection rule.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json"
+        },
+        {
+          "text": "Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
+          "az": "gh variable set AZURE_CLIENT_ID -R <GITHUB_REPO> -b <client id>"
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Every harness job writes its results to this table through this data collection rule; GitHub signs in with this identity (no secret). Without it nothing reaches Azure."
+    },
+    {
+      "id": "notify",
+      "number": 2,
+      "part": "core",
+      "kind": "step",
+      "optional": false,
+      "title": "Who gets alerts",
+      "what": "Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
+      "needs": [
+        "core"
+      ],
+      "roles": [
+        "Owner on the resource group",
+        "Owner on the subscription only with ESCALATION=yes"
+      ],
+      "deployment": "harness-notify",
+      "template_files": [
+        "harness/azure/notify/notify.bicep",
+        "harness/azure/notify/modules/dcr-role.bicep",
+        "harness/azure/notify/modules/subscription-role.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan notify",
+        "apply": "harness/azure/setup.sh notify",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Deploy the action groups and Logic Apps. Each new e-mail receiver must enter Azure's confirmation code within 30 minutes.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-notify -f harness/azure/notify/notify.bicep"
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
+        "Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup."
+    },
+    {
+      "id": "estate-logs",
+      "number": 3,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra logs into the workspace",
+      "what": "Exports the subscription Activity Log and the Entra audit log to the workspace (one time).",
+      "needs": [
+        "core"
+      ],
+      "roles": [
+        "Monitoring Contributor or Owner on the subscription",
+        "Entra Security Administrator"
+      ],
+      "deployment": "",
+      "template_files": [
+        "harness/azure/estate/activity-log.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-logs",
+        "apply": "harness/azure/setup.sh estate-logs",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Export the subscription Activity Log to the workspace (portal: Monitor > Activity log > Export Activity Logs).",
+          "az": "az deployment sub create -l <LOCATION> -f harness/azure/estate/activity-log.bicep"
+        },
+        {
+          "text": "Export the Entra audit log to the workspace (Entra admin center > Monitoring > Diagnostic settings; needs Security Administrator).",
+          "az": ""
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
+        "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there)."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "The Azure and Entra alert rules and W-4 read the Activity Log and the Entra audit log from the workspace; they are not there unless exported."
+    },
+    {
+      "id": "github-alerts",
+      "number": 4,
+      "part": "github",
+      "kind": "step",
+      "optional": false,
+      "title": "Harness alert rules",
+      "what": "The alert rules on the harness's own rows (missed runs, failed verdicts, findings, overdue items) and W-4 (monitoring changed). Redeployed by every upgrade.",
+      "needs": [
+        "core",
+        "notify"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-github-alerts",
+      "template_files": [
+        "harness/azure/github/alerts.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan github-alerts",
+        "apply": "harness/azure/setup.sh github-alerts",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Deploy the harness alert rules.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-alerts -f harness/azure/github/alerts.bicep"
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "These rules page or notify when a harness job stops reporting, the main branch fails, a finding opens or an item is overdue, and W-4 when monitoring is changed."
+    },
+    {
+      "id": "github-dashboards",
+      "number": 5,
+      "part": "github",
+      "kind": "step",
+      "optional": false,
+      "title": "GitHub dashboards",
+      "what": "The dashboards Action needed, Harness health and Pull requests and Actions. Redeployed by every upgrade.",
+      "needs": [
+        "core"
+      ],
+      "roles": [
+        "Contributor on the resource group",
+        "Microsoft.Dashboard registered"
+      ],
+      "deployment": "harness-github-dashboards",
+      "template_files": [
+        "harness/azure/github/dashboards.bicep",
+        "harness/azure/dashboards/action-needed.json",
+        "harness/azure/dashboards/health.json",
+        "harness/azure/dashboards/prs-actions.json"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan github-dashboards",
+        "apply": "harness/azure/setup.sh github-dashboards",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>"
+        }
+      ],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "One place to see what needs action, whether the harness itself is healthy, and how pull requests and Actions runs go."
+    },
+    {
+      "id": "estate-alerts",
+      "number": 6,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra alert rules (starter kit)",
+      "what": "Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.",
+      "needs": [
+        "notify",
+        "estate-logs"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-alerts",
+      "template_files": [
+        "harness/azure/estate/alerts.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-alerts",
+        "apply": "harness/azure/setup.sh estate-alerts",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Deploy the starter alert rules.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-alerts -f harness/azure/estate/alerts.bicep"
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Starter rules for the changes an attacker makes first in Azure and Entra: privileged roles, app credentials, deploys outside the pipeline, Key Vault access. The team tunes and owns them."
+    },
+    {
+      "id": "estate-dashboard",
+      "number": 7,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra dashboard",
+      "what": "The Azure and Entra dashboard (alerts fired, Entra changes, control-plane changes, VPN sign-ins). The team owns it after install.",
+      "needs": [
+        "core"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-dashboard",
+      "template_files": [
+        "harness/azure/estate/dashboard.bicep",
+        "harness/azure/dashboards/azure-entra.json"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-dashboard",
+        "apply": "harness/azure/setup.sh estate-dashboard",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Deploy the Azure and Entra dashboard.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep"
+        }
+      ],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "One place for the Azure and Entra alerts and changes, kept apart from the harness's own dashboards because the team owns it."
+    },
+    {
+      "id": "estate-vpn",
+      "number": 8,
+      "part": "estate",
+      "kind": "step",
+      "optional": true,
+      "title": "VPN sign-in alerts (optional)",
+      "what": "Alert rules on VPN sign-ins from the source in VPN_LOG_SOURCE. Run again after changing VPN_LOG_SOURCE.",
+      "needs": [
+        "notify",
+        "estate-dashboard"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-vpn",
+      "template_files": [
+        "harness/azure/estate/vpn.bicep",
+        "harness/azure/estate/vpn-function.bicep",
+        "harness/azure/estate/vpn-forwarder.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-vpn",
+        "apply": "harness/azure/setup.sh estate-vpn",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Deploy the VPN rules for the source in VPN_LOG_SOURCE (harness/azure/estate/VPN.md).",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-estate-vpn -f harness/azure/estate/vpn.bicep"
+        }
+      ],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "VPN sign-ins from an unexpected country, impossible travel or password spraying are early signs of a stolen account."
+    },
+    {
+      "id": "core-reader",
+      "number": 9,
+      "part": "core",
+      "kind": "step",
+      "optional": true,
+      "title": "Read-only identity for the estate jobs (optional, core part)",
+      "what": "A second identity, read only, used by the estate jobs in ESTATE_REPO alone.",
+      "needs": [
+        "core"
+      ],
+      "roles": [
+        "Owner on the subscription (role assignments)",
+        "Global Administrator once, for the Entra read"
+      ],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan core-reader",
+        "apply": "harness/azure/setup.sh core-reader",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [
+        {
+          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.",
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-estate-reader"
+        }
+      ],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "The estate jobs need to read Azure and Entra settings. A separate read-only identity, trusted only by the harness repo, keeps that read away from product repos."
+    },
+    {
+      "id": "upgrade",
+      "number": 20,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Upgrade",
+      "what": "Redeploys the GitHub part; env or notify too when their revision rose.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan upgrade",
+        "apply": "harness/azure/setup.sh upgrade",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "A harness release changes the harness rules and dashboards; upgrade brings them to the release without touching the team's part."
+    },
+    {
+      "id": "add-repo",
+      "number": 21,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Connect one more repo",
+      "what": "Federated credential, GitHub environment and variables for one more repo, then github-alerts.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan add-repo OWNER/REPO",
+        "apply": "harness/azure/setup.sh add-repo OWNER/REPO",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Each product repo signs in with its own federated credential and gets its own missed-run rules."
+    },
+    {
+      "id": "migrate",
+      "number": 22,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Migrate a 3.3.x install",
+      "what": "Tags every resource with its part (once).",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan migrate",
+        "apply": "harness/azure/setup.sh migrate",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
+      ],
+      "pages_w4": true,
+      "tools": [
+        "az"
+      ],
+      "why": "Installs from before 3.4.0 have no part tags; every 3.4.0 command needs them."
+    },
+    {
+      "id": "teardown",
+      "number": 23,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Remove",
+      "what": "teardown github | harness | all; bare teardown deletes nothing.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan teardown github|harness|all",
+        "apply": "harness/azure/setup.sh teardown github|harness|all",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az",
+        "gh"
+      ],
+      "why": "Removes one part cleanly without touching the others."
+    },
+    {
+      "id": "status",
+      "number": 24,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Status",
+      "what": "Read only: each step installed or not, version, drift, what is the team's.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "",
+        "apply": "harness/azure/setup.sh status",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [],
+      "why": "Shows what is installed, at which version, and what was changed outside setup."
+    },
+    {
+      "id": "doctor",
+      "number": 25,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Doctor",
+      "what": "Read only: tools, sign-in, providers, which steps the signed-in account can run.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "",
+        "apply": "harness/azure/setup.sh doctor",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [],
+      "why": "Finds missing tools, sign-in, providers and rights before a step fails half way."
+    },
+    {
+      "id": "access",
+      "number": 26,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Access check",
+      "what": "Read only: role assignments before and after setup, and which temporary rights to remove.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "",
+        "apply": "harness/azure/setup.sh access snapshot",
+        "check": "harness/azure/setup.sh access check"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false,
+      "tools": [
+        "az"
+      ],
+      "why": "Setup sometimes needs temporary rights; this shows which ones to remove afterwards."
+    }
+  ],
+  "keys": [
+    {
+      "id": "SUBSCRIPTION_ID",
+      "step": "place",
+      "ask": "always",
+      "question": "Subscription id",
+      "help": "The current az subscription is offered; with --yes it must be set here.",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "00000000-0000-0000-0000-000000000000"
+      ],
+      "invalid": [
+        "abc",
+        "0000"
+      ],
+      "example": "00000000-0000-0000-0000-000000000000",
+      "comment": [
+        "# Required with --yes or without a terminal (setup never takes the current az subscription without",
+        "# asking). Empty with a terminal: asked, with the current az subscription offered."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "TENANT_ID",
+      "step": "place",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "11111111-2222-3333-4444-555555555555"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "LOCATION",
+      "step": "place",
+      "ask": "always",
+      "question": "Region for the new resource group (all resources)",
+      "help": "Asked only when the resource group does not exist yet.",
+      "pattern": "^[a-z0-9]{1,40}$",
+      "check_on_load": true,
+      "default": "eastus",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "eastus",
+        "westeurope"
+      ],
+      "invalid": [
+        "East US"
+      ],
+      "example": "eastus",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "RESOURCE_GROUP",
+      "step": "place",
+      "ask": "always",
+      "question": "Resource group (created if missing; every other name is derived from it)",
+      "help": "",
+      "pattern": "^[-A-Za-z0-9_.()]{1,90}$",
+      "check_on_load": true,
+      "default": "rg-harness",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "rg-harness"
+      ],
+      "invalid": [
+        "rg harness",
+        "a'b"
+      ],
+      "example": "rg-harness",
+      "comment": [
+        "# The only name you choose: every other name is derived from it (harness/docs/SETUP-GUIDE.md 2.2)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "WORKSPACE_MODE",
+      "step": "place",
+      "ask": "advanced",
+      "question": "new: create the group and workspace; existing: use WORKSPACE_ID",
+      "help": "",
+      "pattern": "^(new|existing)$",
+      "check_on_load": true,
+      "default": "new",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "new",
+        "existing"
+      ],
+      "invalid": [
+        "old"
+      ],
+      "example": "new",
+      "comment": [
+        "# new: create the group and workspace. existing: set WORKSPACE_ID to its resource id instead."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "WORKSPACE_NAME",
+      "step": "place",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9]{2,62}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "log-harness-330"
+      ],
+      "invalid": [
+        "l",
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Names: empty means derived from the resource group (log-<stem>, id-<stem>-github, ...), or, for an",
+        "# install from before 3.2.0, its fixed name (law-harness, id-harness-github, ...) when the group holds",
+        "# it. Any other existing name is used only when set here."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "WORKSPACE_ID",
+      "step": "place",
+      "ask": "advanced",
+      "question": "Existing workspace resource id",
+      "help": "",
+      "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[-A-Za-z0-9_.()]{1,90}/providers/Microsoft\\.OperationalInsights/workspaces/[A-Za-z0-9][-A-Za-z0-9]{2,62}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-x"
+      ],
+      "invalid": [
+        "log-x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "RETENTION_DAYS",
+      "step": "core",
+      "ask": "advanced",
+      "question": "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)",
+      "help": "",
+      "pattern": "^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "30",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "30",
+        "730"
+      ],
+      "invalid": [
+        "29",
+        "731"
+      ],
+      "example": "30",
+      "comment": [
+        "# Workspace default retention (AzureActivity, AuditLogs and every other table without its own)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "HARNESS_TABLE_RETENTION_DAYS",
+      "step": "core",
+      "ask": "advanced",
+      "question": "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)",
+      "help": "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history.",
+      "pattern": "^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "365",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "365"
+      ],
+      "invalid": [
+        "10"
+      ],
+      "example": "365",
+      "comment": [
+        "# HarnessResults_CL interactive retention, 30 to 730 days. 31 days are included in the ingestion",
+        "# price; beyond that about USD 0.10 per GB a month (VERIFY for your region). Harness rows are well",
+        "# under 1 GB a year per repo, so 365 days costs cents. The trend panels need the history."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "HARNESS_ACTIVITY_RETENTION_DAYS",
+      "step": "estate-logs",
+      "ask": "advanced",
+      "question": "AzureActivity retention in days (empty: the workspace default)",
+      "help": "",
+      "pattern": "^$|^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "90"
+      ],
+      "invalid": [
+        "5"
+      ],
+      "example": "",
+      "comment": [
+        "# AzureActivity retention on its own, 30 to 730. Empty: not changed (the workspace default applies).",
+        "# AzureActivity can be large in a busy subscription: check its size before raising it."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "FREQUENCY_MINUTES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)",
+      "help": "15 means an alert can arrive up to 15 minutes later.",
+      "pattern": "^(5|10|15)$",
+      "check_on_load": false,
+      "default": "15",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "5",
+        "15"
+      ],
+      "invalid": [
+        "20"
+      ],
+      "example": "15",
+      "comment": [
+        "# 5 (about USD 1.50 per rule per month) or 15 (about USD 0.50; alerts up to 15 minutes later)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "EMAILS",
+      "step": "notify",
+      "ask": "always",
+      "question": "Alert e-mail addresses, comma separated (all three action groups)",
+      "help": "Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.",
+      "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        "a@b.invalid",
+        "a@b.invalid,c@d.invalid"
+      ],
+      "invalid": [
+        "a b@c",
+        "nope"
+      ],
+      "example": "security-owner@example.invalid",
+      "comment": [
+        "# Alert receivers. setup.sh refuses an install that would alert nobody (3.3.1): PAGE_SMS or PAGE_VOICE",
+        "# needs at least one on-call number (the page group: e-mail alone wakes nobody), and EMAILS needs an",
+        "# address unless USE_TEAMS='yes' (the notify group). The address below is a placeholder, which",
+        "# setup.sh also refuses: replace it."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "PAGE_SMS",
+      "step": "notify",
+      "ask": "always",
+      "question": "On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
+      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "+15550100",
+        "1:12"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "PAGE_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "On-call voice numbers (same format)",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "=PAGE_SMS",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "BACKUP_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Backup SMS numbers (paged by the escalation only)",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "asked only with ESCALATION=yes",
+      "example": "",
+      "comment": [
+        "# Paged by the escalation only (ESCALATION='yes'); empty: the plan warns that the backup is nobody new."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "BACKUP_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Backup voice numbers",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "=BACKUP_SMS",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "asked only with ESCALATION=yes",
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "USE_TEAMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "y"
+      ],
+      "example": "no",
+      "comment": [
+        "# yes needs TEAMS_WEBHOOK_URL in the environment (the URL is a secret and is never saved here)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "PIPELINE_CALLER_IDS",
+      "step": "estate-alerts",
+      "ask": "advanced",
+      "question": "Deploy pipeline identities for W-3 (object or app ids, comma separated)",
+      "help": "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md.",
+      "pattern": "^$|^[-0-9a-fA-F,]+$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "0000-aaaa"
+      ],
+      "invalid": [
+        "x y"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "GITHUB_REPO",
+      "step": "core",
+      "ask": "always",
+      "question": "GitHub repository (owner/name)",
+      "help": "Offered: the repo gh sees in this folder.",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "your-org/your-repo"
+      ],
+      "invalid": [
+        "noslash",
+        "a/b/c"
+      ],
+      "example": "your-org/your-repo",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": "default_github_repo"
+    },
+    {
+      "id": "DAILY_WATCH_REPOS",
+      "step": "core",
+      "ask": "advanced",
+      "question": "Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)",
+      "help": "",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "a/b",
+        "a/b,c/d"
+      ],
+      "invalid": [
+        "a",
+        "a/b,"
+      ],
+      "example": "",
+      "comment": [
+        "# Repos (OWNER/REPO, comma separated) whose advisory watch runs once a day, not every 4 hours: the",
+        "# harness repo itself, when it is connected to this install. Their watch-missed limit (rule and",
+        "# dashboards) is 30 hours instead of 10. Empty: none."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "GITHUB_ENVIRONMENT",
+      "step": "core",
+      "ask": "advanced",
+      "question": "GitHub environment the harness jobs use",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_.-]{1,255}$",
+      "check_on_load": true,
+      "default": "harness-main",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "harness-main"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "harness-main",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "IDENTITY_NAME",
+      "step": "core",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "id-harness-330-github"
+      ],
+      "invalid": [
+        "id x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "DCR_NAME",
+      "step": "core",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{2,63}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "dcr-harness-330-results"
+      ],
+      "invalid": [
+        "x' || name!='"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "AG_PAGE_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "AG_BACKUP_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page-backup"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "AG_NOTIFY_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-notify"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "LOGIC_TEAMS_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,42}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "logic-harness-330-teams"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "LOGIC_ESCALATION_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,42}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "logic-harness-330-escalation"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "RULE_NAMES",
+      "step": "common",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(legacy|caf)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "caf"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "retired with decision D5 (installs from before 3.2.0)",
+      "example": "",
+      "comment": [
+        "# legacy (harness-w1-priv-role-added, ...) or caf (alert-<stem>-w1-privileged-role-added, ...)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "DASHBOARD_NAME",
+      "step": "github-dashboards",
+      "ask": "advanced",
+      "question": "Start of the dashboard resource names (2 to 16 characters)",
+      "help": "Dashboards: <name>-action-needed, <name>-health, <name>-prs-actions, <name>-azure-entra (Azure allows 30 characters).",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9]{1,15}$",
+      "check_on_load": true,
+      "default": "security-harness",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "security-harness"
+      ],
+      "invalid": [
+        "a'b",
+        "a-dashboard-name-of-25-ch"
+      ],
+      "example": "security-harness",
+      "comment": [
+        "# Four dashboards (3.4.0): <name>-action-needed, <name>-health, <name>-prs-actions and <name>-azure-entra",
+        "# (16 characters at most)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_EXPORT",
+      "step": "estate-logs",
+      "ask": "advanced",
+      "question": "Export the subscription Activity Log to the workspace",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "1"
+      ],
+      "example": "yes",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": "default_activity_log_export"
+    },
+    {
+      "id": "ACTIVITY_LOG_SETTING",
+      "step": "estate-logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "diag-harness-330-activity-log"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Diagnostic setting names, one per install. Empty: diag-<stem>-activity-log and",
+        "# diag-<stem>-entra-audit-<4 characters of the subscription id>; an existing export of this install",
+        "# (exactly harness-activity-log, harness-entra, their -<group>-<workspace> forms, or the diag- names",
+        "# above) keeps its name. setup.sh refuses a name that sends to another workspace. A setting of any",
+        "# other name that already sends to the workspace is another team's: setup.sh uses it as the source",
+        "# and never creates a second one, changes it or deletes it (3.3.0)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ENTRA_EXPORT",
+      "step": "estate-logs",
+      "ask": "advanced",
+      "question": "Export Entra audit logs (needs Security Administrator or Global Administrator)",
+      "help": "AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "maybe"
+      ],
+      "example": "yes",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ENTRA_SETTING",
+      "step": "estate-logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "diag-harness-330-entra-audit-abcd"
+      ],
+      "invalid": [
+        "a/b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_SETTING_CREATED",
+      "step": "estate-logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "true"
+      ],
+      "example": "",
+      "comment": [
+        "# Written by setup.sh when it created the export; teardown deletes an export only when this is yes",
+        "# (or the export has this install's diag- name)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ENTRA_SETTING_CREATED",
+      "step": "estate-logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "false"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ENTRA_SIGNIN_LOGS",
+      "step": "estate-logs",
+      "ask": "advanced",
+      "question": "Also export SignInLogs (needs Entra ID P1 or P2, more ingestion cost)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "no",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESCALATION",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Deploy the escalation Logic App (page the backup when nobody acknowledges)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "no",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESCALATION_WAIT_MINUTES",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Minutes to wait for an acknowledgement",
+      "help": "",
+      "pattern": "^([5-9]|[1-5][0-9]|60)$",
+      "check_on_load": false,
+      "default": "15",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "15"
+      ],
+      "invalid": [
+        "4",
+        "61"
+      ],
+      "example": "15",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "MISSED_RUN_RULES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Turn on the missed-run rules now (they fire once until GitHub sends its first rows)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "yes",
+      "comment": [
+        "# Missed-run rules, per repo (GITHUB_REPO and every repo added with add-repo). no: created disabled.",
+        "# Turn on later: set yes here, then setup.sh --config harness/azure/setup.env --yes github-alerts"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "SECURITY_ALERT_RULES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "yes",
+      "comment": [
+        "# Security rules (3.2.0): critical or high finding opened (notify), item past its due date (notify)",
+        "# and KEV item past its due date (page). About USD 0.50 a month each (USD 1.50 for the first at 5 minutes)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "RECOMMENDED",
+      "step": "common",
+      "ask": "never",
+      "question": "Use the recommended settings",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "kept in the file; no longer a question in 3.4.0 (--advanced asks every setting)",
+      "example": "yes",
+      "comment": [
+        "# yes: the recommended settings (the defaults above) without asking each one; no: ask each one."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_IN_WORKSPACE",
+      "step": "estate-logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "Written by the logs step: yes when the subscription Activity Log reaches the workspace. github-alerts creates W-4 from this value.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "true"
+      ],
+      "example": "",
+      "comment": [
+        "# Written by the logs step (3.4.0): yes when the subscription Activity Log reaches the workspace.",
+        "# github-alerts decides W-4 from it, so that step needs no subscription read."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESTATE_PARTS",
+      "step": "common",
+      "ask": "advanced",
+      "question": "Install the Azure and Entra starter rules and dashboard with `all` (all), or skip them (none)",
+      "help": "none skips only estate-alerts and estate-dashboard (another team owns those). estate-logs still runs: it has its own switches (ACTIVITY_LOG_EXPORT, ENTRA_EXPORT) and W-4 needs the Activity Log in the workspace.",
+      "pattern": "^(all|none)$",
+      "check_on_load": true,
+      "default": "all",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "all",
+        "none"
+      ],
+      "invalid": [
+        "some"
+      ],
+      "example": "all",
+      "comment": [
+        "# 3.4.0. all: `setup.sh` (all) also runs estate-alerts and estate-dashboard. none: skip those two",
+        "# (another team owns the Azure and Entra alerts); estate-logs still runs (its own switches below)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESTATE_REPO",
+      "step": "core-reader",
+      "ask": "advanced",
+      "question": "Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)",
+      "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "your-org/security-harness"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [
+        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESTATE_ENVIRONMENT",
+      "step": "core-reader",
+      "ask": "advanced",
+      "question": "GitHub environment of the estate jobs",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_.-]{1,255}$",
+      "check_on_load": true,
+      "default": "harness-estate",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "harness-estate"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "harness-estate",
+      "comment": [
+        "# GitHub environment the read-only estate identity trusts (ESTATE_REPO only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "ESTATE_READER_IDENTITY_NAME",
+      "step": "core-reader",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "id-harness-330-estate-reader"
+      ],
+      "invalid": [
+        "id x"
+      ],
+      "example": "",
+      "comment": [
+        "# Empty: id-<stem>-estate-reader (step core-reader)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "USES_FORTIGATE",
+      "step": "common",
+      "ask": "always",
+      "question": "Does the team run a FortiGate firewall or VPN?",
+      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "y"
+      ],
+      "example": "no",
+      "comment": [
+        "# 3.4.0. yes: the FortiGate settings below are asked and wired (stack manifest, estate.yml EST-04, estate-vpn).",
+        "# no: none of them is used."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "FORTIGATE_OWNER",
+      "step": "common",
+      "ask": "always",
+      "question": "Who patches the FortiGate (team or person, as the advisory watch should name them)",
+      "help": "Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.",
+      "pattern": "^$|^[-A-Za-z0-9 ._@]{1,80}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "Network team"
+      ],
+      "invalid": [
+        "a'b"
+      ],
+      "example": "",
+      "comment": [
+        "# Team or person who patches the FortiGate: owner of the fortigate-vpn component in .harness/stack-manifest.yml."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "owner"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "FORTIGATE_BACKUP_STORAGE_ACCOUNT",
+      "step": "common",
+      "ask": "advanced",
+      "question": "Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)",
+      "help": "EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric > Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager's scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step core-reader).",
+      "pattern": "^$|^[a-z0-9]{3,24}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fgbackups01"
+      ],
+      "invalid": [
+        "FG_Backups",
+        "ab"
+      ],
+      "example": "",
+      "comment": [
+        "# EST-04 (FortiGate configuration diff). Empty: EST-04 stays off. Written to .harness/estate.yml fortigate_diff",
+        "# (enabled when set). The FortiGate backups must be copied here on a schedule: see the question help."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "storage_account"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "enabled",
+          "value_when_set": "true",
+          "value_when_empty": "false"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "FORTIGATE_BACKUP_CONTAINER",
+      "step": "common",
+      "ask": "advanced",
+      "question": "Blob container of the FortiGate backups",
+      "help": "",
+      "pattern": "^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+      "check_on_load": true,
+      "default": "fortigate-backups",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fortigate-backups"
+      ],
+      "invalid": [
+        "Fortigate",
+        "a"
+      ],
+      "example": "fortigate-backups",
+      "comment": [
+        "# Blob container of the backups (EST-04)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "container"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "FORTIGATE_BACKUP_PREFIX",
+      "step": "common",
+      "ask": "advanced",
+      "question": "Blob prefix (folder) of the backups inside the container (empty: the container root)",
+      "help": "",
+      "pattern": "^$|^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fw01/daily"
+      ],
+      "invalid": [
+        "/abs",
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Blob prefix (folder) inside the container, estate.yml fortigate_diff.prefix. Empty: the container root."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "prefix"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_LOG_SOURCE",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef",
+      "help": "entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center > Overview > License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.",
+      "pattern": "^(none|entra-signin|fortigate-syslog|fortigate-cef)$",
+      "check_on_load": true,
+      "default": "none",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "none",
+        "entra-signin",
+        "fortigate-syslog",
+        "fortigate-cef"
+      ],
+      "invalid": [
+        "ask",
+        "syslog"
+      ],
+      "example": "none",
+      "comment": [
+        "# 3.4.0, step estate-vpn (optional). none (default), entra-signin (VPN users sign in through Entra SAML and the",
+        "# tenant has Entra ID P1 or P2), fortigate-syslog (a Linux forwarder with Azure Monitor Agent, table Syslog) or",
+        "# fortigate-cef (table CommonSecurityLog, only when Microsoft Sentinel is on the workspace).",
+        "# Change it and run setup.sh estate-vpn again to switch. harness/azure/estate/VPN.md explains how to find out."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_ENTRA_APP",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Entra enterprise app of the VPN (display name), entra-signin only",
+      "help": "entra-signin only. That source also needs ENTRA_SIGNIN_LOGS=yes (step estate-logs, Entra ID P1 or P2). The display name only: the rules filter on AppDisplayName.",
+      "pattern": "^$|^[-A-Za-z0-9 ._()]{1,120}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "FortiGate SSL VPN"
+      ],
+      "invalid": [
+        "a'b"
+      ],
+      "example": "",
+      "comment": [
+        "# entra-signin only: the VPN's enterprise app in Entra (display name or application id)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_OPTIONAL_RULES",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Rules that are off by default to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)",
+      "help": "V-4 and V-5 are off by default (noisy). unmanaged-device needs VPN_LOG_SOURCE=entra-signin.",
+      "pattern": "^$|^(out-of-hours|unmanaged-device)(,(out-of-hours|unmanaged-device))?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "out-of-hours",
+        "out-of-hours,unmanaged-device"
+      ],
+      "invalid": [
+        "other",
+        "out-of-hours,"
+      ],
+      "example": "out-of-hours,unmanaged-device",
+      "comment": [
+        "# Off-by-default VPN rules to turn on: out-of-hours (V-4), unmanaged-device (V-5, Entra only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_FORWARDER_MACHINE",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef",
+      "help": "The machine with Azure Monitor Agent that receives the FortiGate syslog (VPN.md).",
+      "pattern": "^$|^/subscriptions/[0-9a-fA-F-]+/resourceGroups/[A-Za-z0-9._()-]+/providers/(Microsoft\\.Compute/virtualMachines|Microsoft\\.HybridCompute/machines)/[A-Za-z0-9._-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1"
+      ],
+      "invalid": [
+        "fwd1",
+        "/subscriptions/x"
+      ],
+      "example": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1",
+      "comment": [
+        "# Resource id of the Linux forwarder (Azure VM or Arc machine) for fortigate-syslog or fortigate-cef."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_FORWARDER_ASSOCIATED",
+      "step": "estate-vpn",
+      "ask": "recorded",
+      "question": "Machine estate-vpn associated with the forwarder rule (recorded by setup)",
+      "help": "Written by estate-vpn; teardown removes this association.",
+      "pattern": "^$|^/subscriptions/[0-9a-fA-F-]+/resourceGroups/[A-Za-z0-9._()-]+/providers/(Microsoft\\.Compute/virtualMachines|Microsoft\\.HybridCompute/machines)/[A-Za-z0-9._-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1"
+      ],
+      "invalid": [
+        "fwd1"
+      ],
+      "example": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd1",
+      "comment": [
+        "# Recorded by estate-vpn: the machine associated with the forwarder rule. Do not edit."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_ALLOWED_COUNTRIES",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Countries VPN sign-ins may come from (country names as Azure writes them, comma separated)",
+      "help": "See the names in your data: HarnessSignin() | summarize count() by Country (VPN.md)",
+      "pattern": "^$|^[A-Za-z .()&-]+(,[A-Za-z .()&-]+)*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "United States",
+        "United States,Canada"
+      ],
+      "invalid": [
+        "US,",
+        "a\"b"
+      ],
+      "example": "United States",
+      "comment": [
+        "# Two-letter country codes, comma separated. A success from any other country sends an e-mail (V-1)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_ADMIN_USERS",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "VPN users whose every sign-in is reported (sign-in names, comma separated)",
+      "help": "",
+      "pattern": "^$|^[A-Za-z0-9._@-]+(,[A-Za-z0-9._@-]+)*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        "",
+        "admin@example.invalid",
+        "fwadmin"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Sign-in names (user@domain), comma separated: each VPN sign-in by them sends an e-mail (V-6)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_WORK_HOURS",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Working hours for V-4, HH-HH in local time (V-4 is off by default)",
+      "help": "",
+      "pattern": "^$|^([01][0-9]|2[0-3])-([01][0-9]|2[0-3])$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "07-19"
+      ],
+      "invalid": [
+        "7-19",
+        "25-01"
+      ],
+      "example": "",
+      "comment": [
+        "# HH-HH local time, for V-4 (off by default). Empty: not used."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "VPN_UTC_OFFSET",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)",
+      "help": "",
+      "pattern": "^$|^[+-](0[0-9]|1[0-4]):[0-5][0-9]$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "+02:00",
+        "-05:00"
+      ],
+      "invalid": [
+        "2",
+        "+2"
+      ],
+      "example": "",
+      "comment": [
+        "# For example +02:00. Empty: UTC."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "FORTIOS_VERSION",
+      "step": "common",
+      "ask": "always",
+      "question": "Installed FortiOS version (optional; for example 7.4.5)",
+      "help": "FortiGate GUI: Dashboard > Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.",
+      "pattern": "^$|^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "7.4",
+        "7.4.5"
+      ],
+      "invalid": [
+        "v7.4",
+        "7"
+      ],
+      "example": "",
+      "comment": [
+        "# Optional. FortiGate GUI: Dashboard > Status, System Information widget, Firmware (CLI: get system status).",
+        "# Empty: the advisory watch reports advisories for every FortiOS version until it is set."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "version",
+          "empty_value": "unknown"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes",
+      "default_from": ""
+    },
+    {
+      "id": "TEAMS_WEBHOOK_URL",
+      "step": "notify",
+      "ask": "never",
+      "question": "",
+      "help": "A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.",
+      "pattern": "",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "secret",
+      "saved": false,
+      "valid": [],
+      "invalid": [],
+      "example": "",
+      "comment": [],
+      "targets": [],
+      "when": "",
+      "default_from": ""
+    }
+  ],
+  "rules": {
+    "core": [
+      "page-not-acknowledged",
+      "teams-run-failed",
+      "escalation-run-failed"
+    ],
+    "github": [
+      "w6-exploited-vulnerability",
+      "advisory-watch-missed",
+      "nightly-check-missed",
+      "collector-missed",
+      "main-verdict-missing",
+      "main-verdict-failed",
+      "finding-opened",
+      "item-overdue",
+      "exploited-vulnerability-overdue",
+      "w4-monitoring-changed",
+      "estate-jobs-missed"
+    ],
+    "estate": [
+      "w1-privileged-role-added",
+      "w2-app-credential-added",
+      "w3-app-changed-outside-pipeline",
+      "n4-user-or-guest-added",
+      "n8-app-or-consent-added",
+      "n5-role-assigned",
+      "n6-key-vault-access-changed",
+      "w4c-activity-export-changed"
+    ],
+    "estate_on_request": [
+      "w4b-entra-audit-log-silent",
+      "w4c-activity-log-silent"
+    ],
+    "vpn": [
+      "v0-vpn-source-silent",
+      "v1-vpn-country-not-allowed",
+      "v2-vpn-impossible-travel",
+      "v3-vpn-repeated-failures",
+      "v3b-vpn-success-after-failures",
+      "v4-vpn-outside-work-hours",
+      "v5-vpn-unmanaged-device",
+      "v6-vpn-admin-user-signin",
+      "v6b-firewall-admin-login-outside-countries"
+    ]
+  },
+  "dashboards": [
+    {
+      "key": "action-needed",
+      "suffix": "action-needed",
+      "title": "Action needed",
+      "file": "harness/azure/dashboards/action-needed.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "health",
+      "suffix": "health",
+      "title": "Harness health",
+      "file": "harness/azure/dashboards/health.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "prs-actions",
+      "suffix": "prs-actions",
+      "title": "Pull requests and Actions",
+      "file": "harness/azure/dashboards/prs-actions.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "azure-entra",
+      "suffix": "azure-entra",
+      "title": "Azure and Entra",
+      "file": "harness/azure/dashboards/azure-entra.json",
+      "part": "estate",
+      "step": "estate-dashboard"
+    }
+  ],
+  "targets": {
+    "setup.env": {
+      "file": "harness/azure/setup.env",
+      "what": "read by setup.sh (gitignored)"
+    },
+    "stack-manifest": {
+      "file": ".harness/stack-manifest.yml",
+      "what": "the harness repo's stack manifest: component fortigate-vpn (advisory watch). Changed by pull request"
+    },
+    "estate.yml": {
+      "file": ".harness/estate.yml",
+      "what": "the harness repo's estate settings: EST-04 fortigate_diff (nightly configuration diff). Changed by pull request"
+    }
+  }
+}</script>
+<script>/* Logic of the local setup guide. build.py inlines this file into index.html.
+   No network: the page never sends or requests anything over the network. The only file it
+   loads is setup-progress.js next to index.html, written by the harness-setup skill
+   (progress.py), through a script tag. The pure functions at the top are exported for the unit
+   tests (node), the rest runs in the browser. */
+(function () {
+  "use strict";
+
+  var STORE = "harness-setup-guide-v1";
+  var PROGRESS_FILE = "setup-progress.js";
+  var POLL_MS = 2500;
+  var STATES = ["pending", "explaining", "waiting-for-yes", "running", "done", "failed", "skipped"];
+  var STATE_TEXT = {
+    "pending": "not started",
+    "explaining": "Claude is explaining",
+    "waiting-for-yes": "waiting for your yes",
+    "running": "running",
+    "done": "done",
+    "failed": "failed",
+    "skipped": "skipped"
+  };
+  /* Dashboard suffixes and titles: harness/azure/lib/names.sh dashboard_names (naming 3.4.0). */
+  var DASHBOARDS = [
+    { suffix: "action-needed", title: "Action needed" },
+    { suffix: "health", title: "Harness health" },
+    { suffix: "prs-actions", title: "Pull requests and Actions" },
+    { suffix: "azure-entra", title: "Azure and Entra" }
+  ];
+  var LINK_PREFIXES = ["https://portal.azure.com/", "https://github.com/"];
+
+  function esc(s) {
+    return String(s === undefined || s === null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function askable(key) {
+    return (key.ask === "always" || key.ask === "advanced") && key.sensitive !== "secret" && key.saved !== false;
+  }
+
+  /* Install steps only: commands such as status or teardown are listed in the JSON too. */
+  function installSteps(data) {
+    return (data.steps || []).filter(function (s) { return (s.kind || "step") === "step"; });
+  }
+
+  function keyById(data) {
+    var m = {};
+    (data.keys || []).forEach(function (k) { m[k.id] = k; });
+    return m;
+  }
+
+  /* One value against its key: the same pattern setup.sh uses, whole value. */
+  function validate(key, value) {
+    if (value === "") {
+      return "";
+    }
+    if (/['\n\r]/.test(value)) {
+      return "A single quote or a line break cannot be saved in setup.env. Remove it.";
+    }
+    if (key.pattern) {
+      var re;
+      try { re = new RegExp("^(?:" + key.pattern + ")$"); } catch (e) { return ""; }
+      if (!re.test(value)) {
+        return "This does not look right." + (key.example ? " Example: " + key.example : "");
+      }
+    }
+    return "";
+  }
+
+  /* values: {KEY: string}. Returns {text, errors}. Keys never asked, recorded or secret are left
+     out: setup.sh derives or records them. */
+  function buildEnv(data, values, version) {
+    var lines = [
+      "# harness/azure/setup.env, written by the local setup guide.",
+      "# Keep it out of git (it is ignored) and readable only by you: chmod 600 harness/azure/setup.env",
+      "# Never put a secret here. TEAMS_WEBHOOK_URL is set in your own shell only."
+    ];
+    var errors = [];
+    var step = null;
+    (data.keys || []).forEach(function (k) {
+      if (!askable(k)) { return; }
+      var v = Object.prototype.hasOwnProperty.call(values, k.id) ? values[k.id] : "";
+      if (v === "" && k.default !== undefined && k.default !== null) { v = String(k.default); }
+      if (v.charAt(0) === "=") {
+        /* "=OTHER_KEY": the same as that key, as setup.sh does */
+        var ref = v.slice(1);
+        v = values[ref] || "";
+      }
+      var err = validate(k, v);
+      if (err) { errors.push(k.id + ": " + err); return; }
+      if (v === "" && k.ask === "always" && k.required !== false &&
+          !(k.pattern && new RegExp("^(?:" + k.pattern + ")$").test(""))) {
+        errors.push(k.id + ": not filled in yet (" + (k.question || k.id) + ").");
+      }
+      if (k.step !== step) { step = k.step; lines.push("# " + step); }
+      lines.push(k.id + "='" + v + "'");
+    });
+    return { text: lines.join("\n") + "\n", errors: errors };
+  }
+
+  function scopeOf(scope, values) {
+    var sub = values.SUBSCRIPTION_ID || "<subscription id>";
+    var rg = values.RESOURCE_GROUP || "<resource group>";
+    if (scope === "subscription") { return "/subscriptions/" + sub; }
+    if (scope === "group" || scope === "resource group") { return "/subscriptions/" + sub + "/resourceGroups/" + rg; }
+    return scope || "";
+  }
+
+  /* "KEY=value": the condition under which a key is asked. */
+  function whenMet(when, values) {
+    if (!when) { return true; }
+    var i = when.indexOf("=");
+    return (values[when.slice(0, i)] || "") === when.slice(i + 1);
+  }
+
+  function yamlStr(v) {
+    return '"' + String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
+  }
+
+  /* Snippets for the answers whose targets are files other than setup.env (stack manifest,
+     estate.yml), grouped per file and section. */
+  function targetSnippets(data, values) {
+    var files = data.targets || {};
+    var groups = {};
+    var order = [];
+    (data.keys || []).forEach(function (k) {
+      if (!whenMet(k.when, values)) { return; }
+      (k.targets || []).forEach(function (t) {
+        if (t.target === "setup.env") { return; }
+        var gid = t.target + "|" + (t.component || t.section || "");
+        if (!groups[gid]) {
+          groups[gid] = { target: t.target, component: t.component, section: t.section, fields: [] };
+          order.push(gid);
+        }
+        var v = values[k.id] !== undefined ? values[k.id] : (k.default || "");
+        var raw = false;
+        if (t.value_when_set !== undefined || t.value_when_empty !== undefined) {
+          v = v !== "" ? t.value_when_set : t.value_when_empty;
+          raw = true;
+        }
+        groups[gid].fields.push({ field: t.field, value: v, key: k.id, raw: raw });
+      });
+    });
+    return order.map(function (gid) {
+      var g = groups[gid];
+      var f = files[g.target] || {};
+      var lines = [];
+      if (g.component) {
+        lines.push("# " + (f.file || g.target) + ": the component with id " + g.component +
+          " (copy the whole block from harness/templates/settings/stack-manifest.yml if it is not there), then set:");
+        lines.push("  - id: " + g.component);
+        g.fields.forEach(function (x) {
+          if (x.field === "version" && x.value === "") {
+            lines.push("    version: unknown        # not known yet: every FortiOS advisory is matched");
+          } else {
+            lines.push("    " + x.field + ": " + yamlStr(x.value));
+          }
+        });
+      } else {
+        lines.push("# " + (f.file || g.target) + ", section " + g.section + ":");
+        lines.push(g.section + ":");
+        g.fields.forEach(function (x) {
+          lines.push("  " + x.field + ": " + (x.raw ? String(x.value) : yamlStr(x.value)));
+        });
+      }
+      return { target: g.target, file: f.file || g.target, what: f.what || "", text: lines.join("\n") };
+    });
+  }
+
+  /* by_hand commands: <KEY> placeholders become the answer when there is one. */
+  function fillPlaceholders(text, values) {
+    return String(text).replace(/<([A-Z][A-Z0-9_]*)>/g, function (m, key) {
+      return values[key] ? values[key] : m;
+    });
+  }
+
+  function removeCommand(role, values) {
+    var s = scopeOf(role.scope, values);
+    if (s.charAt(0) !== "/") {
+      return "# " + role.role + " (" + (role.scope || "") + "): remove it where it was granted.";
+    }
+    return "az role assignment delete --assignee <object id of the person> --role \"" + role.role +
+      "\" --scope \"" + s + "\"";
+  }
+
+  function dashboardLinks(values, data) {
+    if (!values.SUBSCRIPTION_ID || !values.RESOURCE_GROUP) { return []; }
+    var base = values.DASHBOARD_NAME || "security-harness";
+    var list = data && data.dashboards && data.dashboards.length ? data.dashboards : DASHBOARDS;
+    return list.map(function (d) {
+      return {
+        label: d.title,
+        url: "https://portal.azure.com/#resource/subscriptions/" + values.SUBSCRIPTION_ID +
+          "/resourceGroups/" + values.RESOURCE_GROUP + "/providers/Microsoft.Dashboard/dashboards/" +
+          base + "-" + d.suffix
+      };
+    });
+  }
+
+  function safeLink(url) {
+    url = String(url || "");
+    return LINK_PREFIXES.some(function (p) { return url.indexOf(p) === 0; }) ? url : "";
+  }
+
+  /* Progress written by the skill (progress.py) into a view model the page draws. */
+  function progressView(progress, data) {
+    var view = { connected: false, states: {}, banner: null, log: [], links: [], access: [] };
+    installSteps(data).forEach(function (s) { view.states[s.id] = "pending"; });
+    if (!progress || typeof progress !== "object") { return view; }
+    view.connected = true;
+    var steps = progress.steps || {};
+    Object.keys(steps).forEach(function (id) {
+      var st = steps[id] && steps[id].state;
+      if (STATES.indexOf(st) >= 0 && Object.prototype.hasOwnProperty.call(view.states, id)) {
+        view.states[id] = st;
+      }
+    });
+    var cur = progress.current || "";
+    var curState = cur && view.states[cur] ? view.states[cur] : "";
+    var title = cur;
+    installSteps(data).forEach(function (s) { if (s.id === cur) { title = s.title || s.id; } });
+    var msg = progress.message || "";
+    var cls = "";
+    var head = "Claude";
+    if (progress.waiting_for_yes || curState === "waiting-for-yes") {
+      cls = "waiting";
+      head = "Claude is waiting for your yes in the chat";
+    } else if (curState === "failed") {
+      cls = "failed";
+      head = "Step stopped";
+    } else if (curState === "running") {
+      head = "Claude is running";
+    } else if (curState === "explaining") {
+      head = "Claude is explaining";
+    } else if (curState === "done") {
+      head = "Done";
+    }
+    view.banner = { cls: cls, head: head, step: title, message: msg, updated: progress.updated || "" };
+    view.log = (progress.log || []).slice(-50).map(function (e) {
+      return (e.time || "") + "  " + (e.step || "") + "  " + (e.message || "");
+    });
+    view.links = (progress.links || []).map(function (l) {
+      return { label: l.label || "", url: safeLink(l.url) };
+    }).filter(function (l) { return l.url; });
+    view.access = (progress.access_to_remove || []).map(function (a) {
+      return { role: a.role || "", scope: a.scope || "", command: a.command || "" };
+    });
+    return view;
+  }
+
+  var Guide = {
+    validate: validate, fillPlaceholders: fillPlaceholders, installSteps: installSteps, whenMet: whenMet, targetSnippets: targetSnippets, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
+  };
+
+  /* ---------------- browser only below ---------------- */
+
+  function load() {
+    try { return JSON.parse(window.localStorage.getItem(STORE) || "{}"); } catch (e) { return {}; }
+  }
+  function save(st) {
+    try { window.localStorage.setItem(STORE, JSON.stringify(st)); } catch (e) { /* private mode */ }
+  }
+
+  function copyText(text, btn) {
+    function ok() {
+      btn.textContent = "Copied";
+      btn.classList.add("ok");
+      setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("ok"); }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); ok(); } catch (e) { btn.textContent = "Select and copy"; }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(ok, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function addCopyButtons(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(".cmdbox"), function (box) {
+      if (box.querySelector("button.copy")) { return; }
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "copy";
+      b.textContent = "Copy";
+      b.addEventListener("click", function () {
+        var clone = box.cloneNode(true);
+        Array.prototype.forEach.call(clone.querySelectorAll(".label, button"), function (n) { n.remove(); });
+        copyText(clone.textContent.replace(/^\s+|\s+$/g, ""), b);
+      });
+      box.appendChild(b);
+    });
+  }
+
+  Guide.init = function () {
+    var data = JSON.parse(document.getElementById("setup-data").textContent);
+    var keys = keyById(data);
+    var st = load();
+    st.values = st.values || {};
+    st.contacts = st.contacts || {};
+    st.done = st.done || {};
+    st.path = st.path || {};
+    var remember = document.getElementById("remember-contacts");
+    remember.checked = !!st.rememberContacts;
+    var claudeStates = {};
+
+    function fields() { return document.querySelectorAll("[data-key]"); }
+
+    function values() {
+      var v = {};
+      Array.prototype.forEach.call(fields(), function (f) { v[f.getAttribute("data-key")] = f.value.trim(); });
+      return v;
+    }
+
+    function persist() {
+      var v = values();
+      st.values = {};
+      st.contacts = {};
+      Object.keys(v).forEach(function (id) {
+        var k = keys[id];
+        if (!k || v[id] === "") { return; }
+        if (k.sensitive === "contact") {
+          if (remember.checked) { st.contacts[id] = v[id]; }
+        } else {
+          st.values[id] = v[id];
+        }
+      });
+      st.rememberContacts = remember.checked;
+      save(st);
+    }
+
+    function check(f) {
+      var k = keys[f.getAttribute("data-key")];
+      var err = k ? validate(k, f.value.trim()) : "";
+      var out = document.getElementById("err-" + f.getAttribute("data-key"));
+      f.classList.toggle("invalid", !!err);
+      if (out) { out.textContent = err; }
+    }
+
+    function refreshOutputs() {
+      var v = values();
+      var env = buildEnv(data, v, "");
+      document.getElementById("env-preview").textContent = env.text;
+      document.getElementById("env-errors").innerHTML = env.errors.length
+        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
+        el.hidden = !whenMet(el.getAttribute("data-when"), v);
+      });
+      var snippets = targetSnippets(data, v);
+      document.getElementById("targets-block").hidden = !snippets.length;
+      document.getElementById("targets").innerHTML = snippets.map(function (t) {
+        return '<p class="note">' + esc(t.file) + (t.what ? ": " + esc(t.what) : "") + "</p>" +
+          '<div class="cmdbox"><span class="label">Paste into ' + esc(t.file) + "</span>" + esc(t.text) + "</div>";
+      }).join("");
+      Array.prototype.forEach.call(document.querySelectorAll("[data-fill]"), function (el) {
+        var btn = el.querySelector("button.copy");
+        el.textContent = fillPlaceholders(el.getAttribute("data-fill"), v);
+        if (btn) { el.appendChild(btn); }
+      });
+      var dl = document.getElementById("dashboard-links");
+      var links = dashboardLinks(v, data);
+      dl.innerHTML = links.length
+        ? links.map(function (l) { return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + "</a></li>"; }).join("")
+        : "<li>Fill in the subscription id and the resource group to see the links.</li>";
+      var acc = [];
+      Array.prototype.forEach.call(document.querySelectorAll("[data-roles]"), function (el) {
+        JSON.parse(el.getAttribute("data-roles")).forEach(function (r) {
+          var cmd = removeCommand(r, v);
+          if (acc.indexOf(cmd) < 0) { acc.push(cmd); }
+        });
+      });
+      var box = document.getElementById("access-remove");
+      box.innerHTML = '<p class="note">Only for roles that were granted just for the setup and that <code>access check</code> lists as new:</p>' +
+        '<div class="cmdbox"><span class="label">Run by the admin who granted the role</span>' + acc.map(esc).join("\n") + "</div>";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-roles]"), function (el) {
+        el.textContent = JSON.parse(el.getAttribute("data-roles")).map(function (r) { return removeCommand(r, v); }).join("\n");
+      });
+      addCopyButtons(document);
+    }
+
+    function refreshProgress() {
+      var total = installSteps(data).filter(function (s) { return !s.optional; }).length;
+      var done = 0;
+      installSteps(data).forEach(function (s) {
+        var state = claudeStates[s.id] && claudeStates[s.id] !== "pending" ? claudeStates[s.id] : (st.done[s.id] ? "done" : "pending");
+        if (state === "done" && !s.optional) { done += 1; }
+        var nav = document.querySelector('[data-nav="' + s.id + '"]');
+        if (nav) { nav.parentNode.className = "st-" + state; }
+        var badge = document.getElementById("state-" + s.id);
+        if (badge) { badge.className = "badge state st-" + state; badge.textContent = STATE_TEXT[state] || state; }
+        var cb = document.querySelector('[data-done="' + s.id + '"]');
+        if (cb) { cb.checked = state === "done"; }
+      });
+      document.getElementById("progress-fill").style.width = (total ? Math.round(100 * done / total) : 0) + "%";
+      document.getElementById("progress-text").textContent = done + " of " + total + " steps done";
+    }
+
+    /* restore */
+    Array.prototype.forEach.call(fields(), function (f) {
+      var id = f.getAttribute("data-key");
+      var saved = st.values[id] !== undefined ? st.values[id] : st.contacts[id];
+      if (saved !== undefined) { f.value = saved; }
+      f.addEventListener("input", function () { check(f); persist(); refreshOutputs(); });
+      f.addEventListener("change", function () { check(f); persist(); refreshOutputs(); });
+      check(f);
+    });
+    remember.addEventListener("change", function () { persist(); });
+
+    /* guide-only questions set several keys at once */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-question]"), function (r) {
+      if (st.answers && st.answers[r.name] !== undefined) {
+        r.checked = st.answers[r.name] === r.value;
+      } else if (r.getAttribute("data-default") === "yes") {
+        r.checked = true;
+      }
+      r.addEventListener("change", function () {
+        var q = null;
+        (data.questions || []).forEach(function (x) { if ("q-" + x.id === r.name) { q = x; } });
+        st.answers = st.answers || {};
+        st.answers[r.name] = r.value;
+        var sets = {};
+        (q && q.answers || []).forEach(function (a) {
+          if (a && typeof a === "object" && String(a.value) === r.value) { sets = a.sets || {}; }
+        });
+        if (q && q.sets && q.sets[r.value]) { sets = q.sets[r.value]; }
+        Object.keys(sets).forEach(function (id) {
+          var f = document.querySelector('[data-key="' + id + '"]');
+          if (!f) { return; }
+          if (sets[id] === "(ask)") {
+            var d = f.closest("details");
+            if (d) { d.open = true; }
+            return;
+          }
+          f.value = sets[id];
+          check(f);
+        });
+        persist();
+        refreshOutputs();
+      });
+    });
+
+    /* path tabs per step */
+    Array.prototype.forEach.call(document.querySelectorAll(".tabs"), function (tabs) {
+      var step = tabs.getAttribute("data-step");
+      var buttons = tabs.querySelectorAll("button");
+      function show(which) {
+        Array.prototype.forEach.call(buttons, function (b) {
+          var on = b.getAttribute("data-path") === which;
+          b.setAttribute("aria-selected", on ? "true" : "false");
+          document.getElementById(b.getAttribute("aria-controls")).hidden = !on;
+        });
+      }
+      Array.prototype.forEach.call(buttons, function (b) {
+        b.addEventListener("click", function () {
+          st.path[step] = b.getAttribute("data-path");
+          save(st);
+          show(st.path[step]);
+        });
+      });
+      show(st.path[step] || "self");
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-done]"), function (cb) {
+      cb.addEventListener("change", function () {
+        st.done[cb.getAttribute("data-done")] = cb.checked;
+        save(st);
+        refreshProgress();
+      });
+    });
+
+    st.extra = st.extra || {};
+    Array.prototype.forEach.call(document.querySelectorAll("[data-done-extra]"), function (cb) {
+      var id = cb.getAttribute("data-done-extra");
+      cb.checked = !!st.extra[id];
+      cb.addEventListener("change", function () { st.extra[id] = cb.checked; save(st); });
+    });
+
+    document.getElementById("env-copy").addEventListener("click", function (e) {
+      copyText(buildEnv(data, values(), "").text, e.target);
+    });
+    document.getElementById("env-download").addEventListener("click", function () {
+      var blob = new Blob([buildEnv(data, values(), "").text], { type: "text/plain" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "setup.env";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+
+    /* live progress from the skill: re-inject the script tag; works on file:// where fetch does not */
+    var live = document.getElementById("live");
+    function drawProgress() {
+      var view = progressView(window.HARNESS_PROGRESS, data);
+      claudeStates = view.connected ? view.states : {};
+      if (view.connected && view.banner) {
+        live.className = "live on " + view.banner.cls;
+        live.innerHTML = "<strong>" + esc(view.banner.head) + ".</strong> " +
+          (view.banner.step ? "Step: " + esc(view.banner.step) + ". " : "") + esc(view.banner.message) +
+          '<span class="when">' + esc(view.banner.updated) + "</span>";
+        document.getElementById("live-log").textContent = view.log.join("\n") || "No actions yet.";
+        if (view.links.length) {
+          document.getElementById("dashboard-links").innerHTML = view.links.map(function (l) {
+            return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + "</a></li>";
+          }).join("");
+        }
+        if (view.access.length) {
+          document.getElementById("access-remove").innerHTML = '<p class="note">Claude found these temporary roles:</p>' +
+            '<div class="cmdbox"><span class="label">Run by the admin who granted the role</span>' +
+            view.access.map(function (a) { return esc(a.command || (a.role + " on " + a.scope)); }).join("\n") + "</div>";
+          addCopyButtons(document);
+        }
+      } else {
+        live.className = "live";
+      }
+      refreshProgress();
+    }
+    var tag = null;
+    function poll() {
+      if (tag) { tag.remove(); }
+      window.HARNESS_PROGRESS = undefined;
+      tag = document.createElement("script");
+      tag.src = PROGRESS_FILE + "?t=" + Date.now();
+      tag.onload = drawProgress;
+      tag.onerror = drawProgress;
+      document.body.appendChild(tag);
+    }
+    if (location.protocol === "file:" || location.protocol === "http:" || location.protocol === "https:") {
+      poll();
+      setInterval(function () { if (!document.hidden) { poll(); } }, POLL_MS);
+    }
+
+    /* current step in the nav */
+    var cards = document.querySelectorAll("section.card");
+    function markCurrent() {
+      var id = "start";
+      Array.prototype.forEach.call(cards, function (c) { if (c.getBoundingClientRect().top < 140) { id = c.id; } });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (a) {
+        a.classList.toggle("current", a.getAttribute("data-nav") === id || "step-" + a.getAttribute("data-nav") === id);
+      });
+    }
+    window.addEventListener("scroll", markCurrent, { passive: true });
+
+    addCopyButtons(document);
+    refreshOutputs();
+    refreshProgress();
+    markCurrent();
+  };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = Guide;
+  } else {
+    Guide.init();
+  }
+}());
+</script>
+</body>
+</html>

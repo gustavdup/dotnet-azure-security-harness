@@ -1,0 +1,142 @@
+---
+name: harness-setup
+description: Set up, resume or finish the security harness's Azure install (alerting, dashboards, Azure and Entra starter kit) one confirmed step at a time, with the local guide page following along live. Use when the person asks to set up, install, continue or finish the harness in Azure, or types /harness-setup [STEP|all|resume|finish].
+---
+
+# Harness setup in Azure, one confirmed step at a time
+
+You guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
+apply a step only after the person says yes to that step in the chat. The local guide,
+`harness/setup-guide/index.html`, shows every step's state live while you work.
+
+## Rules (never break these)
+
+- The person signs in themselves (`az login`, `gh auth login`); never run a sign-in command for them.
+- Never ask for, type or read a password, token, client secret or the Teams webhook URL.
+- Apply a step only after the person says yes in the chat for that step; a yes for one step never covers the next.
+- Stop on any REFUSED line in a plan and explain it; never work around it.
+- Never pass `--overwrite-drift`, `--remove-stale-rules`, `--lower-retention` or run any `teardown` unless the person asks for that exact thing.
+- Teardown needs the resource group name typed by the person in the chat.
+- Add no permanent permission rules (no settings.json or settings.local.json changes).
+- Never remove a role assignment; give the admin the command instead.
+- Before a step that writes action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings, warn that it will page the on-call person through rule W-4 and ask before running it.
+- Write only allow-listed progress with `harness/setup-guide/progress.py`; never put a contact detail, a secret or a value from setup.env in it.
+
+This skill is the exception named in CLAUDE.md: it may run `setup.sh` because it acts only at the
+person's request, one confirmed step at a time.
+
+## Where everything comes from
+
+Read `harness/azure/setup-questions.json` at the start. It is the only source of the steps
+(entries with `kind` `step`: id, number, part, title, what, why, roles, needs, tools, commands,
+by_hand, side effects,
+`pages_w4`, `optional`; entries with `kind` `command` are tools such as status or doctor, not
+steps) and of the settings (key, step, ask, question, help, pattern, default, example, sensitive).
+Ask settings with the `question` and `help` text from that file, check answers with its `pattern`
+(the whole answer must match), and never invent a question of your own. A default of `=OTHER_KEY`
+means "the same as OTHER_KEY". Run the step commands exactly as its `commands` give them, with
+`--config harness/azure/setup.env` added when they name no file; add `--yes` to an `apply` command, after the person's yes in the chat (there is no terminal for
+setup.sh to ask in).
+
+Keep the guide in step: after every action below, run
+`python3 harness/setup-guide/progress.py step STEP STATE --message "SHORT PLAIN TEXT"` with STATE
+one of `explaining`, `waiting-for-yes`, `running`, `done`, `failed`, `skipped`. Messages say what
+happened in plain words ("Plan shows 3 dashboards to create"), never a setting value. If
+`progress.py` refuses a message, shorten it to the plain fact and try again.
+
+## Flow
+
+1. **Start.** Offer to open the guide so the person can follow along:
+   `open harness/setup-guide/index.html` (macOS) or `xdg-open harness/setup-guide/index.html` (Linux).
+   Explain in two sentences what will happen: a read-only check, the answers, then each step with
+   its plan and a yes from them.
+2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
+   `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
+   tools, the sign-in, the subscription, the resource providers and which steps the account has the
+   rights for. Explain each problem it reports in plain words with the fix it names. Do not start a
+   step whose rights doctor says are missing: tell the person which role on which scope to ask
+   their admin for.
+3. **Snapshot.** Run `harness/azure/setup.sh access snapshot` (read only), so the end can show
+   which rights were added for the setup.
+4. **Resume.** Run `python3 harness/setup-guide/progress.py show` and `harness/azure/setup.sh status`.
+   `status` is the truth about what is installed; the progress file only says where the last session
+   stopped. Tell the person which steps are done and which one is next. Reset stale progress with
+   `progress.py reset` only when status shows nothing installed.
+5. **Answers.** Use `harness/azure/setup.env` if it exists (the guide page writes it: the person
+   downloads it and moves it there). For a key that a step needs (ask `always`) and that is empty,
+   ask the person with that key's `question` and `help`, check the answer, and write the file in
+   the `KEY='value'` form of `setup.env.example`, mode 600 (`chmod 600 harness/azure/setup.env`).
+   Ask `advanced` keys only when the person wants to change a default. Keys marked `secret` are
+   never asked: see step 6.
+   Keys with a `when` (for example `USES_FORTIGATE=yes`) are asked only when that holds: ask
+   whether the team runs a FortiGate once, and skip every FortiGate and VPN key on no.
+   **Answers that belong in other files.** A key whose `targets` name a file other than
+   `setup.env` (the top-level `targets` give the path: the stack manifest and estate.yml in the
+   harness repo) is also written there:
+   - stack manifest, component `fortigate-vpn`: if the component is missing, copy its block from
+     `harness/templates/settings/stack-manifest.yml` (uncommented), then set the target fields.
+     An empty FortiOS version is written as `version: unknown`; say that this matches every
+     FortiOS advisory until the real version is set.
+   - estate.yml, section `fortigate_diff`: set the target fields. A target with `value_when_set`
+     and `value_when_empty` writes that value instead of the answer (so `enabled` is true only when
+     a storage account is given; otherwise EST-04 stays off). Explain how scheduled configuration
+     backups reach the storage, from that key's `help`.
+   Make these edits on a new local branch, show the diff, and commit, push or open a pull request
+   only after the person says yes to that (these files change by pull request).
+   If the person does not know how VPN users sign in, whether the tenant has Entra ID P1, or the
+   FortiOS version: point them to "Things you may need to find out first" in the guide and to
+   `harness/azure/estate/VPN.md`, and keep the defaults (VPN log source `none`, FortiOS version
+   empty). Both can be changed later by running the step again.
+6. **Each step, in the order of `number`** (or only the step the person named):
+   1. `progress.py step ID explaining`. Explain in plain words, from the JSON: what it does, why
+      (`why`), the tools it uses (`tools`),
+      what it needs first, the rights it needs, and every side effect (for example that new
+      contacts get a "you were added" message).
+      If the step writes action groups, alert rules, data collection rules, tables, Logic Apps or
+      diagnostic settings (`pages_w4` true in the JSON; the guide marks it "Pages the on-call person"),
+      say plainly that running it pages the on-call person by SMS or voice through rule W-4, that
+      the page is expected, and that they should tell whoever is on call first. List which writes
+      in the plan will page.
+      If the person would rather do the step themselves, give them the step's `commands`, or its
+      `by_hand` actions (text and az command, with `<KEY>` filled from their answers), and wait
+      until they say it is done; then run the `check` command.
+   2. Run the step's `plan` command. Show the important lines (what it creates, changes or skips,
+      the cost line). If any line starts with REFUSED: `progress.py step ID failed`, explain the
+      reason and the fix the line gives, and stop.
+   3. `progress.py step ID waiting-for-yes --message "Plan shown, waiting for yes"`. Ask:
+      "Apply step NUMBER, TITLE, as planned? Answer yes to apply it, or no to skip it."
+   4. Only on a clear yes for this step: `progress.py step ID running`, then run the step's
+      `apply` command with `--yes`. A step that needs a `secret` key in the environment (for example
+      `TEAMS_WEBHOOK_URL` when `USE_TEAMS='yes'`) is run by the person in their own terminal:
+      give them `read -rs KEY && export KEY` and the apply command, and wait until they say it ran.
+   5. After the notify step: tell the person that every newly added e-mail receiver (list them
+      from the plan output, but do not write them to the progress file) gets a message from
+      Microsoft with a one-time confirmation code and must enter it within 30 minutes, or that
+      receiver gets no alerts.
+   6. Run the step's `check` command. Report the result in one or two sentences, then
+      `progress.py step ID done` (or `failed` with the reason). On no: `progress.py step ID skipped`.
+   7. Optional steps (marked `optional`) run only when the person asks or their answers turn them on.
+7. **Optional: Entra read for the nightly check.** The nightly Azure and Entra check (EST-08)
+   reads Entra's diagnostic settings, which needs Reader at `/providers/Microsoft.aadiam`. Only a
+   Global Administrator can grant it, once, after raising their own access. You cannot do this:
+   explain why it helps (without it the check reports "not configured", nothing fails) and point
+   the person to "Let the nightly check read Entra's log settings" in the guide, which has the
+   commands for that administrator, including lowering their access again.
+   When the VPN log source is a FortiGate (`fortigate-syslog`), say that its rows land in the
+   Syslog table; CommonSecurityLog is only used when Microsoft Sentinel is already on the workspace.
+8. **Finish.**
+   - Run `harness/azure/setup.sh status`. Add each dashboard link it prints with
+     `progress.py link "TITLE" "URL"` and list the links for the person.
+   - Run `harness/azure/setup.sh access check` (read only). For each role it lists as added since
+     the snapshot, run `progress.py access "ROLE" "SCOPE"` and give the person the removal command
+     for the admin who granted it. Setup never removes a role, and neither do you.
+   - Go through the checklist with the person: `harness/azure/setup.env` is mode 600 and not
+     listed by `git status`; `TEAMS_WEBHOOK_URL` is unset in their shell; `status` shows no
+     federated credential beyond the connected repos and no drift; then they sign out with `az logout`.
+   - Give a short summary: steps done, steps skipped and why, links, rights to remove, what to do next.
+
+## Commands you may run without asking
+
+Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
+`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`.
+Everything else that changes Azure or GitHub needs the per-step yes above.
