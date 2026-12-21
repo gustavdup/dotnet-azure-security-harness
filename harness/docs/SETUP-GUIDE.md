@@ -353,8 +353,8 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    (`OWNER/dotnet-security-harness/.github/workflows/*@*`) to the allowed actions. It also reads
    the repo's default branch and sets the callers' marked `branches:` lines to it (or says which
    callers to set when they are not copied yet). It also writes the local secret hook
-   (`.githooks/` and the `Directory.Build.targets` import, 1.12; on by default, never blocks a
-   commit; `--no-hooks` leaves it out). It reads the
+   (`.githooks/` and the `Directory.Build.targets` import, 1.12; on by default, blocks a commit
+   only for a staged secret; `--no-hooks` leaves it out). It reads the
    harness source from the clone's `origin` remote; pass `--harness-source OWNER/REPO` when the
    clone has no such remote. Run every repo-baseline command from the app checkout: the tool
    looks for `.github/dependabot.yml` from the current folder first, so run from the harness
@@ -648,7 +648,7 @@ Exposure monitors (N-3, Teams only):
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
 
-### 1.12 Local secret hook (on by default, never blocks)
+### 1.12 Local secret hook (on by default, blocks only a staged secret)
 
 **Where:** your machine, in the app repo. **Who:** written by `repo-baseline init` (1.3) into the
 onboarding pull request; reviewed by the dev lead and security owner (CODEOWNERS owns
@@ -656,8 +656,8 @@ onboarding pull request; reviewed by the dev lead and security owner (CODEOWNERS
 
 A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
 caught before it is pushed (`harness/README.md#local-secret-hook`). It is part of every repo's
-onboarding and it never blocks anyone: without Gitleaks it prints how to install it and lets the
-commit through, `git commit --no-verify` skips it, and a clone that already has its own
+onboarding. It refuses a commit only when Gitleaks finds a staged secret, and never for any other
+reason: without Gitleaks (or with one that is too old or fails) it says so and lets the commit through, `git commit --no-verify` skips it, and a clone that already has its own
 `pre-commit` hook or `core.hooksPath` (Husky, pre-commit and similar) is left alone with a hint.
 The pull request gate stays the enforcement: the light check runs Gitleaks on every pull request.
 

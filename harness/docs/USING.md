@@ -855,9 +855,16 @@ product's own Semgrep rules, run with PR-02.
 
 #### `baseline.toml`
 
-The repo settings `repo-baseline` applies and verifies (GH-BASELINE): `[repo]`, `[harness_variables]`
-(`tier`, `gate_branches`), `[security]`, `[branch_ruleset]`, `[tag_ruleset]`, `[environments.*]`,
-`[actions]`, `[access]`, `[oidc]`, `[codeowners]`, `[labels]`. Written by `repo-baseline init` with
+The repo settings `repo-baseline` applies and verifies (GH-BASELINE). Top-level keys: `tier` (`free`,
+or `ghas` when GitHub Secret Protection and Code Security are bought; sets `HARNESS_CODE_SECURITY` and
+`HARNESS_SECRET_PROTECTION`), `plan` (the GitHub plan: `free`, `pro`, `team`, `enterprise`; rulesets and
+environments on a private repo need pro or better, required reviewers need enterprise),
+`expected_visibility` (`private`), `default_branch_fallback` (offline runs only), `config_path_in_repo`
+and `settings_path_in_repo` (where this file and `.harness/` live, for CODEOWNERS), `check_id`
+(`GH-BASELINE`). Tables: `[repo]`, `[harness_variables]` (`gate_branches`, the source of
+`HARNESS_GATE_BRANCHES`), `[security]`, `[branch_ruleset]`, `[tag_ruleset]`, `[environments]` (one
+table per environment, such as `[environments.prod]`), `[actions]`, `[access]`, `[oidc]`, `[codeowners]`,
+`[labels]`. Change `tier` and `plan` when the team buys a GitHub plan or add-on. Written by `repo-baseline init` with
 `.harness/owners.yml`. The `repo-baseline` tool, run from the product checkout with the harness release
 tree beside it: `init` (asks the owners and branches, writes `baseline.toml`, `owners.yml`, CODEOWNERS
 and the hook; `--no-hooks`, `--harness-source`), `plan` (shows the difference; `--apply` applies it),

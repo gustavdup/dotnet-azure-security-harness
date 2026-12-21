@@ -14,8 +14,10 @@ Granularity (on purpose, so the list stays readable):
 - workflows: the file, each trigger and each input of workflow_call or
   workflow_dispatch (in that workflow's section of the guide), each cron schedule, each `vars.*`, `secrets.*` and
   `environment:` name (anywhere in the guide);
-- config files (harness/config/, harness/templates/settings/, .harness/): the file, and its
-  top-level keys in that file's section of the guide (not every nested key);
+- config files (harness/config/, harness/templates/settings/, .harness/, the baseline.toml files): the
+  file, and its top-level keys (TOML: its [tables]) in that file's section of the guide (not every
+  nested key); every other file under harness/templates/ (callers, baselines, hooks, ...) by name;
+- the caller templates (harness/templates/caller/): their schedules, variables and secrets;
 - setup: every step and command, every setup.sh flag, every setup.env key (each is one question), every
   alert rule list entry, every dashboard and every target file of harness/azure/setup-questions.json;
 - gate modes: light and full gate, the verdict names (pr-gate.yml and the caller templates) and the rollout modes
@@ -102,6 +104,20 @@ def workflows() -> list[dict]:
                 out.append(_item("secret", name, src))
         for name in sorted(set(re.findall(r"^\s*environment:\s*(?:name:\s*)?([A-Za-z0-9_-]+)\s*$", text, re.M))):
             out.append(_item("environment", name, src))
+    # The callers a product repo copies: their own schedules, variables and secrets.
+    for f in sorted((REPO / "harness" / "templates" / "caller").glob("*.yml")):
+        text = f.read_text(encoding="utf-8")
+        data = yaml.safe_load(text) or {}
+        on = data.get("on", data.get(True)) or {}
+        src = _rel(f)
+        if isinstance(on, dict):
+            for c in on.get("schedule") or []:
+                out.append(_item("schedule", c["cron"], src))
+        for name in sorted(set(re.findall(r"\bvars\.([A-Z][A-Z0-9_]+)", text))):
+            out.append(_item("variable", name, src))
+        for name in sorted(set(re.findall(r"\bsecrets\.([A-Z][A-Z0-9_]+)", text))):
+            if name != "GITHUB_TOKEN":
+                out.append(_item("secret", name, src))
     return out
 
 
@@ -195,13 +211,21 @@ def config_files() -> list[dict]:
     files = (sorted((REPO / "harness" / "config").glob("*.yml"))
              + sorted((REPO / "harness" / "templates" / "settings").glob("*.yml"))
              + sorted((REPO / ".harness").glob("*.yml"))
-             + sorted((REPO / ".harness").glob("*.toml")))
+             + sorted((REPO / ".harness").glob("*.toml"))
+             + [REPO / "harness" / "github" / "repo-baseline" / "baseline.toml"])
     for f in files:
         name = f.name
         if ("team-file", name) not in seen:
             seen.add(("team-file", name))
             out.append(_item("team-file", name, _rel(f)))
-        if f.suffix != ".yml":
+        if f.suffix == ".toml":
+            import tomllib
+
+            for key, value in tomllib.loads(f.read_text(encoding="utf-8")).items():
+                if ("config-key", f"{name}:{key}") not in seen:
+                    seen.add(("config-key", f"{name}:{key}"))
+                    ident = f"[{key}]" if isinstance(value, dict) else key
+                    out.append(_item("config-key", ident, _rel(f), section=name))
             continue
         data = yaml.safe_load(f.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -213,7 +237,8 @@ def config_files() -> list[dict]:
             out.append(_item("config-key", str(key), _rel(f), section=name))
     # other files a team copies or edits
     for f in sorted((REPO / "harness" / "templates").rglob("*")):
-        if f.is_file() and "settings" not in f.relative_to(REPO / "harness" / "templates").parts:
+        parts = f.relative_to(REPO / "harness" / "templates").parts
+        if f.is_file() and (parts[0] != "settings" or f.suffix != ".yml"):
             key = ("team-file", f.name)
             if key not in seen:
                 seen.add(key)
