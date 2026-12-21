@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""Generate the three harness dashboards for Azure Monitor dashboards with Grafana.
+"""Generate the four harness dashboards for Azure Monitor dashboards with Grafana.
 
 Azure Monitor dashboards with Grafana are the free Grafana dashboards built into the Azure portal
 (Monitor > Dashboards with Grafana), not Azure Managed Grafana. Each dashboard is an Azure resource
-(Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds the JSON), deployed by
-harness/azure/github/dashboards.bicep. The same files can be imported by hand (New > Import).
+(Microsoft.Dashboard/dashboards with a dashboardDefinitions child that holds the JSON). The three
+GitHub dashboards are deployed by harness/azure/github/dashboards.bicep (step github-dashboards),
+"Azure and Entra" by harness/azure/estate/dashboard.bicep (step estate-dashboard). The same files
+can be imported by hand (New > Import).
 
-This script is the only source: never edit the JSON files by hand. It writes (3.3.0):
+This script is the only source: never edit the JSON files by hand. Names, titles and files come
+from harness/azure/setup-questions.json "dashboards" (3.4.0, decision D1). It writes:
 
-  action-needed.json    "Action needed" (resource security-harness-action):
-                           open pages, main blocked, Dependabot alerts with KEV, due date and overdue,
-                           failed security updates, security pull requests waiting, expiring
-                           suppressions; rows Advisories and Identity (Azure alerts)
-  health.json    "Harness health" (security-harness-health): heartbeat per workflow and
-                           repo, collectors, checks in ERROR, delivery failures, harness version per
-                           repo, settings drift, tokens, gates in warn mode, the harness's own alerts;
-                           row Versions and updates
-  prs-actions.json  "Pull requests and Actions" (security-harness-activity): gate outcomes per
-                           day, checks that block most, warnings over time, durations and estimated
-                           minutes (per workflow and per gate mode), Dependabot pull requests opened
-                           and merged
+  action-needed.json  "Action needed" (resource <DASHBOARD_NAME>-action-needed): open pages, main
+                      blocked, Dependabot alerts with KEV, due date and overdue, failed security
+                      updates, security pull requests waiting, expiring suppressions; row
+                      Advisories; a link to "Azure and Entra"
+  health.json         "Harness health" (<DASHBOARD_NAME>-health): heartbeat per workflow and repo,
+                      collectors, checks in ERROR, delivery failures, harness version per repo,
+                      settings drift, tokens, gates in warn mode, the harness's own alerts; row
+                      Versions and updates
+  prs-actions.json    "Pull requests and Actions" (<DASHBOARD_NAME>-prs-actions): gate outcomes per
+                      day, checks that block most, warnings over time, durations and estimated
+                      minutes (per workflow and per gate mode), Dependabot pull requests opened and
+                      merged
+  azure-entra.json    "Azure and Entra" (<DASHBOARD_NAME>-azure-entra, part estate): Azure alerts
+                      fired by the harness and starter rules, Entra and control-plane changes, the
+                      log exports (EST-08, the newest row per log table, W-4c), VPN sign-ins
+                      (HarnessSignin(), harness/azure/estate/VPN.md)
 
-Each has header links to the other two (and the same links as text at the top). The link URLs are
-markers that dashboard.bicep replaces with the portal URL of each dashboard.
+Each has header links to the other three (and the same links as text at the top). The link URLs
+are markers that the Bicep templates replace with the portal URL of each dashboard.
 
 Checks show their plain title (harness/config/checks.yml `title`) with the id in its own column;
 internal checks (checks.yml `internal: true`) are on Harness health, not Action needed.
@@ -38,8 +45,11 @@ Sources, all in the same Log Analytics workspace unless noted:
     inbox_snapshot). Column names: alert_title (the payload's title) and latest_version, because
     Azure custom tables reserve 'title' and 'latest';
   - AuditLogs and AzureActivity: Entra and control-plane events exported by harness/azure/estate/;
-  - Azure Resource Graph (alertsmanagementresources): alerts fired by the Azure alert rules (harness/azure/estate),
-    last 30 days, for the Identity row.
+  - SigninLogs, or the FortiGate Syslog/CommonSecurityLog rows, through the workspace function
+    HarnessSignin() (harness/azure/estate/vpn-function.bicep; a stub with no rows until the VPN kit
+    is set up);
+  - Azure Resource Graph (alertsmanagementresources, resources): alerts fired by the harness's
+    Azure alert rules, last 30 days, and the W-4c Activity Log alert, for "Azure and Entra".
 
 Run after changing a panel:  python3 harness/azure/dashboards/build_dashboard.py
 (needs harness/requirements.txt installed: check titles come from checks.yml through harnesslib.policy)
@@ -62,7 +72,6 @@ from harnesslib import doclinks  # noqa: E402  (every linked repo path and ancho
 T = "HarnessResults_CL"
 DS_TYPE = "grafana-azure-monitor-datasource"
 DS = {"type": DS_TYPE, "uid": "${ds}"}
-UID = "security-harness-action"
 
 # Markers that dashboard.bicep replaces with the deploying subscription id and workspace resource id.
 # A value that is not in a variable's list is ignored by Grafana, which then picks the first entry.
@@ -177,6 +186,8 @@ STATUS_COLOURS = {
     "MISSING": "orange", "UNKNOWN": "orange", "DRAFT": "blue", "RUNNING": "text", "NONE": "text", "CANCELLED": "text",
     "SKIPPED": "text", "NOT_RUN": "text", "OVERDUE": "red", "APPROVED": "green", "CHANGES_REQUESTED": "red",
     "REVIEW_REQUIRED": "yellow", "success": "green", "failure": "red",
+    # alert rule state (W-4c, 3.4.0) and VPN sign-in results (HarnessSignin())
+    "Enabled": "green", "Disabled": "red", "interrupted": "orange", "info": "text",
     # access entries (GH-ACCESS, 3.3.0): New is red (above, Azure alert state)
     "Pending": "orange", "Accepted": "green", "Baseline": "text",
     # the Gate column of the pull request gate tables (3.3.0, M28): words the queries write
@@ -191,7 +202,7 @@ STATUS_MAPPINGS = [{"type": "value", "options": {
     k: {"color": c, "index": i, **({"text": BASELINE_SHOWN} if k == "BASELINE" else {})}
     for i, (k, c) in enumerate(STATUS_COLOURS.items())}}]
 STATUS_COLUMNS = "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
-LONG_TEXT = "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check)$/"
+LONG_TEXT = "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
 ID_COLUMNS = "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"   # ids and names are never cut
 TIME_COLUMNS = ("When", "Time", "Finished", "Last fired", "Last", "Last run", "Last success", "Latest run", "Started")
 
@@ -267,15 +278,19 @@ def panel_links(links: list[tuple[str, str]] | None) -> list[dict]:
 
 def table(title: str, kql: str, grid: dict, description: str = "", dashboard_time: bool = True,
           links: dict[str, tuple[str, str]] | None = None, arg: bool = False,
-          header_links: list[tuple[str, str]] | None = None) -> dict:
+          header_links: list[tuple[str, str]] | None = None, no_value: str | None = None) -> dict:
+    """no_value: the panel's text when the query returns no row (instead of "No data")."""
     sort = sort_column(kql)
+    config = table_field_config(links)
+    if no_value:
+        config["defaults"]["noValue"] = no_value
     opts = {"showHeader": True, "cellHeight": "sm", "footer": {"show": False, "reducer": ["sum"], "countRows": False,
                                                                 "enablePagination": True}}
     if sort:
         opts["sortBy"] = [{"displayName": sort, "desc": True}]
     return {"id": next(_ids), "type": "table", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [arg_target(kql) if arg else la_target(kql, dashboard_time)],
-            "fieldConfig": table_field_config(links), "options": opts, "links": panel_links(header_links)}
+            "fieldConfig": config, "options": opts, "links": panel_links(header_links)}
 
 
 # A state tile whose source check could not give current data shows this value instead of a count
@@ -285,21 +300,26 @@ NO_DATA = "no data"
 
 
 def stat(title: str, kql: str, grid: dict, description: str, link_title: str, warn_at: int = 1, colour: str = "red",
-         unit: str = "none", state: bool = False, error_text: str | None = None) -> dict:
+         unit: str = "none", state: bool = False, error_text: str | None = None, arg: bool = False,
+         no_value: str | None = None) -> dict:
     """A tile. The query returns Value and link_value (where a click on the tile goes).
 
     state: the tile shows a current state (what is open or blocked now), so it never depends on the
     time picker: its query must use fixed lookbacks (STATE_TIME), and the dashboard time is off.
     error_text: shown, in orange, when the query returns Value == ERROR_VALUE (its source in ERROR).
+    arg: the query is Azure Resource Graph (subscription from the Subscription variable), a state.
+    no_value: the grey text when the query returns no row (default: "no data" for a state tile).
 
     A state tile with no result at all (the query failed, the table is not there yet) says "no data" in
     grey, never a green 0 (3.3.0, M28); a count tile over the time range keeps 0."""
     mappings = [{"type": "value", "options": {str(ERROR_VALUE): {"text": error_text, "color": "orange", "index": 0}}}] if error_text else []
-    if state:
-        mappings.append({"type": "special", "options": {"match": "null", "result": {"text": NO_DATA, "color": "text", "index": 1}}})
+    state = state or arg
+    empty = no_value or (NO_DATA if state else "0")
+    if state or no_value:
+        mappings.append({"type": "special", "options": {"match": "null", "result": {"text": empty, "color": "text", "index": 1}}})
     return {"id": next(_ids), "type": "stat", "title": title, "description": description, "datasource": DS,
-            "gridPos": grid, "targets": [la_target(kql, dashboard_time=not state)],
-            "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": NO_DATA if state else "0", "color": {"mode": "thresholds"},
+            "gridPos": grid, "targets": [arg_target(kql) if arg else la_target(kql, dashboard_time=not state)],
+            "fieldConfig": {"defaults": {"unit": unit, "decimals": 0, "noValue": empty, "color": {"mode": "thresholds"},
                                          "mappings": mappings,
                                          "thresholds": {"mode": "absolute", "steps": [
                                              {"color": "green", "value": None}, {"color": colour, "value": warn_at}]}},
@@ -320,15 +340,18 @@ def series_colour(name: str, colour: str) -> dict:
 
 
 def bars(title: str, kql: str, grid: dict, description: str = "", stacked: bool = True,
-         header_links: list[tuple[str, str]] | None = None, series: str | None = None) -> dict:
-    """Stacked bars. series: the label column that names each series (check outcomes are coloured)."""
+         header_links: list[tuple[str, str]] | None = None, series: str | None = None,
+         colours: list[tuple[str, str]] | None = None, no_value: str | None = None) -> dict:
+    """Stacked bars. series: the label column that names each series, coloured by colours (default:
+    check outcomes). no_value: the text shown when the query returns no row."""
     return {"id": next(_ids), "type": "timeseries", "title": title, "description": description, "datasource": DS,
             "gridPos": grid, "targets": [la_target(kql, fmt="time_series")],
             "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "fillOpacity": 80, "lineWidth": 1,
                                                     "stacking": {"mode": "normal" if stacked else "none", "group": "A"}},
                                          "color": {"mode": "palette-classic"},
+                                         **({"noValue": no_value} if no_value else {}),
                                          **({"displayName": f"${{__field.labels.{series}}}"} if series else {})},
-                            "overrides": [no_source_links()] + ([series_colour(k, c) for k, c in OUTCOME_SERIES]
+                            "overrides": [no_source_links()] + ([series_colour(k, c) for k, c in (colours or OUTCOME_SERIES)]
                                                                 if series else [])},
             "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
                         "tooltip": {"mode": "multi", "sort": "desc"}}, "links": panel_links(header_links)}
@@ -385,26 +408,43 @@ NAMED = ("| lookup kind=leftouter CheckNames on check_id\n"
 
 # ---------------------------------------------------------------------------------------------- dashboards
 
-# The three dashboards: uid (also the default resource name), title, output file, and the marker
-# that dashboard.bicep replaces with the portal URL of that dashboard (header links).
-DASHBOARDS = {
-    "action": {"uid": "security-harness-action", "title": "Security harness: action needed", "file": "action-needed.json"},
-    "health": {"uid": "security-harness-health", "title": "Security harness: harness health", "file": "health.json"},
-    "activity": {"uid": "security-harness-activity", "title": "Security harness: pull requests and Actions",
-                 "file": "prs-actions.json"},
+# The four dashboards (3.4.0, decision D1): key (also the link marker), uid (the default resource
+# name, DASHBOARD_NAME security-harness), displayed title, output file and part, from
+# harness/azure/setup-questions.json "dashboards" (one definition for setup.sh, the guide and this).
+QUESTIONS = Path(__file__).resolve().parents[1] / "setup-questions.json"
+DEFAULT_DASHBOARD_NAME = "security-harness"
+# What each dashboard shows (the header link tooltip and the dashboard description).
+ABOUT = {
+    "action-needed": "What needs someone now: open pages, main blocked, overdue Dependabot alerts, advisories",
+    "health": "Whether the harness itself runs: heartbeats, collectors, checks in ERROR, deliveries, versions",
+    "prs-actions": "Pull request gate outcomes, Actions run durations and minutes, Dependabot pull requests",
+    "azure-entra": "Azure alerts, Entra and control-plane changes, log exports and VPN sign-ins",
 }
-SHORT = {"action": "Action needed", "health": "Harness health", "activity": "Pull requests and Actions"}
+
+
+def load_dashboards(path: Path = QUESTIONS) -> dict[str, dict]:
+    out = {}
+    for d in json.loads(path.read_text(encoding="utf-8"))["dashboards"]:
+        out[d["key"]] = {"uid": f"{DEFAULT_DASHBOARD_NAME}-{d['suffix']}", "title": d["title"],
+                         "file": Path(d["file"]).name, "part": d["part"], "step": d["step"]}
+    return out
+
+
+DASHBOARDS = load_dashboards()
+UID = DASHBOARDS["action-needed"]["uid"]
+SHORT = {k: d["title"] for k, d in DASHBOARDS.items()}
 
 
 def link_marker(key: str) -> str:
-    """Replaced by dashboard.bicep with the dashboard's portal URL. A hand import keeps it: the link
-    then opens the portal home page."""
+    """Replaced by the Bicep template with the dashboard's portal URL. A hand import keeps it: the
+    link then opens the portal home page. No marker is a prefix of another (Bicep replace() matches
+    substrings)."""
     return f"https://portal.azure.com/#harness-dashboard-{key}"
 
 
 def header_links(key: str) -> list[dict]:
     return [{"title": SHORT[k], "type": "link", "url": link_marker(k), "targetBlank": False, "icon": "dashboard",
-             "tooltip": DASHBOARDS[k]["title"], "asDropdown": False, "includeVars": False, "keepTime": False, "tags": []}
+             "tooltip": ABOUT[k], "asDropdown": False, "includeVars": False, "keepTime": False, "tags": []}
             for k in DASHBOARDS if k != key]
 
 
@@ -430,24 +470,40 @@ STATE_DAYS = 90
 STATE_TIME = f"| where TimeGenerated > ago({STATE_DAYS}d)"
 LAST_ROW_STATE = LAST_ROW.replace(F_TIME, STATE_TIME)
 
-# Scheduled workflows every connected repo runs, and how often (3.3.0, M28). Late workflows and the
-# Heartbeat table start from this list for every repo that sent any row in STATE_DAYS, so a
-# workflow that never sent a row, or went quiet before the time range, is LATE, not missing.
+# Scheduled workflows and how often they run (3.3.0, M28; 3.4.0: five, named by what they do).
+# Late workflows and the Heartbeat table start from this list for every repo that sent any row in
+# STATE_DAYS, so a workflow that never sent a row, or went quiet before the time range, is LATE, not
+# missing. Scope "repo": every connected repo runs it. Scope "estate": only the repo that runs the
+# estate jobs (the harness repo, ESTATE_REPO), see ESTATE_REPOS.
 COLLECTOR_LATE_HOURS = 26   # a collector marker older than this is missing (the nightly runs every 24)
-SCHEDULED = (("advisory-watch", 10), ("nightly-estate", 26))
+SCHEDULED = (("repo-watch", 10, "repo"), ("repo-nightly", 26, "repo"),
+             ("estate-github", 26, "estate"), ("estate-azure", 26, "estate"), ("estate-watch", 10, "estate"))
+SCHEDULED_HOURS = {w: h for w, h, _ in SCHEDULED}
+ESTATE_WORKFLOWS = tuple(w for w, _, scope in SCHEDULED if scope == "estate")
 # A run counts as completed when its overall is PASS, FAIL or BASELINE (3.3.0 final, R3-14: the
 # first GH-ACCESS night is BASELINE, a completed run, never LATE).
 COMPLETED = '("PASS", "FAIL", "BASELINE")'
-# Repos whose advisory watch runs once a day (the harness repo itself; 3.3.0 final, R3-8): limit
+# Repos whose repo watch runs once a day (the harness repo itself; 3.3.0 final, R3-8): limit
 # DAILY_WATCH_HOURS, as AW-HEARTBEAT (estate.CENTRAL_WATCH_MAX_HOURS). The list is a marker that
-# dashboard.bicep replaces with its dailyWatchRepos parameter (setup.sh: DAILY_WATCH_REPOS); left
-# as it is (a hand import) it matches no repo.
+# github/dashboards.bicep replaces with its dailyWatchRepos parameter (setup.sh: DAILY_WATCH_REPOS);
+# left as it is (a hand import) it matches no repo. Only repo-watch has this limit.
 DAILY_WATCH_MARKER = "'harness-daily-watch-repos'"
 DAILY_WATCH_HOURS = 30
 DAILY_WATCH = f"dynamic([{DAILY_WATCH_MARKER}])"
-WATCH_HOURS = f'iff(repo in~ ({DAILY_WATCH}), {DAILY_WATCH_HOURS}, {dict(SCHEDULED)["advisory-watch"]})'
-EXPECTED_LETS = f"""let expected = union {", ".join(f'(print workflow = "{w}", ExpectedHours = {h})' for w, h in SCHEDULED)};
+WATCH_HOURS = f'iff(repo in~ ({DAILY_WATCH}), {DAILY_WATCH_HOURS}, {SCHEDULED_HOURS["repo-watch"]})'
+# The repo that runs the estate jobs (3.4.0): a marker that github/dashboards.bicep replaces with its
+# estateRepo parameter (setup.sh: ESTATE_REPO), plus every repo that sent a row of an estate workflow
+# in STATE_DAYS (so a hand import still checks a repo that runs them). Other repos never run them,
+# so they are never LATE there.
+ESTATE_REPO_MARKER = "'harness-estate-repo'"
+ESTATE_REPOS = f"dynamic([{ESTATE_REPO_MARKER}])"
+# Expected hours of a workflow on a row (null: not scheduled, for example pr-gate).
+EXPECTED_HOURS = ("case(" + ", ".join(f'workflow == "{w}", {WATCH_HOURS if w == "repo-watch" else h}' for w, h, _ in SCHEDULED)
+                  + ", int(null))")
+_ESTATE_LIST = ", ".join(f'"{w}"' for w in ESTATE_WORKFLOWS)
+EXPECTED_LETS = f"""let expected = union {", ".join(f'(print workflow = "{w}", ExpectedHours = {h}, Scope = "{sc}")' for w, h, sc in SCHEDULED)};
 let repos = {T} {STATE_TIME} | where isnotempty(repo) {F_REPO} | distinct repo;
+let estateSent = toscalar({T} {STATE_TIME} | where workflow in ({_ESTATE_LIST}) | summarize make_set(tolower(repo)));
 let completed = {T}
 {STATE_TIME}
 | where RecordType == "check" and isnotempty(run_id)
@@ -456,8 +512,9 @@ let completed = {T}
 let expectedRuns = repos
 | extend k = 1
 | join kind=inner (expected | extend k = 1) on k
+| where Scope == "repo" or repo in~ ({ESTATE_REPOS}) or set_has_element(estateSent, tolower(repo))
 | project repo, workflow, ExpectedHours
-| extend ExpectedHours = iff(workflow == "advisory-watch", {WATCH_HOURS}, ExpectedHours)
+| extend ExpectedHours = iff(workflow == "repo-watch", {WATCH_HOURS}, ExpectedHours)
 | join kind=leftouter completed on repo, workflow
 | project repo, workflow, ExpectedHours, LastCompleted
 | where $__contains(workflow, $workflow);"""
@@ -480,7 +537,7 @@ def source_error(name: str, rows: str, good: str) -> str:
 {F_REPO}
 | summarize arg_max(TimeGenerated, outcome), LastGood = maxif(TimeGenerated, {good}) by repo
 | where not({good}) or isnull(LastGood) or LastGood < ago(3d)
-| project repo, link_error = {GH}, "/actions/workflows/nightly-estate.yml");"""
+| project repo, link_error = {GH}, "/actions/workflows/repo-nightly.yml");"""
 
 
 EST07_ERROR = source_error("est07Error", '| where RecordType == "check" and check_id == "EST-07"', 'outcome != "ERROR"')
@@ -806,10 +863,10 @@ HEALTH_TILES = [
 {EXPECTED_RUNS}
 | where LastCompleted < now() - ExpectedHours * 1h
 | summarize Value = count(), link_value = take_any({WORKFLOW_URL})""", pos(4, 0, 4, 4),
-         "Scheduled workflows with no completed run (PASS, FAIL or BASELINE) within their interval (advisory watch 10 "
-         "hours, 30 for a repo whose watch runs once a day, nightly 26), "
-         "for every repo that sent rows in 90 days: a workflow that never sent a row, or stopped before the time "
-         "range, counts too. Click: its runs.", "Workflow runs", state=True),
+         "Scheduled workflows with no completed run (PASS, FAIL or BASELINE) within their interval (repo watch and "
+         "estate watch 10 hours, 30 for a repo whose repo watch runs once a day, nightlies 26), for every repo that "
+         "sent rows in 90 days; the three estate jobs only for the repo that runs them. A workflow that never sent "
+         "a row, or stopped before the time range, counts too. Click: its runs.", "Workflow runs", state=True),
     stat("Collectors failing", f"""{LAST_ROW}
 let expected = union (print source = "security_pr"), (print source = "workflow_run");
 let repos = {T}
@@ -828,7 +885,7 @@ repos
 | join kind=leftouter markers on repo, source
 | where isempty(outcome) or outcome != "PASS" or TimeGenerated < ago({COLLECTOR_LATE_HOURS}h)
 | summarize Value = count(), link_value = take_any(iff(isnotempty(run_id), strcat("https://github.com/", repo, "/actions/runs/", run_id),
-    strcat("https://github.com/", repo, "/actions/workflows/nightly-estate.yml")))
+    strcat("https://github.com/", repo, "/actions/workflows/repo-nightly.yml")))
 | extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat("https://github.com/", repo, "/actions")))""", pos(8, 0, 4, 4),
          "Nightly collectors (Dependabot pull requests, Actions runs) that could not read GitHub, or that sent no "
          f"marker row for {COLLECTOR_LATE_HOURS} hours, for every repo that sent check rows in 3 days (a collector "
@@ -876,7 +933,7 @@ HEALTH = [
 | summarize arg_max(TimeGenerated, run_url), Overall = take_anyif(overall, isnotempty(overall)) by repo, workflow, run_id
 | summarize arg_max(TimeGenerated, run_id, Overall, run_url),
     LastSuccess = maxif(TimeGenerated, Overall == "PASS"), LastCompleted = maxif(TimeGenerated, Overall in {COMPLETED}) by repo, workflow
-| extend ExpectedHours = case(workflow == "advisory-watch", {WATCH_HOURS}, workflow == "pr-gate", int(null), 26)
+| extend ExpectedHours = {EXPECTED_HOURS}
 | extend HoursSince = round((now() - LastCompleted) / 1h, 1)
 | extend Freshness = case(isnull(ExpectedHours), "", isnull(LastCompleted) or HoursSince > ExpectedHours, "LATE", "OK")
 | union (expectedRuns | where isnull(LastCompleted) | extend Freshness = "LATE")
@@ -887,7 +944,8 @@ HEALTH = [
     link_success = iff(isnotnull(LastSuccess), strcat({WORKFLOW_URL}, "?query=is%3Asuccess"), "")
 | order by Freshness desc, Repository asc, Workflow asc""", pos(0, 4, 24, 8),
           "Latest run: the newest run of the workflow and its overall result. LATE: no "
-          "completed run (PASS, FAIL or BASELINE) within the expected interval (pr-gate runs on demand: no interval). Click "
+          "completed run (PASS, FAIL or BASELINE) within the expected interval (pr-gate runs on demand: no "
+          "interval). Click "
           "Workflow for its run history, Latest run or Latest result for that run, Last success for its successful runs.",
           links={"Workflow": ("link_workflow", "Workflow runs"), "Latest run": RUN_LINK, "Latest result": RUN_LINK,
                  "Last success": ("link_success", "Successful runs")}, dashboard_time=False),
@@ -1000,6 +1058,19 @@ HEALTH = [
     alerts_table("Harness alerts (the harness's own checks)", True, pos(0, 59, 24, 7),
                  "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and "
                  "updates), last 7 days. State: the State variable (default Open)."),
+    # D9 (3.4.0, G2's spec): who last changed each resource of the core and GitHub parts. The exact
+    # drift check is setup.sh's plan (deployment records harness-<step>-drift); this shows who touched what.
+    table("Harness resources: last change", f"""resources
+| where tags["workload"] == "security-harness" and tostring(tags["harness-part"]) in ("core", "github")
+| project Name = name, Type = type, Part = tostring(tags["harness-part"]), ["Resource group"] = resourceGroup,
+    ["Changed by"] = tostring(systemData.lastModifiedBy), ["Changed at"] = todatetime(systemData.lastModifiedAt),
+    link_resource = strcat("{AZURE_RESOURCE}", id)
+| order by ["Changed at"] desc""", pos(0, 66, 24, 8),
+          "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub "
+          "parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: "
+          "the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the "
+          "resource.", arg=True, links={"Name": ("link_resource", "Resource")},
+          no_value="No resource tagged harness-part core or github: run harness/azure/setup.sh"),
 ]
 
 # ---------------------------------------------------------------------------------------------- Activity
@@ -1177,31 +1248,158 @@ ADVISORIES = [
                  "Azure alert": ("link_azure", "Azure alert history")}),
 ]
 
-# ---------------------------------------------------------------------------------------------- Identity
+# ---------------------------------------------------------------------------------------------- Azure and Entra
 
-IDENTITY = [
-    text("About these alerts", "Fired by the Azure Monitor alert rules in `harness/azure/estate/` on Entra audit logs and "
-         "the Activity Log (separate from GitHub). Acknowledge a page in **Azure Monitor > Alerts** (Change state) or "
-         "the Azure mobile app; the escalation Logic App pages the backup when nobody does. Alert history keeps 30 "
-         "days. Delivery of an SMS or voice call to a handset is not confirmed anywhere (VERIFY).", pos(0, 0, 24, 3)),
-    table("Azure identity and control-plane alerts (30 days)", f"""
-alertsmanagementresources
+# The harness's Azure alert rules: scheduled query rules (harness rows, Entra, Activity Log, VPN), the
+# W-4c Activity Log alert (3.4.0, group V) and the escalation metric alerts. Old names harness-*,
+# new names alert-<stem>-* (the stem holds the install name).
+HARNESS_ALERTS = """alertsmanagementresources
 | where type =~ "microsoft.alertsmanagement/alerts"
 | extend RuleId = tostring(properties.essentials.alertRule)
-| extend Rule = extract(@"(?i)/scheduledqueryrules/([^/]+)$", 1, RuleId)
+| extend Rule = extract(@"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$", 2, RuleId)
 | where Rule startswith "harness-" or (Rule startswith "alert-" and Rule contains "harness")
 | extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),
-    Fired = todatetime(properties.essentials.startDateTime)
+    Fired = todatetime(properties.essentials.startDateTime)"""
+
+AZURE_ENTRA_LINK = (f"Azure alerts, Entra and control-plane changes, the log exports and VPN sign-ins are on the "
+                    f"**[Azure and Entra]({link_marker('azure-entra')})** dashboard (the Azure and Entra part, installed "
+                    "by `harness/azure/setup.sh estate-dashboard`; when that part is not installed the link has nothing to "
+                    "open: run that step). "
+                    "Acknowledge an Azure page in **Azure Monitor > Alerts** (Change state) or the Azure mobile app.")
+
+
+def azure_alerts_new(grid: dict) -> dict:
+    """The tile both "Action needed" and "Azure and Entra" show: Azure alerts nobody acknowledged."""
+    return stat("Azure alerts still new", f"""{HARNESS_ALERTS}
+| where State == "New"
+| summarize Value = count()
+| extend link_value = "{ALERTS_URL}\"""", grid,
+                "Alerts of the harness's Azure alert rules (30 days) in state New: nobody acknowledged or closed "
+                "them. Azure Resource Graph, subscription from the Subscription variable. Click: Azure Monitor alerts.",
+                "Azure Monitor alerts", arg=True)
+
+
+AZURE_IN_ACTION = [
+    text("Azure and Entra dashboard", AZURE_ENTRA_LINK, pos(0, 0, 18, 4)),
+    azure_alerts_new(pos(18, 0, 6, 4)),
+]
+
+# Log tables the estate rules read, and how long each may stay silent (0: optional, no limit). The
+# same 48 hours as the source-silent rules W-4b and W-4c. SigninLogs only with Entra ID P1 and
+# VPN_LOG_SOURCE entra-signin.
+LOG_TABLES = (("AuditLogs", "Entra audit log (Entra diagnostic setting)", 48),
+              ("AzureActivity", "Activity Log (subscription export)", 48),
+              ("SigninLogs", "Entra sign-in log (VPN, needs Entra ID P1)", 0))
+_LOG_ROWS = ",\n    ".join(f'"{t}", "{d}", {h}' for t, d, h in LOG_TABLES)
+_LOG_UNION = ",\n    ".join(f'({t} | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated) | extend Table = "{t}")'
+                            for t, _, _ in LOG_TABLES)
+# union isfuzzy=true: a table that is not in the workspace (its export never set up) adds no row
+# instead of failing the query. The empty typed leg always resolves, so the union runs (and has the
+# columns Last and Table) even when none of the tables exists.
+LOG_EMPTY = "(datatable(Last: datetime, Table: string) [])"
+LOG_NEWEST = f"""let tables = datatable(Table: string, Log: string, SilentHours: int) [
+    {_LOG_ROWS}
+];
+let newest = union isfuzzy=true
+    {LOG_EMPTY},
+    {_LOG_UNION};
+tables
+| join kind=leftouter newest on Table
+| extend Hours = round((now() - Last) / 1h, 1)
+| extend State = case(isnull(Last) and SilentHours == 0, "NOT_CONFIGURED", isnull(Last), "MISSING",
+    SilentHours > 0 and Hours > SilentHours, "LATE", "OK")"""
+
+# EST-08 (3.4.0, Part B): the estate-azure job checks that the Entra and Activity Log exports exist,
+# send to the workspace and that rows arrived. Rows from the repo that runs the estate jobs.
+EST08_NONE = "No EST-08 result yet: the estate-azure job of the harness repo checks the log exports every night"
+EST08 = f"""{CHECK_NAMES}
+let r = {T}
+{STATE_TIME}
+| where RecordType == "check" and check_id == "EST-08"
+| summarize arg_max(TimeGenerated, *) by repo
+{NAMED};
+r
+| union (print reason = "{EST08_NONE}" | where toscalar(r | count) == 0)"""
+
+# VPN sign-ins (3.4.0, G8): every panel reads the workspace function HarnessSignin(), so the log
+# source (VPN_LOG_SOURCE) can change without touching a panel. estate-dashboard deploys the
+# function as a stub with no rows, so the panels run (and say so) before the VPN kit is set up.
+VPN_DOC = "harness/azure/estate/VPN.md"
+VPN_NONE = f"VPN kit not installed, or no VPN log rows in 30 days: see {VPN_DOC}"
+VPN_ANY = "toscalar(HarnessSignin() | where TimeGenerated > ago(30d) | count)"
+VPN_SIGNINS = 'HarnessSignin()\n| where $__timeFilter(TimeGenerated)\n| where Service != "heartbeat"'
+# The function's columns (estate/vpn-function.bicep, G8), in order.
+VPN_COLUMNS = ("TimeGenerated", "User", "SrcIp", "Country", "Result", "Reason", "Device", "IsAdmin", "Service", "Source",
+               "DeviceTrust", "Ingested")
+VPN_SERIES = [("success", "green"), ("failure", "red"), ("interrupted", "orange"), ("info", "text")]
+
+
+def vpn_query(body: str, first: str, tail: str) -> str:
+    """body: the rows (a statement on HarnessSignin()); first: the first string column, which carries
+    VPN_NONE when the function has no row at all (VPN kit not installed); tail: order and project."""
+    return f"""let r = {body};
+r
+| union (print {first} = "{VPN_NONE}" | where {VPN_ANY} == 0)
+{tail}"""
+
+
+AZURE_ENTRA_TILES = [
+    azure_alerts_new(pos(0, 0, 6, 4)),
+    stat("Log exports not OK (EST-08)", f"""{T}
+{STATE_TIME}
+| where RecordType == "check" and check_id == "EST-08"
+| summarize arg_max(TimeGenerated, outcome, run_id, run_url, workflow) by repo
+| summarize Value = countif(outcome !in ("PASS", "BASELINE")), link_value = take_any({RUN_URL})""", pos(6, 0, 6, 4),
+         "The newest EST-08 result is not PASS: an Entra or Activity Log export is missing, sends elsewhere or "
+         "sent no rows. No data: EST-08 has not run (the estate-azure job of the harness repo). Click: the run.",
+         "GitHub Actions run", state=True),
+    stat("Log tables silent", f"""{LOG_NEWEST}
+| summarize Value = countif(State in ("LATE", "MISSING"))
+| extend link_value = "{ACTIVITY_LOG_URL}\"""", pos(12, 0, 6, 4),
+         "AuditLogs or AzureActivity with no row for 48 hours, or not in the workspace: the Entra and "
+         "control-plane rules see nothing. Details in Log exports. Click: the Activity log.", "Activity log",
+         colour="orange", state=True),
+    stat("VPN sign-in failures", f"""{VPN_SIGNINS}
+| summarize Value = countif(Result == "failure"), Rows = count()
+| where Rows > 0
+| project Value, link_value = "{ALERTS_URL}\"""", pos(18, 0, 6, 4),
+         f"Failed VPN sign-ins in the time range (HarnessSignin()). No VPN data: {VPN_NONE}. Click: Azure Monitor "
+         "alerts (the V rules).", "Azure Monitor alerts", colour="yellow", no_value="no VPN data"),
+]
+
+AZURE_ENTRA = [
+    text("About this dashboard", "The Azure and Entra part of the harness (team-owned starter kit in "
+         "`harness/azure/estate/`): alerts fired by the Azure Monitor alert rules on Entra audit logs, the Activity "
+         "Log and VPN sign-ins, plus the harness's own Azure alerts. Acknowledge a page in **Azure Monitor > Alerts** "
+         "(Change state) or the Azure mobile app; the escalation Logic App pages the backup when nobody does. Alert "
+         "history keeps 30 days. Delivery of an SMS or voice call to a handset is not confirmed anywhere.",
+         pos(0, 1, 24, 3)),
+]
+
+AZURE_ALERTS = [
+    table("Azure alerts per rule (30 days)", f"""{HARNESS_ALERTS}
 | summarize Fired30d = count(), StillNew = countif(State == "New"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule
 | project Rule, Severity, ["Fired (30 d)"] = Fired30d, ["Last fired"] = Fired, State, ["Still new"] = StillNew,
     link_rule = strcat("{AZURE_RESOURCE}", RuleId), link_alert = strcat("{AZURE_RESOURCE}", id)
-| order by ["Last fired"] desc""", pos(0, 3, 24, 8), "Azure Resource Graph, subscription from the Subscription "
-          "variable. State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: "
-          "alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the "
-          "newest alert (acknowledge or close it there).",
+| order by ["Last fired"] desc""", pos(0, 0, 24, 8), "Azure Resource Graph, subscription from the Subscription "
+          "variable: scheduled query rules, the W-4c Activity Log alert and the escalation metric alerts. State: the "
+          "current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule "
+          "nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert "
+          "(acknowledge or close it there).",
           arg=True, links={"Rule": ("link_rule", "Alert rule"), "Last fired": ("link_alert", "Newest alert"),
                            "State": ("link_alert", "Newest alert")},
-          header_links=[("Azure Monitor alerts", ALERTS_URL)]),
+          header_links=[("Azure Monitor alerts", ALERTS_URL)], no_value="No harness alert fired in 30 days"),
+    table("Escalation steps (escalation Logic App)", f"""{T}
+{F_TIME}
+| where RecordType == "delivery" and channel == "escalation"
+| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,
+    link_alert = iff(dedup_key startswith "/subscriptions/", strcat("{AZURE_RESOURCE}", dedup_key), "{ALERTS_URL}")
+| order by Time desc""", pos(0, 8, 24, 6),
+          "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert "
+          "for the Azure alert.", links={"Alert": ("link_alert", "Azure alert")}),
+]
+
+ENTRA_CONTROL = [
     bars("Entra changes on the alert list (AuditLogs)", """AuditLogs
 | where $__timeFilter(TimeGenerated)
 | where OperationName in ("Add member to role", "Add eligible member to role", "Add member to role completed (PIM activation)",
@@ -1209,8 +1407,8 @@ alertsmanagementresources
     "Consent to application", "Add delegated permission grant", "Add app role assignment to service principal", "Add user", "Invite external user")
     or (OperationName startswith "Update application" and OperationName has "Certificates and secrets management")
 | summarize Events = count() by bin(TimeGenerated, 1d), OperationName
-| order by TimeGenerated asc""", pos(0, 11, 12, 8), "Needs the Entra export (setup stage B). The panel link opens "
-         "the Entra audit log.", header_links=[("Entra audit log", ENTRA_AUDIT_URL)]),
+| order by TimeGenerated asc""", pos(0, 0, 12, 8), "Needs the Entra export (setup.sh estate-logs). The panel link "
+         "opens the Entra audit log.", header_links=[("Entra audit log", ENTRA_AUDIT_URL)]),
     table("Control-plane changes (AzureActivity)", f"""AzureActivity
 | where $__timeFilter(TimeGenerated)
 | where ActivityStatusValue in~ ("Success", "Succeeded")
@@ -1221,18 +1419,81 @@ alertsmanagementresources
 | summarize Count = count(), arg_max(TimeGenerated, _ResourceId) by Operation = OperationNameValue, Caller
 | project Operation, Caller, Count, Last = TimeGenerated,
     link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/events"), "{ACTIVITY_LOG_URL}")
-| order by Last desc""", pos(12, 11, 12, 8), "Needs the Activity Log export (setup stage B). Click Operation for the "
-          "Activity log of the newest resource it changed.",
+| order by Last desc""", pos(12, 0, 12, 8), "Needs the Activity Log export (setup.sh estate-logs). Click Operation for "
+          "the Activity log of the newest resource it changed.",
           links={"Operation": ("link_resource", "Activity log of the resource")},
           header_links=[("Activity log", ACTIVITY_LOG_URL)]),
-    table("Escalation steps (escalation Logic App)", f"""{T}
-{F_TIME}
-| where RecordType == "delivery" and channel == "escalation"
-| project Time = TimeGenerated, Rule = check_id, Outcome = outcome, State = state, Alert = dedup_key,
-    link_alert = iff(dedup_key startswith "/subscriptions/", strcat("{AZURE_RESOURCE}", dedup_key), "{ALERTS_URL}")
-| order by Time desc""", pos(0, 19, 24, 6),
-          "Only when the escalation Logic App is deployed: pending, then sent (backup paged) or cancelled. Click Alert "
-          "for the Azure alert.", links={"Alert": ("link_alert", "Azure alert")}),
+]
+
+LOG_EXPORTS = [
+    table("Log export check (EST-08)", f"""{EST08}
+| project Check = CheckName, Repository = repo, Status = outcome, Detail = reason, ["Last run"] = TimeGenerated,
+    link_run = {RUN_URL}, link_doc = {CHECK_DOC}""", pos(0, 0, 12, 6),
+          "EST-08, every night in the estate-azure job of the harness repo: the Entra and Activity Log exports exist, "
+          "send to this workspace, and rows arrived (Entra 7 days, Activity Log 3 days). A missing read right "
+          "(Entra diagnostic settings need a role at /providers/Microsoft.aadiam) is NOT_CONFIGURED with the fix, "
+          "never a pass. Click Status or Last run for the run, Check for the response card.",
+          dashboard_time=False, links={"Status": RUN_LINK, "Last run": RUN_LINK, "Check": ("link_doc", "Response card")}),
+    table("Log tables: newest row", f"""{LOG_NEWEST}
+| project Log, Table, State, Last, ["Hours since"] = Hours, ["Silent after (h)"] = iff(SilentHours > 0, SilentHours, int(null)),
+    link_log = case(Table == "AzureActivity", "{ACTIVITY_LOG_URL}", Table == "AuditLogs", "{ENTRA_AUDIT_URL}", "")""",
+          pos(12, 0, 12, 6),
+          "The newest row of each log table the Azure and Entra rules read, last 30 days, straight from the workspace "
+          "(works before EST-08 runs). MISSING: no row, or the table is not in the workspace (export not set up). "
+          "LATE: silent for longer than its rule allows. NOT_CONFIGURED: optional, only for the VPN kit with "
+          "Entra sign-ins. Click Log for the log in the portal.",
+          dashboard_time=False, links={"Log": ("link_log", "Log in the portal")}),
+    table("W-4c: Activity Log export watch", f"""resources
+| where type =~ "microsoft.insights/activitylogalerts" and name contains "-w4c-"
+| extend Watches = extract(@"(?i)diagnosticSettings/([A-Za-z0-9._()-]+)", 1, tostring(properties.condition))
+| project Rule = name, State = iff(tobool(properties.enabled), "Enabled", "Disabled"), Watches,
+    ["Resource group"] = resourceGroup, link_rule = strcat("{AZURE_RESOURCE}", id)
+| order by Rule asc""", pos(0, 6, 24, 6),
+          "W-4c (Activity Log alert, subscription scope): fires when the named subscription export is changed or "
+          "deleted. Created by setup.sh estate-alerts. Watches: the export it watches. Its firings are in Azure alerts "
+          "per rule. Empty: W-4c is not set up (no Activity Log export, or estate-alerts not run). Click Rule for the "
+          "alert rule.", arg=True, links={"Rule": ("link_rule", "Alert rule")},
+          no_value="W-4c not set up: run harness/azure/setup.sh estate-alerts"),
+]
+
+VPN = [
+    bars("VPN sign-ins per day by result", f"""{VPN_SIGNINS}
+| summarize SignIns = count() by bin(TimeGenerated, 1d), Result
+| order by TimeGenerated asc""", pos(0, 0, 12, 8),
+         "HarnessSignin(): VPN sign-ins (or every Entra sign-in when no VPN app is named). interrupted: Entra asked "
+         "for another step (MFA), not a failure.", series="Result", colours=VPN_SERIES, no_value=VPN_NONE),
+    table("VPN log source: newest row", vpn_query("""HarnessSignin()
+| where TimeGenerated > ago(30d)
+| summarize Last = max(TimeGenerated), Rows = count() by Source""", "Source", """| extend Hours = round((now() - Last) / 1h, 1)
+| project Source, Last, ["Hours since"] = Hours, Rows"""), pos(12, 0, 12, 8),
+          "Every row the function returns, heartbeats included (FortiGate forwarder: a performance event every 5 "
+          "minutes). V-0 fires when the source is silent (2 hours forwarder, 48 hours Entra). VPN_LOG_SOURCE is "
+          f"switched by running setup.sh estate-vpn again ({VPN_DOC}).", dashboard_time=False),
+    table("VPN sign-ins by country", vpn_query(f"""{VPN_SIGNINS}
+| where Result == "success"
+| summarize SignIns = count() by Country""", "Country", """| order by SignIns desc
+| project Country, ["Sign-ins"] = SignIns"""), pos(0, 8, 8, 8),
+          "Successful sign-ins per country (a country name, empty for a private address). V-1 fires outside "
+          "VPN_ALLOWED_COUNTRIES."),
+    table("Top failing VPN users", vpn_query(f"""{VPN_SIGNINS}
+| where Result == "failure"
+| summarize Failures = count() by User
+| top 10 by Failures""", "User", """| order by Failures desc
+| project User, Failures"""), pos(8, 8, 8, 8), "The 10 users with most failed sign-ins (V-3: repeated failures)."),
+    table("Top failing VPN addresses", vpn_query(f"""{VPN_SIGNINS}
+| where Result == "failure"
+| summarize Failures = count(), Users = dcount(User) by SrcIp, Country
+| top 10 by Failures""", "SrcIp", """| order by Failures desc
+| project Address = SrcIp, Country, Failures, Users"""), pos(16, 8, 8, 8),
+          "The 10 addresses with most failed sign-ins, and how many users they tried (V-3: one address, many users)."),
+    table("Firewall administrator logins", vpn_query("""HarnessSignin()
+| where $__timeFilter(TimeGenerated)
+| where Service == "firewall-admin"
+| project TimeGenerated, User, SrcIp, Country, Result
+| order by TimeGenerated desc
+| take 50""", "User", """| project User, Address = SrcIp, Country, Result, When = TimeGenerated"""), pos(0, 16, 24, 8),
+          "FortiGate administrator logins (forwarder source only), newest 50. V-6b pages one from outside the allowed "
+          "countries."),
 ]
 
 # ---------------------------------------------------------------------------------------------- Versions
@@ -1300,6 +1561,7 @@ GLOSSARY = """\
 | **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |
 | **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |
 | **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |
+| **W-, N-, V-** | Azure alert rules: W pages or warns on Entra and the Activity Log, N notifies, V watches VPN sign-ins. W-4c watches the Activity Log export itself. |
 | **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |
 | **GHSA / CVE** | Advisory ids: GitHub Advisory Database (GHSA-...) and the public vulnerability list (CVE-...). |
 | **Overdue / Due** | A Dependabot alert's deadline: KEV 2 days, critical 7, high 30, medium 90 days from when Dependabot found it. |
@@ -1307,7 +1569,7 @@ GLOSSARY = """\
 | **draft / full** | A pull request gate run in draft mode (quick checks only, never a pass) / the whole gate. |
 | **MISSING** | A gate run whose run archive could not be read or disagrees with the run's jobs, or a pull request whose gate run has no "Final verdict" or "Draft verdict" job: shown as ERROR, never as a pass. |
 | **Estimated minutes** | Actions minutes with each job rounded up to a whole minute, as GitHub bills private repos. |
-| **Check ids** | PR-: pull request gate. EST-: nightly estate check. GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
+| **Check ids** | PR-: pull request gate. EST-: estate checks (repo nightly and the estate jobs). GH-: GitHub settings. HX-: the harness itself. AW-: advisory watch. WF-: workflow hardening. |
 
 Click a blue cell to open what it names: the GitHub run or commit, the advisory, the update pull request, the response card or the Azure alert. Links open in a new tab.
 """
@@ -1369,9 +1631,11 @@ LAYOUT = "rows"
 
 # Each dashboard: tiles, top panels, then one open row per section, then the folded glossary row last.
 SPECS = {
-    "action": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Identity (Azure alerts)", IDENTITY)]),
+    "action-needed": (ACTION_TILES, ACTION, [("Advisories", ADVISORIES), ("Azure and Entra", AZURE_IN_ACTION)]),
     "health": (HEALTH_TILES, HEALTH, [("Versions and updates", VERSIONS)]),
-    "activity": (ACTIVITY_TILES, ACTIVITY, []),
+    "prs-actions": (ACTIVITY_TILES, ACTIVITY, []),
+    "azure-entra": (AZURE_ENTRA_TILES, AZURE_ENTRA, [("Azure alerts", AZURE_ALERTS), ("Entra and control plane", ENTRA_CONTROL),
+                                                    ("Log exports", LOG_EXPORTS), ("VPN sign-ins", VPN)]),
 }
 
 
@@ -1385,7 +1649,7 @@ HEIGHTS = {
     "Open critical and high Dependabot alerts": 14, "Failed Dependabot security updates": 9,
     "Dependabot security pull requests waiting for approval": 9, "Matches by severity": 13,
     "Matches by component (all severities)": 13, "Pages sent (alerts that paged the on-duty person)": 10,
-    "Azure identity and control-plane alerts (30 days)": 10, "Entra changes on the alert list (AuditLogs)": 9,
+    "Azure alerts per rule (30 days)": 10, "Entra changes on the alert list (AuditLogs)": 9,
     "Control-plane changes (AzureActivity)": 9,
     "Heartbeat: latest run and last success per workflow and repo": 12,
     "Nightly collectors (rows for the dashboards)": 6, "Missing columns": 6, "Latest status per check": 14,
@@ -1433,7 +1697,7 @@ def variables_for(panels: list[dict]) -> list[dict]:
     return [v for v in VARIABLES if v["name"] in ("ds", "sub", "workspace") or re.search(rf"\${v['name']}\b", text_)]
 
 
-def build(key: str = "action", layout_kind: str | None = None) -> dict:
+def build(key: str = "action-needed", layout_kind: str | None = None) -> dict:
     d = DASHBOARDS[key]
     panels = [json.loads(json.dumps(p)) for p in layout(key)]  # deep copies: shared panels get their own ids
     for i, p in enumerate(all_panels(panels), start=1):
@@ -1441,8 +1705,7 @@ def build(key: str = "action", layout_kind: str | None = None) -> dict:
     v1 = {
         "title": d["title"],
         "uid": d["uid"],
-        "description": f"{SHORT[key]}: GitHub Actions results (HarnessResults_CL) and Azure alerts. "
-                       "Generated by harness/azure/dashboards/build_dashboard.py.",
+        "description": f"{SHORT[key]}: {ABOUT[key]}. Generated by harness/azure/dashboards/build_dashboard.py.",
         "tags": ["security-harness"],
         "editable": True,
         "graphTooltip": 1,
