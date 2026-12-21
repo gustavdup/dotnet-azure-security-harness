@@ -167,9 +167,15 @@ def test_dry_run_shows_the_refusal_and_exits_3(tmp_path):
     assert "Dry run: nothing changed." in p.stdout and writes(calls) == []
 
 
+# add-repo also redeploys github-alerts (G2) once that step is built; its own tests cover it
+# (test_add_repo_runs_github_alerts_when_it_is_built, test_340_steps.py), so these add-repo tests stub it.
+GA_NOOP = {"github-alerts.sh": 'step_github_alerts_plan() { :; }\nstep_github_alerts_apply() { :; }\n'
+                               'step_github_alerts_check() { :; }\n'}
+
+
 @pytest.mark.parametrize("args", [["core"], ["add-repo", REPO]], ids=["core", "add-repo"])
 def test_new_environment_is_limited_before_the_credential(tmp_path, args):
-    p, calls, after, _ = run(tmp_path, args, None, ())
+    p, calls, after, _ = run(tmp_path, args, None, (), steps=GA_NOOP if args[0] == "add-repo" else None)
     assert p.returncode == 0, p.stdout + p.stderr
     assert after["env"] == SELECTED and after["policies"] == ["branch:main"]
     limit = index(calls, lambda c: c["tool"] == "gh" and "POST" in c["argv"] and any("deployment-branch-policies" in x for x in c["argv"]))
@@ -526,12 +532,11 @@ def test_teams_without_the_url_is_refused_unattended_and_a_note_in_a_dry_run(tmp
 # ============================================================================================ add-repo
 
 def test_add_repo_touches_only_the_credential_and_github(tmp_path):
-    p, calls, after, cfg = run(tmp_path, ["add-repo", "o/app"], stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"})
+    p, calls, after, cfg = run(tmp_path, ["add-repo", "o/app"], stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"},
+                               steps=GA_NOOP)
     assert p.returncode == 0, p.stdout + p.stderr
-    # Only the GitHub part is deployed: github-alerts (the missed-run rules now list o/app) and its drift record.
-    created = [c["argv"][c["argv"].index("-n") + 1] for c in calls
-               if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
-    assert sorted(created) == ["harness-github-alerts", "harness-github-alerts-drift"], created
+    deps = [c["argv"][c["argv"].index("-n") + 1] for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
+    assert set(deps) <= {"harness-github-alerts", "harness-github-alerts-drift"}    # only the missed-run rules (G2 built)
     assert created_credentials(calls) and not [c for c in calls if c["tool"] == "az" and c["argv"][:2] == ["identity", "create"]]
     for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert (v, "o/app") in gh_var(calls, "set"), v

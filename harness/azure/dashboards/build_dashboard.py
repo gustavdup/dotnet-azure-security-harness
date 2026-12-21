@@ -893,6 +893,35 @@ def alerts_per_rule(title: str, parts: tuple[str, ...], grid: dict, what: str, n
                  header_links=[("Azure Monitor alerts", ALERTS_URL)], no_value=no_value)
 
 
+# ---------------------------------------------------------------------------------------------- harness changes
+
+# The Activity Log rows of the harness's resource group: the group of the Workspace variable (the
+# harness workspace lives in the harness group; Grafana puts the workspace resource id into the
+# query). union isfuzzy with an empty typed leg: the query runs when AzureActivity is not in the
+# workspace yet. A Microsoft.Resources/tags/write is dropped when the same operation (CorrelationId)
+# also wrote the resource: it only repeats that write (its resource id is <resource>/providers/
+# Microsoft.Resources/tags/default, so Resource is the resource it tagged).
+ACTIVITY_NONE = "Activity Log export not set up: run harness/azure/setup.sh estate-logs"
+ACTIVITY_EMPTY = ("(datatable(TimeGenerated: datetime, ActivityStatusValue: string, OperationNameValue: string, "
+                  "ResourceGroup: string, _ResourceId: string, Caller: string, CorrelationId: string) [])")
+TAGS_WRITE = "MICROSOFT.RESOURCES/TAGS/WRITE"
+HARNESS_CHANGES = f"""let activity = union isfuzzy=true {ACTIVITY_EMPTY}, (AzureActivity | where TimeGenerated > ago({STATE_DAYS}d));
+let harnessGroup = tolower(extract(@"(?i)/resourceGroups/([^/]+)", 1, "$workspace"));
+let changes = activity
+| where TimeGenerated > ago({STATE_DAYS}d)
+| where ActivityStatusValue in~ ("Success", "Succeeded")
+| where OperationNameValue endswith "/write" or OperationNameValue endswith "/delete"
+| where isnotempty(_ResourceId) and tolower(ResourceGroup) == harnessGroup
+| extend Resource = replace_regex(tolower(_ResourceId), @"/providers/microsoft[.]resources/tags/default$", "");
+let resourceWrites = changes | where OperationNameValue !~ "{TAGS_WRITE}" | distinct Resource, CorrelationId;
+let tagsAlone = changes | where OperationNameValue =~ "{TAGS_WRITE}" | join kind=leftanti resourceWrites on Resource, CorrelationId;
+let kept = union (changes | where OperationNameValue !~ "{TAGS_WRITE}"), tagsAlone;
+let activityRows = toscalar(activity | count);
+kept"""
+# A table's one row when the workspace has no Activity Log row at all (estate-logs not run).
+ACTIVITY_NONE_ROW = f'| union (print Name = "{ACTIVITY_NONE}" | where activityRows == 0)'
+
+
 # ---------------------------------------------------------------------------------------------- Harness health
 
 # Columns added to HarnessResults_CL in 3.3.0 (core/results.bicep).
@@ -1114,17 +1143,31 @@ HEALTH = [
                     "repo nightly, collector, estate jobs), main verdict, findings, overdue items, page not "
                     "acknowledged and the escalation and Teams run alerts. Shown here so they are visible without "
                     "the Azure and Entra part.", "No harness-owned Azure alert fired in 30 days"),
-    table("Harness resources: last change", f"""resources
-| where tags["workload"] == "security-harness" and tostring(tags["harness-part"]) in ("core", "github")
-| project Name = name, Type = type, Part = tostring(tags["harness-part"]), ["Resource group"] = resourceGroup,
-    ["Changed by"] = tostring(systemData.lastModifiedBy), ["Changed at"] = todatetime(systemData.lastModifiedAt),
-    link_resource = strcat("{AZURE_RESOURCE}", id)
+    # D9 (owner, 3.4.0): who changed what in the harness's resource group, from the Activity Log
+    # (AzureActivity, exported to this workspace by estate-logs). Resource Graph has no systemData for
+    # action groups, metric alerts, Logic Apps, the identity or the workspace (G6, live).
+    table("Harness resources: last change", f"""{HARNESS_CHANGES}
+| summarize arg_max(TimeGenerated, Caller, OperationNameValue), Changes = count() by Resource
+| extend Name = extract(@"/([^/]+)$", 1, Resource), Type = extract(@"/providers/(.+)/[^/]+$", 1, Resource), _ResourceId = Resource
+{ACTIVITY_NONE_ROW}
+| project Name, Type, ["Changed by"] = Caller, Operation = OperationNameValue, ["Changed at"] = TimeGenerated,
+    ["Changes (90 d)"] = Changes, link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId), "")
 | order by ["Changed at"] desc""", pos(0, 74, 24, 8),
-          "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub "
-          "parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: "
-          "the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the "
-          "resource.", arg=True, links={"Name": ("link_resource", "Resource")},
-          no_value="No resource tagged harness-part core or github: run harness/azure/setup.sh"),
+          "Every resource in the harness's resource group (the group of the Workspace variable) that was written or "
+          "deleted in 90 days, from the Activity Log (AzureActivity): who changed it last and how. A change by a "
+          "person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and "
+          "writes a drift report. A tags write is left out when the same operation also wrote the resource. Click "
+          "Name for the resource.", dashboard_time=False, links={"Name": ("link_resource", "Resource")}),
+    table("Recent changes to harness resources (30 d)", f"""{HARNESS_CHANGES}
+| where TimeGenerated > ago(30d)
+| extend Name = extract(@"/([^/]+)$", 1, Resource), _ResourceId = Resource
+{ACTIVITY_NONE_ROW}
+| project ["Changed at"] = TimeGenerated, Name, ["Changed by"] = Caller, Operation = OperationNameValue,
+    link_resource = iff(isnotempty(_ResourceId), strcat("{AZURE_RESOURCE}", _ResourceId, "/events"), "")
+| order by ["Changed at"] desc""", pos(0, 82, 24, 10),
+          "Each successful write or delete in the harness's resource group in 30 days (Activity Log), newest first. "
+          "Click Name for the Activity log of that resource.", dashboard_time=False,
+          links={"Name": ("link_resource", "Activity log of the resource")}),
 ]
 
 # ---------------------------------------------------------------------------------------------- Activity
@@ -1862,6 +1905,7 @@ DEFAULTS = [
     (re.compile(r"\$state\b"), "Open"),
     (re.compile(r"\$show\b"), "Needs attention"),
     (re.compile(r"\$sub\b"), DEFAULT_SUBSCRIPTION),
+    (re.compile(r"\$workspace\b"), DEFAULT_WORKSPACE),
 ]
 
 OPERATORS = frozenset("""where summarize extend project project-away project-rename order sort top take limit join lookup

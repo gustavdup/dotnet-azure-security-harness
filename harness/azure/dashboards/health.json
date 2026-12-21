@@ -352,7 +352,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nlet newest = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where isnotempty(repo)\n| where $__contains(repo, $repository)\n| top 1 by TimeGenerated;\nHarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| summarize Value = count(), link_value = take_any(case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"))\n| extend link_value = iff(isnotempty(link_value), link_value, toscalar(newest | project strcat(\"https://github.com/\", repo, \"/actions\")))",
       "resources": [
        "$workspace"
       ],
@@ -1990,7 +1990,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where outcome == \"ERROR\"\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Detail = reason, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")\n| order by Check asc",
       "resources": [
        "$workspace"
       ],
@@ -2396,7 +2396,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by repo, check_id, workflow) on repo, check_id, workflow\n| where $__contains(outcome, $status)\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\")\n| order by Status asc, Check asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, check_id, workflow\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize Runs = count(), Passes = countif(outcome == \"PASS\") by repo, check_id, workflow) on repo, check_id, workflow\n| where $__contains(outcome, $status)\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Check = CheckName, Id = check_id, Repository = repo, Workflow = workflow, Status = outcome,\n    [\"Pass rate %\"] = iff(Runs > 0, round(100.0 * Passes / Runs, 0), real(null)), Detail = reason, Mode = mode, Owner = owner,\n    [\"New findings\"] = new_findings, Backlog = backlog_findings, [\"Harness version\"] = harness_version, [\"Last run\"] = TimeGenerated,\n    link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_workflow = iff(isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), \"\")\n| order by Status asc, Check asc",
       "resources": [
        "$workspace"
       ],
@@ -3632,7 +3632,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-BASELINE\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-BASELINE\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
       "resources": [
        "$workspace"
       ],
@@ -4438,7 +4438,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-ACCESS\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"check\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by repo, workflow, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where check_id == \"GH-ACCESS\"\n| project Repository = repo, Status = outcome, Detail = reason, [\"Last run\"] = TimeGenerated, link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\")\n| order by Status asc",
       "resources": [
        "$workspace"
       ],
@@ -4862,7 +4862,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by repo, check_id) on repo, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, [\"Flips on\"] = flip_date,\n    [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner, link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_rollout = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#rollout-dates\"), \"\")\n| order by [\"Days left\"] asc",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nHarnessResults_CL\n| where $__timeFilter(TimeGenerated)\n| where RecordType == \"warn_gate\"\n| where $__contains(repo, $repository)\n| summarize arg_max(TimeGenerated, *) by repo, check_id\n| where todatetime(flip_date) > now()\n| join kind=leftouter (HarnessResults_CL | where $__timeFilter(TimeGenerated) | where RecordType == \"check\" | summarize arg_max(TimeGenerated, backlog_findings) by repo, check_id) on repo, check_id\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| project Gate = CheckName, Id = check_id, Repository = repo, Mode = mode, [\"Flips on\"] = flip_date,\n    [\"Days left\"] = datetime_diff('day', todatetime(flip_date), startofday(now())),\n    Backlog = backlog_findings, Owner = owner, link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"), link_rollout = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#rollout-dates\"), \"\")\n| order by [\"Days left\"] asc",
       "resources": [
        "$workspace"
       ],
@@ -5262,7 +5262,7 @@
      },
      "queryType": "Azure Log Analytics",
      "azureLogAnalytics": {
-      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false\n];\nlet items = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"advisory_item\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nlet alerts = HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nalerts\n| union (items | join kind=leftanti alerts on dedup_key | extend route = \"teams\", status = \"FAIL\")\n| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key\n| extend state = coalesce(ItemState, state)\n| where \"$state\" == \"All\" or state == \"$state\"\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where Internal == true\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\", \"\")\n| extend Rank = iff(route == \"page\", -1, case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4))\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Check = CheckName, Id = check_id, Repository = repo,\n    [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"),\n    link_azure",
+      "query": "let CheckNames = datatable(check_id: string, check_title: string, check_internal: bool) [\n    \"AW-HEARTBEAT\", \"Advisory watch is running\", true,\n    \"AW-HEARTBEAT-ESTATE\", \"Estate advisory watch is running\", true,\n    \"EST-01\", \"Known exploited vulnerabilities\", false,\n    \"EST-01-ESTATE\", \"Known exploited vulnerabilities (shared services)\", false,\n    \"EST-02\", \".NET runtime and SDK version\", false,\n    \"EST-04\", \"Firewall configuration changes\", false,\n    \"EST-05\", \"Deployed app runtime and package\", false,\n    \"EST-06\", \"Vulnerable packages on main\", false,\n    \"EST-07\", \"Open GitHub security alerts\", false,\n    \"EST-08\", \"Sign-in and Azure activity logs arriving\", false,\n    \"EST-09\", \"Shared services all watched\", true,\n    \"GH-ACCESS\", \"Who can access the repos\", false,\n    \"GH-BASELINE\", \"Repository settings\", false,\n    \"GH-GATEPROOF\", \"Merges went through the real security gate\", false,\n    \"GH-ORG\", \"Who can access the organisation\", false,\n    \"HX-ACTIONLINT\", \"Workflow file errors\", true,\n    \"HX-POLICY\", \"Harness settings valid\", false,\n    \"HX-RELEASE\", \"Harness releases are genuine\", true,\n    \"HX-RESULTS\", \"Result files readable and unchanged\", false,\n    \"HX-SELFTEST\", \"Harness self-test\", true,\n    \"HX-SUPPRESS\", \"Switched-off or ignored scanners\", false,\n    \"HX-VERSIONS\", \"Tool versions and updates\", true,\n    \"PR-01\", \"Vulnerable packages (High, Critical)\", false,\n    \"PR-01-CA\", \"Build and .NET security analysers\", false,\n    \"PR-01-MED\", \"Vulnerable packages (Moderate)\", false,\n    \"PR-02\", \"Code security scan (community rules)\", false,\n    \"PR-02-HX\", \"Code security scan (harness rules)\", false,\n    \"PR-03\", \"New dependencies review\", false,\n    \"PR-04\", \"Secrets in code\", false,\n    \"PR-04-KEYS\", \"Private key files\", false,\n    \"PR-05\", \"ABP framework rules\", false,\n    \"PR-06\", \"Unit tests\", false,\n    \"PR-06-SEC\", \"Security tests\", false,\n    \"PR-07\", \"Azure infrastructure settings\", false,\n    \"PR-07-BASICAUTH\", \"Basic-auth publishing on web apps\", false,\n    \"PR-09\", \".NET SDK version\", false,\n    \"WF-01\", \"Security gate wiring\", false,\n    \"WF-02\", \"Workflow hygiene\", false,\n    \"advisory-watch\", \"New advisories for our stack\", false,\n    \"estate-watch\", \"New advisories for our shared services\", false\n];\nlet items = HarnessResults_CL\n| where TimeGenerated > ago(90d)\n| where RecordType == \"advisory_item\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nlet alerts = HarnessResults_CL\n| where TimeGenerated > ago(7d)\n| where RecordType == \"alert\"\n| where $__contains(repo, $repository)\n| where $__contains(workflow, $workflow)\n| summarize arg_max(TimeGenerated, *) by dedup_key;\nalerts\n| union (items | join kind=leftanti alerts on dedup_key | extend route = \"teams\", status = \"FAIL\")\n| join kind=leftouter (items | project dedup_key, ItemState = state) on dedup_key\n| extend state = coalesce(ItemState, state)\n| where \"$state\" == \"All\" or state == \"$state\"\n| lookup kind=leftouter CheckNames on check_id\n| extend CheckName = iff(isempty(check_title), check_id, check_title), Internal = coalesce(check_internal, false)\n| where Internal == true\n| join kind=leftouter (HarnessResults_CL | where RecordType == \"delivery\"\n| summarize arg_max(TimeGenerated, outcome, http_status, error, retry_count) by dedup_key, channel\n| extend Ch = case(channel == \"teams\", \"Teams\", channel == \"azure_monitor\", \"Azure Monitor\", channel == \"escalation\", \"Escalation\", channel)\n| extend Text = case(\n    outcome == \"sent\", strcat(Ch, \": sent \", format_datetime(TimeGenerated, \"HH:mm\")),\n    outcome == \"skipped\" and channel == \"teams\" and error has \"not set\", strcat(Ch, \": not set up\"),\n    outcome == \"skipped\", strcat(Ch, \": skipped\", iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\")),\n    outcome == \"failed\", strcat(Ch, \": failed\", iff(isnotnull(http_status), strcat(\" (HTTP \", tostring(http_status), \")\"),\n        iff(isnotempty(error), strcat(\" (\", substring(error, 0, 80), \")\"), \"\"))),\n    outcome == \"pending\", strcat(Ch, \": retrying\", iff(retry_count > 0, strcat(\" (\", tostring(retry_count), \" tries)\"), \"\")),\n    strcat(Ch, \": \", outcome))\n| summarize SentTo = strcat_array(make_list(Text), \"; \") by dedup_key) on dedup_key\n| extend SentTo = iff(route == \"page\", strcat(iff(isempty(SentTo), \"\", strcat(SentTo, \"; \")), \"Azure alert: see Alert history\"), SentTo)\n| extend AzureAlert = iff(route == \"page\", \"Alert history\", \"\"), link_azure = iff(route == \"page\", \"https://portal.azure.com/#@harness-default-tenant/blade/Microsoft_Azure_Monitoring_Alerts/AlertsManagementSummaryBlade/subscriptionId/$sub\", \"\")\n| extend Rank = iff(route == \"page\", -1, case(severity == \"critical\", 0, severity == \"high\", 1, severity == \"medium\", 2, severity == \"low\", 3, 4))\n| order by Rank asc, TimeGenerated desc\n| project Severity = severity, When = TimeGenerated, Alert = alert_title, Check = CheckName, Id = check_id, Repository = repo,\n    [\"Sent to\"] = SentTo, [\"Azure alert\"] = AzureAlert, [\"What to do\"] = summary, State = state, Route = route, Status = status,\n    link_alert = iff(isnotempty(case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\")), case(isnotempty(url), url, advisory_id startswith \"GHSA-\", strcat(\"https://github.com/advisories/\", advisory_id), advisory_id startswith \"CVE-\", strcat(\"https://nvd.nist.gov/vuln/detail/\", advisory_id), \"\"), case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\")), link_run = case(isnotempty(run_url), run_url, isnotempty(repo) and run_id matches regex @\"^[0-9]+$\", strcat(\"https://github.com/\", repo, \"/actions/runs/\", run_id), isnotempty(repo) and isnotempty(workflow), strcat(\"https://github.com/\", repo, \"/actions/workflows/\", workflow, \".yml\"), isnotempty(repo), strcat(\"https://github.com/\", repo, \"/actions\"), \"\"), link_doc = iff(isnotempty(repo), strcat(\"https://github.com/\", repo, \"/blob/HEAD/harness/README.md#response-cards\"), \"\"),\n    link_azure",
       "resources": [
        "$workspace"
       ],
@@ -6113,7 +6113,7 @@
    "id": 21,
    "type": "table",
    "title": "Harness resources: last change",
-   "description": "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the resource.",
+   "description": "Every resource in the harness's resource group (the group of the Workspace variable) that was written or deleted in 90 days, from the Activity Log (AzureActivity): who changed it last and how. A change by a person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. A tags write is left out when the same operation also wrote the resource. Click Name for the resource.",
    "datasource": {
     "type": "grafana-azure-monitor-datasource",
     "uid": "${ds}"
@@ -6131,13 +6131,15 @@
       "type": "grafana-azure-monitor-datasource",
       "uid": "${ds}"
      },
-     "queryType": "Azure Resource Graph",
-     "subscriptions": [
-      "$sub"
-     ],
-     "azureResourceGraph": {
-      "query": "resources\n| where tags[\"workload\"] == \"security-harness\" and tostring(tags[\"harness-part\"]) in (\"core\", \"github\")\n| project Name = name, Type = type, Part = tostring(tags[\"harness-part\"]), [\"Resource group\"] = resourceGroup,\n    [\"Changed by\"] = tostring(systemData.lastModifiedBy), [\"Changed at\"] = todatetime(systemData.lastModifiedAt),\n    link_resource = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", id)\n| order by [\"Changed at\"] desc",
-      "resultFormat": "table"
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let activity = union isfuzzy=true (datatable(TimeGenerated: datetime, ActivityStatusValue: string, OperationNameValue: string, ResourceGroup: string, _ResourceId: string, Caller: string, CorrelationId: string) []), (AzureActivity | where TimeGenerated > ago(90d));\nlet harnessGroup = tolower(extract(@\"(?i)/resourceGroups/([^/]+)\", 1, \"$workspace\"));\nlet changes = activity\n| where TimeGenerated > ago(90d)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue endswith \"/write\" or OperationNameValue endswith \"/delete\"\n| where isnotempty(_ResourceId) and tolower(ResourceGroup) == harnessGroup\n| extend Resource = replace_regex(tolower(_ResourceId), @\"/providers/microsoft[.]resources/tags/default$\", \"\");\nlet resourceWrites = changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | distinct Resource, CorrelationId;\nlet tagsAlone = changes | where OperationNameValue =~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | join kind=leftanti resourceWrites on Resource, CorrelationId;\nlet kept = union (changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\"), tagsAlone;\nlet activityRows = toscalar(activity | count);\nkept\n| summarize arg_max(TimeGenerated, Caller, OperationNameValue), Changes = count() by Resource\n| extend Name = extract(@\"/([^/]+)$\", 1, Resource), Type = extract(@\"/providers/(.+)/[^/]+$\", 1, Resource), _ResourceId = Resource\n| union (print Name = \"Activity Log export not set up: run harness/azure/setup.sh estate-logs\" | where activityRows == 0)\n| project Name, Type, [\"Changed by\"] = Caller, Operation = OperationNameValue, [\"Changed at\"] = TimeGenerated,\n    [\"Changes (90 d)\"] = Changes, link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", _ResourceId), \"\")\n| order by [\"Changed at\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
      }
     }
    ],
@@ -6378,8 +6380,7 @@
       "cellOptions": {
        "type": "auto"
       }
-     },
-     "noValue": "No resource tagged harness-part core or github: run harness/azure/setup.sh"
+     }
     },
     "overrides": [
      {
@@ -6492,24 +6493,406 @@
   },
   {
    "id": 22,
+   "type": "table",
+   "title": "Recent changes to harness resources (30 d)",
+   "description": "Each successful write or delete in the harness's resource group in 30 days (Activity Log), newest first. Click Name for the Activity log of that resource.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 102,
+    "w": 24,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Log Analytics",
+     "azureLogAnalytics": {
+      "query": "let activity = union isfuzzy=true (datatable(TimeGenerated: datetime, ActivityStatusValue: string, OperationNameValue: string, ResourceGroup: string, _ResourceId: string, Caller: string, CorrelationId: string) []), (AzureActivity | where TimeGenerated > ago(90d));\nlet harnessGroup = tolower(extract(@\"(?i)/resourceGroups/([^/]+)\", 1, \"$workspace\"));\nlet changes = activity\n| where TimeGenerated > ago(90d)\n| where ActivityStatusValue in~ (\"Success\", \"Succeeded\")\n| where OperationNameValue endswith \"/write\" or OperationNameValue endswith \"/delete\"\n| where isnotempty(_ResourceId) and tolower(ResourceGroup) == harnessGroup\n| extend Resource = replace_regex(tolower(_ResourceId), @\"/providers/microsoft[.]resources/tags/default$\", \"\");\nlet resourceWrites = changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | distinct Resource, CorrelationId;\nlet tagsAlone = changes | where OperationNameValue =~ \"MICROSOFT.RESOURCES/TAGS/WRITE\" | join kind=leftanti resourceWrites on Resource, CorrelationId;\nlet kept = union (changes | where OperationNameValue !~ \"MICROSOFT.RESOURCES/TAGS/WRITE\"), tagsAlone;\nlet activityRows = toscalar(activity | count);\nkept\n| where TimeGenerated > ago(30d)\n| extend Name = extract(@\"/([^/]+)$\", 1, Resource), _ResourceId = Resource\n| union (print Name = \"Activity Log export not set up: run harness/azure/setup.sh estate-logs\" | where activityRows == 0)\n| project [\"Changed at\"] = TimeGenerated, Name, [\"Changed by\"] = Caller, Operation = OperationNameValue,\n    link_resource = iff(isnotempty(_ResourceId), strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", _ResourceId, \"/events\"), \"\")\n| order by [\"Changed at\"] desc",
+      "resources": [
+       "$workspace"
+      ],
+      "resultFormat": "table",
+      "dashboardTime": false,
+      "timeColumn": "TimeGenerated"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 53,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Activity log of the resource",
+          "url": "${__data.fields.link_resource}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 23,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 102,
+    "y": 112,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "text",
    "title": "About versions",
    "gridPos": {
     "x": 0,
-    "y": 103,
+    "y": 113,
     "w": 24,
     "h": 3
    },
@@ -6519,7 +6902,7 @@
    }
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Harness version and update health",
    "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
@@ -6529,7 +6912,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 106,
+    "y": 116,
     "w": 24,
     "h": 6
    },
@@ -6955,7 +7338,7 @@
    "links": []
   },
   {
-   "id": 25,
+   "id": 26,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
    "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
@@ -6965,7 +7348,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 112,
+    "y": 122,
     "w": 24,
     "h": 9
    },
@@ -7379,7 +7762,7 @@
    "links": []
   },
   {
-   "id": 26,
+   "id": 27,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
    "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
@@ -7389,7 +7772,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 121,
+    "y": 131,
     "w": 24,
     "h": 14
    },
@@ -7815,24 +8198,24 @@
    "links": []
   },
   {
-   "id": 27,
+   "id": 28,
    "type": "row",
    "title": "What the words mean",
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 135,
+    "y": 145,
     "w": 24,
     "h": 1
    },
    "panels": [
     {
-     "id": 28,
+     "id": 29,
      "type": "text",
      "title": "Glossary",
      "gridPos": {
       "x": 0,
-      "y": 136,
+      "y": 146,
       "w": 24,
       "h": 18
      },

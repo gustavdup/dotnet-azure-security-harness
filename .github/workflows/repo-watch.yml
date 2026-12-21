@@ -1,13 +1,21 @@
-# advisory-watch: changes in the OUTSIDE WORLD (harness/README.md#what-runs-when). Every 4 hours it reads the
+# repo-watch: changes in the OUTSIDE WORLD (harness/README.md#what-runs-when). Every 4 hours it reads the
 # public advisory feeds (CISA KEV, Fortinet, MSRC, .NET, ASP.NET Boilerplate, GitHub Advisory
 # Database) and matches them against the repo's .harness/stack-manifest.yml (the harness repo has its
 # own since 3.3.1; harness/github/advisory-watch/stack-manifest.yml is the full example).
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
-# Cadence. Product repos: their caller (harness/templates/caller/advisory-watch.yml) runs it every
+# Scope (3.4.0): this watch matches only the repo's own components (`scope: repo` in the manifest,
+# for example the .NET runtime and the app's frameworks). Components the whole estate shares
+# (`scope: estate`: Entra ID, Azure services, FortiGate, GitHub Actions) are matched once, in the
+# harness repo, by estate-watch.yml; this run names them in one summary line and never alerts on
+# them. Its workflow key (aggregate, notify, heartbeat, the Azure row) is repo-watch; the check id
+# it writes stays advisory-watch.
+#
+# Cadence. Product repos: their caller (harness/templates/caller/repo-watch.yml) runs it every
 # 4 hours (17 */4 * * *); AW-HEARTBEAT's max_hours_since_success (10) and the UptimeRobot heartbeat
 # interval match that. This repo (the cron below, 3.2.0): once a day at 05:17 UTC. Its manifest is
-# the example stack, it never pages (notify.route_for) and its own AW-HEARTBEAT allows 30 hours.
+# the example stack, it never pages (notify.route_for: the harness repo's repo workflows never page;
+# its estate-watch.yml does) and its own AW-HEARTBEAT allows 30 hours.
 #
 # State (dedup, ERROR streaks) lives in actions/cache, never in a branch (no contents: write).
 # --baseline-if-missing re-seeds a lost cache without flooding Teams and raises one ERROR alert naming
@@ -15,9 +23,9 @@
 # any other alert, that reached no channel (no Teams, no Azure) keeps the run red and the match
 # unseen until one exists (3.3.1, W1). The tracked items (escalation due times) have their own cache
 # entry, saved after every run, so a due never moves while the watch state is not saved (3.3.1, W2).
-name: New advisories watch (every 4 hours)
+name: Repo advisories watch (every 4 hours)
 # The run title in the Actions list: the event that started the run.
-run-name: "New advisories watch (${{ github.event_name }})"
+run-name: "Repo advisories watch (${{ github.event_name }})"
 
 on:
   schedule:
@@ -28,7 +36,7 @@ on:
         description: "Baseline: hold back non-KEV history (named in one post); KEV and paging matches still alert; the run is ERROR"
         type: boolean
         default: false
-  # A product repo calls this from its own .github/workflows/advisory-watch.yml (harness/templates/caller/).
+  # A product repo calls this from its own .github/workflows/repo-watch.yml (harness/templates/caller/).
   workflow_call:
     inputs:
       harness-image:
@@ -67,7 +75,7 @@ env:
   PYTHONNOUSERSITE: "1"
 
 concurrency:
-  group: advisory-watch
+  group: repo-watch
   cancel-in-progress: false   # a cancelled run would lose its state save
 
 jobs:
@@ -133,41 +141,41 @@ jobs:
       - name: Restore watch state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: harness-state/advisory-watch
-          key: advisory-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: advisory-watch-state-
-      - # Saved after every run (W2): never under the advisory-watch-state- prefix, which is saved only
+          path: harness-state/repo-watch
+          key: repo-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: repo-watch-state-
+      - # Saved after every run (W2): never under the repo-watch-state- prefix, which is saved only
         # when everything was delivered.
         name: Restore tracked items
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/advisory-tracked
-          key: advisory-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: advisory-watch-tracked-
+          key: repo-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: repo-watch-tracked-
       - name: Restore notify state
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/notify
-          key: harness-notify-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: harness-notify-advisory-watch-
+          key: harness-notify-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-repo-watch-
       - name: Restore history
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: harness-state/history/advisory-watch.json
-          key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: harness-history-advisory-watch-
+          path: harness-state/history/repo-watch.json
+          key: harness-history-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-repo-watch-
       - name: Restore pr-gate history (read only, for the dashboard)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/history/pr-gate.json
           key: harness-history-pr-gate-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: harness-history-pr-gate-
-      - name: Restore nightly-estate history (read only, for the dashboard)
+      - name: Restore repo-nightly history (read only, for the dashboard)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: harness-state/history/nightly-estate.json
-          key: harness-history-nightly-estate-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: harness-history-nightly-estate-
+          path: harness-state/history/repo-nightly.json
+          key: harness-history-repo-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-repo-nightly-
       - name: Run advisory watch
         env:
           GITHUB_TOKEN: ${{ github.token }}   # read-only job token, raises the GitHub API rate limit
@@ -177,10 +185,11 @@ jobs:
           # step, which reads out/alerts.jsonl. An alert is marked seen once the file sink has it, but
           # that state is kept only when notify delivered everything (the gate below); a failed Teams
           # post is retried by the notify step on the next runs.
-          args=(--baseline-if-missing --sink stdout --sink file
-                --state-dir "$GITHUB_WORKSPACE/harness-state/advisory-watch"
+          # --scope repo: only this repo's components; estate-watch.yml covers the estate ones.
+          args=(--scope repo --baseline-if-missing --sink stdout --sink file
+                --state-dir "$GITHUB_WORKSPACE/harness-state/repo-watch"
                 --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
-                --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")
+                --summary-json "$GITHUB_WORKSPACE/harness-out/archive/repo-watch-summary.json")
           if [ "${BASELINE}" = "true" ]; then args+=(--baseline); fi
           # The repo's stack manifest (<settings>/stack-manifest.yml), else the harness example (a repo with none).
           args+=(--manifest "$(python -m harnesslib path stack-manifest.yml)")
@@ -197,11 +206,11 @@ jobs:
           PYTHONPATH="$HARNESS_HOME/github/advisory-watch:$PYTHONPATH" python -m advisory_watch "${args[@]}"
           echo "WATCH_EXIT=$?" >> "$GITHUB_ENV"
           mkdir -p out && touch out/alerts.jsonl
-          cp out/alerts.jsonl "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-alerts.jsonl"
+          cp out/alerts.jsonl "$GITHUB_WORKSPACE/harness-out/archive/repo-watch-alerts.jsonl"
       - name: Aggregate
         run: |
           set +e
-          python -m harnesslib aggregate --workflow advisory-watch --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+          python -m harnesslib aggregate --workflow repo-watch --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
             --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - # A failed login must not skip the Teams post or lose a match (3.3.0 review I9): it is
@@ -231,7 +240,7 @@ jobs:
           AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
           AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
-        run: bash "$HARNESS_HOME/bin/notify.sh" advisory-watch "" "harness-out/archive/advisory-watch-alerts.jsonl"
+        run: bash "$HARNESS_HOME/bin/notify.sh" repo-watch "" "harness-out/archive/repo-watch-alerts.jsonl"
       - # What the run may do next, decided in one script (the tests run it):
         # save: "seen" means delivered (3.3.0 review I9). The watch marks a match seen once the file
         #   sink has it, so its state is saved only when notify delivered everything (Teams, and Azure
@@ -255,37 +264,37 @@ jobs:
           echo "watch=${WATCH_EXIT:-unset} notify=${NOTIFY:-unset} azure=${AZ_TOKEN:-unset}: save watch state $save, heartbeat $alive"
       - name: Heartbeat (only when the watch and notify ran)
         if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
-        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow advisory-watch
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow repo-watch
       - name: Save watch state
         if: always() && steps.gate.outputs.save == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: harness-state/advisory-watch
-          key: advisory-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-state/repo-watch
+          key: repo-watch-state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save tracked items
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/advisory-tracked
-          key: advisory-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
+          key: repo-watch-tracked-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save notify state
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: harness-state/notify
-          key: harness-notify-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          key: harness-notify-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save history
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: harness-state/history/advisory-watch.json
-          key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          path: harness-state/history/repo-watch.json
+          key: harness-history-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Run archive
         id: archive
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harness-run-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
+          name: harness-run-repo-watch-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             harness-out/results/
             harness-out/archive/
@@ -296,7 +305,7 @@ jobs:
         env:
           URL: ${{ steps.archive.outputs.artifact-url }}
         run: |
-          echo "**Dashboard and run archive:** [harness-run-advisory-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+          echo "**Dashboard and run archive:** [harness-run-repo-watch-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
       - name: Result
         if: always()
         env:

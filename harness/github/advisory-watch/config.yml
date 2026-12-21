@@ -3,13 +3,9 @@ check_id: advisory-watch
 manifest: stack-manifest.yml
 alert_routes: ../../config/alert-routes.yml   # paging rules: its advisory_watch section (the workflow passes the product's own with --rules)
 state_dir: .state            # state.json lives here; persisted by actions/cache in CI
-# 3.3.1 (K2): the one repo (owner/name) that tracks the estate components (scope: estate in the
-# stack manifest: shared cloud services and network devices). Every other repo skips their non-KEV
-# matches, so each advisory is tracked once for the estate; KEV and paging matches still alert in
-# every repo that lists the component. Empty: the harness repo (runs once a day, and its pages go to
-# Teams only: notify never pages from the harness repo). Product repos read this file from the
-# harness release they pin, so one value holds for the whole estate.
-estate_owner_repo: ""
+# 3.4.0: which components a run watches is the --scope flag, not a setting here. Each repo's
+# repo-watch.yml runs --scope repo (scope: repo components of its stack manifest); the harness
+# repo's estate-watch.yml runs --scope estate once for the whole estate (check id estate-watch).
 
 http:
   timeout_seconds: 30

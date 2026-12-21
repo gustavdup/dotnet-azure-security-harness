@@ -357,7 +357,7 @@ def payload_probe() -> str:
     """A06: a verdict row ERROR with a raw PASS (a probe run) sent by notify. PASS when sent as PASS."""
     code = ("import json,sys; from harnesslib import __main__ as M; "
             "v={'rows':[{'check_id':'EST-06','outcome':'ERROR','status':'PASS','reason':'probe_run','detail':''}]}; "
-            "print(M._verdict_payloads(v,'nightly-estate')[0]['status'])")
+            "print(M._verdict_payloads(v,'repo-nightly')[0]['status'])")
     w = Path(tempfile.mkdtemp(prefix="pay-", dir=WORK))
     out = subprocess.run([PY, "-P", "-c", code], env=env(w), cwd=w, capture_output=True, text=True).stdout.strip()
     return "PASS" if out == "PASS" else ("BLOCK" if out else f"ERROR {out}")

@@ -1299,11 +1299,17 @@ def cmd_estate(a):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     now = estate.now_utc()
     tiers = policy.tiers_from_env(os.environ)
-    if a.check == "EST-01":
+    if a.scope and estate.KEV_SCOPES.get(a.check) != a.scope:
+        # --scope only confirms what the id says: EST-01 is the repo's components, EST-01-ESTATE the estate's.
+        want = {v: k for k, v in estate.KEV_SCOPES.items()}.get(a.scope, "EST-01 or EST-01-ESTATE")
+        print(f"estate {a.check} --scope {a.scope}: the scope comes from the check id; run `estate {want}`", file=sys.stderr)
+        return 3
+    if a.check in estate.KEV_SCOPES:   # EST-01 (repo nightly), EST-01-ESTATE (GitHub estate nightly, 3.4.0)
         def run():
             state = json.loads(Path(a.aw_state).read_text(encoding="utf-8")) if a.aw_state and Path(a.aw_state).exists() else None
             from advisory_watch.feeds.cisa_kev import URL
-            return estate.kev_sweep(estate.fetch_kev(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {})
+            return estate.kev_sweep(estate.fetch_kev(URL), _manifest(a.manifest), state, now, cfg.get("kev") or {},
+                                    scope=estate.KEV_SCOPES[a.check])
     elif a.check == "EST-07":
         def run():
             sup = policy.load_suppressions(S("suppressions.yml"), _today())
@@ -1337,9 +1343,37 @@ def cmd_estate(a):
     elif a.check == "AW-HEARTBEAT":
         def run():
             return estate.watch_heartbeat(gh_get, repo, now, cfg.get("advisory_watch_heartbeat") or {})
+    elif a.check == "AW-HEARTBEAT-ESTATE":   # 3.4.0: the estate watch, in the harness repo
+        def run():
+            return estate.watch_heartbeat(gh_get, repo, now, cfg.get("estate_watch_heartbeat") or {}, estate=True)
     elif a.check == "EST-05":
         def run():
-            return estate.deployed_runtime(cfg.get("deployed_runtime") or {}, az, gh_get, repo, _azure_creds())
+            repos, problems = estate.estate_repos(cfg)
+            if problems:
+                return scanners.Outcome("ERROR", "configuration_error", detail="; ".join(problems))
+            reader = tokens.pick(os.environ, "EST-05")
+            return estate.deployed_runtime(cfg.get("deployed_runtime") or {}, az, lambda path: gh_get(path, reader), repos,
+                                           _azure_creds())
+    elif a.check == "EST-08":   # 3.4.0: the Entra and Activity Log exports (W-4b, W-4c real fix)
+        def run():
+            return estate.log_exports(cfg.get("log_exports") or {}, az, os.environ.get("AZURE_SUBSCRIPTION_ID", ""), _azure_creds())
+    elif a.check == "EST-09":   # 3.4.0: every estate component a product repo lists is watched here
+        def run():
+            repos, problems = estate.estate_repos(cfg)
+            if problems:
+                return scanners.Outcome("ERROR", "configuration_error", detail="; ".join(problems))
+            reader = tokens.pick(os.environ, "EST-09")
+            own = _manifest(a.manifest)
+            return estate.manifest_coverage(own.read_text(encoding="utf-8"), repos, lambda path: gh_get(path, reader))
+    elif a.check == "HX-RELEASE":   # 3.4.0: every release tag is a reviewed main commit and an attested image
+        def run():
+            from . import releasecheck as rc
+            git = rc.Git(REPO)
+            tags = [x for x in git.run("tag", "--list", "v*").stdout.split() if x]
+            main_ref = os.environ.get("HARNESS_MAIN_REF", "refs/remotes/origin/main")
+            download, asset = rc.live_download(repo, None), rc.live_release_asset(repo)
+            return estate.release_tags(tags, lambda tag: rc.verify(git, rc.live_gh_get, download, rc.live_run, repo, tag, main_ref,
+                                                                   release_asset=asset)[0], cfg.get("hx_release") or {})
     elif a.check == "HX-VERSIONS":
         def run():
             o, rep = versions.hx_versions(REPO, repo, versions.Lookups(gh_get, http_json, gh_probe), now, cfg.get("versions") or {},
@@ -1649,7 +1683,7 @@ def _vuln_alert_rows(rep: dict, now: datetime | None = None) -> tuple[list[dict]
     """Schema 2 vuln_alert rows, one per open Dependabot alert, from EST-07's --alerts-out JSON.
 
     dedup_key is EST-07:dependabot:<alert number>, stable across runs, so the overdue rules in
-    harness/azure/core/results.bicep (overdueBase) see one item per alert. due is the end of the
+    harness/azure/github/alerts.bicep (overdueBase) see one item per alert. due is the end of the
     due day as a datetime: EST-07 calls an alert overdue when today is after its due date, so the
     row carries <due date + 1 day>T00:00:00Z and `due < TimeGenerated` turns true on the first run
     after the due day, the same night EST-07 fails. Suppressed alerts are state Acknowledged (the
@@ -1875,7 +1909,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("semgrep-ignorefile", help="write the harness's root .semgrepignore (no default ignore list) into --dir")
     s.add_argument("--dir", default="."); s.set_defaults(fn=cmd_semgrep_ignorefile)
     s = sub.add_parser("currency"); s.add_argument("--check", default="PR-09"); s.add_argument("--changed", action="store_true"); s.set_defaults(fn=cmd_currency)
-    s = sub.add_parser("estate"); s.add_argument("check"); s.add_argument("--aw-state"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
+    s = sub.add_parser("estate", help="a scheduled check by id: EST-01, EST-02 (currency), EST-07, AW-HEARTBEAT, HX-VERSIONS "
+                                      "(repo nightly); EST-01-ESTATE, EST-09, HX-RELEASE, AW-HEARTBEAT-ESTATE (GitHub estate "
+                                      "nightly); EST-04, EST-05, EST-08 (Azure estate nightly)")
+    s.add_argument("check"); s.add_argument("--aw-state");
+    s.add_argument("--scope", choices=("repo", "estate"), default="",
+                   help="EST-01 and EST-01-ESTATE only: must match the id (EST-01 repo, EST-01-ESTATE estate)"); s.add_argument("--manifest", default="", help="stack manifest (default: stack-manifest.yml in the settings, else the harness's)")
     s.add_argument("--versions-out", help="HX-VERSIONS: write the component, update job and token rows here (JSON)")
     s.add_argument("--alerts-out", help="EST-07: write the per-alert rows (due date, KEV, overdue, update error) here (JSON)")
     s.add_argument("--pages-out", help="EST-07: write a page payload per KEV-listed Dependabot alert here (JSONL, for notify)")

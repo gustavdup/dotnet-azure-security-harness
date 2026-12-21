@@ -194,7 +194,7 @@ step_estate_alerts_apply() {
   only='[]'
   if [ -n "$RULES_ONLY" ]; then only="$(csv_json "$RULES_ONLY")"; fi
   pf="$(mktemp)"; chmod 600 "$pf"; TMPFILES="$TMPFILES $pf"
-  P_WS="$WS" P_STEM="$STEM" P_STYLE="$(get RULE_NAMES)" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
+  P_WS="$WS" P_STEM="$STEM" P_STYLE=caf P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
   P_TAGS="$tags" P_ONLY="$only" P_EXPORT="$ESTATE_EXPORT" P_ENTRA="$ESTATE_ENTRA" P_ACT="$ESTATE_ACT" \
   P_FREQ="$(get FREQUENCY_MINUTES)" P_CALLERS="$(get PIPELINE_CALLER_IDS)" P_LOC="$LOC" \
   python3 -I - "$pf" <<-'PY'

@@ -87,6 +87,22 @@ if s.startswith("deployment group show"):
     if "schemaVersion" in q:
         out(os.environ.get("STUB_SCHEMA", "3"))
     out("/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x" if "Id" in q else "value-" + q.split(".")[-2])
+# 3.4.0 (G5): a github-alerts deployment leaves its rules (the suffixes of setup-questions.json next to the
+# template), scheduled-query list returns them; a dashboard shows under its own name (the step checks).
+_ga = os.path.join(d, "github-alert-rules.json")
+if s.startswith("deployment group create") and "harness-github-alerts" in a:
+    import pathlib
+    tpl = pathlib.Path(a[a.index("-f") + 1])
+    pf = next(a[i + 1][1:] for i, x in enumerate(a) if x == "-p" and a[i + 1].startswith("@"))
+    stem = json.load(open(pf))["parameters"]["installStem"]["value"]
+    sfx = json.load(open(tpl.parent.parent / "setup-questions.json"))["rules"]["github"]
+    json.dump([{"name": "alert-%s-%s" % (stem, x), "enabled": True} for x in sfx], open(_ga, "w"))
+    out("Succeeded")
+if s.startswith("monitor scheduled-query list"):
+    rules = json.load(open(_ga)) if os.path.exists(_ga) else []
+    out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
+if s.startswith("resource show") and "Microsoft.Dashboard/dashboards" in a and "--query" in a:
+    out(a[a.index("-n") + 1])
 if s.startswith("deployment") and " create" in s:
     out("Succeeded")
 if s.startswith("monitor log-analytics workspace show"):

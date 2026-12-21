@@ -57,7 +57,7 @@ gates:
   HX-SELFTEST: { mode: block, owner: "[Dev lead]", note: "The harness's own tests (harness/tests, advisory watch, repo-baseline)" }
   HX-ACTIONLINT: { mode: block, owner: "[Dev lead]", note: "actionlint on the reusable workflows and the caller templates" }
 
-  # nightly-estate and advisory-watch: they never block a pull request. "block" here only means
+  # repo-nightly and repo-watch: they never block a pull request. "block" here only means
   # a FAIL turns the nightly run red and is sent as FAIL through the notify step.
   EST-01: { mode: block }
   EST-02: { mode: block }
@@ -68,6 +68,13 @@ gates:
   GH-BASELINE: { mode: block }
   AW-HEARTBEAT: { mode: block }
   GH-GATEPROOF: { mode: block }   # every merge had a real gate run; always blocks
+  # The estate jobs (3.4.0), harness repo only: estate-github, estate-azure, estate-watch.
+  EST-01-ESTATE: { mode: block }
+  EST-08: { mode: block }
+  EST-09: { mode: block }
+  GH-ORG: { mode: block }
+  HX-RELEASE: { mode: block }
+  AW-HEARTBEAT-ESTATE: { mode: block }
   # HX-VERSIONS: a missed Dependabot job, a waiting security fix, inventory drift or a rejected
   # reader token are NEW findings and turn the nightly red. A component more than 60 days behind,
   # an update pull request open more than 14 days and a token expiring within 14 days are

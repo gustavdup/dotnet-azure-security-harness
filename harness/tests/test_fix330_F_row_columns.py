@@ -68,7 +68,7 @@ def _wire(doc, at):
     from advisory_watch.tracking import open_item_rows
     out = []
     for r in open_item_rows(doc):
-        az = notify.azure_row({"TimeGenerated": at, "repo": "o/r", "workflow": "advisory-watch", "run_id": "1", **r})
+        az = notify.azure_row({"TimeGenerated": at, "repo": "o/r", "workflow": "repo-watch", "run_id": "1", **r})
         az = {k: v for k, v in az.items() if k in declared()}   # what the stream keeps
         az["due"] = datetime.strptime(az["due"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         az["ingested"] = at + timedelta(minutes=2)

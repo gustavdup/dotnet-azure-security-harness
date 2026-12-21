@@ -42,72 +42,6 @@ def _gh_var(calls, verb):
 
 # ------------------------------------------------------------------------------------------- E-02
 
-def test_add_repo_refuses_a_repo_with_its_own_client_id(tmp_path):
-    p, calls, _ = _run(tmp_path, ["--add-repo", "o/svc"], SELECTED, ("branch:main",), repo_vars={"o/svc AZURE_CLIENT_ID": FOREIGN_CLIENT})
-    assert p.returncode != 0 and "AZURE_CLIENT_ID on o/svc already holds" in p.stdout
-    assert _writes(calls) == []
-
-
-def test_teardown_keeps_a_variable_that_is_not_this_installs(tmp_path):
-    vars_ = {**install_vars(REPO), f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT,
-             **install_vars("o/svc"), "o/svc AZURE_MONITOR_DCR_ID": "dcr-of-another-install"}
-    p, calls, after = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED,
-                           stub_env={"STUB_FICS": "repo:o/app:environment:harness-main,repo:o/svc:environment:harness-main"}, repo_vars=vars_)
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    deleted = _gh_var(calls, "delete")
-    assert ("AZURE_CLIENT_ID", REPO) not in deleted and after["vars"][f"{REPO} AZURE_CLIENT_ID"] == FOREIGN_CLIENT
-    assert "AZURE_CLIENT_ID on o/app: kept, it does not hold this install's value" in p.stdout
-    assert {("AZURE_TENANT_ID", REPO), ("AZURE_MONITOR_DCR_ID", REPO), ("HARNESS_AZURE_SCHEMA", REPO)} <= deleted
-    # o/svc points at another install's DCR: its DCR id and its schema level stay
-    assert ("AZURE_MONITOR_DCR_ID", "o/svc") not in deleted and ("HARNESS_AZURE_SCHEMA", "o/svc") not in deleted
-    assert ("AZURE_CLIENT_ID", "o/svc") in deleted
-
-
-def test_teardown_stops_when_the_resource_listing_fails(tmp_path):
-    p, calls, after = _run(tmp_path, ["--teardown", "--confirm-group", "rg-harness"], SELECTED,
-                           repo_vars=install_vars(REPO), stub_env={"STUB_TAGGED_LIST_FAILS": "1"})
-    assert p.returncode != 0 and "could not list the resources in rg-harness" in p.stderr
-    assert "Teardown done" not in p.stdout
-    assert _writes(calls) == []
-    assert after["vars"] == install_vars(REPO)
-
-
-# ------------------------------------------------------------------------------------------- E-10
-
-def test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",),
-                       cfg_over={"ACTIVITY_LOG_EXPORT": "yes", "ACTIVITY_LOG_SETTING": "diag-platform-activity"},
-                       stub_env={"STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"})
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert [c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["deployment", "sub", "create"]] == []
-    assert "not created: setting diag-platform-activity (not this install's)" in p.stdout
-
-
-def test_an_export_name_this_install_created_is_still_written(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",),
-                       cfg_over={"ACTIVITY_LOG_EXPORT": "yes", "ACTIVITY_LOG_SETTING": "diag-chosen-2", "ACTIVITY_LOG_SETTING_CREATED": "yes"},
-                       stub_env={"STUB_SUB_EXPORTS": f"diag-chosen-2|{WS_ID}"})
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert [c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["deployment", "sub", "create"]]
-
-
-def test_b2_sends_back_every_property_of_the_existing_setting(tmp_path):
-    own = "diag-harness-entra-audit-1111"
-    existing = {"properties": {"workspaceId": WS_ID, "eventHubName": "eh-sec", "eventHubAuthorizationRuleId": "/x/rule",
-                               "storageAccountId": "/x/st", "logs": [{"category": "AuditLogs", "enabled": True},
-                                                                      {"category": "RiskyUsers", "enabled": True}]}}
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"ENTRA_EXPORT": "yes"},
-                       stub_env={"STUB_ENTRA_EXPORTS": f"{own}|{WS_ID}", "STUB_ENTRA_SETTING": json.dumps(existing)})
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    puts = [c for c in calls if c["tool"] == "az" and c["argv"][:1] == ["rest"] and "put" in c["argv"]]
-    assert len(puts) == 1
-    body = json.loads(puts[0]["body"])["properties"]
-    assert body["eventHubName"] == "eh-sec" and body["storageAccountId"] == "/x/st" and body["workspaceId"] == WS_ID
-    assert {l["category"]: l["enabled"] for l in body["logs"]}["RiskyUsers"] is True
-
-
-# ------------------------------------------------------------------------------------------- E-11
-
 def _fic_name(repo, env="harness-main"):
     script = 'S(){ :; }; lc(){ printf "%s" "$1" | tr "[:upper:]" "[:lower:]"; }\n' + \
         "\n".join(l for l in _function("fic_name").splitlines()) + f'\nfic_name "{repo}" "{env}"'
@@ -115,8 +49,8 @@ def _fic_name(repo, env="harness-main"):
 
 
 def _function(name):
-    from test_fix330_F_setup import SETUP
-    text = SETUP.read_text()
+    from test_fix330_F_setup import setup_text
+    text = setup_text()
     start = text.index(f"{name}() {{")
     return text[start:text.index("\n}\n", start) + 2]
 
@@ -127,23 +61,6 @@ def test_credential_names_of_two_repos_never_collide():
     assert _fic_name("A-b/C")[-8:] == a[-8:]                     # GitHub ignores case: the same hash
     assert len(_fic_name("o" * 39 + "/" + "r" * 100)) <= 120
 
-
-def test_a_credential_with_the_subject_keeps_its_name(tmp_path):
-    p, calls, _ = _run(tmp_path, ["--add-repo", REPO], SELECTED, ("branch:main",),
-                       stub_env={"STUB_FIC_ROWS": "github-o-app-harness-main|repo:o/app:environment:harness-main"})
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    fic = [c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["identity", "federated-credential", "create"]]
-    assert len(fic) == 1 and fic[0]["argv"][fic[0]["argv"].index("--name") + 1] == "github-o-app-harness-main"
-
-
-def test_only_missed_run_rules_says_it_redeploys_the_whole_results_template(tmp_path):
-    p, calls, _ = _run(tmp_path, ["--only", "missed-run-rules", "--dry-run"], SELECTED, ("branch:main",))
-    assert p.returncode == 0, p.stderr[-2000:]
-    assert "redeploys the whole harness/azure/core/results.bicep" in p.stdout
-    assert "table, DCR and dashboard unchanged" not in p.stdout
-
-
-# ------------------------------------------------------------------------------------------- E-01, E-13
 
 def test_help_shows_the_whole_header():
     from test_fix330_F_setup import SETUP

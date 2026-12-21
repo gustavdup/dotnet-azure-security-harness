@@ -12,9 +12,9 @@
 #                        with provisioningState Succeeded); MANDATORY when it has none (estate-logs, core-reader).
 # A step file that defines step_<fn>_apply is "built". There is no fallback to the 3.3.1 flow: a command
 # whose steps are not all built stops and lists them.
-# A command file defines cmd_<fn> TARGET (upgrade, add-repo, migrate, teardown, status with cmd_doctor
+# A command file defines cmd_<fn> TARGET (upgrade, add-repo, teardown, status with cmd_doctor
 # and cmd_access). The file is sourced, never run: define functions only.
-# Loading: run_steps uses step_config (asks, saves); with ASK=0 (upgrade, migrate) it uses load_install
+# Loading: run_steps uses step_config (asks, saves); with ASK=0 (upgrade) it uses load_install
 # (no question, no save). Commands that only read (status, doctor, access, teardown) call load_install.
 # Never "A && B || C" around a function call, and never a function that can die inside $(...) used as
 # an argument: bash drops set -e there.
@@ -56,7 +56,7 @@ all_steps() {  # the steps of "all": run_order; ESTATE_PARTS=none drops estate-a
   done
 }
 
-load_install() {  # setup.env, placement and names; no question, no save (upgrade, migrate, status, teardown)
+load_install() {  # setup.env, placement and names; no question, no save (upgrade, status, teardown)
   [ -f "$CONFIG" ] || die "no answers: $CONFIG not found (run the first install, or --config FILE)"
   load_config "$CONFIG"
   local NOASK=1

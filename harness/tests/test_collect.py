@@ -1,4 +1,4 @@
-"""3.3.0 nightly collectors (harnesslib/collect.py) and their jobs in nightly-estate.yml: row shapes
+"""3.3.0 nightly collectors (harnesslib/collect.py) and their jobs in repo-nightly.yml: row shapes
 from recorded API fixtures, the untrusted pull request run archive, the sender's RecordType and
 column allow-list, no alert rule able to fire on a collector row, batching, and least privilege
 per job."""
@@ -206,7 +206,7 @@ def test_archive_rejects_duplicate_member_oversize_and_garbage():
     assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: big})) is None           # highly compressible: a zip bomb
     assert C.parse_archive(b"not a zip") is None
     assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: "{not json"})) is None
-    assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict() | {"workflow": "nightly-estate"}})) is None
+    assert C.parse_archive(_zip({C.ARCHIVE_MEMBER: _verdict() | {"workflow": "repo-nightly"}})) is None
 
 
 def test_archive_values_are_checked_and_injected_fields_dropped():
@@ -400,8 +400,8 @@ def test_send_marks_a_collector_job_that_left_no_rows(tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------------------------- least privilege
 
-WF = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-estate.yml").read_text())
-CALLER = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "nightly-estate.yml").read_text())
+WF = yaml.safe_load((ROOT / ".github" / "workflows" / "repo-nightly.yml").read_text())
+CALLER = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "repo-nightly.yml").read_text())
 EXPECTED = {
     "collect-prs": {"contents": "read", "actions": "read", "pull-requests": "read", "packages": "read"},
     "collect-runs": {"contents": "read", "actions": "read", "packages": "read"},

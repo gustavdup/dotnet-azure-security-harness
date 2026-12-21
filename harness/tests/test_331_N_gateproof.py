@@ -267,13 +267,13 @@ def test_cli_writes_the_result(tmp_path, monkeypatch):
 def test_registered_locked_and_run_by_the_nightly(tmp_path):
     reg = P.load_registry(HARNESS / "config" / "checks.yml")
     c = reg.find(G.CHECK_ID)
-    assert c and c in reg.workflows["nightly-estate"] and c.card == "gate-drift"
+    assert c and c in reg.workflows["repo-nightly"] and c.card == "gate-drift"
     assert G.CHECK_ID in P.LOCKED
     for mode in ("block-new", "warn-until:2027-01-10"):
         assert P.gate_problem(P.parse_mode(G.CHECK_ID, mode), date(2026, 12, 16))
     for f in (HARNESS / "config" / "rollout.yml", HARNESS / "templates" / "settings" / "rollout.yml"):
         assert P.load_rollout(f, NOW).gate(G.CHECK_ID).kind == "block"
-    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-estate.yml").read_text())
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "repo-nightly.yml").read_text())
     steps = wf["jobs"]["estate"]["steps"]
     names = [s.get("name", "") for s in steps]
     i = next(n for n, s in enumerate(steps) if s.get("run") == "python -m harnesslib.gateproof")
@@ -281,7 +281,7 @@ def test_registered_locked_and_run_by_the_nightly(tmp_path):
     assert i < names.index("Aggregate")
     perms = wf["jobs"]["estate"]["permissions"]
     assert perms["actions"] == perms["contents"] == perms["pull-requests"] == "read" and "checks" not in perms
-    caller = yaml.safe_load((HARNESS / "templates" / "caller" / "nightly-estate.yml").read_text())
+    caller = yaml.safe_load((HARNESS / "templates" / "caller" / "repo-nightly.yml").read_text())
     cp = caller["jobs"]["harness"]["permissions"]
     assert cp["actions"] == cp["contents"] == cp["pull-requests"] == "read"
 
@@ -526,7 +526,7 @@ def test_nightly_blocks_on_a_gateproof_fail_and_on_its_missing_result(tmp_path, 
     res = tmp_path / "res"
     for cid in ids + ["EST-04", "EST-05"]:
         RS.finish(res, cid, "PASS", "ok", 1, 1)
-    run = lambda: A.aggregate(res, config_dir, "nightly-estate", "schedule", {}, now=NOW, repo_root=root)  # noqa: E731
+    run = lambda: A.aggregate(res, config_dir, "repo-nightly", "schedule", {}, now=NOW, repo_root=root)  # noqa: E731
     v = run()
     assert v.overall != "PASS" and v.exit_code != 0                          # no GH-GATEPROOF result: never a pass
     RS.finish(res, G.CHECK_ID, "FAIL", "final_verdict_not_from_gate", 0, 1, new_findings=1)

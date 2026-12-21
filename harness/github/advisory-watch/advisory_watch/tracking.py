@@ -5,7 +5,7 @@ advisory on an internet-facing component) is tracked from the run that first see
 person records a decision in <settings>/advisory-decisions.yml. Every run writes the tracked items
 to the run archive; the notify step sends them to HarnessResults_CL as `advisory_item` rows with a
 fixed `due` (first seen + escalate_if_open_hours) and state Open, so the overdue rule in
-harness/azure/core/results.bicep (overdueBase) escalates an item nobody decided in time. Once a
+harness/azure/github/alerts.bicep (overdueBase) escalates an item nobody decided in time. Once a
 decision exists the item is sent once more as Resolved (with the same due, which overdueBase needs
 to see the newer row) and then kept quiet while the decision holds. The tracked items live in their
 own file (load_tracked / save_tracked), saved after every run (3.3.1, W2).
@@ -178,6 +178,10 @@ def read_open_items(path: Path) -> list[dict]:
     return open_item_rows(doc)
 
 
+# 3.4.0: the repo watch (advisory-watch) and the harness repo's estate watch (estate-watch) write items.
+WATCH_CHECK_IDS = ("advisory-watch", "estate-watch")
+
+
 def open_item_rows(doc: dict) -> list[dict]:
     """HarnessResults_CL rows (RecordType advisory_item) from the watch's open-items file.
     Raises ValueError on a file this code did not write."""
@@ -190,8 +194,9 @@ def open_item_rows(doc: dict) -> list[dict]:
         if not isinstance(it, dict) or it.get("state") not in ("Open", "Resolved") or not it.get("dedup_key") \
                 or not _DUE.match(str(it.get("due") or "")):
             raise ValueError("advisory open-items file: item without dedup_key, a due time or a state")
-        if it.get("check_id") != "advisory-watch" or not str(it["dedup_key"]).startswith("advisory-watch:"):
-            raise ValueError(f"advisory open-items file: {str(it['dedup_key'])[:80]} is not an advisory-watch item")
+        cid = it.get("check_id")
+        if cid not in WATCH_CHECK_IDS or not str(it["dedup_key"]).startswith(f"{cid}:"):
+            raise ValueError(f"advisory open-items file: {str(it['dedup_key'])[:80]} is not an advisory-watch or estate-watch item")
         rows.append({"RecordType": "advisory_item", "check_id": it.get("check_id"), "dedup_key": it["dedup_key"],
                      "state": it["state"], "due": it["due"], "severity": it.get("severity"),
                      "advisory_id": it.get("advisory_id"), "component_id": it.get("component_id"),

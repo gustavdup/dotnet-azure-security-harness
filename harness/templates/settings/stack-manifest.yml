@@ -6,7 +6,8 @@
 #   id               lower-case, hyphens; part of every dedup key, so do not rename casually
 #   name             human label
 #   vendor, product  the main vendor and product name
-#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
+#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0"), unknown, or left out (= unknown).
+#                    unknown matches every advisory that names the product (version not evaluated)
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
 #   managed_by       optional, team (default) or vendor. vendor: a service the vendor runs and patches
@@ -14,10 +15,12 @@
 #                    listed as informational (severity info, no due date, never overdue, no Teams
 #                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
 #                    customer action is required (MSRC "Customer Action Required: Yes")
-#   scope            optional, repo (default) or estate. estate: a shared cloud service or network
-#                    device, tracked once for the whole estate by the estate owner repo (the advisory
-#                    watch config.yml estate_owner_repo; empty means the harness repo). Other repos
-#                    that list it only alert its KEV (paging) matches. repo: this repo's own code
+#   scope            optional, repo (default) or estate. repo: this repo's own code, watched by this
+#                    repo's repo-watch.yml (--scope repo). estate: a shared cloud service or network
+#                    device, watched once for the whole estate by the harness repo's estate-watch.yml
+#                    (--scope estate), KEV included, never by a product repo's watch. List every estate
+#                    component in the harness repo's .harness/stack-manifest.yml (the nightly coverage
+#                    check EST-09 reports one a product repo lists that the harness repo does not)
 #   kev_canary       required on at least one component: CVE ids of historic KEV entries it must
 #                    match. EST-01 is ERROR `kev_canary_missing` every night without one. The nightly
 #                    EST-01 is also ERROR when a listed one does not match (a mis-spelt manifest),
@@ -148,14 +151,17 @@ components:
       product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
       keywords: ["Entra ID", "Azure AD", "Azure Active Directory"]
 
-  # FortiGate is commented out: a repo that copies this template as-is would get KEV matches (a
-  # page each) for a product it may not run. Remove what you do not run; uncomment this if you run one,
-  # and set the real FortiOS version. EST-04 (the config diff) is optional and separate.
+  # FortiGate is commented out. Like every scope: estate component it is watched once for the estate
+  # by the harness repo (its .harness/stack-manifest.yml lists it), never by a product repo's watch
+  # (--scope repo skips it), so a product repo has no need to list it. If you do, keep scope: estate.
+  # EST-04 (the config diff) runs in the harness repo too (estate-azure.yml).
   # - id: fortigate-vpn
   #   name: FortiGate firewall and SSL VPN (FortiOS)
   #   vendor: Fortinet
   #   product: FortiOS
-  #   version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
+  #   version: unknown        # until set, every FortiOS advisory matches. Find it in the FortiGate GUI:
+  #   #                         Dashboard > Status, System Information widget, "Firmware" (or the CLI:
+  #   #                         get system status, line "Version"). Write it as e.g. "7.4.8"
   #   internet_facing: true
   #   owner: "<network-owner>"
   #   scope: estate

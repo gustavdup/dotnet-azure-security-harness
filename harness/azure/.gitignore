@@ -1,3 +1,6 @@
 # Real answers and parameters (phone numbers, e-mail addresses, ids). Copy the *.example files.
 setup.env
 *.parameters.json
+# Local, read-only reports next to setup.env: drift tables, access snapshots, migration snapshots.
+drift-report-*.html
+access-*.json
