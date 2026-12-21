@@ -1705,7 +1705,7 @@ Expected result per plant (each one alone on top of the default branch):
 
 | Plant | What to change | Check that must block |
 | --- | --- | --- |
-| Test secret | Add a SQL connection string (`Server=...;User Id=...;Password=...`) with a made-up password of 12 or more characters to an `appsettings*.json` file | PR-04 (Gitleaks) |
+| Test secret | Add a SQL connection string (`Server={server};User Id={user};Password={password};`) with a made-up password of 12 or more characters to an `appsettings*.json` file | PR-04 (Gitleaks) |
 | Key file | Commit any file named `drill.pfx` | PR-04-KEYS |
 | Vulnerable package | Add a package version with a known High advisory, for example `System.Data.SqlClient` 4.8.5 (GHSA-98g6-xh36-x2p7), then `dotnet restore --force-evaluate` so the lock file follows | PR-01 (NU1903) |
 | SQL by string concatenation | `new SqlCommand("SELECT * FROM Users WHERE Id = " + id)` in app code | PR-02 (Semgrep) |
