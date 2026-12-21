@@ -93,8 +93,8 @@
         "harness/azure/notify/modules/dcr-role.bicep",
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
-      "revision": 2,
-      "template_hash": "52c24939a43baeed",
+      "revision": 3,
+      "template_hash": "79c30dd0b1660258",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -231,8 +231,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 3,
-      "template_hash": "37385fab6a7b9274",
+      "revision": 4,
+      "template_hash": "e7cf0e000122285f",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -271,8 +271,8 @@
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 2,
-      "template_hash": "a85dd0962cc3db39",
+      "revision": 3,
+      "template_hash": "0cdda8839c585363",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -312,8 +312,8 @@
         "harness/azure/estate/dashboard.bicep",
         "harness/azure/dashboards/azure-entra.json"
       ],
-      "revision": 2,
-      "template_hash": "5d57a8d72455202f",
+      "revision": 3,
+      "template_hash": "e4a002c7fb148dc9",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-dashboard",
         "apply": "harness/azure/setup.sh estate-dashboard",
@@ -353,8 +353,8 @@
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 2,
-      "template_hash": "dbdbc40cfe3b28eb",
+      "revision": 3,
+      "template_hash": "014dfd034208a35b",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -401,7 +401,7 @@
       "commands": {
         "plan": "harness/azure/setup.sh plan core-reader",
         "apply": "harness/azure/setup.sh core-reader",
-        "check": "harness/azure/setup.sh core-reader"
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [
         {
@@ -967,7 +967,7 @@
         "# call rings CALL_VOICE and texts CALL_SMS (action group ag-<stem>-page), text texts TEXT_SMS (ag-<stem>-page-text),",
         "# notify reaches EMAILS and Teams. Each of CALL_VOICE, CALL_SMS and TEXT_SMS is optional: empty, it uses PAGE_VOICE",
         "# or PAGE_SMS, so a small team answers PAGE_SMS (and PAGE_VOICE) once. setup.sh refuses an install that would",
-        "# alert nobody (3.3.1): the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
+        "# alert nobody: the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
         "# The address below is a placeholder, which setup.sh also refuses: replace it."
       ],
       "targets": [
@@ -1983,7 +1983,7 @@
       "step": "core-reader",
       "ask": "advanced",
       "question": "Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)",
-      "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).",
+      "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4). Empty: GITHUB_REPO; core-reader and github-alerts record the value they used, and github-alerts always watches this repo's estate jobs (estate-jobs-missed).",
       "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
       "check_on_load": true,
       "default": "",
@@ -1998,7 +1998,7 @@
       ],
       "example": "",
       "comment": [
-        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO."
+        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO (recorded here after the first run)."
       ],
       "targets": [
         {

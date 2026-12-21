@@ -43,7 +43,7 @@ Each resource carries the tag `harness-part` (`core`, `github`, `estate`) and `m
 | D1 | A dashboard for the Azure and Entra part | **Yes**, a fourth dashboard, "Azure and Entra" (`<DASHBOARD_NAME>-azure-entra`, step `estate-dashboard`). And no generic dashboard names any more: every dashboard is named by what it shows, both its Azure resource and its title: "Action needed" (`-action-needed`), "Harness health" (`-health`), "Pull requests and Actions" (`-prs-actions`), "Azure and Entra" (`-azure-entra`). Titles have no "Security harness:" prefix; the Grafana tag `security-harness` groups them. `DASHBOARD_NAME` is now 2 to 16 characters. The Identity row of Action needed moved to Azure and Entra; Action needed keeps a link and an "Azure alerts still new" tile |
 | D2 | Run order of a first install | `all` runs core, notify, estate-logs, github-alerts, github-dashboards, estate-alerts, estate-dashboard (W-4 needs the Activity Log that estate-logs exports). Ownership is by name, not by number |
 | D3 | Where the paging-health alerts live | Step `notify` (core part): page-not-acknowledged, teams-run-failed and escalation-run-failed watch the paging path itself and survive `teardown github` |
-| D4 | Teardown | Three targets, `teardown github`, `teardown harness`, `teardown all`. A bare `teardown` prints the three plans and deletes nothing. `harness` keeps the workspace and the action groups while team rules use them. Every teardown needs the resource group name typed |
+| D4 | Teardown | Three targets, `teardown github`, `teardown harness`, `teardown all`. A bare `teardown` names the three targets and deletes nothing. `harness` keeps the workspace and the action groups while team rules use them. Every teardown needs the resource group name typed |
 | D5 | Installs from before 3.2.0 | Dropped: no `LEGACY_RULES`, no `ruleNameStyle`, no `--adopt`, no old export names. Every rule is `alert-<stem>-<suffix>` |
 | D6 | Folders | **Replaced by D8**: the folders were renamed now, as pure moves, not later |
 | D7 | The real fix for the W-4b and W-4c false alarm in a quiet tenant | A nightly check in the Azure estate job, **EST-08** (both log exports exist, send to the workspace, and rows arrived within 7 days for Entra and 3 days for the Activity Log), plus a free Activity Log alert, the new **W-4c** `alert-<stem>-w4c-activity-export-changed`, that pages within minutes when the subscription export is changed or deleted. The two 48-hour rules (W-4b, the old W-4c) left the starter kit; `setup.sh estate-alerts --rule w4b-entra-audit-log-silent,w4c-activity-log-silent` still deploys them for a team without the estate jobs. No heartbeat, no Logic App |
@@ -164,6 +164,29 @@ the pull request only after a yes. `setup.sh` reads only `setup.env`.
   group (paging-path health, not an alert-routes item); GitHub-side pages have W-6's level (they reach
   a phone only through the W-6 rule); no text SMS number means no text group and text pages as call;
   the text group carries the escalation Logic App, so escalation covers call and text.
+
+- Only an item some Azure rule follows can be on the wake-up list, and every default wake-up item must be
+  listed (wake-up or not): `paging_levels.py --check` refuses a typo or a removed item instead of letting
+  its rule quietly notify (3.4.0 review). The W-5 web tests take a new level with `setup.sh estate-alerts
+  --rule web-tests`.
+
+## 6c. The gate, the pre-commit hook and the guide (owner, 21 Dec)
+
+- **Gate branches.** The light gate (draft-mode checks, secrets included) runs on every pull request into
+  any branch. `HARNESS_GATE_BRANCHES` (repo variable, comma-separated globs, default `main`; the default
+  branch is always included) chooses where the full gate runs. A full run into a listed branch other than
+  the default branch reports "Branch verdict", never "Final verdict": it is never the required check
+  (GH-GATEPROOF passes over it; the dashboards show it as OTHER BASE, mode `branch`). Doctor and status
+  show the setting and secret scanning push protection.
+- **CodeQL** still runs on pull requests into the default branch only. The first gate-branches decision
+  named CodeQL too; the revision named the gate only. Adding the gate branches to CodeQL is a TODO row.
+- **Pre-commit hook.** `install-hooks.sh` is part of repo onboarding. It never blocks: without Gitleaks it
+  warns and passes, and `--no-verify` still works. Doctor reports it, informational only.
+- **One Setup and usage guide** (HTML and the Claude skill), from single sources (`SETUP-GUIDE.md`,
+  `setup-questions.json`, `USING.md`). Kept current by tests: the built page must equal `build.py`'s
+  output, and every step, setting, workflow, check with a response card and gate mode must appear in it.
+  CLAUDE.md and the pull request template require the update in the same pull request; release suite T7
+  runs both tests.
 
 ## 7. Open for the owner
 

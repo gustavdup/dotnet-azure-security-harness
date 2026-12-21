@@ -416,7 +416,8 @@ def test_snapshot_panels_read_the_newest_complete_collection():
 
 
 def test_missing_archive_is_error_never_pass():
-    assert '"DRAFT", "ERROR")' in B.PR_RUNS     # anything not PASS, FAIL or DRAFT (MISSING, UNKNOWN) is ERROR
+    # anything not PASS, FAIL, DRAFT or OTHER_BASE (MISSING, UNKNOWN) is ERROR
+    assert '"OTHER_BASE", "OTHER BASE", "ERROR")' in B.PR_RUNS
     assert 'overall == "PASS" and warnings > 0, "PASS with warnings"' in B.PR_RUNS
 
 

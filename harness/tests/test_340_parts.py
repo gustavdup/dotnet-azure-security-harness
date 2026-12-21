@@ -119,6 +119,9 @@ def test_doctor_reads_the_rights_and_writes_nothing(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     assert T.writes(calls) == []
     assert re.search(r"core-reader\s+OK", p.stdout) and "doctor: no problem found" in p.stdout
+    # informational GitHub lines (3.4.0): where the full gate runs, push protection, the hook; never a problem
+    assert "HARNESS_GATE_BRANCHES   not set: the full gate runs on pull requests into the default branch only" in p.stdout
+    assert "secret scanning push protection" in p.stdout and "pre-commit hook" in p.stdout and "core.hooksPath" in p.stdout
     st = g.state
     st["me_roles"] = [["Contributor", f"/subscriptions/{T.S.SUB}/resourceGroups/rg-harness"]]
     g.save(st)
@@ -186,3 +189,13 @@ def test_snapshot_compare_reports_tags_and_new_resources_and_fails_on_a_changed_
         bad["resources"]["/x/dcr"]["createdAt"] = "2026-12-21"
         p = cmp(tmp, bad)
         assert p.returncode == 1 and "RECREATED" in p.stdout
+
+
+def test_doctor_shows_the_gate_branches_setting(tmp_path):
+    st = T.install_state()
+    st["me_roles"] = [["Owner", f"/subscriptions/{T.S.SUB}"]]
+    g = T.Group(tmp_path, st, repo_vars={**T.install_vars(T.S.REPO), f"{T.S.REPO} HARNESS_GATE_BRANCHES": "main,feature/**"})
+    p, calls = g.run(["doctor"], yes=False)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert T.writes(calls) == []
+    assert "HARNESS_GATE_BRANCHES   main,feature/** (the full gate runs on pull requests into these" in p.stdout

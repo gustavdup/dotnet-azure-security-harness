@@ -503,6 +503,7 @@ STEM=harness; RG=rg-harness; SUB="{sub}"; ROOT=/nowhere
 get() {{ eval "printf '%s' \"\${{CFG_$1:-}}\""; }}
 put() {{ eval "CFG_$1=\$2"; }}
 put_default() {{ [ -n "$(get "$1")" ] || put "$1" "$2"; }}
+estate_repo() {{ local r; r="$(get ESTATE_REPO)"; printf '%s' "${{r:-$(get GITHUB_REPO)}}"; }}
 S() {{ printf -- '--subscription %s' "$SUB"; }}
 lc() {{ printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }}
 die() {{ echo "die: $*"; exit 1; }}

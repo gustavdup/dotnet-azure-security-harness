@@ -501,7 +501,8 @@ def _shown(run) -> str:
         return "ERROR"
     if o in ("FAIL", "DRAFT") and c == "success":
         return "ERROR"
-    return {"PASS": "PASS with warnings" if w else "PASS", "FAIL": "BLOCKED", "DRAFT": "DRAFT"}.get(o, "ERROR")
+    return {"PASS": "PASS with warnings" if w else "PASS", "FAIL": "BLOCKED", "DRAFT": "DRAFT",
+            "OTHER_BASE": "OTHER BASE"}.get(o, "ERROR")
 
 
 def test_only_a_successful_final_verdict_with_a_pass_archive_is_pass():
@@ -558,7 +559,7 @@ def test_dashboard_gate_rule_matches_the_python_mirror():
              'overall in ("FAIL", "DRAFT") and conclusion == "success", "ERROR"', 'overall == "PASS", "PASS"']
     assert [q.index(x) for x in order] == sorted(q.index(x) for x in order)
     assert "OLD_CALLER" not in str(bd.GATE_SERIES) and "OLD_CALLER" not in bd.STATUS_COLOURS
-    assert 'Gate != "DRAFT"' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
+    assert 'Gate !in ("DRAFT", "OTHER BASE")' in q + "".join(p["targets"][0]["azureLogAnalytics"]["query"]
                                                             for p in bd.ACTIVITY_TILES if p["title"] == "Blocked runs %")
 
 
@@ -570,3 +571,22 @@ def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never
     assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(${60 + overlapMinutes}m)" in q
     block = _blocks()[FIRED_BY_COLLECTOR]
     assert "page:" not in block and "item: 'missed run'" in block and "severity: 2" in block   # notify (3.4.0 levels)
+
+
+@pytest.mark.parametrize("archive_overall, conclusion", [("PASS", "success"), ("FAIL", "failure")])
+def test_branch_verdict_run_is_other_base_never_missing_nor_pass(archive_overall, conclusion):
+    """3.4.0 S2: a full run into a HARNESS_GATE_BRANCHES branch ("Branch verdict") has a full archive.
+    It is recorded as OTHER_BASE with mode branch and its job's conclusion (as gateproof treats it),
+    with its check rows; never MISSING, and never shown as PASS."""
+    run, checks = _gate_case(["Branch verdict"], archive_overall=archive_overall, conclusion=conclusion)
+    assert (run["overall"], run["mode"], run["conclusion"]) == ("OTHER_BASE", "branch", conclusion)
+    assert _shown(run) == "OTHER BASE" and checks and {c["mode"] for c in checks} == {"branch"}
+    # an archive that says draft disagrees with a Branch verdict job: MISSING, no check rows
+    run, checks = _gate_case(["Branch verdict"], archive_overall="DRAFT",
+                             archive_rows=[{"check_id": "PR-06", "outcome": "NOT_RUN", "reason": "draft"}])
+    assert run["overall"] == "MISSING" and checks == []
+    spec = __import__("importlib.util").util.spec_from_file_location("bd", ROOT / "harness" / "azure" / "dashboards" / "build_dashboard.py")
+    bd = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(bd)
+    assert 'overall == "OTHER_BASE", "OTHER BASE"' in bd.PR_RUNS
+    assert ("OTHER BASE", "purple") in bd.GATE_SERIES

@@ -438,10 +438,12 @@ def test_teardown_harness_keeps_the_estate_part_and_what_it_pages_through(tmp_pa
     left = g.names()
     assert not (GITHUB & left) and ESTATE <= left
     assert HOLD <= left                                                        # the estate rules page through these
-    assert "id-harness-github" not in left and "dcr-harness-results" not in left and "id-harness-estate-reader" not in left
+    assert "id-harness-github" not in left and "id-harness-estate-reader" not in left
     assert "Kept while other resources stay in the group" in p.stdout
-    # The table goes (the workspace stays); the escalation keeps its role while its Logic App stays.
-    assert [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "table"] and "HarnessResults_CL" in c["argv"]]
+    # 3.4.0 S7: the kept escalation writes its delivery rows through the DCR into HarnessResults_CL and
+    # page-not-acknowledged reads them: the DCR and the table stay with it; its role stays too.
+    assert "dcr-harness-results" in left and "page nobody acknowledges still escalates" in p.stdout
+    assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "table"] and "HarnessResults_CL" in c["argv"]]
     roles = g.state["roles"]
     assert ["esc-principal", "Monitoring Reader", f"/subscriptions/{S.SUB}"] in roles
     assert not [r for r in roles if r[0] == "reader-principal"]               # ARM keeps them: deleted explicitly
@@ -452,6 +454,25 @@ def test_teardown_harness_keeps_the_estate_part_and_what_it_pages_through(tmp_pa
     assert f"{S.REPO} AZURE_CLIENT_ID" in gone and f"{S.REPO} HARNESS_AZURE_SCHEMA" in gone
     assert "o/harness AZURE_ESTATE_CLIENT_ID" in gone
     assert g.state["group"] is not None
+
+
+def test_teardown_harness_without_escalation_deletes_the_dcr_and_the_table(tmp_path):
+    g = Group(tmp_path, install_state(), cfg_over={"ESCALATION": "no"})
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "dcr-harness-results" not in g.names()
+    assert [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "table"] and "HarnessResults_CL" in c["argv"]]
+
+
+def test_teardown_harness_keeps_the_workspace_while_this_installs_export_sends_to_it(tmp_path):
+    """3.4.0 S6: no estate resource in the group, but estate-logs created the Activity Log export to the
+    workspace. teardown harness keeps the group, the workspace and what pages from it, and says why."""
+    g = Group(tmp_path, install_state(estate=False), cfg_over={"ACTIVITY_LOG_EXPORT": "yes"})
+    p, calls = g.run(["teardown", "harness", "--confirm-group", RG])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not [c for c in calls if c["argv"][:2] == ["group", "delete"]] and g.state["group"] is not None
+    assert not [c for c in calls if c["argv"][:4] == ["monitor", "log-analytics", "workspace", "delete"]]
+    assert "log-harness" in g.names() and "still send to log-harness" in p.stdout and "teardown all removes them" in p.stdout
 
 
 def test_teardown_harness_with_nothing_else_left_deletes_the_group(tmp_path):

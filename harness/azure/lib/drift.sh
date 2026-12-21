@@ -12,12 +12,14 @@
 # and REFUSED until --overwrite-drift. A resource deleted outside setup is listed and created again
 # (nothing to lose). An action group's receivers are hashed and never printed.
 # KIND: rule (scheduled query rules), dashboard (Azure Monitor dashboards with Grafana), actiongroup.
+# No record while the step's deployment exists (a deleted record, a failed record write) and a record or
+# resource list that cannot be read are refused like drift (fail closed) until --overwrite-drift.
 
 DRIFT_DASHBOARD_API=2026-09-01
 
 drift_record_name() { printf 'harness-%s-drift' "$1"; }   # drift_record_name STEP
 drift_py() { python3 -I "$HERE/lib/drift.py" "$@"; }
-drift_tmp() { local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"; printf '%s' "$f"; }
+drift_tmp() { run_tmp; }   # inside the run's temp folder, removed on exit even when called in $(...)
 drift_report_path() {  # drift_report_path STEP: the HTML report, next to the answers file (gitignored there)
   printf '%s/drift-report-%s-%s.html' "$(cd "$(dirname "$CONFIG")" && pwd)" "$STEM" "$1"
 }
@@ -63,18 +65,43 @@ drift_baseline() {  # drift_baseline STEP OUT: 0 read, 1 no record yet, 2 could 
   python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d, dict) and d.get("resources") else 1)' "$2" 2>/dev/null || return 1
 }
 
+drift_unchecked() {  # drift_unchecked STEP WHY: drift cannot be checked; refused unless --overwrite-drift
+  if [ "$OVERWRITE_DRIFT" = 1 ]; then
+    say "   Drift: not checked ($2); --overwrite-drift: this run sets $1's resources to the harness's version."
+  else
+    refuse "$1: $2, so a change made outside setup could be overwritten. Fix the access, or run again with --overwrite-drift to set them to the harness's version"
+  fi
+}
+
+drift_no_record() {  # drift_no_record STEP: no baseline. First install: nothing to compare. Deployed before: refused.
+  local dep state
+  dep="$(kv SDEPLOY "$(fn "$1")")"
+  if [ -z "$dep" ] || ! state="$(az deployment group show $(S) -g "$RG" -n "$dep" --query properties.provisioningState -o tsv 2>&1)"; then
+    case "${state:-DeploymentNotFound}" in
+      *DeploymentNotFound*|*"could not be found"*|*ResourceGroupNotFound*)
+        say "   Drift: nothing to compare yet (no record $(drift_record_name "$1"); written after this step's first apply)"; return 0 ;;
+    esac
+    drift_unchecked "$1" "could not read deployment $dep in $RG"
+    return 0
+  fi
+  if [ "$state" != Succeeded ]; then
+    say "   Drift: nothing to compare yet ($dep is $state; no record $(drift_record_name "$1") yet)"; return 0
+  fi
+  drift_unchecked "$1" "deployment $dep exists but its drift record $(drift_record_name "$1") is missing (deleted, or its write failed after the last apply)"
+}
+
 drift_plan() {  # drift_plan STEP KIND: the drift part of a step's plan; refuses on drift unless --overwrite-drift
   local step="$1" kind="$2" base raw now found rc=0 names nchanged report
   base="$(drift_tmp)"; raw="$(drift_tmp)"; now="$(drift_tmp)"; found="$(drift_tmp)"
   drift_baseline "$step" "$base" || rc=$?
   case "$rc" in
-    1) say "   Drift: nothing to compare yet (no record $(drift_record_name "$step"); written after this step's first apply)"; return 0 ;;
-    2) refuse "$step: could not read the drift record $(drift_record_name "$step") in $RG (Reader on the group is needed), so a change made outside setup could be overwritten. Fix the access, or run again with --overwrite-drift"
+    1) drift_no_record "$step"; return 0 ;;
+    2) drift_unchecked "$step" "could not read the drift record $(drift_record_name "$step") in $RG (Reader on the group is needed)"
        return 0 ;;
   esac
   names="$(python3 -I -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["resources"])))' "$base")"
   if ! drift_raw "$kind" "$raw" $names; then
-    refuse "$step: could not read the deployed resources to check them for drift (Reader on $RG is needed). Fix the access, or run again with --overwrite-drift"
+    drift_unchecked "$step" "could not read the deployed resources to check them for drift (Reader on $RG is needed)"
     return 0
   fi
   drift_py canon "$kind" "$raw" $names > "$now"

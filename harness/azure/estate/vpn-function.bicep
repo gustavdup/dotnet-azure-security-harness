@@ -83,6 +83,10 @@ SigninLogs
 //   39424 SSL VPN tunnel up, 39426 SSL VPN login failed, 39947/39948 SSL VPN web login pass/fail,
 //   37138 IPsec tunnel up, 43008/43009 user authentication success/failure,
 //   32001/32002 administrator login success/failure, 40704 system performance statistics (heartbeat).
+// The address: VPN events carry remip= (the client); administrator logins (32001/32002) and user
+// authentication (43008/43009) carry srcip= and no remip, and an administrator login also names it in
+// ui="https(<address>)" (or ssh(...)). So: remip, then srcip, then the address inside ui. Without it
+// Country is empty and V-6b (which needs a country) could never fire.
 var cefFront = '''
 CommonSecurityLog
 | where DeviceVendor =~ "Fortinet"
@@ -93,7 +97,7 @@ CommonSecurityLog
     Sub = coalesce(extract(@"FTNTFGTsubtype=([^;]+);", 1, X), extract(@"^\w+:(\S+)", 1, tostring(Activity))),
     Action = coalesce(tostring(DeviceAction), extract(@"FTNTFGTaction=([^;]+);", 1, X), extract(@"^\w+:\S+\s+(\S+)", 1, tostring(Activity))),
     UserRaw = coalesce(tostring(DestinationUserName), tostring(SourceUserName), extract(@"FTNTFGTuser=([^;]+);", 1, X)),
-    Ip = coalesce(extract(@"FTNTFGTremip=([^;]+);", 1, X), tostring(SourceIP)),
+    Ip = coalesce(extract(@"FTNTFGTremip=([^;]+);", 1, X), tostring(SourceIP), extract(@"FTNTFGTui=\w+\(([0-9a-fA-F:.]+)\);", 1, X)),
     Status = coalesce(extract(@"FTNTFGTstatus=([^;]+);", 1, X), tostring(EventOutcome)),
     ReasonRaw = coalesce(tostring(Reason), extract(@"FTNTFGTreason=([^;]+);", 1, X), tostring(Message))
 '''
@@ -108,7 +112,8 @@ Syslog
     Sub = extract(@'\bsubtype="?([^" ]+)', 1, M),
     Action = extract(@'\baction="?([^" ]+)', 1, M),
     UserRaw = coalesce(extract(@'\buser="([^"]*)"', 1, M), extract(@'\buser=([^" ]+)', 1, M)),
-    Ip = extract(@'\bremip="?([0-9a-fA-F:.]+)', 1, M),
+    Ip = coalesce(extract(@'\bremip="?([0-9a-fA-F:.]+)', 1, M), extract(@'\bsrcip="?([0-9a-fA-F:.]+)', 1, M),
+        extract(@'\bui="?\w+\(([0-9a-fA-F:.]+)\)', 1, M)),
     Status = extract(@'\bstatus="?([^" ]+)', 1, M),
     ReasonRaw = extract(@'\breason="([^"]*)"', 1, M)
 '''

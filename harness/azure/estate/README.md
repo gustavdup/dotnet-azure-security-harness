@@ -172,7 +172,9 @@ Activity Log (VERIFY), so rule W-3 cannot tell it from a pipeline deploy. Before
 
 ## Pipeline identities for W-3
 
-`pipelineCallerIds` lists the identities allowed to deploy. In `AzureActivity.Caller` a service
+`pipelineCallerIds` lists the identities allowed to deploy. Set it in `alerts.parameters.json`, or as
+`PIPELINE_CALLER_IDS` in `setup.env` (comma-separated; when set it wins over the parameters file; when
+empty setup leaves the file's value alone). In `AzureActivity.Caller` a service
 principal may appear as its object id or its application (client) id (VERIFY in your tenant:
 run the KQL below after one pipeline deploy and copy the value you see).
 

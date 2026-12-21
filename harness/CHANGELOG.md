@@ -786,6 +786,33 @@ From the 3.3.0 review fixes (planned as 3.3.1):
   `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
   plant is judged by the verdict's own clock.
 
+- **3.4.0 review fixes.**
+  - The estate jobs read their tokens under the names `tokens.pick` asks for:
+    `ESTATE_GITHUB_TOKEN` (GH-ORG, EST-09) and `ESTATE_DEPLOYMENTS_TOKEN` (EST-05), both secrets of
+    the job's environment. A test drives the workflow's env names through `tokens.pick`.
+  - V-6b (FortiGate admin login from abroad) reads the address from `remip`, else `srcip`, else the
+    address in `ui=` (`ui="https(203.0.113.9)"`): FortiOS admin login lines have no `remip`, so V-6b
+    never fired on a real FortiGate. The live check runs a raw admin login line through the parser.
+  - `estate-jobs-missed` is deployed on a default install: an empty `ESTATE_REPO` means
+    `GITHUB_REPO`, and setup records the value it used.
+  - A "Branch verdict" run (pull request into a `HARNESS_GATE_BRANCHES` branch) shows as OTHER BASE
+    on the dashboards, never as MISSING or a pass, and is left out of "Blocked runs". GH-GATEPROOF
+    looks past up to 4 newer Branch verdict runs for the Final verdict.
+  - `paging_levels.py --check` refuses a wake-up item no Azure rule follows (a typo) and a missing
+    default item, instead of letting the rule notify. The tests pin the defaults of the shipped
+    template only, so a team changes a level by pull request.
+  - Drift covers the action groups of `notify` (Azure's e-mail confirmation status is ignored). A
+    deployed step whose drift record is missing is refused until `--overwrite-drift`.
+  - Teardown keeps the workspace and action groups while an Activity Log or Entra export still sends
+    to them, and keeps the data collection rule while escalation is on.
+  - `setup.sh estate-alerts --rule web-tests` redeploys the W-5 web tests at a new paging level.
+  - `setup.sh doctor` shows `HARNESS_GATE_BRANCHES`, secret scanning push protection and the
+    pre-commit hook (informational).
+  - Fix hints, check texts and the guide name the current step commands (`core-reader`,
+    `estate-logs`); a test checks every `setup.sh <step>` in the docs and configs.
+  - `setup-job.sh` checks image and environment lines with here-strings, not pipes: under pipefail
+    an early `grep -q` match could make a bad line pass (shellcheck SC2337).
+
 ## 3.3.0 (16 Dec 2026)
 
 **One release: solid, readable, watched, and reviewed end to end.** 3.3.0 holds what was planned as
@@ -1207,7 +1234,7 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    --repo OWNER/REPO`, then `plan --repo OWNER/REPO`, review the diff (the expected change is
    `required_status_checks ['verdict'] (want ['Final verdict'])`, the floor and the two tag
    rulesets). That one WEAKER line is expected and `--apply` refuses it without `--allow-weaker`
-   (this note is corrected in 3.3.1: the upgrade on the test app needed the flag). Then `repo-baseline --config
+   (this note is corrected in 3.4.0, which carries the planned 3.3.1 fixes: the upgrade on the test app needed the flag). Then `repo-baseline --config
    .harness/baseline.toml plan --repo OWNER/REPO --apply --yes --allow-weaker`. It creates the tag creation ruleset first, then narrows the release-tag ruleset to
    update, deletion and force push with no bypass. Merge the upgrade pull request. `verify` must
    show PASS (NOT_CONFIGURED rows are allowed under `single_maintainer`). Pull requests opened
@@ -1219,9 +1246,9 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    remove what is not expected, accept every expected high entry in `accepted-access.yml`, and
    commit the `baseline_recorded_at: YYYY-MM-DD` line it gives before the second night, which is FAIL
    `baseline_marker_missing` without it. **An upgrade of a repo that already has nightly runs
-   (corrected in 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
+   (corrected in 3.4.0, from the planned 3.3.1):** the first 3.3.0 nightly is not a first night, so it is already FAIL
    `baseline_marker_missing`. Review the access list by hand and commit the marker in the upgrade
-   pull request (see "Upgrading from 3.3.0", step 8, in the 3.3.1 entry).
+   pull request (see "Upgrading from 3.3.0", step 8, in the 3.4.0 entry).
 9. **What to expect afterwards** (tell the owners first):
    - the notify state starts over: the first run of each workflow after the upgrade sends every
      still-open alert once more (a Teams card per open nightly FAIL or ERROR, an Azure row, which

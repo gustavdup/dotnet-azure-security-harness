@@ -10,7 +10,7 @@
 # Recipients per level (owner, 21 Dec): CALL_VOICE and CALL_SMS (the page group), TEXT_SMS (the
 # page-text group). Each is optional and uses PAGE_VOICE or PAGE_SMS when empty. With no text SMS
 # number at all the page-text group is not created and text items page through the page group (call).
-# Numbers are never printed: only how many.
+# Numbers are never printed in full: counts here; the notify plan shows them masked (last four digits hidden).
 
 paging_routes() { printf '%s' "${HARNESS_ALERT_ROUTES:-$ROOT/harness/config/alert-routes.yml}"; }
 paging_py() { python3 -I "$HERE/lib/paging_levels.py" --routes "$(paging_routes)" "$@"; }
@@ -94,8 +94,8 @@ json.dump(out, open(sys.argv[1], "w"))' "$f" "$a" "$b" "$c" || printf '[]' > "$f
   rows="$(paging_py --deployed "$f" "$STEM" "call=$(get AG_PAGE_NAME)" "text=$(paging_text_ag)" "notify=$(get AG_NOTIFY_NAME)" $(paging_sms_flag) 2>/dev/null)" || rc=$?
   if [ -z "$rows" ]; then say "   Deployed paging rules: none found in $RG"; return 0; fi
   say "   Deployed paging rules (rule, item, level in alert-routes.yml, level deployed):"
-  printf '%s\n' "$rows" | awk -F'\t' '{ printf "     %-58s %-5s %-6s %-6s %s\n", $1, $2, $3, $4, ($5 == "ok" ? "" : "MISMATCH: rerun the step of this rule") }'
-  [ "$rc" = 0 ] || say "   A rule pages at another level than alert-routes.yml says: rerun its step (github-alerts, estate-alerts --rule NAME, estate-vpn)."
+  printf '%s\n' "$rows" | awk -F'\t' '{ printf "     %-58s %-5s %-6s %-6s %s\n", $1, $2, $3, $4, ($5 == "ok" ? "" : ($1 ~ /-w5-site-down-/ ? "MISMATCH: rerun estate-alerts --rule web-tests" : "MISMATCH: rerun the step of this rule")) }'
+  [ "$rc" = 0 ] || say "   A rule pages at another level than alert-routes.yml says: rerun its step (github-alerts, estate-alerts --rule NAME, estate-vpn; a W-5 web test: estate-alerts --rule web-tests)."
 }
 
 paging_text_missing() {  # paging_text_missing STEP: true (and a reason in PAGING_TEXT_WHY) when the rules would point at

@@ -681,7 +681,7 @@ same names); it stops and names it.
 | `ADVISORY_WATCH_HEARTBEAT_URL` | `harness-main` | Heartbeat of the repo watch | Optional |
 | `BASELINE_TOKEN` | `harness-main` (or a repo secret) | The nightly's reader token: GH-BASELINE, GH-ACCESS, EST-07 | Recommended (without it parts show ERROR) |
 | `ESTATE_READER_TOKEN` | `harness-main` | A separate token for the alerts read (EST-07) | Optional |
-| `ESTATE_GITHUB_TOKEN` | Harness repo | GH-ORG and EST-09 | For those checks |
+| `ESTATE_GITHUB_TOKEN` | Environment `harness-main`, harness repo | GH-ORG and EST-09 | For those checks |
 | `ESTATE_DEPLOYMENTS_TOKEN` | Environment `harness-estate`, harness repo | EST-05 (Deployments: read) | For EST-05 |
 | `ESTATE_GITHUB_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-github` | Optional |
 | `ESTATE_AZURE_HEARTBEAT_URL` | Harness repo | Heartbeat of `estate-azure` | Optional |
@@ -858,9 +858,9 @@ read-only commands change nothing.
 | `--yes` | No questions, no confirmation (answers from the file) |
 | `--dry-run` | Show the plan, change nothing |
 | `--advanced` | Ask every setting |
-| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules |
+| `--rule NAME[,NAME]` | `estate-alerts`: deploy exactly these starter rules (`web-tests`: the W-5 web tests) |
 | `--replace` | `estate-dashboard`: overwrite the team's dashboard with the shipped one |
-| `--overwrite-drift` | Allow overwriting a harness rule or dashboard changed in the portal |
+| `--overwrite-drift` | Allow overwriting a harness rule, dashboard or action group changed in the portal |
 | `--lower-retention` | Allow a lower retention (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting rules whose log source no longer reaches the workspace |
 | `--keep-github` | `teardown`: keep the GitHub variables and environment |
@@ -1288,7 +1288,7 @@ check them for your region.
   5. **Each developer**: `git config --unset core.hooksPath` in their clone.
 - **Removing Azure parts**: `harness/azure/setup.sh teardown github` (rules and dashboards of the github
   part), `teardown harness` (the GitHub part and the core part), `teardown all` (everything, the Azure and
-  Entra part too). A bare `teardown` prints the three plans and deletes nothing. It asks for the resource
+  Entra part too). A bare `teardown` names the three targets and deletes nothing. It asks for the resource
   group name; with `--yes` it needs `--confirm-group NAME`. `--keep-github` keeps the GitHub variables.
   The Entra read role at `/providers/Microsoft.aadiam` is removed by a Global Administrator with the
   command teardown prints.
@@ -1369,7 +1369,7 @@ by people.
 | Problem | Fix |
 | --- | --- |
 | "Final verdict" fails with "missing result" | A job crashed or was skipped; open the run, read the first red job, re-run. [SETUP-GUIDE 7.7](SETUP-GUIDE.md#77-final-verdict-fails-with-missing-result) |
-| "Final verdict" stays "expected" | Only a pull request that is not a draft, into the default branch, reports it: mark the draft ready. Pull requests into other branches report "Branch verdict" or "Draft verdict" |
+| "Final verdict" stays "expected" | Only a pull request that is not a draft, into the default branch, reports it: mark the draft ready. Pull requests into other branches report "Branch verdict" or "Draft verdict". A pull request retargeted to the default branch (GitHub does this when its base branch is deleted after a merge) starts no run: push a commit, or close and reopen it |
 | PR-01 fails with NU1004 or "lock file out of date" | `dotnet restore --force-evaluate`, commit the lock file ([7.9](SETUP-GUIDE.md#79-pr-01-fails-with-nu1004-or-lock-file-out-of-date)) |
 | PR-06 or PR-06-SEC ERROR `no_trx_files`, or `no_security_tests_found` | Name the security test project `*.SecurityTests` or add it to `security_test_projects` ([7.8](SETUP-GUIDE.md#78-pr-06-or-pr-06-sec-error-no_trx_files-or-pr-06-sec-fail-no_security_tests_found)) |
 | WF-01 `skip_ci_marker` | Remove the skip marker from the title, body or commit messages; push a commit |

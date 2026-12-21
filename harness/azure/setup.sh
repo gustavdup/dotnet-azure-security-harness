@@ -26,9 +26,11 @@
 #   --yes                   no questions (answers from --config), no confirmation
 #   --dry-run               show the plan, change nothing
 #   --advanced              ask every setting, not only the required ones
-#   --rule NAME[,NAME]      estate-alerts: deploy exactly these starter rules
-#   --replace               estate-dashboard: overwrite the team's dashboard with the shipped one
-#   --overwrite-drift       allow overwriting a harness-owned rule or dashboard edited outside setup
+#   --rule NAME[,NAME]      estate-alerts: deploy exactly these starter rules (web-tests: the W-5 and N-3 web
+#                           tests and their alerts); github-alerts refuses it (its rules go together)
+#   --replace               estate-dashboard: overwrite the team's dashboard with the shipped one (github-dashboards
+#                           and upgrade accept it and say it has no effect there)
+#   --overwrite-drift       allow overwriting a harness-owned rule, dashboard or action group edited outside setup
 #   --lower-retention       allow a retention below the current one (deletes older rows)
 #   --remove-stale-rules    allow deleting alert rules whose log source no longer reaches the workspace
 #   --keep-github           teardown: keep the GitHub variables and environment
@@ -77,7 +79,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --advanced) ADVANCED=1; shift ;;
     --rule) RULES_ONLY="${2:-}"
-      printf '%s\n' "$RULES_ONLY" | grep -Eq '^[a-z0-9-]+(,[a-z0-9-]+)*$' || { echo "--rule takes NAME[,NAME] (rule suffixes, see setup-questions.json rules)" >&2; exit 2; }
+      [[ "$RULES_ONLY" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { echo "--rule takes NAME[,NAME] (rule suffixes, see setup-questions.json rules)" >&2; exit 2; }
       shift 2 ;;
     --replace) REPLACE=1; shift ;;
     --overwrite-drift) OVERWRITE_DRIFT=1; shift ;;
@@ -93,7 +95,7 @@ while [ $# -gt 0 ]; do
       esac ;;
     --teardown) removed "--teardown" "use: harness/azure/setup.sh teardown github|harness|all" ;;
     --add-repo) removed "--add-repo" "use: harness/azure/setup.sh add-repo ${2:-OWNER/REPO}" ;;
-    --adopt) removed "--adopt" "installs from before 3.2.0 are no longer supported (decision D5); install 3.3.1 first or set the names in setup.env" ;;
+    --adopt) removed "--adopt" "installs from before 3.2.0 are no longer supported (decision D5); set the names in setup.env" ;;
     -h|--help) usage 0 ;;
     -*) echo "unknown option: $1" >&2; usage 2 ;;
     *) if [ -z "$COMMAND" ]; then COMMAND="$1"
@@ -134,5 +136,8 @@ for f in "$HERE"/steps/*.sh; do
 done
 
 TMPFILES=""
-trap 'rc=$?; rm -f $TMPFILES; exit $rc' EXIT
+# One temp folder per run (mode 700): files made inside $(...) (parameters, drift, snapshots) go here,
+# because a TMPFILES entry added in a subshell never reaches this trap.
+RUNTMP="$(mktemp -d)"; chmod 700 "$RUNTMP"
+trap 'rc=$?; rm -f $TMPFILES; rm -rf "$RUNTMP"; exit $rc' EXIT
 dispatch "$COMMAND" "$TARGET"

@@ -98,8 +98,10 @@ def test_github_alerts_deploys_only_its_rules_and_its_drift_record(tmp_path):
     create = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"])
     assert create["argv"][create["argv"].index("-f") + 1].endswith("harness/azure/github/alerts.bicep")
     names = {r["name"] for r in sb.rules()}
-    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" not in names
-    assert "10 harness rules in rg-harness, W-4 included" in p.stdout
+    # 3.4.0 S1: no ESTATE_REPO means GITHUB_REPO, so its estate jobs are watched and the value recorded
+    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" in names
+    assert pr["estateRepo"] == S.REPO and "ESTATE_REPO" in sb.cfg.read_text() and S.REPO in sb.cfg.read_text()
+    assert "11 harness rules in rg-harness, W-4 included" in p.stdout
 
 
 def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
@@ -107,7 +109,7 @@ def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
     p, calls = sb.run(["plan", "github-alerts"])
     assert p.returncode == 0, p.stdout + p.stderr
     assert "NOTE: this run pages the on-call owner through W-4" in p.stdout and "github-alerts" in p.stdout
-    assert "Cost: 4 rules every 15 minutes x USD 0.50 + 6 hourly rules x USD 0.50 = USD 5.00 per month" in p.stdout
+    assert "Cost: 4 rules every 15 minutes x USD 0.50 + 7 hourly rules x USD 0.50 = USD 5.50 per month" in p.stdout
     assert writes(calls) == []
 
 
@@ -151,6 +153,10 @@ def test_estate_jobs_missed_only_with_estate_repo(tmp_path):
 def test_upgrade_style_run_uses_defaults_for_unanswered_advanced_keys(tmp_path):
     sb = Sandbox(tmp_path, {"FREQUENCY_MINUTES": None, "MISSED_RUN_RULES": None, "SECURITY_ALERT_RULES": None,
                             "ACTIVITY_LOG_IN_WORKSPACE": "yes"}, )
+    # An installed step has its drift record (3.4.0 review S5: a missing one is refused). These name no
+    # live resource, so the plan finds nothing to refuse.
+    for rec in ("harness-github-alerts-drift", "harness-github-dashboards-drift"):
+        (sb.stub / f"record-{rec}.json").write_text(json.dumps({"resources": {"earlier": {"kind": "rule", "fields": {}}}}))
     p, calls = sb.run(["upgrade"], env={"STUB_INSTALLED": INSTALLED + ",harness-github-alerts,harness-github-dashboards"})
     assert p.returncode == 0, p.stdout + p.stderr
     pr = params(calls, "harness-github-alerts")
@@ -196,7 +202,7 @@ def test_old_331_dashboards_are_named_not_deleted(tmp_path):
     rows = "|".join(["security-harness-action", "Microsoft.Dashboard/dashboards", "/x/security-harness-action"])
     sb = Sandbox(tmp_path)
     p, calls = sb.run(["plan", "github-dashboards"], env={"STUB_RESOURCES": rows})
-    assert "dashboard security-harness-action has the name of harness 3.3.1" in p.stdout
+    assert "dashboard security-harness-action has a harness 3.3 name" in p.stdout
     assert writes(calls) == []
 
 
@@ -248,7 +254,7 @@ def test_upgrade_stops_when_a_needed_core_step_is_not_built(tmp_path):
     # every step is built in 3.4.0: the sandbox's core.sh defines no apply
     sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"}, steps={"core.sh": 'step_core_plan() { say "PLAN core"; }\n'})
     p, calls = sb.run(["upgrade"], env={"STUB_REV_harness_core": "0"})
-    assert p.returncode == 1 and "not built yet" in p.stderr
+    assert p.returncode == 1 and "has no implementation of step" in p.stderr
     assert writes(calls) == []
 
 

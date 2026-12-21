@@ -230,8 +230,13 @@ def test_country_codes_are_refused(tmp_path):
 def test_plant_addresses_are_documentation_ranges_only():
     nets = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
     text = KQL.read_text()
+    # Two well-known public service addresses (not a person's): the raw-line V-6b plants need a real
+    # country from geo_info_from_ip_address, which documentation ranges do not have.
+    K = _kql()
+    public = {K.ABROAD_PUBLIC_IP, K.ALLOWED_PUBLIC_IP}
+    assert public == {"193.0.6.139", "8.8.8.8"}
     for ip in re.findall(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", text):
-        assert any(ipaddress.ip_address(ip) in n for n in nets), ip
+        assert ip in public or any(ipaddress.ip_address(ip) in n for n in nets), ip
     for ip in re.findall(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", (ESTATE / "VPN.md").read_text()):
         assert any(ipaddress.ip_address(ip) in n for n in nets), ip
 
@@ -455,3 +460,51 @@ done
     assert p.returncode == 0, p.stderr
     assert f"VPN_FORWARDER_ASSOCIATED={vm}" in p.stdout and f"VPN_FORWARDER_MACHINE={vm}" in p.stdout
     assert "VPN_OPTIONAL_RULES=out-of-hours" in p.stdout and "VPN_ALLOWED_COUNTRIES=United States" in p.stdout
+
+
+def _syslog_ip(line):
+    """The syslog front's Ip column, evaluated in Python: the coalesce of its extract() patterns in
+    order (KQL and Python agree on these plain patterns)."""
+    front = re.search(r"var syslogFront = '''\n(.*?)'''", (ESTATE / "vpn-function.bicep").read_text(), re.S).group(1)
+    expr = re.search(r"Ip = coalesce\((.*?)\),\n    Status", front, re.S).group(1)
+    pats = re.findall(r"extract\(@'(.*?)', 1, M\)", expr)
+    assert len(pats) == 3, pats
+    for p in pats:
+        m = re.search(p, line)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def test_fortigate_syslog_address_comes_from_remip_srcip_or_ui():
+    """3.4.0 B2: administrator logins carry srcip= and ui="https(addr)", never remip=; VPN events carry
+    remip=. Every planted syslog line yields the address its expected row names, and the admin lines
+    hold no remip (the old sample had a made-up one that hid the bug)."""
+    K = _kql()
+    plants = {p[0].split()[0]: p for p in K.parser_plants()}
+    _, _, _, _, shim, want = plants["PARSE-F2"]
+    lines = re.findall(r'"((?:[^"\\]|\\.)*logid=(?:[^"\\]|\\.)*)"', shim)
+    lines = [ln.encode().decode("unicode_escape") for ln in lines]
+    assert lines, shim[:200]
+    by_user = {w[0]: w[3] for w in want}
+    seen = set()
+    for ln in lines:
+        m = re.search(r'\buser="([^"]*)"', ln)
+        user = (m.group(1).lower() if m else "")
+        if user and user in by_user:
+            assert _syslog_ip(ln) == by_user[user], (user, ln)
+            seen.add(user)
+        if 'subtype="system" ' in ln and "login" in ln:
+            assert "remip=" not in ln, ln
+    assert {"alice", "bob", "fwadmin", "fwadmin2"} <= seen
+    assert _syslog_ip('logid="0100032001" ui="https(198.51.100.1)" action="login"') == "198.51.100.1"
+    assert _syslog_ip('logid="0102043008" subtype="user" srcip=198.51.100.2 action="auth-logon"') == "198.51.100.2"
+    line = K.admin_login_line("198.51.100.3")
+    assert "remip" not in line and _syslog_ip(line) == "198.51.100.3"
+
+
+def test_v6b_has_a_raw_line_plant_through_the_parser():
+    K = _kql()
+    names = {(n.split()[0], rule, fires) for n, _, _, rule, fires in K.chain_plants()}
+    assert ("P-V6b-RAW", "v6b-firewall-admin-login-outside-countries", True) in names
+    assert ("C-V6b-RAW", "v6b-firewall-admin-login-outside-countries", False) in names

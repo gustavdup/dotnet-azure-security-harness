@@ -139,7 +139,24 @@ def head_verdict(get_page, repo: str, sha: str, branch: str | None = None, numbe
                 runs = [r for r in runs if (_ts(r.get("created_at")) or moved) > moved]
         if not runs:
             return "OTHER_BASE" if found else "NONE"
-    run = runs[0]
+    # Since 3.4.0 a pull request into any branch starts a gate run, so one head can have a run for a
+    # pull request into another branch ("Branch verdict") next to the one into this branch, and the
+    # other one can be newer (3.4.0 S11). A "Branch verdict" run is passed over for the next older
+    # run (a few at most); when none is left, the newest run's verdict stands.
+    first = None
+    for run in runs[:MAX_BRANCH_SKIP + 1]:
+        verdict = _run_verdict(get_page, repo, run)
+        if first is None:
+            first = verdict
+        if verdict != "OTHER_BASE":
+            return verdict
+    return first
+
+
+MAX_BRANCH_SKIP = 4
+
+
+def _run_verdict(get_page, repo: str, run: dict) -> str:
     if run.get("status") != "completed":
         return "RUNNING"
     attempt = int(run.get("run_attempt") or 1)

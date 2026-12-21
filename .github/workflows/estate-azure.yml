@@ -52,7 +52,7 @@ jobs:
     # The read identity only on the default branch: a manual run on another branch skips this job
     # and the report job records each check ERROR. Schedules always run the default branch (their
     # event carries no repository object). The environment's federated credential is bound to the
-    # default branch as well (setup.sh estate-reader).
+    # default branch as well (setup.sh core-reader).
     if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -100,9 +100,9 @@ jobs:
           SID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
           if [ "$READER_ON" != "true" ]; then
-            echo "::warning title=harness::AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID is not set for the harness-estate environment (setup.sh estate-reader): enabled Azure checks record ERROR"
+            echo "::warning title=harness::AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID is not set for the harness-estate environment (setup.sh core-reader): enabled Azure checks record ERROR"
           elif [ "$LOGIN" != "success" ]; then
-            echo "::error title=harness::the Azure login as the read-only estate identity failed: enabled Azure checks record ERROR. Check the federated credential for environment harness-estate (setup.sh estate-reader)"
+            echo "::error title=harness::the Azure login as the read-only estate identity failed: enabled Azure checks record ERROR. Check the federated credential for environment harness-estate (setup.sh core-reader)"
           else
             { echo "AZURE_CLIENT_ID=$CID"; echo "AZURE_TENANT_ID=$TID"; echo "AZURE_SUBSCRIPTION_ID=$SID"; } >> "$GITHUB_ENV"
           fi
@@ -112,9 +112,9 @@ jobs:
       - name: EST-05 deployed runtime and hash (optional)
         if: always()
         env:
-          # Deployments read on the repos in estate.yml repos:, under the name the harness readers
-          # take first (whitespace removed); the job token reads only this repo.
-          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_DEPLOYMENTS_TOKEN }}
+          # Deployments read on the repos in estate.yml repos:, under its own name (the name
+          # harnesslib.tokens reads for EST-05, whitespace removed); the job token reads only this repo.
+          ESTATE_DEPLOYMENTS_TOKEN: ${{ secrets.ESTATE_DEPLOYMENTS_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib estate EST-05
       - name: EST-08 log exports in place and sending

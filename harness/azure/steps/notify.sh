@@ -118,6 +118,12 @@ step_notify_plan() {
 	 Each action group is a full PUT: receivers not in $CONFIG are removed from it.
 	EOF
   paging_plan
+  if ! paging_text_group && rg_has "$(get AG_PAGE_TEXT_NAME)" Microsoft.Insights/actionGroups; then
+    say " NOTE: $(get AG_PAGE_TEXT_NAME) exists but has no text SMS number any more, so this run leaves it as it is (with its old"
+    say "    numbers). The rule steps (github-alerts, estate-alerts, estate-vpn) move text items to $(get AG_PAGE_NAME) when they run"
+    say "    again; until then those rules still text the old numbers. Then delete it by hand:"
+    say "    az monitor action-group delete -g $RG -n $(get AG_PAGE_TEXT_NAME)"
+  fi
   if [ "$n" -gt 0 ]; then
     say " NEW e-mail receivers ($n): $(mask "$(printf '%s' "$new" | tr '\n' ',' | sed 's/,$//')")"
     say "    Azure sends each one an e-mail with a one-time confirmation code. It must be entered within 30 minutes,"
@@ -144,14 +150,22 @@ step_notify_plan() {
   fi
   [ -z "$RECEIVER_WARNINGS" ] || say "$RECEIVER_WARNINGS"
   [ -z "$RECEIVER_PROBLEMS" ] || refuse "alerts would reach nobody:$RECEIVER_PROBLEMS"
+  drift_plan notify actiongroup   # a receiver added or removed in the portal: refused until --overwrite-drift
 }
 
-notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mode 600); the webhook URL comes from the environment
+notify_group_names() {  # the action groups this step deploys, one per line
+  get AG_PAGE_NAME; echo
+  if paging_text_group; then get AG_PAGE_TEXT_NAME; echo; fi
+  get AG_BACKUP_NAME; echo
+  get AG_NOTIFY_NAME; echo
+}
+
+notify_params() {  # notify_params FILE TAGS-JSON: the parameters file (mode 600); the webhook URL comes from the environment
   P_EMAILS="$(get EMAILS)" P_PAGE_SMS="$(call_sms)" P_PAGE_VOICE="$(call_voice)" P_TEXT_SMS="$(text_sms)" P_BACKUP_SMS="$(get BACKUP_SMS)" \
   P_BACKUP_VOICE="$(get BACKUP_VOICE)" P_TEAMS="$(get USE_TEAMS)" P_WAIT="$(get ESCALATION_WAIT_MINUTES)" P_FREQ="$(notify_frequency)" \
   P_WS="$WS" P_LOC="$LOC" P_ESC="$(get ESCALATION)" P_DCR_EP="${DCR_ENDPOINT:-}" P_DCR_IMM="${DCR_IMMUTABLE_ID:-}" P_DCR_ID="${DCR_RESOURCE_ID:-}" \
   P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_TEXT="$(get AG_PAGE_TEXT_NAME)" P_AG_BACKUP="$(get AG_BACKUP_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
-  P_LA_TEAMS="$(get LOGIC_TEAMS_NAME)" P_LA_ESC="$LA_ESC" P_TAGS="$2" P_HASH="$3" P_REV="$(kv SREV notify)" \
+  P_LA_TEAMS="$(get LOGIC_TEAMS_NAME)" P_LA_ESC="$LA_ESC" P_TAGS="$2" P_REV="$(kv SREV notify)" \
   python3 -I - "$1" <<-'PY'
 	import json, os, sys
 	E = os.environ
@@ -173,7 +187,7 @@ notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mod
 	    "evaluationFrequencyMinutes": int(E["P_FREQ"]),
 	    "pageActionGroupName": E["P_AG_PAGE"], "pageTextActionGroupName": E["P_AG_TEXT"], "backupActionGroupName": E["P_AG_BACKUP"], "notifyActionGroupName": E["P_AG_NOTIFY"],
 	    "teamsLogicAppName": E["P_LA_TEAMS"], "escalationLogicAppName": E["P_LA_ESC"],
-	    "tags": json.loads(E["P_TAGS"]), "actionGroupHash": E["P_HASH"], "stepRevision": int(E["P_REV"] or 0),
+	    "tags": json.loads(E["P_TAGS"]), "stepRevision": int(E["P_REV"] or 0),
 	}
 	if E["P_TEAMS"] == "yes":
 	    p["teamsWebhookUrl"] = E.get("TEAMS_WEBHOOK_URL", "")
@@ -191,12 +205,10 @@ step_notify_apply() {
     results_outputs
     [ -n "$DCR_RESOURCE_ID" ] || die "ESCALATION='yes' but deployment $CORE_DEPLOYMENT has no DCR outputs: run harness/azure/setup.sh core first; nothing deployed"
   fi
-  local tags hash="" pf
+  local tags pf
   tags="$(tags_json core)"
-  # Drift stamp (lib/drift.sh, G2) when that helper exists: the hash of the receiver lists, as a tag in the deployment.
-  if declare -F drift_action_group_hash >/dev/null; then hash="$(drift_action_group_hash)"; fi
   pf="$(mktemp)"; chmod 600 "$pf"; TMPFILES="$TMPFILES $pf"
-  notify_params "$pf" "$tags" "$hash"
+  notify_params "$pf" "$tags"
   step "Action groups, Logic Apps, paging-health alerts (harness/azure/notify/notify.bicep, deployment $(kv SDEPLOY notify))"
   az deployment group create $(S) -g "$RG" -n "$(kv SDEPLOY notify)" -f "$ROOT/harness/azure/notify/notify.bicep" \
     -p @"$pf" --query properties.provisioningState -o tsv
@@ -204,6 +216,9 @@ step_notify_apply() {
     say "   NOW: each new e-mail receiver ($(mask "$(printf '%s' "$NOTIFY_NEW_EMAILS" | awk 'NF' | tr '\n' ',' | sed 's/,$//')")) has an e-mail from Azure"
     say "   with a one-time confirmation code: enter it within 30 minutes, or that address gets no alerts."
   fi
+  # The baseline is what Azure returns now; a receiver's status (changed by that confirmation) is not compared.
+  # shellcheck disable=SC2046
+  drift_record notify actiongroup $(notify_group_names)
 }
 
 step_notify_check() {

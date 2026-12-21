@@ -14,10 +14,10 @@
 # Only in the harness repo: no workflow_call, so a product repo cannot call it, and it runs this
 # repo's own harness/ folder (no image pin).
 #
-# Tokens. ESTATE_GITHUB_TOKEN (repo secret): a read-only fine-grained token or GitHub App on the
-# organisation (Members: read, Administration: read) and Contents: read on this repo and the repos in
-# estate.yml repos:. Only the GH-ORG and EST-09 steps get it, as ESTATE_READER_TOKEN (the name the
-# harness readers take first, surrounding whitespace removed); this repo's own ESTATE_READER_TOKEN and
+# Tokens. ESTATE_GITHUB_TOKEN (a secret of environment harness-main): a read-only fine-grained token or
+# GitHub App on the organisation (Members: read, Administration: read) and Contents: read on this repo
+# and the repos in estate.yml repos:. Only the GH-ORG and EST-09 steps get it, under its own name (the
+# name harnesslib.tokens reads for those checks, surrounding whitespace removed); this repo's own ESTATE_READER_TOKEN and
 # BASELINE_TOKEN (the repo nightly's, this repo only) are not used here. Without it the job token is
 # used, which cannot read the organisation or other repos: those rows are ERROR naming the permission,
 # never PASS. The job token reads this repo's tags, release runs and pull requests (HX-RELEASE) and
@@ -116,7 +116,7 @@ jobs:
       - name: GH-ORG organisation members, owners, settings and apps
         if: always()
         env:
-          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
+          ESTATE_GITHUB_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib.orgaccess --state harness-state/orgaccess/GH-ORG.json --archive-out harness-out/archive/orgaccess.json
       - name: Save GH-ORG state
@@ -134,7 +134,7 @@ jobs:
       - name: EST-09 every estate component a product repo lists is in this repo's manifest
         if: always()
         env:
-          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
+          ESTATE_GITHUB_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib estate EST-09
       - name: AW-HEARTBEAT-ESTATE estate watch ran in the last 10 hours
