@@ -578,8 +578,11 @@ def test_the_estate_watch_is_a_watch_for_notify_and_may_record_a_first_run_basel
     assert result.BASELINE_ALLOWED["GH-ORG"] == ("baseline_recorded",)
 
 
-def test_the_estate_watch_may_report_not_configured(reg):
-    c = reg.find("estate-watch")
+@pytest.mark.parametrize("cid", ["estate-watch", "advisory-watch"])
+def test_a_watch_with_no_component_in_its_scope_may_report_not_configured(reg, cid):
+    # S3: no component in scope -> NOT_RUN not_configured (a repo whose manifest lists only estate
+    # components; a harness repo with no estate component, where EST-01-ESTATE also reports it).
+    c = reg.find(cid)
     assert c.optional and c.turn_on
 
 

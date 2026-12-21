@@ -143,9 +143,10 @@ workflows:
     reusable: true
     azure_read: false
     checks:
-      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match,
+      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match, optional: true,
           title: "New advisories for our stack", group: "Dependencies", tool: "Advisory feeds", internal: false,
-          protects: "A new advisory for software we run going unnoticed for days" }
+          protects: "A new advisory for software we run going unnoticed for days",
+          turn_on: "List the repo's own components (scope: repo, the default) in its stack-manifest.yml; a manifest of only shared services (scope: estate) is watched by the harness repo's estate watch" }
 
   # Job 3a, the GitHub estate nightly (harness repo only): estate checks that need no Azure login.
   estate-github:
