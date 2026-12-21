@@ -190,7 +190,7 @@ def test_core_deploys_the_core_template_in_order_with_its_tags(tmp_path):
     assert v["dcrName"] == "dcr-harness-results" and v["workspaceName"] == "log-harness" and v["retentionDays"] == 365
     assert v["stepRevision"] == next(s["revision"] for s in QUESTIONS["steps"] if s["id"] == "core")
     assert v["tags"]["harness-part"] == "core" and v["tags"]["managed-by"] == "harness-setup" and v["tags"]["harness-install"] == "harness"
-    assert "harness-version" in v["tags"]
+    assert "harness-version" in v["tags"] and v["tags"]["workload"] == "security-harness"
     assert dep["param_files"][0]["mode"] == 0o600
     # Nothing but core: no notify, rule, dashboard or estate deployment, no Tags API call (Group V).
     creates = [c for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
@@ -381,7 +381,7 @@ def test_notify_deploys_the_notify_template_with_its_tags_and_revision(tmp_path)
     v = params(dep)
     assert v["pageActionGroupName"] == "ag-harness-page" and v["notifyActionGroupName"] == "ag-harness-notify"
     assert v["installStem"] == "harness" and v["evaluationFrequencyMinutes"] == 15
-    assert v["tags"]["harness-part"] == "core" and v["stepRevision"] == next(
+    assert v["tags"]["harness-part"] == "core" and v["tags"]["workload"] == "security-harness" and v["stepRevision"] == next(
         s["revision"] for s in QUESTIONS["steps"] if s["id"] == "notify")
     assert v["emailReceivers"] == [{"name": "email-1", "emailAddress": MAIL}]
     assert v["pageSmsReceivers"][0]["countryCode"] == "1" and v["enableEscalation"] is False
