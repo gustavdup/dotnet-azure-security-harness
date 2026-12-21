@@ -1,7 +1,8 @@
-# Pending for G4 (split from G0 commit 2: dispatcher, lib/ split, removed flags, D1 names). Strict xfail:
-# G4 deletes a line when it ports or deletes the test.
-test_grafana_dashboard.py::test_setup_dry_run_plans_three_dashboards  G4: 3.3.1 dashboard names or --only dashboard; port to github-dashboards and the D1 names
-test_grafana_dashboard.py::test_setup_only_dashboard_deploys_all_three_and_prints_their_urls  G4: 3.3.1 dashboard names or --only dashboard; port to github-dashboards and the D1 names
-test_grafana_dashboard.py::test_setup_refuses_a_dashboard_name_too_long_for_the_derived_names  G4: 3.3.1 dashboard names or --only dashboard; port to github-dashboards and the D1 names
-test_grafana_dashboard.py::test_setup_teardown_selects_all_three_dashboards  G4: 3.3.1 dashboard names or --only dashboard; port to github-dashboards and the D1 names
-test_final_E_dashboards.py::test_escalation_wait_runs_after_every_status_and_failed_runs_page_the_backup  G4: reads setup.sh as text; use test_fix330_F_setup.setup_text()
+# Pending for G4 (Dashboards). Strict xfail: whoever makes a listed test pass deletes its line in the
+# same change. The four 3.3.1 setup.sh dashboard tests were deleted (coverage moved to the steps that
+# deploy and tear down: G2 test_340_steps.py, G3 test_340_estate.py, G5 test_340_teardown.py).
+# These wait for the Bicep side of the dashboard renames (naming-340 section 3; b340-notes-G4.md):
+test_grafana_dashboard.py::test_github_dashboards_bicep_replaces_all_four_markers  G2: github/dashboards.bicep must replace the four D1 link markers and the estate-repo marker, and drop the 3.3.1 markers
+test_grafana_dashboard.py::test_github_dashboard_resource_names_match_the_dashboard_files  G2: github/dashboards.bicep params actionNeededDashboardName, healthDashboardName, prsActionsDashboardName
+test_grafana_dashboard.py::test_estate_dashboard_bicep_loads_azure_entra_and_replaces_the_markers  G3: estate/dashboard.bicep (new) loads azure-entra.json and replaces the seven markers
+test_grafana_dashboard.py::test_estate_dashboard_resource_name_matches_the_dashboard_file  G3: estate/dashboard.bicep param azureEntraDashboardName
