@@ -401,7 +401,8 @@ def test_notify_deploys_the_notify_template_with_its_tags_and_revision(tmp_path)
     assert dep["param_files"][0]["mode"] == 0o600
     assert "ruleNameStyle" not in v                                         # D5: one naming scheme
     creates = [c for c in calls if c["tool"] == "az" and "create" in c["argv"]]
-    assert creates == [dep], "notify deploys its template and nothing else"
+    [rec] = deploys(calls, "harness-notify-drift")                          # 3.4.0 review S4: the drift record
+    assert creates == [dep, rec], "notify deploys its template and its drift record, nothing else"
     assert MAIL not in p.stdout and S.SMS not in p.stdout                   # contacts are masked
 
 
@@ -619,7 +620,9 @@ def test_notify_template_holds_the_paging_path_and_rules_core():
     for out in ("pageActionGroupId", "backupActionGroupId", "notifyActionGroupId", "escalationPrincipalId", "stepRevision"):
         assert re.search(rf"^output {out} ", text, re.M), out
     # Every resource carries the tags; the action groups may add the drift stamp.
-    assert text.count("tags: agTags") == 4 and "'harness-hash': actionGroupHash" in text
+    # 3.4.0 review S4: the action groups carry the plain tags; drift is a deployment record (harness-notify-drift)
+    assert "agTags" not in text and "actionGroupHash" not in text
+    assert len(re.findall(r"actionGroups@[^\n]*\n(?:.*\n){2}  tags: tags\n", text)) == 4
     for d in re.findall(r"displayName: '([^']+)'", text) + re.findall(r"description: '(Security harness[^']+)'", text):
         assert d.startswith("Security harness: "), d
     for short in re.findall(r"param \w+ShortName string = '([^']+)'", text):
