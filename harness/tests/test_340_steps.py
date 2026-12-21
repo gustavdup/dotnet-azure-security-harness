@@ -25,75 +25,7 @@ QUESTIONS = json.loads((AZURE / "setup-questions.json").read_text())
 RULES_GITHUB = QUESTIONS["rules"]["github"]
 STEM = "harness"   # rg-harness
 
-# Inserted into the stub az before its generic answers. A deployment of github/alerts.bicep leaves the
-# rules its parameters ask for (fields as az monitor scheduled-query list returns them); a deployment of
-# github/dashboards.bicep leaves three small dashboards; a -drift deployment keeps its baseline.
-EXTRA = r'''
-def _arg(name):
-    return a[a.index(name) + 1] if name in a else ""
-def _pfile():
-    for i, x in enumerate(a):
-        if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
-            return json.load(open(a[i + 1][1:]))["parameters"]
-    return {}
-_rules = os.path.join(d, "rules.json")
-_name = _arg("-n")
-if s.startswith("deployment group create") and _name.endswith("-drift"):
-    json.dump(_pfile()["baseline"]["value"], open(os.path.join(d, "record-" + _name + ".json"), "w"))
-    out("Succeeded")
-if s.startswith("deployment group create") and _name == "harness-github-alerts":
-    p = {k: v["value"] for k, v in _pfile().items()}
-    have = {r["name"]: r for r in (json.load(open(_rules)) if os.path.exists(_rules) else [])}
-    for suffix in json.loads(os.environ["STUB_RULES_GITHUB"]):
-        if suffix == "w4-monitoring-changed" and not p["activityRulesEnabled"]:
-            continue
-        if suffix == "estate-jobs-missed" and not p["estateRepo"]:
-            continue
-        if suffix in ("finding-opened", "item-overdue", "exploited-vulnerability-overdue") and not p["securityRulesEnabled"]:
-            continue
-        n = "alert-%s-%s" % (p["installStem"], suffix)
-        have[n] = {"name": n, "displayName": "Security harness: " + suffix, "enabled": True, "severity": 2,
-                   "evaluationFrequency": "PT1H", "windowSize": "P2D", "autoMitigate": False,
-                   "criteria": {"allOf": [{"query": "HarnessResults_CL\n| where x == 1\n| " + suffix, "operator": "GreaterThan", "threshold": 0}]},
-                   "actions": {"actionGroups": ["/subscriptions/x/resourceGroups/rg-harness/providers/microsoft.insights/actionGroups/" + p["notifyActionGroupName"]]},
-                   "scopes": ["/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/" + p["workspaceName"]],
-                   "tags": p["tags"]}
-    json.dump(list(have.values()), open(_rules, "w"))
-    out("Succeeded")
-if s.startswith("deployment group create") and _name == "harness-github-dashboards":
-    p = {k: v["value"] for k, v in _pfile().items()}
-    for key in ("actionNeededDashboardName", "healthDashboardName", "prsActionsDashboardName"):
-        data = {"title": key, "version": 1, "panels": [{"title": "Heartbeat", "type": "table"}, {"title": "Late workflows", "type": "table"}]}
-        json.dump({"properties": {"serializedData": json.dumps(data)}}, open(os.path.join(d, "dash-" + p[key] + ".json"), "w"))
-    out("Succeeded")
-if s.startswith("deployment group show") and _name.endswith("-drift"):
-    f = os.path.join(d, "record-" + _name + ".json")
-    if not os.path.exists(f):
-        print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
-    out(open(f).read())
-if s.startswith("deployment group show") and "stepRevision" in q:
-    out(os.environ.get("STUB_REV_" + _name.replace("-", "_"), ""))
-if s.startswith("deployment group show") and q == "properties.provisioningState":
-    if _name in os.environ.get("STUB_INSTALLED", "").split(","):
-        out("Succeeded")
-    print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
-if s.startswith("monitor scheduled-query list"):
-    rules = json.load(open(_rules)) if os.path.exists(_rules) else []
-    out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
-if s.startswith("resource show") and "dashboardDefinitions" in s:
-    name = _arg("--ids").split("/dashboards/")[1].split("/")[0]
-    f = os.path.join(d, "dash-" + name + ".json")
-    if not os.path.exists(f):
-        print("ERROR: (ResourceNotFound) The Resource was not found.", file=sys.stderr); sys.exit(3)
-    out(open(f).read())
-if s.startswith("resource show") and "Microsoft.Dashboard/dashboards" in a:
-    out(_name if os.path.exists(os.path.join(d, "dash-" + _name + ".json")) else "")
-if s.startswith("provider show") and os.environ.get("STUB_PROVIDER"):
-    out(os.environ["STUB_PROVIDER"])
-'''
-STEPS_AZ = S.AZ.replace('if s.startswith("account show"):', EXTRA + 'if s.startswith("account show"):', 1)
-assert STEPS_AZ != S.AZ
-
+STEPS_AZ = S.AZ   # the shared stub knows the GitHub part (test_fix330_F_setup._GITHUB_PART)
 INSTALLED = "harness-core,harness-notify"
 BASE_CFG = {"AG_PAGE_NAME": "ag-harness-page", "AG_NOTIFY_NAME": "ag-harness-notify", "WORKSPACE_NAME": "log-harness"}
 
@@ -405,3 +337,16 @@ def test_the_rules_deployment_gets_workload_and_part_tags(tmp_path):
     tags = params(calls, "harness-github-alerts")["tags"]
     assert tags["workload"] == "security-harness" and tags["harness-part"] == "github" and tags["harness-install"] == STEM
     assert all(r["tags"] == tags for r in sb.rules())
+
+
+def test_expected_repos_are_github_repo_and_every_credential_repo(tmp_path):
+    """Moved from the 3.3.1 results deploy (G1): the missed-run rules expect GITHUB_REPO and every repo with a
+    federated credential on the GitHub identity, once each (case ignored); dailyWatchRepos comes from setup.env."""
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes", "DAILY_WATCH_REPOS": "o/harness"})
+    fics = "repo:o/second:environment:harness-main,repo:O/App:environment:harness-main,repo:o@1/third@2:environment:harness-main"
+    p, calls = sb.run(["github-alerts"], env={"STUB_FICS": fics})
+    assert p.returncode == 0, p.stdout + p.stderr
+    pr = params(calls, "harness-github-alerts")
+    assert pr["expectedRepos"] == [S.REPO, "o/second", "o/third"]
+    assert pr["dailyWatchRepos"] == ["o/harness"]
+    assert "repos expected to report: o/app o/second o/third" in p.stdout

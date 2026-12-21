@@ -155,9 +155,11 @@ pull requests into the default branch, always, and into the branches in the repo
 gets the light check only: pr-gate's first job ("Gate mode") says which mode ran and why, for
 example `light: base feature/x not in HARNESS_GATE_BRANCHES`, the skipped checks read "not run:
 light (base branch not in HARNESS_GATE_BRANCHES)", and the caller reports "Draft verdict" (green or red), never "Final verdict". Pull requests
-into `main` behave exactly as before. A full run into a listed branch does report "Final verdict" on
-its head commit; the ruleset that requires it sits on the default branch, where the pull request
-into `main` runs its own full gate. CodeQL still runs on pull requests into `main` only.
+into `main` behave exactly as before. A full run into a listed branch reports "Branch verdict" (pass
+or fail, the same report): only a pull request into the default branch (or a push) can report the
+required "Final verdict", so nothing from a feature-branch pull request can satisfy the default
+branch's ruleset, re-run or not. The name comes from the event payload alone (base branch against
+the repository's default branch). CodeQL still runs on pull requests into `main` only.
 
 A job is red when one of its checks would block, or could not finish (ERROR). It stays green
 with a warning when the check's gate is still in warn mode. Findings show as annotations with the

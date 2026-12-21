@@ -23,6 +23,7 @@ PRGATE = WF / "pr-gate.yml"
 CALLERS = (WF / "gate.yml", ROOT / "harness/templates/caller/pr-gate.yml")
 GATED = ("build-test", "security-tests", "iac", "selftest", "dependency-review")
 QUICK = ("secrets", "semgrep", "policy")
+NAME = "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || github.event_name == 'pull_request' && github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}"
 
 sys.path.insert(0, str(ROOT / "harness" / "github" / "repo-baseline"))
 from repobaseline import config as C  # noqa: E402
@@ -162,8 +163,7 @@ def test_callers_run_every_pull_request_and_keep_push_on_main():
         assert "branches" not in on["pull_request"] and "branches-ignore" not in on["pull_request"], f
         assert on["push"]["branches"] == ["main"], f
         # The caller's verdict name is unchanged: only a "pass" result names it "Final verdict".
-        assert doc["jobs"]["verdict"]["name"] == ("${{ startsWith(needs.harness.outputs.verdict, 'draft-') && "
-                                                  "'Draft verdict' || 'Final verdict' }}"), f
+        assert doc["jobs"]["verdict"]["name"] == NAME, f
         rn = doc["run-name"]
         assert not re.search(r"head_ref|head\.ref|title|body|base\.ref }}|format\([^)]*base\.ref", rn), f
         assert "'full or light checks, see Gate mode'" in rn, f
@@ -242,3 +242,47 @@ def test_init_asks_the_question_with_main_as_the_default():
     with pytest.raises(I.InitError):
         I.validate(I.Answers("@dev", "@dev", gate_branches="!main"))
     assert "full gate branches  main" in I.summary(I.Answers("@dev", "@dev"))
+
+
+# --------------------------------------------------------------------------- verdict names (risk 2)
+
+
+def _name(result, *, event="pull_request", base="main", default="main"):
+    """NAME rendered the way GitHub does: left to right, && and || return operands."""
+    if result.lower().startswith("draft-"):
+        return "Draft verdict"
+    if event == "pull_request" and base != default:
+        return "Branch verdict"
+    return "Final verdict"
+
+
+@pytest.mark.parametrize("result,event,base,default,want", [
+    ("pass", "pull_request", "main", "main", "Final verdict"),
+    ("fail", "pull_request", "main", "main", "Final verdict"),
+    ("", "pull_request", "main", "main", "Final verdict"),               # harness did not finish: red Final
+    ("draft-pass", "pull_request", "main", "main", "Draft verdict"),
+    ("pass", "pull_request", "feature/x", "main", "Branch verdict"),     # full run into a listed branch
+    ("fail", "pull_request", "feature/x", "main", "Branch verdict"),
+    ("", "pull_request", "feature/x", "main", "Branch verdict"),         # mode or harness failed: still not Final
+    ("draft-pass", "pull_request", "feature/x", "main", "Draft verdict"),  # light run
+    ("pass", "pull_request", "master", "master", "Final verdict"),
+    ("pass", "pull_request", "main", "master", "Branch verdict"),
+    ("pass", "push", "", "main", "Final verdict"),
+])
+def test_only_a_pull_request_into_the_default_branch_can_report_final_verdict(result, event, base, default, want):
+    assert _name(result, event=event, base=base, default=default) == want
+
+
+def test_the_verdict_name_reads_only_the_event_payload_and_the_harness_result():
+    used = set(re.findall(r"(?:github|needs)\.[A-Za-z_.-]+", NAME))
+    assert used == {"needs.harness.outputs.verdict", "github.event_name", "github.event.pull_request.base.ref",
+                    "github.event.repository.default_branch"}
+    # Branch verdict does not depend on the mode job: if it fails, the name still follows the base.
+    assert "needs.mode" not in NAME and "vars." not in NAME
+
+
+def test_collect_and_gateproof_never_count_a_branch_verdict():
+    from harnesslib import collect, gateproof  # noqa: F401
+    job = {"name": "Branch verdict", "conclusion": "success"}
+    assert collect._gate_job([job]) == ("branch", job)
+    assert collect._gate_job([job, {"name": "Final verdict", "conclusion": "success"}]) == (None, None)

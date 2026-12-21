@@ -84,8 +84,11 @@ jobs:
     # (draft-quick-checks) the harness verdict is draft-pass or draft-fail and this job reports
     # as "Draft verdict" instead (green or red), so the required "Final verdict" shows as expected
     # until the full run after ready for review. The name and the exit code read the same output: only "pass" turns "Final verdict" green.
+    # 3.4.0: a pull request into any base but the default branch reports "Branch verdict" (full) or
+    # "Draft verdict" (light), never "Final verdict", from the event payload alone, so nothing from a
+    # feature-branch pull request can satisfy the default branch's ruleset, re-run or not.
     # WF-01 accepts exactly this job (name expression included).
-    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || 'Final verdict' }}"
+    name: "${{ startsWith(needs.harness.outputs.verdict, 'draft-') && 'Draft verdict' || github.event_name == 'pull_request' && github.event.pull_request.base.ref != github.event.repository.default_branch && 'Branch verdict' || 'Final verdict' }}"
     if: always()
     needs: [harness]
     runs-on: ubuntu-24.04
