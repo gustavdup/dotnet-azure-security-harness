@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 QUESTIONS = REPO / "harness" / "azure" / "setup-questions.json"
 OUT = HERE / "index.html"
+JOURNEY = HERE / "journey.json"  # the stages in order, the GitHub and proof steps (also read by the skill)
 DOCS_DIR = REPO / "harness" / "docs"
 # (prefix of the anchors, file, label in the navigation). Order = order on the page.
 DOCS = (
@@ -325,7 +326,7 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
          if removable else "<p class=\"note\">No Azure role to remove for this step.</p>"),
     ]
     return f"""<section class="card" id="step-{esc(sid)}">
-  <h2><span class="num">{esc(step.get("number", ""))}</span> {esc(step.get("title") or sid)} {badges}</h2>
+  <h2><span class="num">{esc(stage_number(step))}</span> {esc(step.get("title") or sid)} {badges}</h2>
   <p class="lead">{esc(step.get("what"))}</p>
   {f'<p class="why">{esc(step["why"])}</p>' if step.get("why") else ""}
   <dl class="meta">{"".join(meta)}</dl>
@@ -337,22 +338,158 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
   </div>
   <div class="tabpanel" role="tabpanel" id="self-{esc(sid)}" data-print-label="I do it myself">{"".join(self_parts)}</div>
   <div class="tabpanel" role="tabpanel" id="claude-{esc(sid)}" data-print-label="Let Claude do it" hidden>{"".join(claude_parts)}</div>
+  {outcome_html(*_AZURE_OUTCOME.get(sid, ("", "")))}
   {see_html(sid)}
   <div class="row"><label class="check"><input type="checkbox" data-done="{esc(sid)}"> This step is done</label></div>
 </section>"""
+
+
+_AZURE_OUTCOME: dict[str, tuple[str, str]] = {}
 
 
 def see_html(sid: str) -> str:
     links = SEE.get(sid) or []
     if not links:
         return ""
-    names = {"setup": "Setup guide", "use": "How to use"}
+    names = SEE_NAMES
     items = "".join(
         f'<li><a href="#{esc(a)}">{esc(names[a.split("-", 1)[0]])}: {esc(_anchor_title(a))}</a></li>' for a in links)
     return f'<div class="see"><strong>Read more:</strong><ul class="plain">{items}</ul></div>'
 
 
 _TITLES: dict[str, str] = {}
+SEE_NAMES = {"setup": "Setup guide", "use": "How to use", "ref": "Operator reference", "checks": "Checks",
+             "step": "Step", "gh": "GitHub step", "prove": "Prove it"}
+
+
+# ---- The setup journey (journey.json): stages 0 to 5, the GitHub and proof steps ----------------
+
+def load_journey(path: Path = JOURNEY) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+_RICH_LINK = re.compile(r"\[([^\]]+)\]\((#[a-z0-9_-]+)\)")
+_RICH_CODE = re.compile(r"`([^`]+)`")
+
+
+def rich(text: str) -> str:
+    """Journey text: escaped, with `code` and [text](#page-anchor) links; nothing else is markup."""
+    out = esc(text or "")
+    out = _RICH_CODE.sub(lambda m: f"<code>{m.group(1)}</code>", out)
+    return _RICH_LINK.sub(lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>', out)
+
+
+def _see_list(anchors: list[str]) -> str:
+    if not anchors:
+        return ""
+    items = "".join(
+        f'<li><a href="{esc(a)}">{esc(SEE_NAMES.get(a[1:].split("-", 1)[0], "See"))}: '
+        f'{esc(_anchor_title(a[1:]))}</a></li>' for a in anchors)
+    return f'<div class="see"><strong>Read more:</strong><ul class="plain">{items}</ul></div>'
+
+
+def _do_html(do: list[dict]) -> str:
+    out = []
+    for d in do:
+        if d.get("cmd"):
+            out.append(f"<li>{cmdbox(d['cmd'], d.get('label', ''))}</li>")
+        else:
+            out.append(f"<li>{rich(d.get('text'))}</li>")
+    return f'<ol class="doit">{"".join(out)}</ol>'
+
+
+def outcome_html(success: str, fails: str) -> str:
+    """What success looks like, and what to do when it fails."""
+    out = ""
+    if success:
+        out += f'<div class="okbox"><strong>Success looks like:</strong> {rich(success)}</div>'
+    if fails:
+        out += f'<div class="failbox"><strong>If it fails:</strong> {rich(fails)}</div>'
+    return out
+
+
+def stage_html(stage: dict) -> str:
+    return (f'<section class="card stage" id="{esc(stage["id"])}" data-stage="{esc(stage["number"])}">\n'
+            f'  <h2><span class="num">{esc(stage["number"])}</span> {esc(stage["title"])}</h2>\n'
+            f'  <p class="lead">{esc(stage["lead"])}</p>\n'
+            f'  <p class="whatsnext" data-whatsnext="{esc(stage["number"])}"></p>\n</section>')
+
+
+def journey_step_html(st: dict, kind: str, skill_arg: str) -> str:
+    """A GitHub or proof step: why, what first, what to do, success, failure, the skill line, read more."""
+    sid = st["id"]
+    opt = '<span class="badge">optional</span>' if st.get("optional") else ""
+    meta = [f"<dt>Who</dt><dd>{esc(st.get('who'))}</dd>", f"<dt>Time</dt><dd>{esc(st.get('time'))}</dd>",
+            "<dt>Do first</dt><dd>" + (rich("; ".join(st.get("needs") or [])) or "nothing") + "</dd>"]
+    return f"""<section class="card jstep" id="{esc(sid)}" data-journey="{esc(sid)}">
+  <h2><span class="num">{esc(st["number"])}</span> {esc(st["title"])} <span class="badge">{esc(kind)}</span>{opt}<span class="badge state" id="state-{esc(sid)}">not started</span></h2>
+  <p class="why"><strong>Why:</strong> {rich(st.get("why"))}</p>
+  <dl class="meta">{"".join(meta)}</dl>
+  <h3>Do it</h3>
+  {_do_html(st.get("do") or [])}
+  {outcome_html(st.get("success", ""), st.get("if_fails", ""))}
+  <p class="note">With Claude Code: <code>{esc(SKILL_COMMAND)} {esc(skill_arg)}</code> explains this step, runs the read-only checks and
+  asks for your yes before any change. Secrets and the webhook URL you paste yourself.</p>
+  {_see_list(st.get("see") or [])}
+  <div class="row"><label class="check"><input type="checkbox" data-done="{esc(sid)}"> This step is done</label></div>
+</section>"""
+
+
+def prep_html(prep: dict) -> str:
+    items = "".join(f"<li>{rich(x)}</li>" for x in prep["items"])
+    return f"""<section class="card jstep" id="{esc(prep["id"])}" data-journey="{esc(prep["id"])}">
+  <h2><span class="num">0.1</span> {esc(prep["title"])} <span class="badge state" id="state-{esc(prep["id"])}">not started</span></h2>
+  <p class="why"><strong>Why:</strong> {esc(prep["why"])}</p>
+  <h3>Your setup</h3>
+  <div class="row setupchoice" role="radiogroup" aria-label="Your setup">
+    <label class="check"><input type="radio" name="setup-kind" value="github"> GitHub only</label>
+    <label class="check"><input type="radio" name="setup-kind" value="azure" checked> GitHub plus Azure</label>
+    <label class="check"><input type="radio" name="setup-kind" value="full"> Full (plus the Azure and Entra kit)</label>
+  </div>
+  <p class="note">{rich(prep.get("choice_note", ""))}</p>
+  <h3>People, rights and tools</h3>
+  <ul class="plain">{items}</ul>
+  {outcome_html(prep.get("success", ""), "")}
+  {_see_list(prep.get("see") or [])}
+  <div class="row"><label class="check"><input type="checkbox" data-done="{esc(prep["id"])}"> This step is done</label></div>
+</section>"""
+
+
+def daytoday_html(d: dict) -> str:
+    items = "".join(f'<li><a href="{esc(a)}">{esc(t)}</a></li>' for t, a in d["items"])
+    return f"""<section class="card" id="{esc(d["id"])}">
+  <h2><span class="num">4</span> {esc(d["title"])}</h2>
+  <p class="lead">The setup is done. From here on:</p>
+  <ul class="plain">{items}</ul>
+</section>"""
+
+
+def journey_nav(items: list[dict]) -> str:
+    out = []
+    for st in items:
+        opt = ' <span class="optional">optional</span>' if st.get("optional") else ""
+        out.append(f'    <li><a href="#{esc(st["id"])}" data-nav="{esc(st["id"])}"><span class="dot">{esc(st["number"])}</span>'
+                   f'{esc(st["title"])}{opt}</a></li>')
+    return "\n".join(out)
+
+
+def journey_order(journey: dict, steps: list[dict]) -> list[dict]:
+    """Every tracked setup item in order, for "you are here": stage, number, title, anchor."""
+    out = [{"id": journey["prep"]["id"], "stage": "0", "number": "0.1", "title": journey["prep"]["title"],
+            "anchor": journey["prep"]["id"]}]
+    for st in journey["github"]:
+        out.append({"id": st["id"], "stage": "1", "number": st["number"], "title": st["title"], "anchor": st["id"],
+                    "optional": bool(st.get("optional"))})
+    out.append({"id": "start", "stage": "2", "number": "2.0", "title": "Azure: doctor and your answers", "anchor": "start"})
+    for st in steps:
+        out.append({"id": st["id"], "stage": "2", "number": stage_number(st),
+                    "title": st.get("title") or st["id"], "anchor": "step-" + st["id"], "optional": bool(st.get("optional")),
+                    "estate": st.get("part") == "estate"})
+    out.append({"id": "finish", "stage": "2", "number": "2.10", "title": "Azure: status, finish and tidy up", "anchor": "finish"})
+    for st in journey["prove"]:
+        out.append({"id": st["id"], "stage": "3", "number": st["number"], "title": st["title"], "anchor": st["id"],
+                    "optional": bool(st.get("optional")), "azure": st["id"] == "prove-dash"})
+    return out
 
 
 def _anchor_title(anchor: str) -> str:
@@ -404,13 +541,19 @@ def day_two_nav(cmds: list[dict]) -> str:
         f'{esc(c.get("title") or c["id"])}</a></li>' for c in cmds)
 
 
+def stage_number(step: dict) -> str:
+    """An Azure step's number in the journey: stage 2, so step 1 is 2.1; an optional step keeps its mark."""
+    n = str(step.get("number", ""))
+    return "2." + n if n.isdigit() else n
+
+
 def nav_html(steps: list[dict]) -> str:
     out = []
     for s in steps:
         opt = ' <span class="optional">optional</span>' if s.get("optional") else ""
         out.append(
             f'    <li><a href="#step-{esc(s["id"])}" data-nav="{esc(s["id"])}"><span class="dot">'
-            f'{esc(s.get("number", ""))}</span>{esc(s.get("title") or s["id"])}{opt}</a></li>'
+            f'{esc(stage_number(s))}</span>{esc(s.get("title") or s["id"])}{opt}</a></li>'
         )
     return "\n".join(out)
 
@@ -724,6 +867,12 @@ def render(questions_path: Path = QUESTIONS) -> str:
     general_q = "\n".join(question_html(q) for q in questions if not q.get("step"))
     # The JSON is inlined as it is in the file; only "</" is escaped so it cannot close the tag.
     data_json = raw.strip().replace("</", "<\\/")
+    journey = load_journey()
+    _AZURE_OUTCOME.clear()
+    _AZURE_OUTCOME.update({k: (v.get("success", ""), v.get("if_fails", "")) for k, v in journey["azure"].items()})
+    stages = {st["number"]: st for st in journey["stages"]}
+    order = journey_order(journey, steps)
+    journey_json = json.dumps({"order": order}, separators=(",", ":")).replace("</", "<\\/")
     page = (HERE / "template.html").read_text(encoding="utf-8")
     rendered = docs_html()  # first: it fills _TITLES for the steps' "Read more" links
     for name, value in (
@@ -745,6 +894,18 @@ def render(questions_path: Path = QUESTIONS) -> str:
         ("DAY_TWO_NAV", day_two_nav(day_two)),
         ("DAY_TWO_HTML", "\n\n".join(command_html(c) for c in day_two)),
         ("DATA_JSON", data_json),
+        ("JOURNEY_JSON", journey_json),
+        ("STAGE_0", stage_html(stages["0"])),
+        ("STAGE_1", stage_html(stages["1"])),
+        ("STAGE_2", stage_html(stages["2"])),
+        ("STAGE_3", stage_html(stages["3"])),
+        ("STAGE_5", stage_html(stages["5"])),
+        ("PREP_HTML", prep_html(journey["prep"])),
+        ("GITHUB_NAV", journey_nav(journey["github"])),
+        ("GITHUB_HTML", "\n\n".join(journey_step_html(st, "GitHub", st["id"]) for st in journey["github"])),
+        ("PROVE_NAV", journey_nav(journey["prove"])),
+        ("PROVE_HTML", "\n\n".join(journey_step_html(st, "prove it", st["id"]) for st in journey["prove"])),
+        ("DAYTODAY_HTML", daytoday_html(journey["daytoday"])),
     ):
         page = page.replace("{{" + name + "}}", value)
     # The script last: its text is what the CSP hash covers.
@@ -763,7 +924,7 @@ def main(argv: list[str] | None = None) -> int:
         if current != page:
             print(
                 f"{args.out} is not up to date with its sources (harness/docs/USING.md, SETUP-GUIDE.md, "
-                f"CHECKS.md, {args.questions}, guide.js, guide.css or template.html). "
+                f"CHECKS.md, harness/README.md, journey.json, {args.questions}, guide.js, guide.css or template.html). "
                 "Run: python3 harness/setup-guide/build.py",
                 file=sys.stderr,
             )

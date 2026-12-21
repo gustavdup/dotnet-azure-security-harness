@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_FILE = HERE / "setup-progress.js"
 QUESTIONS = REPO / "harness" / "azure" / "setup-questions.json"
+JOURNEY = HERE / "journey.json"
 SETUP_ENV = REPO / "harness" / "azure" / "setup.env"
 PREFIX = "window.HARNESS_PROGRESS = "
 
@@ -66,10 +67,17 @@ def now() -> str:
 
 
 def known_steps() -> set[str] | None:
+    """The Azure steps (setup-questions.json) and the GitHub and proof steps of the journey (journey.json)."""
     try:
-        return {s["id"] for s in json.loads(QUESTIONS.read_text(encoding="utf-8")).get("steps", [])}
+        ids = {s["id"] for s in json.loads(QUESTIONS.read_text(encoding="utf-8")).get("steps", [])}
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    try:
+        j = json.loads(JOURNEY.read_text(encoding="utf-8"))
+        ids |= {j["prep"]["id"], "start", "finish"} | {s["id"] for s in j["github"] + j["prove"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ids
 
 
 def contact_values() -> list[str]:
@@ -122,14 +130,14 @@ def validate(progress: dict, contacts: list[str] | None = None) -> dict:
     out["updated"] = clean_text(progress.get("updated", ""), "updated", contacts)
     cur = progress.get("current", "")
     if cur and (not STEP_ID.fullmatch(cur) or (steps_known is not None and cur not in steps_known)):
-        raise Refused(f"current step {cur!r} is not a step in setup-questions.json.")
+        raise Refused(f"current step {cur!r} is not a step in setup-questions.json or journey.json.")
     out["current"] = cur
     out["message"] = clean_text(progress.get("message", ""), "message", contacts)
     out["waiting_for_yes"] = bool(progress.get("waiting_for_yes", False))
     out["steps"] = {}
     for sid, st in (progress.get("steps") or {}).items():
         if not STEP_ID.fullmatch(sid) or (steps_known is not None and sid not in steps_known):
-            raise Refused(f"step {sid!r} is not a step in setup-questions.json.")
+            raise Refused(f"step {sid!r} is not a step in setup-questions.json or journey.json.")
         if not isinstance(st, dict) or set(st) - STEP_KEYS:
             raise Refused(f"step {sid}: only {', '.join(sorted(STEP_KEYS))} may be written.")
         if st.get("state") not in STATES:

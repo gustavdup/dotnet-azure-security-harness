@@ -2,8 +2,10 @@
 
 The usage half of the **Setup and usage guide**. It is for anyone on the team: a developer opening a
 pull request, the person on call, the dev lead who owns the settings, and whoever installs or
-upgrades the harness. The setup half is [SETUP-GUIDE.md](SETUP-GUIDE.md) (with the step-by-step Azure
-part built from `harness/azure/setup-questions.json`); every check is in [CHECKS.md](CHECKS.md).
+upgrades the harness. The setup half is [SETUP-GUIDE.md](SETUP-GUIDE.md); on the local page it is one
+journey in order (0 before you start, 1 GitHub, 2 Azure, 3 prove it works, 4 day to day, 5 upgrades),
+built from `harness/setup-guide/journey.json` and `harness/azure/setup-questions.json`; every check is
+in [CHECKS.md](CHECKS.md).
 
 Three ways to read it, all from the same text:
 
@@ -1461,8 +1463,9 @@ This guide is part of every change. Any pull request that changes behaviour, a s
 workflow, a check, an alert rule or a script updates, in the same pull request:
 
 1. the sources: this file (`harness/docs/USING.md`) for usage, `harness/docs/SETUP-GUIDE.md` and
-   `harness/azure/setup-questions.json` for setup (`harness/docs/CHECKS.md` is generated from
-   `checks.yml`);
+   `harness/azure/setup-questions.json` for setup, `harness/setup-guide/journey.json` for the setup
+   journey on the page (the stages in order, the GitHub and proof steps, success and failure text)
+   (`harness/docs/CHECKS.md` is generated from `checks.yml`);
 2. the page: `python3 harness/setup-guide/build.py`;
 3. the pull request template's line "Setup and usage guide updated (or not needed because ...)".
 

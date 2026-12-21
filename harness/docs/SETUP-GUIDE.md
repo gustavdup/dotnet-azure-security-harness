@@ -776,7 +776,8 @@ and question, `harness/azure/setup-questions.json`. Use one, or mix them.
    do it" (the line to type in Claude Code). It builds the `setup.env` text to download, and keeps a
    progress checklist. It never has a field for a secret, and it remembers contacts only when you
    tick the box. The page is the whole Setup and usage guide and is generated: change its sources
-   (`USING.md`, this file, `setup-questions.json`), then run `python3 harness/setup-guide/build.py`.
+   (`USING.md`, this file, `setup-questions.json`, and `harness/setup-guide/journey.json` for the
+   order of the stages, the GitHub steps and the proof steps), then run `python3 harness/setup-guide/build.py`.
 3. **The Claude Code skill**: in Claude Code, in a clone of this repo, type
    `/harness-setup` (or `/harness-setup STEP`, `resume`, `finish`, `upgrade`, `add-repo OWNER/REPO`,
    or a question such as `/harness-setup how do I rotate the on-call person?`). It runs `setup.sh doctor` first

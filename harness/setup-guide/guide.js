@@ -317,6 +317,9 @@
     var remember = document.getElementById("remember-contacts");
     remember.checked = !!st.rememberContacts;
     var claudeStates = {};
+    var claudeJourney = {};
+    var journey = { order: [] };
+    try { journey = JSON.parse(document.getElementById("journey-data").textContent); } catch (e) { /* no journey */ }
 
     function fields() { return document.querySelectorAll("[data-key]"); }
 
@@ -410,6 +413,74 @@
       });
       document.getElementById("progress-fill").style.width = (total ? Math.round(100 * done / total) : 0) + "%";
       document.getElementById("progress-text").textContent = done + " of " + total + " steps done";
+      refreshJourney();
+    }
+
+    /* The whole setup journey (stages 0 to 3): progress, "you are here" and "what's next". */
+    function applies(item, kind) {
+      if (kind === "github" && (item.stage === "2" || item.azure)) { return false; }
+      if (kind === "azure" && item.estate) { return false; }
+      return true;
+    }
+    function journeyState(item) {
+      var c = claudeStates[item.id] || claudeJourney[item.id];
+      if (c && c !== "pending") { return c; }
+      return st.done[item.id] ? "done" : "pending";
+    }
+    function link(item) {
+      return '<a href="' + "#" + esc(item.anchor) + '">' + esc(item.number + " " + item.title) + "</a>";
+    }
+    function refreshJourney() {
+      var kind = st.setup || "azure";
+      var items = (journey.order || []).filter(function (i) { return applies(i, kind); });
+      var todo = [];
+      var done = 0;
+      var total = 0;
+      var byStage = {};
+      items.forEach(function (i) {
+        var state = journeyState(i);
+        var finished = state === "done" || state === "skipped";
+        var nav = document.querySelector('[data-nav="' + i.id + '"]');
+        if (nav) { nav.parentNode.className = "st-" + state; }
+        var badge = document.getElementById("state-" + i.id);
+        if (badge) { badge.className = "badge state st-" + state; badge.textContent = STATE_TEXT[state] || state; }
+        var cb = document.querySelector('[data-done="' + i.id + '"]');
+        if (cb) { cb.checked = state === "done"; }
+        var b = byStage[i.stage] = byStage[i.stage] || { done: 0, total: 0, next: null };
+        if (i.optional) { return; }
+        total += 1;
+        b.total += 1;
+        if (finished) { done += 1; b.done += 1; } else { todo.push(i); if (!b.next) { b.next = i; } }
+      });
+      var here = todo[0];
+      var next = todo[1];
+      document.getElementById("journey-fill").style.width = (total ? Math.round(100 * done / total) : 0) + "%";
+      document.getElementById("journey-text").textContent = "Set up, step by step: " + done + " of " + total + " done";
+      var hereText = here
+        ? "<strong>You are here:</strong> " + link(here) + (next ? "<br><strong>Next:</strong> " + link(next) : "")
+        : '<strong>Setup done.</strong> Next: <a href="#daytoday">day to day</a>.';
+      document.getElementById("journey-here").innerHTML = hereText;
+      var wn = document.getElementById("welcome-next");
+      if (wn) {
+        wn.innerHTML = done === 0 ? "" : "Setup: " + done + " of " + total + " steps done. " +
+          (here ? "<strong>Next:</strong> " + link(here) : 'All done: <a href="#daytoday">day to day</a>.');
+      }
+      Array.prototype.forEach.call(document.querySelectorAll("[data-whatsnext]"), function (p) {
+        var n = p.getAttribute("data-whatsnext");
+        var b = byStage[n];
+        if (!b) {
+          p.innerHTML = n === "2" ? "Your setup is GitHub only: skip this stage, or change the choice in 0.1." : "";
+          return;
+        }
+        p.innerHTML = b.next
+          ? "In this stage: " + b.done + " of " + b.total + " done. <strong>Start with:</strong> " + link(b.next)
+          : "This stage is done." + (here ? " <strong>What's next:</strong> " + link(here) : "");
+      });
+      Array.prototype.forEach.call(document.querySelectorAll("nav.steps li.here"), function (li) { li.classList.remove("here"); });
+      if (here) {
+        var a = document.querySelector('nav.steps [data-nav="' + here.id + '"]');
+        if (a) { a.parentNode.classList.add("here"); }
+      }
     }
 
     /* restore */
@@ -485,6 +556,11 @@
       });
     });
 
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="setup-kind"]'), function (r) {
+      r.checked = r.value === (st.setup || "azure");
+      r.addEventListener("change", function () { if (r.checked) { st.setup = r.value; save(st); refreshProgress(); } });
+    });
+
     st.extra = st.extra || {};
     Array.prototype.forEach.call(document.querySelectorAll("[data-done-extra]"), function (cb) {
       var id = cb.getAttribute("data-done-extra");
@@ -510,6 +586,12 @@
     function drawProgress() {
       var view = progressView(window.HARNESS_PROGRESS, data);
       claudeStates = view.connected ? view.states : {};
+      claudeJourney = {};
+      var ps = view.connected && window.HARNESS_PROGRESS && window.HARNESS_PROGRESS.steps || {};
+      Object.keys(ps).forEach(function (id) {
+        var s2 = ps[id] && ps[id].state;
+        if (STATES.indexOf(s2) >= 0) { claudeJourney[id] = s2; }
+      });
       if (view.connected && view.banner) {
         live.className = "live on " + view.banner.cls;
         live.innerHTML = "<strong>" + esc(view.banner.head) + ".</strong> " +
@@ -584,9 +666,19 @@
     function markCurrent() {
       var id = "start";
       Array.prototype.forEach.call(cards, function (c) { if (c.getBoundingClientRect().top < 140) { id = c.id; } });
+      var shown = null;
       Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (a) {
-        a.classList.toggle("current", a.getAttribute("data-nav") === id || "step-" + a.getAttribute("data-nav") === id);
+        var on = a.getAttribute("data-nav") === id || "step-" + a.getAttribute("data-nav") === id;
+        a.classList.toggle("current", on);
+        if (on && !shown) { shown = a; }
       });
+      /* keep the current entry visible in the contents, which scrolls on its own */
+      if (shown && nav && nav.scrollHeight > nav.clientHeight) {
+        var top = shown.getBoundingClientRect().top - nav.getBoundingClientRect().top + nav.scrollTop;
+        if (top < nav.scrollTop + 120 || top > nav.scrollTop + nav.clientHeight - 60) {
+          nav.scrollTop = Math.max(0, top - nav.clientHeight / 3);
+        }
+      }
     }
     window.addEventListener("scroll", markCurrent, { passive: true });
 

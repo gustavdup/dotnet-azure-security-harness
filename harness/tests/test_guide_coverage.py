@@ -277,3 +277,62 @@ def test_skill_says_which_section_to_read():
     assert "name the section" in skill.lower()
     for flow in ("upgrade", "add-repo", "teardown"):
         assert f"/harness-setup {flow}" in skill or f"`{flow}`" in skill, f"the skill has no flow for {flow}"
+
+
+# ---- 3.4.0 G13: one setup journey, in order, GitHub and Azure both complete (owner, 21 Dec 2026) ----
+
+JOURNEY = build.load_journey()
+
+
+def test_every_journey_step_says_why_what_first_how_success_and_failure():
+    for st in JOURNEY["github"] + JOURNEY["prove"]:
+        for key in ("why", "needs", "do", "success", "if_fails", "see", "who", "number", "title"):
+            assert st.get(key), f"journey step {st['id']} has no {key}"
+        assert any(d.get("cmd") or d.get("text") for d in st["do"]), f"{st['id']}: nothing to do"
+    steps = build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8")))
+    for s in steps:
+        out = JOURNEY["azure"].get(s["id"]) or {}
+        assert out.get("success") and out.get("if_fails"), (
+            f"Azure step {s['id']} has no success or failure text in harness/setup-guide/journey.json (azure)")
+
+
+def test_the_setup_journey_is_on_the_page_in_order():
+    page = _visible_html()
+    steps = build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8")))
+    order = (["welcome", "stage-0", "prep", "stage-1"] + [s["id"] for s in JOURNEY["github"]]
+             + ["stage-2", "start", "answers-file"] + ["step-" + s["id"] for s in steps]
+             + ["finish", "stage-3"] + [s["id"] for s in JOURNEY["prove"]]
+             + ["daytoday", "stage-5", "step-upgrade", "step-add-repo", "step-teardown", "use-top"])
+    where = []
+    for anchor in order:
+        i = page.find(f'id="{anchor}"')
+        assert i >= 0, f"the page has no section #{anchor}"
+        where.append(i)
+    wrong = [order[n + 1] for n in range(len(where) - 1) if where[n + 1] < where[n]]
+    assert not wrong, f"the setup journey is out of order at: {wrong}"
+    # GitHub comes first: the Azure part says so
+    assert "stage 1 (the GitHub part) merged" in page.split('id="start"', 1)[1].split("</section>", 1)[0]
+    for st in JOURNEY["github"] + JOURNEY["prove"] + [JOURNEY["prep"]]:
+        assert f'data-done="{st["id"]}"' in page, f"{st['id']} has no done box (progress)"
+        assert f'data-nav="{st["id"]}"' in page, f"{st['id']} is not in the contents"
+
+
+def test_welcome_is_three_doors_and_the_page_shows_where_you_are():
+    page = _visible_html()
+    welcome = page.split('id="welcome"', 1)[1].split("</section>", 1)[0]
+    doors = re.findall(r'class="door[^"]*" href="#([^"]+)"', welcome)
+    assert doors == ["stage-0", "daytoday", "use-incident-and-page-response-what-to-do-when-paged"], doors
+    for needle in ('id="whereami"', 'id="journey-here"', 'data-whatsnext="1"', 'data-whatsnext="2"'):
+        assert needle in page, f"the page has no {needle} (you are here, what's next)"
+    js = (GUIDE / "guide.js").read_text(encoding="utf-8")
+    assert "You are here" in js and "Next:" in js
+
+
+def test_progress_and_the_skill_cover_the_github_part():
+    progress = _load("guide_progress_cov", GUIDE / "progress.py")
+    known = progress.known_steps()
+    for st in JOURNEY["github"] + JOURNEY["prove"]:
+        assert st["id"] in known, f"progress.py refuses journey step {st['id']}"
+    skill = SKILL.read_text(encoding="utf-8")
+    for needle in ("journey.json", "GitHub part (stage 1)", "Prove it works (stage 3)", "progress.py step gh-"):
+        assert needle in skill, f"the skill's setup mode does not cover: {needle}"

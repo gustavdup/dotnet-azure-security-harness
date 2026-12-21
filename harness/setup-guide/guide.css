@@ -218,6 +218,26 @@ ul.plain li { margin: 3px 0; }
 .log { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); max-height: 160px; overflow-y: auto; }
 /* Phone and narrow window: one column that never grows past the screen (a wide table or a long
    command scrolls or wraps inside its card), and a contents list that takes at most half the screen. */
+/* The setup journey: three doors, "you are here", stages, success and failure boxes. */
+.doors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.door { display: block; border: 1px solid var(--line); border-radius: 10px; padding: 14px; text-decoration: none; color: inherit; background: #fff; }
+.door strong { display: block; font-size: 1.1rem; color: var(--accent); margin-bottom: 4px; }
+.door span { color: var(--muted); font-size: 0.92rem; }
+.door:hover, .door:focus { border-color: var(--accent); background: var(--accent-wash); }
+.door.paged strong { color: #b42318; }
+.whereami { background: var(--accent-wash); border-radius: 8px; padding: 10px 12px; margin: 10px 0 6px; font-size: 0.88rem; position: sticky; top: 0; z-index: 2; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+.whereami p { margin: 4px 0 0; }
+.whereami .progressbar { margin: 0 0 6px; }
+.whatsnext:empty { display: none; }
+.whatsnext { background: var(--accent-wash); border-radius: 8px; padding: 8px 12px; }
+section.card.stage { border-left: 4px solid var(--accent); }
+section.card.stage h2 { font-size: 1.4rem; }
+.okbox, .failbox { border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.okbox { background: #ecfdf3; border-left: 4px solid #12b76a; }
+.failbox { background: #fff6ed; border-left: 4px solid #f79009; }
+ol.doit > li { margin: 6px 0; }
+.setupchoice { gap: 16px; flex-wrap: wrap; }
+nav.steps li.here > a { outline: 2px solid var(--accent); }
 @media screen and (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   nav.steps { position: static; height: auto; max-height: 45vh; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
@@ -231,6 +251,7 @@ ul.plain li { margin: 3px 0; }
   /* Commands keep their lines (aligned comments, safe to copy) and scroll inside the box. */
   .cmdbox, main section.card.doc pre.cmdbox { white-space: pre; word-break: normal; overflow-x: auto; max-width: 100%; padding-right: 14px; padding-top: 34px; }
   .totop { right: 12px; bottom: 12px; }
+  .doors { grid-template-columns: minmax(0, 1fr); }
 }
 /* Print: the whole guide in one column, both paths of every step with their label, every <details>
    open (guide.js opens them before printing), no buttons, no contents list. */

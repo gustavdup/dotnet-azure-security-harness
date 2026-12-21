@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- Source of harness/setup-guide/index.html, the Setup and usage guide. Edit this file, guide.css,
-     guide.js, harness/azure/setup-questions.json, harness/docs/USING.md, harness/docs/SETUP-GUIDE.md
+     guide.js, harness/azure/setup-questions.json, harness/setup-guide/journey.json, harness/docs/USING.md, harness/docs/SETUP-GUIDE.md
      or harness/docs/CHECKS.md (generated), then run: python3 harness/setup-guide/build.py
      (the page does not name the harness version, so a release bump does not change it) -->
 <html lang="en">
@@ -20,28 +20,48 @@
   <h1>Setup and usage guide</h1>
   <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
   <input type="search" id="nav-filter" placeholder="Filter sections" autocomplete="off" aria-label="Filter the sections of this guide">
+  <div class="whereami" id="whereami" role="status">
+    <div class="progressbar" aria-hidden="true"><span id="journey-fill"></span></div>
+    <p id="journey-text">Set up, step by step: 0 of 0 done</p>
+    <p id="journey-here"></p>
+  </div>
   <h2 class="navgroup">Start here</h2>
   <ol>
-    <li><a href="#welcome" data-nav="welcome">What this guide covers</a></li>
-    <li><a href="#welcome-paths" data-nav="welcome">Pick your path</a></li>
+    <li><a href="#welcome" data-nav="welcome">Welcome: pick a door</a></li>
+  </ol>
+  <h2 class="navgroup">0. Before you start</h2>
+  <ol>
+    <li><a href="#prep" data-nav="prep"><span class="dot">0.1</span>Setup, people, rights and tools</a></li>
+  </ol>
+  <h2 class="navgroup">1. GitHub</h2>
+  <ol>
+{{GITHUB_NAV}}
+  </ol>
+  <h2 class="navgroup">2. Azure</h2>
+  <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
+  <div class="progresstext" id="progress-text">0 of {{STEP_COUNT}} steps done</div>
+  <ol>
+    <li><a href="#start" data-nav="start"><span class="dot">2.0</span>Doctor and your answers</a></li>
+    <li><a href="#answers-file" data-nav="answers-file"><span class="dot">&#8595;</span>Save your answers as setup.env</a></li>
+{{NAV_HTML}}
+    <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
+    <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Status, finish and tidy up</a></li>
+  </ol>
+  <h2 class="navgroup">3. Prove it works</h2>
+  <ol>
+{{PROVE_NAV}}
+  </ol>
+  <h2 class="navgroup">4. Day to day</h2>
+  <ol>
+    <li><a href="#daytoday" data-nav="daytoday"><span class="dot">4</span>Developers and the person on call</a></li>
+  </ol>
+  <h2 class="navgroup">5. Upgrades, more repos, removal</h2>
+  <ol>
+{{DAY_TWO_NAV}}
   </ol>
   <h2 class="navgroup">How to use the harness</h2>
   <ol class="docnav">
 {{USE_NAV}}
-  </ol>
-  <h2 class="navgroup">Azure setup, step by step</h2>
-  <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
-  <div class="progresstext" id="progress-text">0 of {{STEP_COUNT}} steps done</div>
-  <ol>
-    <li><a href="#start" data-nav="start"><span class="dot">0</span>Before you start</a></li>
-    <li><a href="#answers-file" data-nav="answers-file"><span class="dot">&#8595;</span>Save your answers as setup.env</a></li>
-{{NAV_HTML}}
-    <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
-    <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
-  </ol>
-  <h2 class="navgroup">After the install</h2>
-  <ol>
-{{DAY_TWO_NAV}}
   </ol>
   <h2 class="navgroup">Setup guide, full text</h2>
   <ol class="docnav">
@@ -62,58 +82,52 @@
 
 <section class="card" id="welcome">
   <h2>Setup and usage guide</h2>
-  <p class="lead">One guide for everyone who works with the security harness: developers opening pull requests,
-  the person on call, the people who install and upgrade it.</p>
+  <p class="lead">The security harness checks every pull request, watches advisories and the estate, and pages the
+  person on call. Pick a door.</p>
+  <div class="doors">
+    <a class="door" href="#stage-0"><strong>Set it up</strong><span>GitHub first, then Azure, then prove it works. Steps 0 to 3, with progress.</span></a>
+    <a class="door" href="#daytoday"><strong>Use it day to day</strong><span>Pull requests, verdicts, fixing a finding, suppressions, the scheduled jobs.</span></a>
+    <a class="door paged" href="#use-incident-and-page-response-what-to-do-when-paged"><strong>I was paged</strong><span>What to do now, then find the alert code in the routes table.</span></a>
+  </div>
+  <p class="whatsnext" id="welcome-next"></p>
+  <p><strong>Ask Claude:</strong> open a terminal in your clone of the harness repo, run <code>claude</code>, then type
+  <code>/harness-setup</code> to be walked through the setup (GitHub, then Azure), or a question such as
+  <code>/harness-setup how do I add a suppression?</code> for an answer with the section of this page to read.</p>
+  <details class="more" id="welcome-paths"><summary>Other paths, and what is on this page</summary>
   <ul class="plain">
-    <li><strong>How to use the harness:</strong> what happens on a pull request, reading the verdict, fixing a finding,
-      suppressions, the nightly and watch jobs, alerts and pages, the dashboards, every setting, recommended setups,
-      installing and updating, Dependabot, FortiGate, paid GitHub features, troubleshooting and the glossary.
-      Start at <a href="#use-top">How to use the harness</a>.</li>
-    <li><strong>Azure setup, step by step:</strong> fill in your answers, then run each step yourself or let Claude
-      run it with your yes. Start at <a href="#start">Before you start</a>.</li>
-    <li><strong>Setup guide, full text:</strong> every setup step for GitHub and Azure in order, with the reasons.</li>
-    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.
-      Each check links to its <a href="#use-5-response-cards">response card</a>.</li>
-    <li><strong>Operator reference:</strong> the detail behind it all (<code>harness/README.md</code>): suppressions,
-      rollout dates, alert routes, the full response cards.</li>
-  </ul>
-
-  <h3 id="welcome-paths">Pick your path</h3>
-  <ul class="plain">
-    <li><strong>Setting it up for the first time</strong> (GitHub comes first, Azure after):
-      1. <a href="#use-9-recommended-setups">Choose a setup</a> (GitHub only, plus Azure, or full).
-      2. <a href="#setup-0-before-you-start">People, plans and tools</a>.
-      3. <a href="#setup-1-github">GitHub, per product repo</a> (2 to 3 hours).
-      4. <a href="#start">Azure, step by step</a> (2 hours, can be split over people and days).
-      5. <a href="#setup-5-how-to-test-fire-drill">Fire drill</a>.
-      6. <a href="#use-28-hand-over-checklist">Hand-over checklist</a>.</li>
-    <li><strong>Developer, first pull request:</strong> <a href="#use-2-day-to-day-developer-workflow">day-to-day workflow</a>,
-      then the <a href="#use-5-response-cards">response cards</a>.</li>
-    <li><strong>A finding you think is wrong:</strong> <a href="#use-handling-a-false-positive-the-suppression-lifecycle">handling a false positive</a>.</li>
-    <li><strong>Paged right now:</strong> <a href="#use-incident-and-page-response-what-to-do-when-paged">what to do when paged</a>,
-      then find the code in the <a href="#use-alert-routes-reference">alert routes table</a>.</li>
+    <li><strong>A finding you think is wrong:</strong> <a href="#use-handling-a-false-positive-the-suppression-lifecycle">handling a false positive</a>; every check's first step is in the <a href="#use-5-response-cards">response cards</a>.</li>
     <li><strong>Upgrading, another repo, removing:</strong> <a href="#use-11-how-the-harness-updates">how the harness updates</a>,
       <a href="#step-upgrade">upgrade</a>, <a href="#step-add-repo">connect one more repo</a>,
       <a href="#use-21-offboarding-and-teardown">offboarding and teardown</a>.</li>
     <li><strong>Something is broken:</strong> <a href="#use-26-troubleshooting-and-faq">troubleshooting</a>.</li>
+    <li><strong>On this page:</strong> the setup (stages 0 to 5), <a href="#use-top">how to use the harness</a>, the
+      <a href="#setup-top">setup guide's full text</a>, the <a href="#checks-top">checks reference</a> (each check links to its
+      response card) and the <a href="#ref-top">operator reference</a> (<code>harness/README.md</code>). The filter box above
+      the contents finds any section. A developer who has only a product repo clones the harness repo first (read access is enough).</li>
   </ul>
-  <p class="note">The filter box above the contents finds any section, including the smaller headings.</p>
-
-  <h3>Ask Claude</h3>
-  <p>With Claude Code: open a terminal in your clone of the harness repo, run <code>claude</code>, then type
-  <code>/harness-setup</code> to set up Azure step by step, or a question, for example
-  <code>/harness-setup how do I add a suppression?</code>, for an answer from this guide with the section to read.
-  A developer who has only a product repo clones the harness repo first (read access is enough).</p>
   <p class="note">Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
-  <code>harness/docs/CHECKS.md</code> and <code>harness/azure/setup-questions.json</code>; a test fails when this page
-  is out of date or misses a workflow, setting, step, check or rule.</p>
+  <code>harness/docs/CHECKS.md</code>, <code>harness/README.md</code>, <code>harness/setup-guide/journey.json</code> and
+  <code>harness/azure/setup-questions.json</code>; a test fails when this page is out of date or misses a workflow, setting,
+  step, check or rule. Nothing on this page is sent anywhere.</p>
+  </details>
 </section>
 
-{{USE_HTML}}
+{{STAGE_0}}
+
+{{PREP_HTML}}
+
+{{STAGE_1}}
+
+{{GITHUB_HTML}}
+
+{{STAGE_2}}
 
 <section class="card" id="start">
-  <h2><span class="num">0</span> Before you start</h2>
-  <p class="lead">This guide sets up the harness's alerting and dashboards in Azure, one step at a time.
+  <h2><span class="num">2.0</span> Azure: doctor and your answers <span class="badge state" id="state-start">not started</span></h2>
+  <p class="why"><strong>Why:</strong> every Azure step reads its answers from one file, and the doctor finds a missing
+  tool, right or provider before anything is changed. <strong>Do first:</strong> stage 1 (the GitHub part) merged, so the
+  product repo exists with its callers; the Azure rights from 0.1.</p>
+  <p class="lead">This part sets up the harness's alerting and dashboards in Azure, one step at a time.
   Each step says what it does, why, and which rights it needs. For every step you choose a path:</p>
   <ul class="plain">
     <li><strong>I do it myself:</strong> copy the exact commands (or follow the portal steps) and run them in your own terminal.</li>
@@ -128,6 +142,9 @@ gh auth login
 harness/azure/setup.sh doctor</div>
   <p class="note"><code>doctor</code> only reads. It checks the tools, your sign-in, the subscription, the resource
   providers and which steps your account has the rights to run. Fix what it reports before step 1.</p>
+  <div class="okbox"><strong>Success looks like:</strong> doctor ends with no FAIL line and lists the steps your account can run.</div>
+  <div class="failbox"><strong>If it fails:</strong> each FAIL line names the fix (a tool to install, <code>az login</code>, a provider to
+  register, a role to ask for). A step you lack the rights for can be run later by someone who has them.</div>
   <div class="cmdbox"><span class="label">Record your rights now, so you can see later what was added for the setup</span>harness/azure/setup.sh access snapshot</div>
 
   <div class="warnbox" id="pages-note"><strong>Expect pages while you set up.</strong> Alert rule W-4 pages the
@@ -182,12 +199,13 @@ harness/azure/setup.sh doctor</div>
       <li>Leave the storage account empty to keep EST-04 off; set it later and paste the new settings.</li>
     </ul>
   </div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="start"> Doctor is clean and my answers are filled in</label></div>
 </section>
 
 <section class="card" id="answers-file">
   <h2><span class="num">&#8595;</span> Save your answers as setup.env</h2>
   <p class="lead">Every step reads its answers from <code>harness/azure/setup.env</code>. Save the file before step 1.</p>
-  <p>Fill in the fields under <a href="#start">Before you start</a> and in each step card below that you plan to run,
+  <p>Fill in the fields under <a href="#start">Azure: doctor and your answers</a> and in each step card below that you plan to run,
   then download the file. It holds your settings and contact details (no passwords); git ignores it. Claude reads it
   from there when you ask it to set things up.</p>
   <div class="row">
@@ -228,7 +246,7 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 </section>
 
 <section class="card" id="finish">
-  <h2><span class="num">&#10003;</span> Finish and tidy up</h2>
+  <h2><span class="num">2.10</span> Azure: status, finish and tidy up <span class="badge state" id="state-finish">not started</span></h2>
   <p class="note">Changed an answer on the way? <a href="#answers-file">Download setup.env again</a>, and keep a copy
   where the team can get it (<a href="#use-keep-setup-env">keep this file</a>).</p>
 
@@ -258,11 +276,22 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
     <li><code>harness/azure/setup.sh status</code> shows every step you ran as installed, with no drift.</li>
     <li>Sign out: <code>az logout</code>.</li>
   </ul>
+  <div class="row"><label class="check"><input type="checkbox" data-done="finish"> Status is clean, temporary rights removed</label></div>
   <h3>Claude's log</h3>
   <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
 </section>
 
+{{STAGE_3}}
+
+{{PROVE_HTML}}
+
+{{DAYTODAY_HTML}}
+
+{{STAGE_5}}
+
 {{DAY_TWO_HTML}}
+
+{{USE_HTML}}
 
 {{SETUP_DOC_HTML}}
 
@@ -272,6 +301,7 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 </main>
 </div>
 <script type="application/json" id="setup-data">{{DATA_JSON}}</script>
+<script type="application/json" id="journey-data">{{JOURNEY_JSON}}</script>
 <script>{{JS}}</script>
 </body>
 </html>

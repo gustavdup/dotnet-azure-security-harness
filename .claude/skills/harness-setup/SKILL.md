@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: The security harness's Setup and usage guide in Claude Code. Sets up, resumes or finishes the Azure install (alerting, dashboards, Azure and Entra starter kit) one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
+description: The security harness's Setup and usage guide in Claude Code. Walks the whole setup in order (GitHub on the product repo, then the Azure install: alerting, dashboards, Azure and Entra starter kit, then proving it works), resumes or finishes it one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or asks to upgrade the harness in Azure, connect one more repo or remove a part, or types /harness-setup [STEP|all|resume|finish|upgrade|add-repo OWNER/REPO|teardown|QUESTION].
 ---
 
 # Setup and usage guide: harness setup in Azure, and "how do I ..."
@@ -63,7 +63,16 @@ pull request template's line "Setup and usage guide updated (or not needed becau
 
 ## Setup mode
 
-You guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
+The setup is one journey, in this order (the page's stages, `harness/setup-guide/journey.json`):
+0 before you start (`#prep`: setup kind, people, rights, tools), 1 GitHub (`#gh-release` to
+`#gh-uptime`), 2 Azure (`#start`, then each step card `#step-<id>`, then `#finish`), 3 prove it works
+(`#prove-pr`, `#prove-jobs`, `#prove-dash`), 4 day to day (`#daytoday`), 5 upgrades, one more repo,
+removal (`#step-upgrade`, `#step-add-repo`, `#step-teardown`). `/harness-setup` with no argument
+starts at the first stage that is not done; `/harness-setup github` (or a GitHub step id such as
+`gh-callers`) runs stage 1, `/harness-setup azure` (or an Azure step id) stage 2,
+`/harness-setup prove` stage 3.
+
+For stage 2 you guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
 apply a step only after the person says yes to that step in the chat. The local guide,
 `harness/setup-guide/index.html`, shows every step's state live while you work.
 
@@ -108,10 +117,24 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    `open harness/setup-guide/index.html` (macOS) or `xdg-open harness/setup-guide/index.html` (Linux).
    Explain in two sentences what will happen: a read-only check, the answers, then each step with
    its plan and a yes from them.
-   For a first install, ask whether the GitHub part (SETUP-GUIDE part 1: callers, `.harness/`,
-   `repo-baseline`, "Final verdict" required) is done for the repo in `GITHUB_REPO`. If not, say that
-   it comes first, point to `harness/setup-guide/index.html#setup-1-github`, and offer to walk
-   through it in usage mode (you explain, the person runs it).
+   For a first install, ask which setup the person chose (GitHub only, GitHub plus Azure, full;
+   `#prep`) and whether stage 1, GitHub, is done for the product repo. If not, it comes first: run
+   the GitHub part below, then come back to step 2.
+
+   **GitHub part (stage 1).** Read the `github` list of `harness/setup-guide/journey.json`. For each
+   step in order: say its number, title and `why` in plain words, check `needs`, show the `do`
+   commands, and name the page section (`harness/setup-guide/index.html#<id>`). Run read-only
+   commands yourself (`gh release view`, `gh repo view`, `repo-baseline ... plan --resolve`,
+   `repo-baseline ... verify`, `gh secret list --env harness-main`, `git status`). Run a command that
+   changes something (copying the callers into the app clone, `repo-baseline init`,
+   `plan --apply`, `gh pr create`, `gh workflow run`) only after the person's yes in the chat for that
+   step. Never set a secret, never read or type the Teams webhook URL or a token: the person adds
+   `TEAMS_WEBHOOK_URL` and `BASELINE_TOKEN` themselves (browser, or `gh secret set` with their own
+   paste). The webhook (1.4) and UptimeRobot (1.11) are done by people in Teams and UptimeRobot;
+   explain them and wait. Apply the repo rules (1.8) only after the setup pull request (1.7) has
+   merged. After each step compare the outcome with its `success` text; on a failure give its
+   `if_fails` text and the matching section. Record each step with
+   `progress.py step gh-<id> STATE`, so the page shows it.
 2. **Preflight (read only).** Ask the person to sign in if they have not (`az login`, then
    `gh auth login`, in their own terminal). Then run `harness/azure/setup.sh doctor`. It checks the
    tools, the sign-in, the subscription, the resource providers and which steps the account has the
@@ -187,7 +210,35 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
    6. Run the step's `check` command. Report the result in one or two sentences, then
       `progress.py step ID done` (or `failed` with the reason). On no: `progress.py step ID skipped`.
    7. Optional steps (marked `optional`) run only when the person asks or their answers turn them on.
-7. **Upgrade, one more repo, removal** (`/harness-setup upgrade`, `/harness-setup add-repo OWNER/REPO`,
+7. **Optional: Entra read for the nightly check.** The nightly Azure and Entra check (EST-08)
+   reads Entra's diagnostic settings, which needs Reader at `/providers/Microsoft.aadiam`. Only a
+   Global Administrator can grant it, once, after raising their own access. You cannot do this:
+   explain why it helps (without it the check reports "not configured", nothing fails) and point
+   the person to "Let the nightly check read Entra's log settings" in the guide, which has the
+   commands for that administrator, including lowering their access again.
+   When the VPN log source is a FortiGate (`fortigate-syslog`), say that its rows land in the
+   Syslog table; CommonSecurityLog is only used when Microsoft Sentinel is already on the workspace.
+8. **Finish (stage 2).**
+   - Run `harness/azure/setup.sh status`. Add each dashboard link it prints with
+     `progress.py link "TITLE" "URL"` and list the links for the person.
+   - Run `harness/azure/setup.sh access check` (read only). For each role it lists as added since
+     the snapshot, run `progress.py access "ROLE" "SCOPE"` and give the person the removal command
+     for the admin who granted it. Setup never removes a role, and neither do you.
+   - Go through the checklist with the person: `harness/azure/setup.env` is mode 600 and not
+     listed by `git status`; `TEAMS_WEBHOOK_URL` is unset in their shell; `status` shows no
+     federated credential beyond the connected repos and no drift; then they sign out with `az logout`.
+   - Tell the person to keep a copy of `harness/azure/setup.env` where the team can get it (USING.md
+     "Keep this file"): upgrades, another repo and on-call changes need it.
+   - Give a short summary: steps done, steps skipped and why, links, rights to remove, what to do next.
+
+9. **Prove it works (stage 3).** After the GitHub part (and Azure, if chosen), walk the `prove`
+   list of `journey.json` the same way: the drill pull request (closed without merging), the
+   nightly and the watch run by hand, the action group test, then the rows and dashboards. Record
+   each with `progress.py step prove-<id> STATE`. For a GitHub-only setup, come here straight after
+   the GitHub part and skip the Azure parts (the action group test and `prove-dash`). Then point to
+   `#daytoday` for day to day.
+
+10. **Upgrade, one more repo, removal (stage 5)** (`/harness-setup upgrade`, `/harness-setup add-repo OWNER/REPO`,
    `/harness-setup teardown`). `upgrade`, `add-repo OWNER/REPO` and `teardown github|harness|all` are
    entries with `kind` `command` that change Azure; the page has a card for each (`#step-upgrade`,
    `#step-add-repo`, `#step-teardown`). Run each like a step, with `progress.py` left out (they are not
@@ -205,29 +256,11 @@ happened in plain words ("Plan shows 3 dashboards to create"), never a setting v
      for the person. The person types the resource group name in the chat and you pass it as
      `--confirm-group NAME`. Removing a product repo is not a teardown: point to USING.md section 21
      (`#use-21-offboarding-and-teardown`), which starts with the repo's ruleset.
-8. **Optional: Entra read for the nightly check.** The nightly Azure and Entra check (EST-08)
-   reads Entra's diagnostic settings, which needs Reader at `/providers/Microsoft.aadiam`. Only a
-   Global Administrator can grant it, once, after raising their own access. You cannot do this:
-   explain why it helps (without it the check reports "not configured", nothing fails) and point
-   the person to "Let the nightly check read Entra's log settings" in the guide, which has the
-   commands for that administrator, including lowering their access again.
-   When the VPN log source is a FortiGate (`fortigate-syslog`), say that its rows land in the
-   Syslog table; CommonSecurityLog is only used when Microsoft Sentinel is already on the workspace.
-9. **Finish.**
-   - Run `harness/azure/setup.sh status`. Add each dashboard link it prints with
-     `progress.py link "TITLE" "URL"` and list the links for the person.
-   - Run `harness/azure/setup.sh access check` (read only). For each role it lists as added since
-     the snapshot, run `progress.py access "ROLE" "SCOPE"` and give the person the removal command
-     for the admin who granted it. Setup never removes a role, and neither do you.
-   - Go through the checklist with the person: `harness/azure/setup.env` is mode 600 and not
-     listed by `git status`; `TEAMS_WEBHOOK_URL` is unset in their shell; `status` shows no
-     federated credential beyond the connected repos and no drift; then they sign out with `az logout`.
-   - Tell the person to keep a copy of `harness/azure/setup.env` where the team can get it (USING.md
-     "Keep this file"): upgrades, another repo and on-call changes need it.
-   - Give a short summary: steps done, steps skipped and why, links, rights to remove, what to do next.
 
 ## Commands you may run without asking
 
 Read only: `harness/azure/setup.sh doctor`, `status`, `plan STEP`, `access snapshot`,
-`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`.
+`access check`, `harness/setup-guide/progress.py` (any subcommand), `git status`, `az account show`,
+`gh auth status`, `gh release view`, `gh repo view`, `gh secret list` (names only), `gh run list`,
+`repo-baseline ... plan --resolve` (without `--apply`) and `repo-baseline ... verify`.
 Everything else that changes Azure or GitHub needs the per-step yes above.
