@@ -14,6 +14,12 @@ GRAFANA = AZURE / "dashboards"
 spec = importlib.util.spec_from_file_location("build_dashboard", GRAFANA / "build_dashboard.py")
 B = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(B)
+_dspec = importlib.util.spec_from_file_location("dashboard_definition", AZURE / "lib" / "dashboard_definition.py")
+DD = importlib.util.module_from_spec(_dspec)
+_dspec.loader.exec_module(DD)
+NAMES = {k: f"security-harness-{k}" for k in DD.KEYS}
+DEF_ARGS = {"tenant": "tenant-x", "subscription": "sub-x",
+            "resource_group": "group-x", "workspace": "log-x1", "names": NAMES}
 
 FILES = {k: GRAFANA / d["file"] for k, d in B.DASHBOARDS.items()}
 DASHES = {k: json.loads(f.read_text(encoding="utf-8")) for k, f in FILES.items()}
@@ -157,17 +163,67 @@ def test_header_links_to_the_other_three(key):
     assert nav["type"] == "text" and all(B.link_marker(k) in nav["options"]["content"] for k in B.DASHBOARDS if k != key)
 
 
-def test_github_dashboards_bicep_replaces_all_four_markers():
-    """G2 (github/dashboards.bicep): the three GitHub dashboards link to each other and to Azure and
-    Entra, so the template replaces all four markers, and no old 3.3.1 marker replace is left."""
+def test_github_dashboards_get_their_definitions_with_every_marker_replaced():
+    """3.4.0 (G10): Azure refuses a string over 131072 characters made by a template function, and
+    Harness health is longer, so lib/dashboard_definition.py replaces the markers and
+    github/dashboards.bicep passes each definition straight to serializedData."""
     bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
-    for k in B.DASHBOARDS:
-        assert f"'{B.link_marker(k)}'" in bicep, k
-    for old in ("'https://portal.azure.com/#harness-dashboard-action'", "'https://portal.azure.com/#harness-dashboard-activity'"):
-        assert old not in bicep, old
     for k in GITHUB:
-        assert f"loadJsonContent('../dashboards/{B.DASHBOARDS[k]['file']}')" in bicep, k
-    assert B.ESTATE_REPO_MARKER in bicep
+        p = {"action-needed": "actionNeededJson", "health": "healthJson", "prs-actions": "prsActionsJson"}[k]
+        assert f"param {p} string" in bicep and f"serializedData: {p}\n" in bicep, k
+    code = "\n".join(line.split("//", 1)[0] for line in bicep.splitlines())
+    for fn in ("loadJsonContent(", "loadTextContent(", "replace(", "string("):
+        assert fn not in code, fn
+    assert DD.KEYS == tuple(B.DASHBOARDS) and all(DD.link_marker(k) == B.link_marker(k) for k in B.DASHBOARDS)
+    assert (DD.DAILY_WATCH_MARKER, DD.ESTATE_REPO_MARKER) == ("'harness-daily-watch-repos'", B.ESTATE_REPO_MARKER)
+    for k in GITHUB:
+        out = DD.definition(DASHES[k], daily_watch=["Owner/Daily"], estate_repo="Owner/Harness", **DEF_ARGS)
+        for marker in (B.DEFAULT_TENANT, B.DEFAULT_SUBSCRIPTION, B.DEFAULT_WORKSPACE, "#harness-dashboard-",
+                       "harness-daily-watch-repos", "harness-estate-repo"):
+            assert marker not in out, (k, marker)
+        assert json.loads(out)["title"] == DASHES[k]["title"]
+        for other in B.DASHBOARDS:
+            if other != k:
+                assert (f"https://portal.azure.com/#@{DEF_ARGS['tenant']}/resource/subscriptions/{DEF_ARGS['subscription']}"
+                        f"/resourceGroups/group-x/providers/Microsoft.Dashboard/dashboards/security-harness-{other}") in out, (k, other)
+    health = DD.definition(DASHES["health"], daily_watch=["Owner/Daily", "o/b"], estate_repo="Owner/Harness", **DEF_ARGS)
+    assert health.count("dynamic(['Owner/Daily','o/b'])") == 3 and "'owner/harness'" in health
+    assert ("/subscriptions/sub-x/resourceGroups/group-x/providers/"
+            "Microsoft.OperationalInsights/workspaces/log-x1") in health
+    empty = DD.definition(DASHES["health"], **DEF_ARGS)
+    assert "dynamic([])" in empty and "'harness-" not in empty
+
+
+def test_dashboard_definition_refuses_a_quote_in_a_repo_and_a_missing_name():
+    with pytest.raises(ValueError):
+        DD.definition(DASHES["health"], daily_watch=["o/a'"], **DEF_ARGS)
+    with pytest.raises(ValueError):
+        DD.definition(DASHES["health"], **{**DEF_ARGS, "names": {"health": "x"}})
+
+
+def test_dashboard_definition_cli_writes_a_private_file(tmp_path):
+    import subprocess
+    import sys
+    out = tmp_path / "health.json"
+    args = [sys.executable, "-I", str(AZURE / "lib" / "dashboard_definition.py"), str(out), str(FILES["health"]),
+            "--tenant", DEF_ARGS["tenant"], "--subscription", DEF_ARGS["subscription"], "--resource-group", "group-x",
+            "--workspace", "log-x1", "--daily-watch", "o/a,o/b", "--estate-repo", "o/h"]
+    args += [x for k in DD.KEYS for x in ("--name", f"{k}={NAMES[k]}")]
+    p = subprocess.run(args, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert (out.stat().st_mode & 0o777) == 0o600
+    assert out.read_text() == DD.definition(json.loads(FILES["health"].read_text()), daily_watch=["o/a", "o/b"],
+                                            estate_repo="o/h", **DEF_ARGS)
+
+
+def test_azure_entra_stays_under_the_template_string_limit():
+    """estate/dashboard.bicep still replaces its markers with replace(): the result must stay under
+    the 131072 characters Azure allows a template function, with room for the replacements (a
+    workspace id and portal URLs of up to 250 characters) and 5000 characters to spare."""
+    compact = json.dumps(DASHES["azure-entra"], separators=(",", ":"), ensure_ascii=False)
+    markers = sum(compact.count(m) for m in (B.DEFAULT_TENANT, B.DEFAULT_SUBSCRIPTION, B.DEFAULT_WORKSPACE,
+                                              *map(B.link_marker, B.DASHBOARDS)))
+    assert len(compact) + 250 * markers + 5000 < DD.ARM_STRING_LIMIT, (len(compact), markers)
 
 
 def test_estate_dashboard_bicep_loads_azure_entra_and_replaces_the_markers():
@@ -256,8 +312,8 @@ def test_state_defaults_to_open_and_time_range_is_set():
 
 
 def test_no_hard_coded_workspace_or_subscription():
-    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
-    assert B.DEFAULT_SUBSCRIPTION in bicep and B.DEFAULT_WORKSPACE in bicep
+    lib = (AZURE / "lib" / "dashboard_definition.py").read_text(encoding="utf-8")
+    assert B.DEFAULT_SUBSCRIPTION in lib and B.DEFAULT_WORKSPACE in lib
     for f in FILES.values():
         text = f.read_text(encoding="utf-8")
         assert not re.search(r"/subscriptions/[0-9a-f]{8}", text, re.I)
@@ -614,8 +670,8 @@ def test_no_link_is_left_to_verify_and_portal_links_carry_tenant_and_subscriptio
     for const in ("AZURE_RESOURCE", "ALERTS_URL", "ACTIVITY_LOG_URL", "ENTRA_AUDIT_URL", "ALERT_HISTORY_URL"):
         assert getattr(B, const).startswith(f"https://portal.azure.com/#@{B.DEFAULT_TENANT}/"), const
     assert "$sub" in B.ALERTS_URL and "$sub" in B.ACTIVITY_LOG_URL
-    bicep = (AZURE / "github" / "dashboards.bicep").read_text(encoding="utf-8")
-    assert "'harness-default-tenant', tenantId" in bicep and bicep.count("'harness-default-tenant'") == 3
+    out = DD.definition(DASHES["action-needed"], **DEF_ARGS)
+    assert B.DEFAULT_TENANT not in out and f"https://portal.azure.com/#@{DEF_ARGS['tenant']}/" in out
     # an alert row links to its own alert (the alert id), a rule row to its rule
     arg = by_title(AZ_ENTRA, "Azure alerts per rule (30 days)")
     q = arg["targets"][0]["azureResourceGraph"]["query"]

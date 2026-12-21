@@ -169,9 +169,15 @@ def test_github_dashboards_deploys_the_three_named_dashboards(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
     assert deployments(calls) == ["harness-github-dashboards", "harness-github-dashboards-drift"]
     pr = params(calls, "harness-github-dashboards")
-    assert (pr["actionNeededDashboardName"], pr["healthDashboardName"], pr["prsActionsDashboardName"], pr["azureEntraDashboardName"]) == (
-        "security-harness-action-needed", "security-harness-health", "security-harness-prs-actions", "security-harness-azure-entra")
-    assert pr["tags"]["harness-part"] == "github" and pr["estateRepo"] == ""
+    assert (pr["actionNeededDashboardName"], pr["healthDashboardName"], pr["prsActionsDashboardName"]) == (
+        "security-harness-action-needed", "security-harness-health", "security-harness-prs-actions")
+    assert pr["tags"]["harness-part"] == "github"
+    # 3.4.0 (G10): the definitions come with their markers replaced (lib/dashboard_definition.py)
+    for key in ("actionNeededJson", "healthJson", "prsActionsJson"):
+        assert "harness-default-" not in pr[key] and "#harness-dashboard-" not in pr[key], key
+        assert "/resourceGroups/" in pr[key], key
+    assert "Microsoft.Dashboard/dashboards/security-harness-azure-entra" in pr["healthJson"]
+    assert "dynamic([])" in pr["healthJson"]   # no ESTATE_REPO: no estate job is expected
     assert not [c for c in calls if c["argv"][:2] == ["provider", "register"]], "registered already: not registered again"
     assert "Action needed:" in p.stdout and "security-harness-prs-actions" in p.stdout
     assert "pages the on-call owner" not in p.stdout   # dashboards are not watched by W-4
@@ -295,18 +301,25 @@ def test_rules_use_the_340_workflow_keys():
 
 
 def test_dashboard_markers_are_the_340_names_and_none_is_a_prefix_of_another():
-    text = (AZURE / "github" / "dashboards.bicep").read_text()
-    markers = sorted(set(re.findall(r"https://portal\.azure\.com/#harness-dashboard-([a-z-]+)'", text)))
+    # 3.4.0 (G10): lib/dashboard_definition.py replaces the markers (Azure refuses a template string
+    # over 131072 characters, and Harness health is longer); github/dashboards.bicep takes the result.
+    text = (AZURE / "lib" / "dashboard_definition.py").read_text()
+    markers = sorted(re.findall(r'"([a-z-]+)"', re.search(r"^KEYS = \((.*)\)$", text, re.M).group(1)))
     assert markers == ["action-needed", "azure-entra", "health", "prs-actions"]
+    assert 'f"{PORTAL}/#harness-dashboard-{key}"' in text
     for a in markers:
         for b in markers:
             assert a == b or not b.startswith(a), (a, b)
+    bicep = (AZURE / "github" / "dashboards.bicep").read_text()
     for old in ("dashboardName string", "activityDashboardName", "#harness-dashboard-activity", "#harness-dashboard-action'"):
-        assert old not in text.replace("DashboardName string", ""), old
-    assert "var estateRepoMarker = '\\'harness-estate-repo\\''" in text and "toLower(estateRepo)" in text
+        assert old not in bicep.replace("DashboardName string", ""), old
+    assert "ESTATE_REPO_MARKER = \"'harness-estate-repo'\"" in text and "estate_repo.lower()" in text
+    step = (AZURE / "steps" / "github-dashboards.sh").read_text()
+    assert '"$HERE/dashboards/$key.json"' in step
     for d in QUESTIONS["dashboards"]:
         if d["part"] == "github":
-            assert f"../dashboards/{Path(d['file']).name}" in text
+            assert Path(d["file"]).name == f"{d['key']}.json"
+            assert f"{d['key']}:" in step
 
 
 @pytest.mark.skipif(shutil.which("az") is None, reason="needs az with Bicep")

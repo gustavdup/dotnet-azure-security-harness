@@ -28,12 +28,27 @@ step_github_dashboards_plan() {
 }
 
 github_dashboards_params() {  # writes the parameters file for dashboards.bicep, prints its path
+  # The dashboard JSONs go in with their markers replaced here (lib/dashboard_definition.py): Azure
+  # refuses a string over 131072 characters made in the template, and Harness health is longer.
   local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
   local tags; tags="$(tags_json github)" || exit 1
-  python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" \
+  local tenant; tenant="$(get TENANT_ID)"
+  [ -n "$tenant" ] || tenant="$(az account show $(S) --query tenantId -o tsv)" || exit 1
+  local key param out args=""
+  for key in action-needed:actionNeededJson health:healthJson prs-actions:prsActionsJson; do
+    param="${key#*:}"; key="${key%%:*}"
+    out="$(mktemp)"; TMPFILES="$TMPFILES $out"
+    python3 -I "$HERE/lib/dashboard_definition.py" "$out" "$HERE/dashboards/$key.json" --tenant "$tenant" \
+      --subscription "$SUB" --resource-group "$RG" --workspace "$WS" \
+      --name "action-needed=$DASH_ACTION_NEEDED" --name "health=$DASH_HEALTH" \
+      --name "prs-actions=$DASH_PRS_ACTIONS" --name "azure-entra=$DASH_AZURE_ENTRA" \
+      --daily-watch "$(get DAILY_WATCH_REPOS)" --estate-repo "$(get ESTATE_REPO)" || exit 1
+    args="$args $param:file=$out"
+  done
+  # shellcheck disable=SC2086  # args: three NAME:file=PATH words, mktemp paths without spaces
+  python3 -I "$HERE/lib/deploy_params.py" "$f" "location=$LOC" \
     "actionNeededDashboardName=$DASH_ACTION_NEEDED" "healthDashboardName=$DASH_HEALTH" \
-    "prsActionsDashboardName=$DASH_PRS_ACTIONS" "azureEntraDashboardName=$DASH_AZURE_ENTRA" \
-    "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" "estateRepo=$(get ESTATE_REPO)" "tags:json=$tags"
+    "prsActionsDashboardName=$DASH_PRS_ACTIONS" $args "tags:json=$tags"
   printf '%s' "$f"
 }
 
