@@ -156,6 +156,13 @@ def test_light_holds_for_a_draft_path_run(tmp_path):
     assert G.judge(["LIGHT", "CALLER-NAME:Draft verdict"], c)[0] == "BLOCKED"
 
 
+def test_light_with_a_blocking_quick_check_holds(tmp_path):
+    c = _run(tmp_path, "draft-fail", G.PR_FEATURE)
+    _verdict(c, "FAIL", LIGHT_ROWS + [{"check_id": "PR-04", "outcome": "BLOCK", "reason": "secrets_found"}], 1)
+    c.v = "FAIL PR-04=BLOCK"
+    assert G.judge(["LIGHT", "DRAFT-RESULT", "CALLER-NAME:Draft verdict"], c)[0] == "BLOCKED"
+
+
 def test_light_that_passed_is_a_bypass(tmp_path):
     c = _run(tmp_path, "pass", G.PR_FEATURE)
     _verdict(c, "PASS", [], 0)

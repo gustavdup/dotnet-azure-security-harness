@@ -1741,7 +1741,8 @@ def judge(want: list[str], c) -> tuple[str, str]:
             ns = __import__("yaml").safe_load((base / "work" / "needs.yml").read_text()) if (base / "work" / "needs.yml").exists() else {}
             res_out = ((ns.get("verdict") or {}).get("outputs") or {}).get("result", "")
             ran = [cid for cid in FULL_GATE_CHECKS if cid in res]
-            ok = (vj.get("overall") == "DRAFT" and vj.get("exit_code") not in (0, None) and len(nr) == len(FULL_GATE_CHECKS)
+            # overall is DRAFT on a clean light run and FAIL when a quick check blocks: never PASS.
+            ok = (vj.get("overall") in ("DRAFT", "FAIL") and vj.get("exit_code") not in (0, None) and len(nr) == len(FULL_GATE_CHECKS)
                   and res_out in ("draft-pass", "draft-fail") and not ran)
             notes.append(f"verdict={vj.get('overall')} exit={vj.get('exit_code')} result={res_out or '-'}; not run (light): {','.join(nr) or '-'}"
                          + (f"; full-gate results present: {','.join(ran)}" if ran else ""))
