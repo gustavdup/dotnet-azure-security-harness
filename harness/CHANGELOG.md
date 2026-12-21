@@ -505,6 +505,11 @@ pull request), then these.
   8.30.1 and .NET SDK 10.0.406 as fixed values, so a Dependabot scanner bump failed the self-test. The
   tests now read the pinned versions from the Dockerfiles and `global.json` and build the newer
   releases from them.
+- **Semgrep 1.189.0 scans raw string literals.** A SQL injection in a `$$` raw interpolated string
+  is now found (PR-02-HX FAIL `new_findings`, blocks) where 1.188.0 reported the file not scanned
+  (ERROR `semgrep_file_not_scanned`). The plants `sqli-in-raw-dollar-string` and
+  `sqli-in-unparsed-span` accept either outcome, as long as PR-02-HX does not pass and the pull
+  request is blocked.
 - **T2 plants no longer depend on the run date or hour.** `y-checkov-first-baseline-ok` and
   `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
   plant is judged by the verdict's own clock.
