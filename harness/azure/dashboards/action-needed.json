@@ -5206,7 +5206,7 @@
    },
    "options": {
     "mode": "markdown",
-    "content": "Azure alerts, Entra and control-plane changes, the log exports and VPN sign-ins are on the **[Azure and Entra](https://portal.azure.com/#harness-dashboard-azure-entra)** dashboard (the Azure and Entra part, installed by `harness/azure/setup.sh estate-dashboard`; without it the link opens the portal home page). Acknowledge an Azure page in **Azure Monitor > Alerts** (Change state) or the Azure mobile app."
+    "content": "Azure alerts, Entra and control-plane changes, the log exports and VPN sign-ins are on the **[Azure and Entra](https://portal.azure.com/#harness-dashboard-azure-entra)** dashboard (the Azure and Entra part, installed by `harness/azure/setup.sh estate-dashboard`; when that part is not installed the link has nothing to open: run that step). Acknowledge an Azure page in **Azure Monitor > Alerts** (Change state) or the Azure mobile app."
    }
   },
   {

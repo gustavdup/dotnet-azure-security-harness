@@ -730,6 +730,8 @@ def test_log_export_panels_read_est08_and_the_log_tables_themselves():
     newest = _q(by_title(AZ_ENTRA, "Log tables: newest row"))
     # a table that is not in the workspace (its export never set up) must not fail the panel
     assert "union isfuzzy=true" in newest
+    # a fuzzy union with no table that resolves still fails: an empty typed leg always does
+    assert f"union isfuzzy=true\n    {B.LOG_EMPTY}," in newest and B.LOG_EMPTY == "(datatable(Last: datetime, Table: string) [])"
     for table, _, hours in B.LOG_TABLES:
         assert f'({table} | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated) | extend Table = "{table}")' in newest
     assert {t for t, _, h in B.LOG_TABLES if h == 48} == {"AuditLogs", "AzureActivity"}
@@ -790,3 +792,13 @@ def test_azure_and_entra_is_part_estate_and_reads_no_repo_variable():
     assert B.DASHBOARDS["azure-entra"]["step"] == "estate-dashboard"
     assert "$repository" not in json.dumps(AZ_ENTRA) and "$workflow" not in json.dumps(AZ_ENTRA)
     assert AZ_ENTRA["description"].startswith("Azure and Entra: ")
+
+
+def test_harness_health_lists_who_last_changed_the_harness_resources():
+    """D9 (G2's spec): a Resource Graph table of the core and GitHub parts' resources and their last change."""
+    p = by_title(HEALTH, "Harness resources: last change")
+    q = _q(p)
+    assert q.startswith("resources\n") and 'tostring(tags["harness-part"]) in ("core", "github")' in q
+    assert "systemData.lastModifiedBy" in q and "systemData.lastModifiedAt" in q and "estate" not in q
+    assert p["targets"][0]["subscriptions"] == ["$sub"]
+    assert "--overwrite-drift" in p["description"]

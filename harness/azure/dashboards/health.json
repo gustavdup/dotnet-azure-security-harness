@@ -5682,24 +5682,405 @@
   },
   {
    "id": 20,
+   "type": "table",
+   "title": "Harness resources: last change",
+   "description": "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the resource.",
+   "datasource": {
+    "type": "grafana-azure-monitor-datasource",
+    "uid": "${ds}"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 86,
+    "w": 24,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-azure-monitor-datasource",
+      "uid": "${ds}"
+     },
+     "queryType": "Azure Resource Graph",
+     "subscriptions": [
+      "$sub"
+     ],
+     "azureResourceGraph": {
+      "query": "resources\n| where tags[\"workload\"] == \"security-harness\" and tostring(tags[\"harness-part\"]) in (\"core\", \"github\")\n| project Name = name, Type = type, Part = tostring(tags[\"harness-part\"]), [\"Resource group\"] = resourceGroup,\n    [\"Changed by\"] = tostring(systemData.lastModifiedBy), [\"Changed at\"] = todatetime(systemData.lastModifiedAt),\n    link_resource = strcat(\"https://portal.azure.com/#@harness-default-tenant/resource\", id)\n| order by [\"Changed at\"] desc",
+      "resultFormat": "table"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "PASS": {
+         "color": "green",
+         "index": 0
+        },
+        "OK": {
+         "color": "green",
+         "index": 1
+        },
+        "FAIL": {
+         "color": "red",
+         "index": 2
+        },
+        "BLOCK": {
+         "color": "red",
+         "index": 3
+        },
+        "LATE": {
+         "color": "red",
+         "index": 4
+        },
+        "CONFIG_ERROR": {
+         "color": "red",
+         "index": 5
+        },
+        "ERROR": {
+         "color": "orange",
+         "index": 6
+        },
+        "WARN": {
+         "color": "yellow",
+         "index": 7
+        },
+        "BEHIND": {
+         "color": "blue",
+         "index": 8
+        },
+        "NOT_CONFIGURED": {
+         "color": "text",
+         "index": 9
+        },
+        "NOT_TRACKED": {
+         "color": "text",
+         "index": 10
+        },
+        "Open": {
+         "color": "red",
+         "index": 11
+        },
+        "New": {
+         "color": "red",
+         "index": 12
+        },
+        "Acknowledged": {
+         "color": "orange",
+         "index": 13
+        },
+        "Resolved": {
+         "color": "green",
+         "index": 14
+        },
+        "Closed": {
+         "color": "green",
+         "index": 15
+        },
+        "critical": {
+         "color": "dark-red",
+         "index": 16
+        },
+        "high": {
+         "color": "red",
+         "index": 17
+        },
+        "medium": {
+         "color": "orange",
+         "index": 18
+        },
+        "low": {
+         "color": "blue",
+         "index": 19
+        },
+        "Sev0": {
+         "color": "red",
+         "index": 20
+        },
+        "Sev1": {
+         "color": "orange",
+         "index": 21
+        },
+        "Sev2": {
+         "color": "yellow",
+         "index": 22
+        },
+        "Sev3": {
+         "color": "blue",
+         "index": 23
+        },
+        "Sev4": {
+         "color": "text",
+         "index": 24
+        },
+        "sent": {
+         "color": "green",
+         "index": 25
+        },
+        "failed": {
+         "color": "red",
+         "index": 26
+        },
+        "pending": {
+         "color": "orange",
+         "index": 27
+        },
+        "skipped": {
+         "color": "text",
+         "index": 28
+        },
+        "cancelled": {
+         "color": "text",
+         "index": 29
+        },
+        "MISSING": {
+         "color": "orange",
+         "index": 30
+        },
+        "UNKNOWN": {
+         "color": "orange",
+         "index": 31
+        },
+        "DRAFT": {
+         "color": "blue",
+         "index": 32
+        },
+        "RUNNING": {
+         "color": "text",
+         "index": 33
+        },
+        "NONE": {
+         "color": "text",
+         "index": 34
+        },
+        "CANCELLED": {
+         "color": "text",
+         "index": 35
+        },
+        "SKIPPED": {
+         "color": "text",
+         "index": 36
+        },
+        "NOT_RUN": {
+         "color": "text",
+         "index": 37
+        },
+        "OVERDUE": {
+         "color": "red",
+         "index": 38
+        },
+        "APPROVED": {
+         "color": "green",
+         "index": 39
+        },
+        "CHANGES_REQUESTED": {
+         "color": "red",
+         "index": 40
+        },
+        "REVIEW_REQUIRED": {
+         "color": "yellow",
+         "index": 41
+        },
+        "success": {
+         "color": "green",
+         "index": 42
+        },
+        "failure": {
+         "color": "red",
+         "index": 43
+        },
+        "Enabled": {
+         "color": "green",
+         "index": 44
+        },
+        "Disabled": {
+         "color": "red",
+         "index": 45
+        },
+        "interrupted": {
+         "color": "orange",
+         "index": 46
+        },
+        "info": {
+         "color": "text",
+         "index": 47
+        },
+        "Pending": {
+         "color": "orange",
+         "index": 48
+        },
+        "Accepted": {
+         "color": "green",
+         "index": 49
+        },
+        "Baseline": {
+         "color": "text",
+         "index": 50
+        },
+        "BLOCKED": {
+         "color": "red",
+         "index": 51
+        },
+        "PASS with warnings": {
+         "color": "yellow",
+         "index": 52
+        },
+        "BASELINE": {
+         "color": "blue",
+         "index": 53,
+         "text": "baseline recorded"
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "transparent"
+     },
+     "custom": {
+      "align": "auto",
+      "filterable": true,
+      "inspect": true,
+      "cellOptions": {
+       "type": "auto"
+      }
+     },
+     "noValue": "No resource tagged harness-part core or github: run harness/azure/setup.sh"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/.*/"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Status|State|Verdict|Freshness|Latest result|Severity|Heartbeat outcome|Outcome|Overdue|Verdict on head|Review|Gate)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 130
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Advisories|Alert|Title|What to do|Sent to|Detail|Failed gates|Note|Covers|Rule|Operation|Error|Check|Source|Country|User|Address)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto",
+         "wrapText": true
+        }
+       },
+       {
+        "id": "custom.minWidth",
+        "value": 220
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^(Id|Component|Repository|Workflow|Advisory|Alert id|Check id)$/"
+      },
+      "properties": [
+       {
+        "id": "custom.minWidth",
+        "value": 170
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^link_/"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Resource",
+          "url": "${__data.fields.link_resource}",
+          "targetBlank": true
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "sum"
+     ],
+     "countRows": false,
+     "enablePagination": true
+    }
+   },
+   "links": []
+  },
+  {
+   "id": 21,
    "type": "row",
    "title": "Versions and updates",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 86,
+    "y": 94,
     "w": 24,
     "h": 1
    },
    "panels": []
   },
   {
-   "id": 21,
+   "id": 22,
    "type": "text",
    "title": "About versions",
    "gridPos": {
     "x": 0,
-    "y": 87,
+    "y": 95,
     "w": 24,
     "h": 3
    },
@@ -5709,7 +6090,7 @@
    }
   },
   {
-   "id": 22,
+   "id": 23,
    "type": "table",
    "title": "Harness version and update health",
    "description": "Click Harness version for the changelog, the counts for open Dependabot pull requests, Update jobs ran for the nightly run.",
@@ -5719,7 +6100,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 90,
+    "y": 98,
     "w": 24,
     "h": 6
    },
@@ -6145,7 +6526,7 @@
    "links": []
   },
   {
-   "id": 23,
+   "id": 24,
    "type": "table",
    "title": "Update jobs (Dependabot must run every week)",
    "description": "Click Update job or Open PRs for its open Dependabot pull requests, Auto-merge for updates.yml.",
@@ -6155,7 +6536,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 96,
+    "y": 104,
     "w": 24,
     "h": 9
    },
@@ -6569,7 +6950,7 @@
    "links": []
   },
   {
-   "id": 24,
+   "id": 25,
    "type": "table",
    "title": "Pinned components (everything the harness runs, from harness/versions.yml)",
    "description": "Show variable: Needs attention (default) or All. Click Component or Latest for its releases, Pending PR for the pull request, Pinned for harness/versions.yml.",
@@ -6579,7 +6960,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 105,
+    "y": 113,
     "w": 24,
     "h": 14
    },
@@ -7005,24 +7386,24 @@
    "links": []
   },
   {
-   "id": 25,
+   "id": 26,
    "type": "row",
    "title": "What the words mean",
    "collapsed": true,
    "gridPos": {
     "x": 0,
-    "y": 119,
+    "y": 127,
     "w": 24,
     "h": 1
    },
    "panels": [
     {
-     "id": 26,
+     "id": 27,
      "type": "text",
      "title": "Glossary",
      "gridPos": {
       "x": 0,
-      "y": 120,
+      "y": 128,
       "w": 24,
       "h": 18
      },

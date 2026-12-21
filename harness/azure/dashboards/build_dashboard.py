@@ -1058,6 +1058,19 @@ HEALTH = [
     alerts_table("Harness alerts (the harness's own checks)", True, pos(0, 59, 24, 7),
                  "Alerts from the internal checks (self-test, workflow lint, advisory watch heartbeat, versions and "
                  "updates), last 7 days. State: the State variable (default Open)."),
+    # D9 (3.4.0, G2's spec): who last changed each resource of the core and GitHub parts. The exact
+    # drift check is setup.sh's plan (deployment records harness-<step>-drift); this shows who touched what.
+    table("Harness resources: last change", f"""resources
+| where tags["workload"] == "security-harness" and tostring(tags["harness-part"]) in ("core", "github")
+| project Name = name, Type = type, Part = tostring(tags["harness-part"]), ["Resource group"] = resourceGroup,
+    ["Changed by"] = tostring(systemData.lastModifiedBy), ["Changed at"] = todatetime(systemData.lastModifiedAt),
+    link_resource = strcat("{AZURE_RESOURCE}", id)
+| order by ["Changed at"] desc""", pos(0, 66, 24, 8),
+          "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub "
+          "parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: "
+          "the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the "
+          "resource.", arg=True, links={"Name": ("link_resource", "Resource")},
+          no_value="No resource tagged harness-part core or github: run harness/azure/setup.sh"),
 ]
 
 # ---------------------------------------------------------------------------------------------- Activity
@@ -1250,7 +1263,8 @@ HARNESS_ALERTS = """alertsmanagementresources
 
 AZURE_ENTRA_LINK = (f"Azure alerts, Entra and control-plane changes, the log exports and VPN sign-ins are on the "
                     f"**[Azure and Entra]({link_marker('azure-entra')})** dashboard (the Azure and Entra part, installed "
-                    "by `harness/azure/setup.sh estate-dashboard`; without it the link opens the portal home page). "
+                    "by `harness/azure/setup.sh estate-dashboard`; when that part is not installed the link has nothing to "
+                    "open: run that step). "
                     "Acknowledge an Azure page in **Azure Monitor > Alerts** (Change state) or the Azure mobile app.")
 
 
@@ -1280,11 +1294,14 @@ _LOG_ROWS = ",\n    ".join(f'"{t}", "{d}", {h}' for t, d, h in LOG_TABLES)
 _LOG_UNION = ",\n    ".join(f'({t} | where TimeGenerated > ago(30d) | summarize Last = max(TimeGenerated) | extend Table = "{t}")'
                             for t, _, _ in LOG_TABLES)
 # union isfuzzy=true: a table that is not in the workspace (its export never set up) adds no row
-# instead of failing the query.
+# instead of failing the query. The empty typed leg always resolves, so the union runs (and has the
+# columns Last and Table) even when none of the tables exists.
+LOG_EMPTY = "(datatable(Last: datetime, Table: string) [])"
 LOG_NEWEST = f"""let tables = datatable(Table: string, Log: string, SilentHours: int) [
     {_LOG_ROWS}
 ];
 let newest = union isfuzzy=true
+    {LOG_EMPTY},
     {_LOG_UNION};
 tables
 | join kind=leftouter newest on Table
