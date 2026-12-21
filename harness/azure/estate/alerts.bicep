@@ -1,16 +1,22 @@
-// Azure alert rules (harness/azure/estate): Azure-native, near-real-time alerting on identity and control-plane changes.
-// Standalone package. GitHub Actions never deploys or runs it, and GitHub holds no identity
-// that can read the directory (see harness/docs/BUILD-NOTES.md, "Why identity monitoring left the nightly").
+// Azure and Entra starter alert rules (harness/azure/estate, part estate): near-real-time alerting on
+// identity and control-plane changes. Deployed ONCE by `harness/azure/setup.sh estate-alerts`
+// (deployment harness-estate-alerts); after that the rules are the team's. A harness upgrade never
+// redeploys this file. GitHub Actions never deploys or runs it, and GitHub holds no identity that
+// can read the directory (see harness/docs/BUILD-NOTES.md, "Why identity monitoring left the nightly").
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
-//   - action groups for page, page backup and notify (names: parameters below);
-//   - scheduled query rules (every evaluationFrequencyMinutes, default 5) on AuditLogs and AzureActivity;
-//   - optional: the Teams Logic App (common alert schema -> Adaptive Card);
-//   - optional: the escalation Logic App (15 minutes unacknowledged -> backup);
+//   - scheduled query rules (every evaluationFrequencyMinutes) on AuditLogs (W-1, W-2, N-4, N-8) and
+//     AzureActivity (W-3, N-5, N-6), each to the page or the notify action group;
+//   - W-4c, an Activity Log alert (free) on a write or delete of the subscription export to this
+//     workspace (activityExportName), to the page group;
+//   - on request only (onlyRules): W-4b and W-4c silent, the 48-hour source-silent rules;
 //   - optional: App Insights standard tests for production up (W-5) and exposure URLs (N-3).
-// Separate files deploy the diagnostic settings that feed the workspace:
-//   - activity-log.bicep   (subscription scope)
+// It creates no action group: the three groups (part core, harness/azure/notify/notify.bicep, step
+// notify) are referenced by name, so the team's rules and the harness's share one paging path.
+// Separate files deploy the exports that feed the workspace (step estate-logs):
+//   - activity-log.bicep      (subscription scope)
 //   - entra-diagnostics.bicep (tenant scope; AuditLogs work on Entra ID Free, SignInLogs need P1)
+// The team adds its own rules from team-rule.example.bicep (README.md, "Adding your own rule").
 //
 // Build only here: az bicep build -f harness/azure/estate/alerts.bicep
 
@@ -19,49 +25,8 @@ targetScope = 'resourceGroup'
 @description('Existing Log Analytics workspace that receives AuditLogs and AzureActivity.')
 param workspaceName string
 
+@description('Region of the scheduled query rules. Defaults to the resource group region.')
 param location string = resourceGroup().location
-
-// ---- receivers --------------------------------------------------------------------------------
-
-@description('People paged for the wake-up list: [{ name, countryCode, phoneNumber }]. countryCode without +, e.g. "1" (your country code).')
-param pageSmsReceivers array = []
-
-@description('Voice call receivers for the wake-up list: [{ name, countryCode, phoneNumber }].')
-param pageVoiceReceivers array = []
-
-@description('Backup on-call SMS receivers, paged only by the escalation Logic App: [{ name, countryCode, phoneNumber }].')
-param backupSmsReceivers array = []
-
-@description('Backup on-call voice receivers: [{ name, countryCode, phoneNumber }].')
-param backupVoiceReceivers array = []
-
-@description('E-mail receivers on both groups: [{ name, emailAddress }].')
-param emailReceivers array = []
-
-@secure()
-@description('Teams Workflows webhook URL (created by a person in Teams). Empty: no Teams receiver.')
-param teamsWebhookUrl string = ''
-
-@description('true: post to Teams through a Logic App that turns the common alert schema into an Adaptive Card. false: send the raw common schema to the webhook (VERIFY: a Teams Workflows webhook expects an Adaptive Card and may reject or mangle it).')
-param useTeamsLogicApp bool = true
-
-// ---- escalation -------------------------------------------------------------------------------
-
-@description('Deploy the escalation Logic App. Needs the harness DCR (harness/azure) to record its steps and to trigger the backup rule.')
-param enableEscalation bool = false
-
-@description('Minutes to wait for Acknowledged or Closed before paging the backup.')
-@minValue(5)
-param escalationWaitMinutes int = 15
-
-@description('harness/azure output dcrEndpoint (Logs Ingestion endpoint of dcr-harness-results).')
-param harnessDcrEndpoint string = ''
-
-@description('harness/azure output dcrImmutableId.')
-param harnessDcrImmutableId string = ''
-
-@description('harness/azure output dcrResourceId. The escalation Logic App gets Monitoring Metrics Publisher on it.')
-param harnessDcrResourceId string = ''
 
 // ---- rule tuning ------------------------------------------------------------------------------
 
@@ -100,10 +65,10 @@ param privilegedGroups array = []
 @description('Callers allowed to deploy or configure App Service and Functions (W-3): the pipeline identity as it appears in AzureActivity.Caller (object id or application id; VERIFY which one your tenant logs).')
 param pipelineCallerIds array = []
 
-@description('false: Entra rules (W-1, W-2, N-4, N-8) are not created, e.g. before Entra diagnostic settings exist.')
+@description('false: Entra rules (W-1, W-2, N-4, N-8, and W-4b when asked for) are not created, e.g. before Entra diagnostic settings exist.')
 param enableEntraRules bool = true
 
-@description('false: the AzureActivity rules (W-3, W-4, N-5, N-6) are not created, for a workspace that receives no Activity Log (no subscription export to it). They could never fire there.')
+@description('false: the AzureActivity rules (W-3, N-5, N-6, and W-4c silent when asked for) are not created, for a workspace that receives no Activity Log (no subscription export to it). They could never fire there. setup.sh: ACTIVITY_LOG_IN_WORKSPACE.')
 param enableActivityRules bool = true
 
 @description('W-4b: hours without any AuditLogs row before the Entra export counts as gone, 24 to 48. A small or quiet tenant can go a day without a directory event; Azure limits a log alert window to 2 days, so 48 is the most.')
@@ -127,472 +92,48 @@ param productionUrls array = []
 @description('URLs that must NOT be served in production (N-3): [{ name, url, expectedStatus, forbiddenText }], e.g. /swagger expecting 404 without "swagger-ui".')
 param exposureUrls array = []
 
-// ---- names and tags ---------------------------------------------------------------------------
-// The defaults are the names of installs from before 3.2.0, so a deploy by hand without these
-// parameters never recreates an existing install's resources. harness/azure/setup.sh passes the
-// names derived from the resource group (<type>-<stem>-<purpose>, harness/docs/SETUP-GUIDE.md 2.1)
-// for a new install, and the existing names for an install it adopted.
+// ---- which rules -------------------------------------------------------------------------------
 
-@description('Stem of this install (the resource group name without rg-, with harness in it), e.g. harness-app. Used in derived rule names and the harness-install tag.')
+@description('Empty: the starter kit (W-1, W-2, W-3, N-4, N-5, N-6, N-8, W-4c export changed, web tests). Otherwise exactly the rules named by suffix, nothing else (setup.sh estate-alerts --rule NAME[,NAME]); this is also the only way to get W-4b and W-4c silent (w4b-entra-audit-log-silent, w4c-activity-log-silent).')
+param onlyRules array = []
+
+@description('Name of the subscription diagnostic setting that sends the Activity Log to this workspace (setup.sh: this install\'s ACTIVITY_LOG_SETTING, or another team\'s setting that already sends here). W-4c (export changed) watches it. Empty: W-4c is not created.')
+param activityExportName string = ''
+
+// ---- names and tags ---------------------------------------------------------------------------
+
+@description('Stem of this install (the resource group name without rg-, with harness in it), e.g. harness-app. Used in the rule names: alert-<installStem>-<suffix>.')
 param installStem string = 'harness'
 
-@description('legacy: rule names as before 3.2.0 (harness-w1-priv-role-added, ...). caf: alert-<installStem>-w1-privileged-role-added, ...')
+@description('caf: alert-<installStem>-w1-privileged-role-added, ... (every install since 3.2.0). legacy: the names from before 3.2.0, kept only until lib/names.sh drops RULE_NAMES.')
 @allowed([ 'legacy', 'caf' ])
-param ruleNameStyle string = 'legacy'
+param ruleNameStyle string = 'caf'
 
-param pageActionGroupName string = 'ag-harness-page'
-param backupActionGroupName string = 'ag-harness-page-backup'
-param notifyActionGroupName string = 'ag-harness-notify'
+@description('The page action group (part core, step notify; setup.sh: AG_PAGE_NAME). Must exist.')
+param pageActionGroupName string
+@description('The notify action group (part core, step notify; setup.sh: AG_NOTIFY_NAME). Must exist.')
+param notifyActionGroupName string
 
-@description('Short names shown in SMS and e-mail (at most 12 characters).')
-@maxLength(12)
-param pageActionGroupShortName string = 'HarnessPage'
-@maxLength(12)
-param backupActionGroupShortName string = 'HarnessBkup'
-@maxLength(12)
-param notifyActionGroupShortName string = 'HarnessInfo'
-
-@maxLength(43)
-param teamsLogicAppName string = 'la-harness-teams'
-@maxLength(43)
-param escalationLogicAppName string = 'la-harness-escalation'
-
-@description('Tags on every resource this template creates: workload, harness-install, managed-by.')
+@description('Tags on every resource this template creates. setup.sh passes the estate part: workload, harness-install, harness-part=estate, managed-by=team, harness-starter=<release>.')
 param tags object = {
   workload: 'security-harness'
   'harness-install': installStem
-  'managed-by': 'harness-setup'
+  'harness-part': 'estate'
+  'managed-by': 'team'
 }
 
 var legacyNames = ruleNameStyle == 'legacy'
 var rulePrefix = 'alert-${installStem}'
+var starterKit = empty(onlyRules)
 
 var ws = resourceId('Microsoft.OperationalInsights/workspaces', workspaceName)
 
-// ============================================================================ Teams Logic App
-
-resource teamsLogic 'Microsoft.Logic/workflows@2019-05-01' = if (!empty(teamsWebhookUrl) && useTeamsLogicApp) {
-  name: teamsLogicAppName
-  location: location
-  tags: tags
-  properties: {
-    state: 'Enabled'
-    parameters: {
-      teamsWebhookUrl: {
-        value: teamsWebhookUrl
-      }
-    }
-    definition: {
-      '$schema': 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#'
-      contentVersion: '1.0.0.0'
-      parameters: {
-        teamsWebhookUrl: {
-          type: 'securestring'
-        }
-      }
-      triggers: {
-        manual: {
-          type: 'Request'
-          kind: 'Http'
-          inputs: {
-            schema: {}
-          }
-        }
-      }
-      actions: {
-        Post_card: {
-          type: 'Http'
-          runAfter: {}
-          runtimeConfiguration: {
-            secureData: {
-              properties: [ 'inputs' ]
-            }
-          }
-          retryPolicy: {
-            type: 'exponential'
-            count: 4
-            interval: 'PT20S'
-          }
-          inputs: {
-            method: 'POST'
-            uri: '@parameters(\'teamsWebhookUrl\')'
-            headers: {
-              'Content-Type': 'application/json'
-            }
-            body: {
-              type: 'message'
-              attachments: [
-                {
-                  contentType: 'application/vnd.microsoft.card.adaptive'
-                  content: {
-                    '$schema': 'http://adaptivecards.io/schemas/adaptive-card.json'
-                    type: 'AdaptiveCard'
-                    version: '1.4'
-                    body: [
-                      {
-                        type: 'TextBlock'
-                        size: 'Large'
-                        weight: 'Bolder'
-                        wrap: true
-                        text: '@{if(equals(triggerBody()?[\'data\']?[\'essentials\']?[\'monitorCondition\'], \'Resolved\'), \'[RESOLVED] \', \'\')}@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                      }
-                      {
-                        type: 'FactSet'
-                        facts: [
-                          {
-                            title: 'Severity'
-                            value: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'severity\']}'
-                          }
-                          {
-                            title: 'Fired (UTC)'
-                            value: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'firedDateTime\']}'
-                          }
-                          {
-                            title: 'Description'
-                            value: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'description\']}'
-                          }
-                        ]
-                      }
-                    ]
-                    actions: [
-                      {
-                        type: 'Action.OpenUrl'
-                        title: 'Open the alert (acknowledge here)'
-                        url: '@{concat(\'https://portal.azure.com/#view/Microsoft_Azure_Monitoring_Alerts/AlertDetails.ReactView/alertId/\', encodeUriComponent(triggerBody()?[\'data\']?[\'essentials\']?[\'alertId\']))}'
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-      outputs: {}
-    }
-  }
-}
-
-var teamsLogicReceivers = (!empty(teamsWebhookUrl) && useTeamsLogicApp) ? [
-  {
-    name: 'teams-logic-app'
-    resourceId: teamsLogic.id
-    callbackUrl: listCallbackUrl('${teamsLogic.id}/triggers/manual', '2019-05-01').value
-    useCommonAlertSchema: true
-  }
-] : []
-
-var teamsWebhookReceivers = (!empty(teamsWebhookUrl) && !useTeamsLogicApp) ? [
-  {
-    name: 'teams-webhook'
-    serviceUri: teamsWebhookUrl
-    useCommonAlertSchema: true
-  }
-] : []
-
-var emails = [for e in emailReceivers: {
-  name: e.name
-  emailAddress: e.emailAddress
-  useCommonAlertSchema: true
-}]
-
-// ============================================================================ escalation Logic App
-
-var ingestUri = '${harnessDcrEndpoint}/dataCollectionRules/${harnessDcrImmutableId}/streams/Custom-HarnessResults_CL?api-version=2023-01-01'
-var armEndpoint = replace(environment().resourceManager, '.com/', '.com')
-var msiMonitor = {
-  type: 'ManagedServiceIdentity'
-  audience: 'https://monitor.azure.com'
-}
-
-resource escalation 'Microsoft.Logic/workflows@2019-05-01' = if (enableEscalation) {
-  name: escalationLogicAppName
-  location: location
-  tags: tags
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    state: 'Enabled'
-    definition: {
-      '$schema': 'https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#'
-      contentVersion: '1.0.0.0'
-      triggers: {
-        manual: {
-          type: 'Request'
-          kind: 'Http'
-          inputs: {
-            schema: {}
-          }
-        }
-      }
-      actions: {
-        Alert_id: {
-          type: 'Compose'
-          runAfter: {}
-          inputs: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertId\']}'
-        }
-        Skip_resolved: {
-          type: 'If'
-          runAfter: {
-            Alert_id: [ 'Succeeded' ]
-          }
-          expression: {
-            and: [
-              {
-                equals: [ '@triggerBody()?[\'data\']?[\'essentials\']?[\'monitorCondition\']', 'Resolved' ]
-              }
-            ]
-          }
-          actions: {
-            Stop_resolved: {
-              type: 'Terminate'
-              inputs: {
-                runStatus: 'Succeeded'
-              }
-            }
-          }
-          else: {
-            actions: {}
-          }
-        }
-        Record_pending: {
-          type: 'Http'
-          runAfter: {
-            Skip_resolved: [ 'Succeeded' ]
-          }
-          inputs: {
-            method: 'POST'
-            uri: ingestUri
-            authentication: msiMonitor
-            headers: {
-              'Content-Type': 'application/json'
-            }
-            body: [
-              {
-                TimeGenerated: '@{utcNow()}'
-                RecordType: 'delivery'
-                workflow: 'azure-escalation'
-                dedup_key: '@{outputs(\'Alert_id\')}'
-                check_id: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                channel: 'escalation'
-                outcome: 'pending'
-                retry_count: 0
-                state: 'Open'
-              }
-            ]
-          }
-        }
-        Wait: {
-          type: 'Wait'
-          // Every outcome of Record_pending (3.3.0 final, R3-16): a timed-out or skipped record must
-          // not stop the escalation.
-          runAfter: {
-            Record_pending: [ 'Succeeded', 'Failed', 'TimedOut', 'Skipped' ]
-          }
-          inputs: {
-            interval: {
-              count: escalationWaitMinutes
-              unit: 'Minute'
-            }
-          }
-        }
-        Get_alert_state: {
-          type: 'Http'
-          runAfter: {
-            Wait: [ 'Succeeded' ]
-          }
-          inputs: {
-            method: 'GET'
-            uri: '${armEndpoint}@{outputs(\'Alert_id\')}?api-version=2019-05-05-preview'
-            authentication: {
-              type: 'ManagedServiceIdentity'
-              audience: environment().resourceManager
-            }
-          }
-        }
-        Decide: {
-          type: 'If'
-          runAfter: {
-            Get_alert_state: [ 'Succeeded', 'Failed', 'TimedOut' ]
-          }
-          // Fail safe: if the state cannot be read, escalate.
-          // 3.3.1 (AZ-10): an alert nobody acknowledged that has already resolved (W-5: the site
-          // came back inside the wait; monitorCondition Resolved, alertState still New) does not
-          // wake the backup. Only Resolved cancels: a missing monitorCondition still escalates.
-          expression: {
-            or: [
-              {
-                not: {
-                  equals: [ '@actions(\'Get_alert_state\')?[\'status\']', 'Succeeded' ]
-                }
-              }
-              {
-                and: [
-                  {
-                    equals: [ '@body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\']', 'New' ]
-                  }
-                  {
-                    not: {
-                      equals: [ '@body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'monitorCondition\']', 'Resolved' ]
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-          actions: {
-            Record_escalated: {
-              type: 'Http'
-              inputs: {
-                method: 'POST'
-                uri: ingestUri
-                authentication: msiMonitor
-                headers: {
-                  'Content-Type': 'application/json'
-                }
-                // This row fires the escalation rule (page not acknowledged) -> the backup action group.
-                body: [
-                  {
-                    TimeGenerated: '@{utcNow()}'
-                    RecordType: 'delivery'
-                    workflow: 'azure-escalation'
-                    dedup_key: '@{outputs(\'Alert_id\')}'
-                    check_id: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                    alert_title: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                    channel: 'escalation'
-                    outcome: 'sent'
-                    retry_count: 0
-                    state: 'Open'
-                  }
-                ]
-              }
-            }
-          }
-          else: {
-            actions: {
-              Record_cancelled: {
-                type: 'Http'
-                inputs: {
-                  method: 'POST'
-                  uri: ingestUri
-                  authentication: msiMonitor
-                  headers: {
-                    'Content-Type': 'application/json'
-                  }
-                  body: [
-                    {
-                      TimeGenerated: '@{utcNow()}'
-                      RecordType: 'delivery'
-                      workflow: 'azure-escalation'
-                      dedup_key: '@{outputs(\'Alert_id\')}'
-                      check_id: '@{triggerBody()?[\'data\']?[\'essentials\']?[\'alertRule\']}'
-                      channel: 'escalation'
-                      outcome: 'cancelled'
-                      retry_count: 0
-                      // Acknowledged or Closed, or Resolved when the alert resolved by itself unacknowledged.
-                      state: '@{if(equals(body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'monitorCondition\'], \'Resolved\'), \'Resolved\', body(\'Get_alert_state\')?[\'properties\']?[\'essentials\']?[\'alertState\'])}'
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-      outputs: {}
-    }
-  }
-}
-
-// Read alert state across the subscription (Alerts Management API).
-module escalationReader '../notify/modules/subscription-role.bicep' = if (enableEscalation) {
-  name: 'harness-escalation-reader'
-  scope: subscription()
-  params: {
-    principalId: enableEscalation ? escalation!.identity.principalId : ''
-    roleDefinitionId: '43d0d8ad-25c7-4714-9337-8ba259a9fe05' // Monitoring Reader
-  }
-}
-
-// Write its delivery rows into HarnessResults_CL.
-module escalationPublisher '../notify/modules/dcr-role.bicep' = if (enableEscalation && !empty(harnessDcrResourceId)) {
-  name: 'harness-escalation-publisher'
-  scope: resourceGroup(split(harnessDcrResourceId, '/')[2], split(harnessDcrResourceId, '/')[4])
-  params: {
-    dcrName: last(split(harnessDcrResourceId, '/'))
-    principalId: enableEscalation ? escalation!.identity.principalId : ''
-  }
-}
-
-var escalationReceivers = enableEscalation ? [
-  {
-    name: 'escalation-logic-app'
-    resourceId: escalation.id
-    callbackUrl: listCallbackUrl('${escalation.id}/triggers/manual', '2019-05-01').value
-    useCommonAlertSchema: true
-  }
-] : []
-
-// ============================================================================ action groups
-
-resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' = {
+resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: pageActionGroupName
-  location: 'global'
-  tags: tags
-  properties: {
-    groupShortName: pageActionGroupShortName
-    enabled: true
-    smsReceivers: [for r in pageSmsReceivers: {
-      name: r.name
-      countryCode: r.countryCode
-      phoneNumber: r.phoneNumber
-    }]
-    voiceReceivers: [for r in pageVoiceReceivers: {
-      name: r.name
-      countryCode: r.countryCode
-      phoneNumber: r.phoneNumber
-    }]
-    emailReceivers: emails
-    webhookReceivers: teamsWebhookReceivers
-    logicAppReceivers: concat(teamsLogicReceivers, escalationReceivers)
-  }
 }
 
-resource agBackup 'Microsoft.Insights/actionGroups@2023-01-01' = {
-  name: backupActionGroupName
-  location: 'global'
-  tags: tags
-  properties: {
-    groupShortName: backupActionGroupShortName
-    enabled: true
-    smsReceivers: [for r in backupSmsReceivers: {
-      name: r.name
-      countryCode: r.countryCode
-      phoneNumber: r.phoneNumber
-    }]
-    voiceReceivers: [for r in backupVoiceReceivers: {
-      name: r.name
-      countryCode: r.countryCode
-      phoneNumber: r.phoneNumber
-    }]
-    emailReceivers: emails
-    webhookReceivers: teamsWebhookReceivers
-    logicAppReceivers: teamsLogicReceivers
-  }
-}
-
-resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
+resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: notifyActionGroupName
-  location: 'global'
-  tags: tags
-  properties: {
-    groupShortName: notifyActionGroupShortName
-    enabled: true
-    emailReceivers: emails
-    webhookReceivers: teamsWebhookReceivers
-    logicAppReceivers: teamsLogicReceivers
-  }
 }
 
 // ============================================================================ alert rules
@@ -601,11 +142,10 @@ resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' = {
 // late AuditLogs or AzureActivity row (ingestion delay) is still caught. Stateless: every new row
 // alerts, and a row ingested in the 5-minute overlap of two runs alerts twice, by design.
 //
-// W-4 and Entra: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
+// Entra export: a change to the Entra diagnostic setting (microsoft.aadiam) is a tenant-level
 // operation and is NOT written to the subscription Activity Log, and Microsoft's Entra audit
-// activity reference lists no activity for it either. W-4b covers it by its effect: AuditLogs stop
-// arriving in this workspace (the export deleted, redirected or narrowed). W-4c does the same for
-// AzureActivity (the subscription export).
+// activity reference lists no activity for it either. The nightly estate check EST-08 (Part B)
+// reads both exports and is the real check; W-4b (on request) only sees the effect, no AuditLogs.
 
 // 3.3.0 (M29): each run looks back its period plus 5 minutes. Two runs are never exactly one
 // period apart and a row is not always queryable the second it is ingested, so a window of exactly
@@ -679,7 +219,8 @@ AuditLogs
     // property name is confirmed (3.3.0 final review) by two vendor detection rules written against
     // real Entra audit events (Elastic "Entra ID Federated Identity Credential Issuer Modified",
     // Datadog's default rule for the same event); Microsoft's audit reference lists activity names
-    // only. A credential on a user-assigned managed identity is an ARM write: W-4 has it.
+    // only. A credential on a user-assigned managed identity is an ARM write: the harness's
+    // monitoring-changed rule (github part, github/alerts.bicep) has it.
     or (OperationName startswith "Update application" and tostring(TargetResources) has "FederatedIdentityCredentials")
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName)), Target = tostring(TargetResources[0].displayName)
 | project TimeGenerated, OperationName, Target, Actor, CorrelationId
@@ -713,38 +254,6 @@ AzureActivity
 | where isempty(Caller) or Caller !in~ (dynamic(__PIPELINE__))
 | project TimeGenerated, OperationNameValue, ResourceGroup, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
 ''', '__PIPELINE__', pipelineList), '__FRESH__', fresh)
-  }
-  {
-    legacy: 'harness-w4-diagnostic-settings-changed'
-    suffix: 'w4-monitoring-changed'
-    item: 'W-4'
-    entra: false
-    display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
-    severity: 0
-    page: true
-    query: replace('''
-AzureActivity
-| where __FRESH__
-| where ActivityStatusValue in~ ("Success", "Succeeded")
-| where OperationNameValue in~ ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
-    "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.AADIAM/DIAGNOSTICSETTINGS/DELETE",
-    "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/WRITE", "MICROSOFT.INSIGHTS/SCHEDULEDQUERYRULES/DELETE",
-    "MICROSOFT.INSIGHTS/ACTIONGROUPS/WRITE", "MICROSOFT.INSIGHTS/ACTIONGROUPS/DELETE",
-    "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/DELETE", "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/PURGE/ACTION",
-    "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/DELETE",
-    // 3.3.0 (I14): other ways to blind the alerts. Alert processing rules (one can strip the action
-    // groups from every alert), the harness DCR's stream, workspace tables, the Teams and
-    // escalation Logic Apps, metric alerts and web tests (W-5), and a federated credential on the
-    // GitHub identity (another repo could then write rows, page rows included).
-    "MICROSOFT.ALERTSMANAGEMENT/ACTIONRULES/WRITE", "MICROSOFT.ALERTSMANAGEMENT/ACTIONRULES/DELETE",
-    "MICROSOFT.INSIGHTS/DATACOLLECTIONRULES/WRITE",
-    "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/TABLES/WRITE", "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/TABLES/DELETE",
-    "MICROSOFT.LOGIC/WORKFLOWS/WRITE", "MICROSOFT.LOGIC/WORKFLOWS/DELETE", "MICROSOFT.LOGIC/WORKFLOWS/DISABLE/ACTION",
-    "MICROSOFT.INSIGHTS/METRICALERTS/WRITE", "MICROSOFT.INSIGHTS/METRICALERTS/DELETE",
-    "MICROSOFT.INSIGHTS/WEBTESTS/WRITE", "MICROSOFT.INSIGHTS/WEBTESTS/DELETE",
-    "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE")
-| project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
-''', '__FRESH__', fresh)
   }
   {
     legacy: 'harness-n4-new-user-or-guest'
@@ -818,7 +327,7 @@ AzureActivity
   }
 ]
 
-resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if (r.entra ? enableEntraRules : enableActivityRules) {
+resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in rules: if ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules)) {
   name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
   location: location
   tags: tags
@@ -851,17 +360,18 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
   }
 }]
 
-// ============================================================================ W-4b and W-4c: a source went quiet
+// ============================================================================ W-4b and W-4c silent: on request only
 // 3.3.0 (I14). Hourly and stateful, like the missed-run rules: one alert when the table has had no
 // row for the set number of hours, resolved by itself when rows arrive again. 3.3.0 final (R3-20):
-// the hours are parameters (auditLogsSilentHours, activityLogSilentHours), 48 by default: a small
-// tenant can go a day without a directory event and a quiet subscription a day or two without an
-// Activity Log entry. 48 hours is the most a log alert can see (its window is at most 2 days).
-// Notify, not page: a quiet table is not always an attack.
+// the hours are parameters (auditLogsSilentHours, activityLogSilentHours), 48 by default. 48 hours
+// is the most a log alert can see (its window is at most 2 days). Notify, not page.
 // 3.3.1 (K3): do not raise the hours past 48 with ago() in the query: Azure clips every log alert
 // query to 2 days, so ago(7d) still sees 48 hours and the rule fires just the same. A tenant quiet
-// for more than 2 days fires these rules with the export intact (README, the quiet-tenant note);
-// only a heartbeat through the same export tells quiet from broken.
+// for more than 2 days fires these rules with the export intact (README, the quiet-tenant note).
+// 3.4.0 (decision D7): both left the starter kit. The nightly estate check EST-08 reads the export
+// settings themselves (no 2-day limit, no false alarm), and W-4c export changed (below) pages within
+// minutes when the subscription export is changed or deleted. A team that runs no estate job can
+// still deploy them: setup.sh estate-alerts --rule w4b-entra-audit-log-silent,w4c-activity-log-silent
 var silentRules = [
   {
     legacy: 'harness-w4b-audit-logs-silent'
@@ -883,7 +393,7 @@ var silentRules = [
   }
 ]
 
-resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in silentRules: if (r.entra ? enableEntraRules : enableActivityRules) {
+resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = [for r in silentRules: if (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules)) {
   name: legacyNames ? r.legacy : '${rulePrefix}-${r.suffix}'
   location: location
   tags: tags
@@ -916,129 +426,71 @@ resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
   }
 }]
 
-// The escalation Logic App writes outcome "sent" after the wait; this rule pages the backup.
-// Rows are in HarnessResults_CL, so harness/azure must be deployed first. It runs at the same
-// frequency as the other rules, so the backup is paged escalationWaitMinutes plus up to
-// evaluationFrequencyMinutes (plus ingestion delay) after the first page.
-resource escalateRule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = if (enableEscalation) {
-  name: legacyNames ? 'harness-escalate-to-backup' : '${rulePrefix}-page-not-acknowledged'
-  location: location
+// ============================================================================ W-4c: the subscription export changed
+// 3.4.0 (plan 2.9 option A, decision D7; group V verified the event shape). An Activity Log alert
+// (free) at subscription scope: Administrative, a write or delete of exactly the diagnostic setting
+// that sends the Activity Log here. It does not read the workspace, so it fires within minutes even
+// when the export it watches is gone, and never in a quiet subscription. Creating it needs read on
+// the subscription (Reader or Monitoring Reader) as well as write on this group. It sees no other
+// subscription setting (a second export elsewhere is harmless; a rename is a delete, caught).
+// A setup or teardown that rewrites the export fires it once too: the plan says so.
+var exportAlert = {
+  suffix: 'w4c-activity-export-changed'
+  item: 'W-4c'
+  display: 'Security harness: the subscription Activity Log export was changed or deleted (W-4c, page)'
+}
+
+resource exportChangedAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = if (!empty(activityExportName) && (starterKit || contains(onlyRules, exportAlert.suffix))) {
+  name: '${rulePrefix}-${exportAlert.suffix}'
+  location: 'global'
   tags: tags
   properties: {
-    displayName: 'Security harness: page not acknowledged in ${escalationWaitMinutes} minutes, paging the backup'
-    severity: 0
+    description: '${exportAlert.display}. ${exportAlert.item}: see harness/azure/estate/README.md for the owner and the response card.'
     enabled: true
-    scopes: [ ws ]
-    evaluationFrequency: frequency
-    windowSize: 'PT1H'
-    criteria: {
+    scopes: [ subscription().id ]
+    condition: {
       allOf: [
         {
-          query: 'HarnessResults_CL | where ${fresh} | where RecordType == "delivery" and channel == "escalation" and outcome == "sent" | project TimeGenerated, check_id, dedup_key'
-          timeAggregation: 'Count'
-          operator: 'GreaterThan'
-          threshold: 0
-          failingPeriods: {
-            numberOfEvaluationPeriods: 1
-            minFailingPeriodsToAlert: 1
-          }
+          field: 'category'
+          equals: 'Administrative'
+        }
+        {
+          anyOf: [
+            {
+              field: 'operationName'
+              equals: 'Microsoft.Insights/diagnosticSettings/write'
+            }
+            {
+              field: 'operationName'
+              equals: 'Microsoft.Insights/diagnosticSettings/delete'
+            }
+          ]
+        }
+        {
+          field: 'resourceId'
+          equals: subscriptionResourceId('Microsoft.Insights/diagnosticSettings', activityExportName)
         }
       ]
     }
-    autoMitigate: false
     actions: {
-      actionGroups: [ agBackup.id ]
-    }
-  }
-}
-
-// 3.3.1 (AZ-7): a failed run of the Teams Logic App (the Teams Workflows webhook deleted or turned
-// off, its flow owner gone, Teams refusing the card after the retries) means every alert that
-// reaches Teams through it is lost, and for the Azure-only alerts (missed-run, collector-missed,
-// W-4b and W-4c, N-4 to N-8) Teams may be the only channel. This metric alert goes to the page
-// group (SMS and voice, which setup.sh requires): the notify group may have no other receiver.
-// Severity 1, not 0: Teams down is not an incident in the estate. Stateful (autoMitigate): one
-// page while runs keep failing, resolved by the next good run. The page group also holds the Teams
-// Logic App (its post fails too, which keeps the alert fired, not a second page) and, when
-// escalation is on, the escalation Logic App: acknowledge the alert to stop the backup page.
-resource teamsFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(teamsWebhookUrl) && useTeamsLogicApp) {
-  name: legacyNames ? 'harness-teams-run-failed' : '${rulePrefix}-teams-run-failed'
-  location: 'global'
-  tags: tags
-  properties: {
-    description: 'Security harness: the Teams Logic App run failed, so alerts are not reaching Teams (paging)'
-    severity: 1
-    enabled: true
-    scopes: [ teamsLogic.id ]
-    evaluationFrequency: 'PT5M'
-    windowSize: 'PT15M'
-    criteria: {
-      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
-      allOf: [
+      actionGroups: [
         {
-          criterionType: 'StaticThresholdCriterion'
-          name: 'RunsFailed'
-          metricName: 'RunsFailed'
-          metricNamespace: 'Microsoft.Logic/workflows'
-          operator: 'GreaterThan'
-          threshold: 0
-          timeAggregation: 'Total'
+          actionGroupId: agPage.id
         }
       ]
     }
-    autoMitigate: true
-    actions: [
-      {
-        actionGroupId: agPage.id
-      }
-    ]
   }
 }
 
-// ============================================================================ W-5 and N-3 web tests
-
-// 3.3.0 final (R3-16): a failed run of the escalation Logic App (its "sent" row refused: a role
-// assignment not there yet, a recreated DCR, throttling) would page nobody, since the backup is
-// paged only through that row. This metric alert pages the backup directly on any failed run.
-resource escalationFailedAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (enableEscalation) {
-  name: legacyNames ? 'harness-escalation-run-failed' : '${rulePrefix}-escalation-run-failed'
-  location: 'global'
-  tags: tags
-  properties: {
-    description: 'Security harness: the escalation Logic App run failed, so a page may not reach the backup (paging the backup)'
-    severity: 0
-    enabled: true
-    scopes: [ escalation.id ]
-    evaluationFrequency: 'PT5M'
-    windowSize: 'PT15M'
-    criteria: {
-      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
-      allOf: [
-        {
-          criterionType: 'StaticThresholdCriterion'
-          name: 'RunsFailed'
-          metricName: 'RunsFailed'
-          metricNamespace: 'Microsoft.Logic/workflows'
-          operator: 'GreaterThan'
-          threshold: 0
-          timeAggregation: 'Total'
-        }
-      ]
-    }
-    autoMitigate: true
-    actions: [
-      {
-        actionGroupId: agBackup.id
-      }
-    ]
-  }
-}
+// ============================================================================ W-5 and N-3 web tests (optional)
+// From the parameters file only (estate/alerts.parameters.json: appInsightsId, productionUrls,
+// exposureUrls); part of the starter kit, not of a --rule run.
 
 var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true }]
 var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false }]
 var tests = concat(prodTests, exposureTests)
 
-resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId)) {
+resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
   name: legacyNames ? 'wt-harness-${t.name}' : 'webtest-${installStem}-${t.name}'
   location: location
   kind: 'standard'
@@ -1077,7 +529,7 @@ resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if
   }
 }]
 
-resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId)) {
+resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i) in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
   name: legacyNames ? 'harness-webtest-${t.name}' : (t.page ? '${rulePrefix}-w5-site-down-${t.name}' : '${rulePrefix}-n3-exposed-${t.name}')
   location: 'global'
   tags: tags
@@ -1103,7 +555,8 @@ resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i
   }
 }]
 
-output pageActionGroupId string = agPage.id
-output notifyActionGroupId string = agNotify.id
-output backupActionGroupId string = agBackup.id
-output escalationPrincipalId string = enableEscalation ? escalation!.identity.principalId : ''
+@description('The rules this deployment created or updated (suffixes), for the plan and status.')
+output deployedRules array = concat(
+  filter(map(rules, r => ((starterKit || contains(onlyRules, r.suffix)) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : ''), s => !empty(s)),
+  filter(map(silentRules, r => (contains(onlyRules, r.suffix) && (r.entra ? enableEntraRules : enableActivityRules)) ? r.suffix : ''), s => !empty(s)),
+  (!empty(activityExportName) && (starterKit || contains(onlyRules, exportAlert.suffix))) ? [ exportAlert.suffix ] : [])

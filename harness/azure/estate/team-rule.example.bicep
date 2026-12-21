@@ -1,0 +1,110 @@
+// Example of a team-owned alert rule (part estate). COPY this file into team-azure-alerts/ at the
+// repository root and change the copy; the harness never reads, deploys or upgrades either file.
+//
+// It sends to the same action groups as the harness and the starter rules (decision D8: same
+// resource group, same action groups), so there is one paging path and one on-call rotation.
+// The action groups are referenced by name; they must exist (step notify).
+//
+// Deploy (Contributor on the resource group; the action group names are in harness/azure/setup.env,
+// AG_PAGE_NAME and AG_NOTIFY_NAME):
+//   az deployment group create --subscription <sub> -g <resource group> -n team-alerts \
+//     -f team-azure-alerts/<your-rule>.bicep \
+//     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=<AG_PAGE_NAME> notifyActionGroupName=<AG_NOTIFY_NAME>
+// Use your own deployment name (team-alerts, not harness-*): setup.sh and its upgrade never touch it.
+// Writing an alert rule pages the on-call person once through the harness's monitoring-changed rule:
+// tell them before you deploy.
+//
+// Name: alert-<stem>-team-<what>, so the Azure and Entra dashboard's alert table lists it.
+// Tags: with harness-part=estate the rule shows in `setup.sh status` and goes with
+// `setup.sh teardown all`; leave the harness tags out and nothing in the harness ever touches it.
+//
+// Build: az bicep build -f team-azure-alerts/<your-rule>.bicep
+
+targetScope = 'resourceGroup'
+
+@description('Log Analytics workspace that holds the table the rule reads (same resource group).')
+param workspaceName string
+
+@description('Region of the rule. Defaults to the resource group region.')
+param location string = resourceGroup().location
+
+@description('Install stem (setup.sh prints it; the resource group name without rg-, with harness in it).')
+param installStem string
+
+@description('Short name of what the rule watches: the rule is alert-<installStem>-team-<what>.')
+param what string = 'example-nsg-rule-changed'
+
+@description('The page action group (setup.env AG_PAGE_NAME): SMS and voice. Use for "wake someone up".')
+param pageActionGroupName string
+
+@description('The notify action group (setup.env AG_NOTIFY_NAME): e-mail and Teams. Use for "look today".')
+param notifyActionGroupName string
+
+@description('true: page (page group, severity 0). false: notify (notify group, severity 2).')
+param page bool = false
+
+@description('How often the rule runs, in minutes (5, 10 or 15; about USD 1.50, 1.00 or 0.50 a month).')
+@allowed([ 5, 10, 15 ])
+param evaluationFrequencyMinutes int = 15
+
+@description('Tags. Keep harness-part=estate to see the rule in setup.sh status; drop the harness tags to keep it out of every harness command.')
+param tags object = {
+  workload: 'security-harness'
+  'harness-install': installStem
+  'harness-part': 'estate'
+  'managed-by': 'team'
+}
+
+resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: pageActionGroupName
+}
+
+resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: notifyActionGroupName
+}
+
+// Look back one period plus 5 minutes by ingestion time, as the starter rules do (estate/README.md,
+// "How the rules avoid missing late rows"): a late row is never missed, an overlap row alerts twice.
+var fresh = 'ingestion_time() > ago(${evaluationFrequencyMinutes + 5}m)'
+
+// Replace this query with your own. Every row it returns is one alert.
+var query = '''
+AzureActivity
+| where __FRESH__
+| where ActivityStatusValue in~ ("Success", "Succeeded")
+| where OperationNameValue in~ ("MICROSOFT.NETWORK/NETWORKSECURITYGROUPS/SECURITYRULES/WRITE", "MICROSOFT.NETWORK/NETWORKSECURITYGROUPS/SECURITYRULES/DELETE")
+| project TimeGenerated, OperationNameValue, Resource = _ResourceId, Caller, CallerIpAddress, CorrelationId
+'''
+
+resource rule 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
+  name: 'alert-${installStem}-team-${what}'
+  location: location
+  tags: tags
+  properties: {
+    displayName: 'Team: ${what}${page ? ' (page)' : ''}'
+    description: 'Team-owned rule (team-azure-alerts/). Owner and response: write them here.'
+    severity: page ? 0 : 2
+    enabled: true
+    scopes: [ resourceId('Microsoft.OperationalInsights/workspaces', workspaceName) ]
+    evaluationFrequency: 'PT${evaluationFrequencyMinutes}M'
+    windowSize: 'PT2H'
+    criteria: {
+      allOf: [
+        {
+          query: replace(query, '__FRESH__', fresh)
+          timeAggregation: 'Count'
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    autoMitigate: false
+    actions: {
+      actionGroups: [ page ? agPage.id : agNotify.id ]
+    }
+  }
+}
