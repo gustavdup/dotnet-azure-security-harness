@@ -676,7 +676,11 @@ Each wake-up item has a level in `alert-routes.yml` (`level: call` or `level: te
 wake-up item is notify. The levels below are the harness defaults. The team changes one by a
 reviewed pull request to `alert-routes.yml` (CODEOWNERS), then reruns the step that deploys the
 item's rule (`setup.sh github-alerts` for W-4 and W-6, `setup.sh estate-alerts --rule NAME` for W-1
-to W-3, W-4c and W-5, `setup.sh estate-vpn` for V-3b and V-6b). `setup.sh status` shows the level
+to W-3 and W-4c, `setup.sh estate-vpn` for V-3b and V-6b; run `setup.sh notify` first when the text
+group does not exist yet). The W-5 web tests take the level when the starter kit is first deployed;
+after that setup has no command that redeploys them (TODO.md), so change their action group in the
+portal or redeploy `estate/alerts.bicep` by hand with the team's parameters file and the
+`pageLevels` map (`python3 harness/azure/lib/paging_levels.py --json`). `setup.sh status` shows the level
 each deployed rule has and flags one that differs from the file.
 
 | Level | What it does | Action group | Who (setup.env, optional per level) | Default items |
@@ -693,7 +697,8 @@ each deployed rule has and flags one that differs from the file.
 - GitHub-side pages (route `page`) reach a phone only through the W-6 rule, so they have W-6's level;
   the overdue KEV rule (`exploited-vulnerability-overdue`) follows W-6 too. `teams-run-failed` (the
   paging path's own health) always uses the call group.
-- An unknown level, or a wake-up item without a level, fails the setup plan and the notify step.
+- An unknown level, or a wake-up item without a level, fails the setup plan; an unknown level also
+  fails the notify step (a product repo's copy without levels still loads: it sets no Azure rule).
 
 ### Wake-up list (levels call and text, any hour)
 

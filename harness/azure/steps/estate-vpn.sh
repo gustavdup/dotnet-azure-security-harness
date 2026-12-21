@@ -132,6 +132,7 @@ step_estate_vpn_plan() {
   on="$(vpn_rules_on "$src")"; n=$(printf '%s' "$on" | wc -w | tr -d ' ')
   say " rules           9 deployed (alert-$STEM-v*), $n on: ${on:-none}"
   vpn_paging_lib
+  if paging_text_missing estate-vpn; then vpn_refuse "$PAGING_TEXT_WHY"; fi
   if ! paging_py --check >/dev/null 2>&1; then vpn_refuse "harness/config/alert-routes.yml: paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check)."; fi
   say " routing         by alert-routes.yml level: V-3b $(paging_rule_level V-3b), V-6b $(paging_rule_level V-6b); the others e-mail (notify group)"
   if [ "$src" = entra-signin ] && [ "$(get ENTRA_SIGNIN_LOGS)" != yes ]; then

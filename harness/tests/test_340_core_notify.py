@@ -61,6 +61,8 @@ if s.startswith("deployment group show") and name in missing and not os.path.exi
     done(rc=3, err="ERROR: Deployment '%s' could not be found." % name)
 if s.startswith("deployment group show") and "provisioningState" in q:
     done("Succeeded")
+if s.startswith("monitor action-group show") and os.environ.get("STUB_NO_TEXT_AG") and name.endswith("-page-text"):
+    done(rc=3, err="ERROR: (ResourceNotFound) The Resource was not found.")
 if s.startswith("monitor action-group show") and "emailReceivers" in q:
     if os.environ.get("STUB_NO_AG"):
         done(rc=3, err="ERROR: (ResourceNotFound) The Resource was not found.")

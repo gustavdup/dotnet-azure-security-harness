@@ -125,7 +125,8 @@ resource group, and an old shape is refused with a message that says what to wri
   call and text. Who each level reaches: `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS` (optional, default
   `PAGE_VOICE`, `PAGE_SMS`); with no text SMS number the text group is not created and text pages as
   call. Voice numbers are asked only when an item is at call. A missing or unknown level fails the
-  plan and the notify step. `status`, `doctor` and the live check show each paging rule's level.
+  setup plan; an unknown level also fails the notify step (a product repo's older copy without levels
+  still loads). A rule step refuses while the text group it needs does not exist (run `notify` first). `status`, `doctor` and the live check show each paging rule's level.
 
 ### Security fixes
 

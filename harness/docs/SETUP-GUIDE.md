@@ -1922,9 +1922,12 @@ Without Azure: change the UptimeRobot SMS contact.
 1. Edit `level:` (call or text) of the item in `harness/config/alert-routes.yml`, or move the item
    between `wake_up` and `not_wake_up` (notify), in a pull request; CODEOWNERS reviews it.
 2. After the merge rerun the step that deploys the item's rule: `setup.sh github-alerts` (W-4, W-6
-   and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c; the web tests
-   of W-5 with the starter kit), `setup.sh estate-vpn` (V-3b, V-6b). The first text item needs
-   `setup.sh notify` once if the text group does not exist yet. Each run pages once through W-4.
+   and the overdue KEV rule), `setup.sh estate-alerts --rule NAME` (W-1, W-2, W-3, W-4c),
+   `setup.sh estate-vpn` (V-3b, V-6b). A rule step refuses while the text group does not exist:
+   run `setup.sh notify` first. Each run pages once through W-4. The W-5 web tests take their level
+   only when the starter kit is first deployed: after that change their action group in the portal,
+   or redeploy `harness/azure/estate/alerts.bicep` by hand with the team's parameters file and
+   `pageLevels` from `python3 harness/azure/lib/paging_levels.py --json` (no setup command yet).
 3. `setup.sh status` lists each paging rule with its level in the file and as deployed, and flags a
    difference.
 ### 6.5 Where results live

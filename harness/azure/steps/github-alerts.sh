@@ -69,6 +69,7 @@ step_github_alerts_plan() {
   local missed sec estate names
   missed="$(gpart_get MISSED_RUN_RULES)"; sec="$(gpart_get SECURITY_ALERT_RULES)"; estate="$(get ESTATE_REPO)"
   paging_check || true
+  if paging_text_missing github-alerts; then refuse "$PAGING_TEXT_WHY"; fi
   names="$(github_alerts_names)"
   say "   harness/azure/github/alerts.bicep -> $(printf '%s\n' "$names" | grep -c .) rules alert-$STEM-<name>, every $(gpart_get FREQUENCY_MINUTES) minutes or hourly, each to the group of its"
   say "   alert-routes.yml level: W-6 (and the overdue KEV rule) $(paging_rule_level W-6), W-4 $(paging_rule_level W-4), the others notify ($(get AG_NOTIFY_NAME)):"

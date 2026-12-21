@@ -97,3 +97,14 @@ json.dump(out, open(sys.argv[1], "w"))' "$f" "$a" "$b" "$c" || printf '[]' > "$f
   printf '%s\n' "$rows" | awk -F'\t' '{ printf "     %-58s %-5s %-6s %-6s %s\n", $1, $2, $3, $4, ($5 == "ok" ? "" : "MISMATCH: rerun the step of this rule") }'
   [ "$rc" = 0 ] || say "   A rule pages at another level than alert-routes.yml says: rerun its step (github-alerts, estate-alerts --rule NAME, estate-vpn)."
 }
+
+paging_text_missing() {  # paging_text_missing STEP: true (and a reason in PAGING_TEXT_WHY) when the rules would point at
+  # a page-text group that is not there yet. Bicep does not check an `existing` group: the rules would
+  # deploy and their text-level alerts would reach nobody. notify in the same run creates it first.
+  PAGING_TEXT_WHY=""
+  paging_text_group || return 1
+  case " ${STEP_LIST:-} " in *" notify "*) return 1 ;; esac
+  if az monitor action-group show $(S) -g "$RG" -n "$(get AG_PAGE_TEXT_NAME)" -o none 2>/dev/null; then return 1; fi
+  PAGING_TEXT_WHY="$1: text-level items go to $(get AG_PAGE_TEXT_NAME), which does not exist in $RG yet (or could not be read): run harness/azure/setup.sh notify first (it creates the page-text group)"
+  return 0
+}

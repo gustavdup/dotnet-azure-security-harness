@@ -132,6 +132,7 @@ the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
 | 54 | **Optional check-id rename** (`advisory-watch` to `repo-watch`) | The workflow is `repo-watch` since 3.4.0; the check id stayed `advisory-watch` to keep alert routes, suppressions and history | Open, owner to decide | Nothing | S |
 | 55 | **Live drills per new workflow** (plan 8.7, S5): `estate-github`, `estate-azure`, `estate-watch` in `drills.sh` | The estate jobs are tested by unit tests and reproducers only | Open | Nothing | M |
 | 56 | **Visual drift on the dashboards** | Drift compares the deployed definition; a panel moved in the portal and saved shows as drift with no picture of what changed | Open | Nothing | S |
+| 57 | **Redeploy the W-5 web tests at a new paging level** (`estate-alerts --rule` for the web tests) | The web tests take their level only when the starter kit is first deployed; after a level change in `alert-routes.yml` they need the portal or a by-hand deployment | Open | Nothing | S |
 
 ### Deferred from 3.3 (revisit if the need shows up)
 

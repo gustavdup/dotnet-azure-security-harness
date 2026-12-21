@@ -128,8 +128,9 @@ def _route_value(value, where: str) -> str:
 
 # Paging levels (3.4.0): each wake_up item pages by call (voice, SMS, e-mail) or text (SMS, e-mail);
 # every not_wake_up item is notify. The Azure rules read them at deploy (harness/azure/lib/paging_levels.py,
-# the same checks); a GitHub page (route page) reaches a phone through the W-6 rule, so it has W-6's level
-# and this module keeps no copy. Checked here too, so a product repo's copy cannot carry a bad level.
+# the strict checks); a GitHub page (route page) reaches a phone through the W-6 rule, so it has W-6's
+# level and this module keeps no copy. A wrong level value is refused here too, so a product repo's copy
+# cannot carry one.
 PAGE_LEVELS = ("call", "text")
 
 
@@ -145,9 +146,10 @@ def _check_page_levels(data: dict) -> None:
         if not i:
             raise P.PolicyError("alert-routes.yml wake_up: an entry without an id")
         lvl = e.get("level")
-        if lvl in (None, ""):
-            raise P.PolicyError(f"alert-routes.yml wake_up {i}: no level. Write level: call (voice, SMS and e-mail) or level: text (SMS and e-mail)")
-        if lvl not in PAGE_LEVELS:
+        # A missing level is accepted here: a product repo's copy never sets an Azure rule's level, and the
+        # one file Azure reads (harness/config/alert-routes.yml) is held to "every wake_up item has a level"
+        # by the setup plan (harness/azure/lib/paging_levels.py). A wrong value is refused everywhere.
+        if lvl not in (None, "") and lvl not in PAGE_LEVELS:
             raise P.PolicyError(f"alert-routes.yml wake_up {i}: level {lvl!r} is not call or text")
         seen.add(i)
     for e in rest or []:

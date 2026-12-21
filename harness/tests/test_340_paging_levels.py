@@ -92,15 +92,18 @@ BAD = [
 
 
 @pytest.mark.parametrize("old,new,msg", BAD, ids=["missing", "unknown", "notify-on-wake-up", "level-on-notify", "twice"])
-def test_a_bad_level_fails_in_setup_and_in_the_notify_step(tmp_path, old, new, msg):
+def test_a_bad_level_fails_in_setup_and_a_wrong_value_in_the_notify_step(tmp_path, old, new, msg):
     f = tmp_path / "alert-routes.yml"
     f.write_text(CONFIG.read_text().replace(old, new, 1))
     assert any(msg in p for p in PL.problems(PL.load(f))), PL.problems(PL.load(f))
     r = _cli("--check", routes=f)
     assert r.returncode == 1 and msg in r.stdout
     assert _cli("--json", routes=f).returncode == 1, "no map is printed from a bad file"
-    with pytest.raises(N.P.PolicyError):
-        N.load_routes(f)       # a product repo's copy with a bad level fails its notify step too
+    if msg.endswith("no level"):
+        N.load_routes(f)       # a product repo's older copy without levels still loads (it sets no Azure rule)
+    else:
+        with pytest.raises(N.P.PolicyError):
+            N.load_routes(f)   # a wrong value fails the product repo's notify step too
 
 
 def test_no_wake_up_list_fails(tmp_path):
@@ -340,3 +343,21 @@ def test_live_check_reports_a_rule_at_the_wrong_level(capsys):
     A.paging_levels(np_, [_rule("alert-h-w3-app-changed-outside-pipeline", "ag-h-page")], [], [], groups[:1] + groups[2:])
     out = capsys.readouterr().out
     assert "no page-text group" in out and "PASS\tA3 paging levels: alert-h-w3-app-changed-outside-pipeline (W-3) at call" in out
+
+
+def test_a_rule_step_refuses_while_the_text_group_is_missing(tmp_path):
+    """Bicep does not check an `existing` action group: rules pointed at a page-text group that notify has
+    not created would deploy and reach nobody. Run by name, the rule step refuses; with notify in the same
+    run (all, upgrade) it does not."""
+    import test_340_core_notify as C
+    p, calls, _, _ = C.run(tmp_path / "alone", ["plan", "github-alerts"], stub_env={"STUB_NO_TEXT_AG": "1"},
+                           cfg_over={"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
+    assert p.returncode == 3 and "REFUSED:" in p.stdout
+    assert "which does not exist in rg-harness yet (or could not be read): run harness/azure/setup.sh notify first" in p.stdout
+    p, calls, _, _ = C.run(tmp_path / "there", ["plan", "github-alerts"], cfg_over={"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
+    assert "notify first (it creates the page-text group)" not in p.stdout
+    # no text number: no text group is expected, text pages as call
+    p, calls, _, _ = C.run(tmp_path / "nosms", ["plan", "github-alerts"], stub_env={"STUB_NO_TEXT_AG": "1"},
+                           cfg_over={"ACTIVITY_LOG_IN_WORKSPACE": "yes", "PAGE_SMS": "", "PAGE_VOICE": C.S.SMS})
+    assert "notify first (it creates the page-text group)" not in p.stdout
+    assert "W-6 (and the overdue KEV rule) call (ag-harness-page)" in p.stdout

@@ -125,6 +125,7 @@ step_estate_alerts_plan() {
     done
   fi
   paging_check || true
+  if paging_text_missing estate-alerts; then refuse "$PAGING_TEXT_WHY"; fi
   estate_alerts_sources
   estate_stale_rules
   # The rules this run deploys: the starter kit, or exactly --rule; each only when its source reaches the workspace.
