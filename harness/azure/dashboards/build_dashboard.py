@@ -844,6 +844,55 @@ prs
           links={"Id": ("link_file", "suppressions.yml"), "Gate": ("link_doc", "Response card")}),
 ]
 
+# ---------------------------------------------------------------------------------------------- Azure alerts
+
+# The harness's Azure alert rules: scheduled query rules (harness rows, Entra, Activity Log, VPN), the
+# W-4c Activity Log alert (3.4.0, group V) and the escalation metric alerts. Old names harness-*,
+# new names alert-<stem>-* (the stem holds the install name).
+HARNESS_ALERTS = """alertsmanagementresources
+| where type =~ "microsoft.alertsmanagement/alerts"
+| extend RuleId = tostring(properties.essentials.alertRule)
+| extend Rule = extract(@"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$", 2, RuleId)
+| where Rule startswith "harness-" or (Rule startswith "alert-" and Rule contains "harness")
+| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),
+    Fired = todatetime(properties.essentials.startDateTime)"""
+# Parts of the harness (tag harness-part on every rule, 3.4.0): core and github are harness-owned
+# (redeployed by setup and upgrade), estate is the team's Azure and Entra starter kit.
+HARNESS_PARTS = ("core", "github")
+ESTATE_PARTS = ("estate",)
+ALERT_RULE_TYPES = ("microsoft.insights/scheduledqueryrules", "microsoft.insights/activitylogalerts",
+                    "microsoft.insights/metricalerts")
+
+
+def alerts_of(parts: tuple[str, ...]) -> str:
+    """HARNESS_ALERTS of the rules whose harness-part tag is one of parts (the alert itself carries no
+    tag: its rule, read from Resource Graph resources, does)."""
+    types = ", ".join(f'"{t}"' for t in ALERT_RULE_TYPES)
+    names = ", ".join(f'"{x}"' for x in parts)
+    return f"""{HARNESS_ALERTS}
+| extend RuleKey = tolower(RuleId)
+| join kind=inner (resources
+    | where type in~ ({types})
+    | where tags["workload"] == "security-harness" and tostring(tags["harness-part"]) in ({names})
+    | project RuleKey = tolower(id), Part = tostring(tags["harness-part"])) on RuleKey"""
+
+
+def alerts_per_rule(title: str, parts: tuple[str, ...], grid: dict, what: str, no_value: str) -> dict:
+    """One row per alert rule of these parts that fired in 30 days (Azure alert history)."""
+    return table(title, f"""{alerts_of(parts)}
+| summarize Fired30d = count(), StillNew = countif(State == "New"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId),
+    Part = take_any(Part) by Rule
+| project Rule, Part, Severity, ["Fired (30 d)"] = Fired30d, ["Last fired"] = Fired, State, ["Still new"] = StillNew,
+    link_rule = strcat("{AZURE_RESOURCE}", RuleId), link_alert = strcat("{AZURE_RESOURCE}", id)
+| order by ["Last fired"] desc""", grid, f"Azure Resource Graph, subscription from the Subscription variable: {what} "
+                 "State: the current state of the newest alert of the rule (New: nobody acknowledged it). Still new: "
+                 "alerts of the rule nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State "
+                 "for the newest alert (acknowledge or close it there).",
+                 arg=True, links={"Rule": ("link_rule", "Alert rule"), "Last fired": ("link_alert", "Newest alert"),
+                                  "State": ("link_alert", "Newest alert")},
+                 header_links=[("Azure Monitor alerts", ALERTS_URL)], no_value=no_value)
+
+
 # ---------------------------------------------------------------------------------------------- Harness health
 
 # Columns added to HarnessResults_CL in 3.3.0 (core/results.bicep).
@@ -1060,12 +1109,17 @@ HEALTH = [
                  "updates), last 7 days. State: the State variable (default Open)."),
     # D9 (3.4.0, G2's spec): who last changed each resource of the core and GitHub parts. The exact
     # drift check is setup.sh's plan (deployment records harness-<step>-drift); this shows who touched what.
+    alerts_per_rule("Harness Azure alerts (core and GitHub rules, 30 d)", HARNESS_PARTS, pos(0, 66, 24, 8),
+                    "the harness-owned rules (tag harness-part core or github): W-4, W-6, missed runs (repo watch, "
+                    "repo nightly, collector, estate jobs), main verdict, findings, overdue items, page not "
+                    "acknowledged and the escalation and Teams run alerts. Shown here so they are visible without "
+                    "the Azure and Entra part.", "No harness-owned Azure alert fired in 30 days"),
     table("Harness resources: last change", f"""resources
 | where tags["workload"] == "security-harness" and tostring(tags["harness-part"]) in ("core", "github")
 | project Name = name, Type = type, Part = tostring(tags["harness-part"]), ["Resource group"] = resourceGroup,
     ["Changed by"] = tostring(systemData.lastModifiedBy), ["Changed at"] = todatetime(systemData.lastModifiedAt),
     link_resource = strcat("{AZURE_RESOURCE}", id)
-| order by ["Changed at"] desc""", pos(0, 66, 24, 8),
+| order by ["Changed at"] desc""", pos(0, 74, 24, 8),
           "Azure Resource Graph, subscription from the Subscription variable: every resource of the core and GitHub "
           "parts (tags harness-part) and who changed it last. A change by a person, not the setup identity, is drift: "
           "the next setup.sh plan refuses it until --overwrite-drift and writes a drift report. Click Name for the "
@@ -1250,17 +1304,6 @@ ADVISORIES = [
 
 # ---------------------------------------------------------------------------------------------- Azure and Entra
 
-# The harness's Azure alert rules: scheduled query rules (harness rows, Entra, Activity Log, VPN), the
-# W-4c Activity Log alert (3.4.0, group V) and the escalation metric alerts. Old names harness-*,
-# new names alert-<stem>-* (the stem holds the install name).
-HARNESS_ALERTS = """alertsmanagementresources
-| where type =~ "microsoft.alertsmanagement/alerts"
-| extend RuleId = tostring(properties.essentials.alertRule)
-| extend Rule = extract(@"(?i)/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$", 2, RuleId)
-| where Rule startswith "harness-" or (Rule startswith "alert-" and Rule contains "harness")
-| extend Severity = tostring(properties.essentials.severity), State = tostring(properties.essentials.alertState),
-    Fired = todatetime(properties.essentials.startDateTime)"""
-
 AZURE_ENTRA_LINK = (f"Azure alerts, Entra and control-plane changes, the log exports and VPN sign-ins are on the "
                     f"**[Azure and Entra]({link_marker('azure-entra')})** dashboard (the Azure and Entra part, installed "
                     "by `harness/azure/setup.sh estate-dashboard`; when that part is not installed the link has nothing to "
@@ -1268,13 +1311,14 @@ AZURE_ENTRA_LINK = (f"Azure alerts, Entra and control-plane changes, the log exp
                     "Acknowledge an Azure page in **Azure Monitor > Alerts** (Change state) or the Azure mobile app.")
 
 
-def azure_alerts_new(grid: dict) -> dict:
-    """The tile both "Action needed" and "Azure and Entra" show: Azure alerts nobody acknowledged."""
-    return stat("Azure alerts still new", f"""{HARNESS_ALERTS}
+def azure_alerts_new(grid: dict, parts: tuple[str, ...] | None = None) -> dict:
+    """Azure alerts nobody acknowledged: every harness rule (Action needed) or the rules of parts."""
+    which = "the harness's Azure alert rules" if parts is None else f"the {', '.join(parts)} rules"
+    return stat("Azure alerts still new", f"""{HARNESS_ALERTS if parts is None else alerts_of(parts)}
 | where State == "New"
 | summarize Value = count()
 | extend link_value = "{ALERTS_URL}\"""", grid,
-                "Alerts of the harness's Azure alert rules (30 days) in state New: nobody acknowledged or closed "
+                f"Alerts of {which} (30 days) in state New: nobody acknowledged or closed "
                 "them. Azure Resource Graph, subscription from the Subscription variable. Click: Azure Monitor alerts.",
                 "Azure Monitor alerts", arg=True)
 
@@ -1344,7 +1388,7 @@ r
 
 
 AZURE_ENTRA_TILES = [
-    azure_alerts_new(pos(0, 0, 6, 4)),
+    azure_alerts_new(pos(0, 0, 6, 4), ESTATE_PARTS),
     stat("Log exports not OK (EST-08)", f"""{T}
 {STATE_TIME}
 | where RecordType == "check" and check_id == "EST-08"
@@ -1377,18 +1421,10 @@ AZURE_ENTRA = [
 ]
 
 AZURE_ALERTS = [
-    table("Azure alerts per rule (30 days)", f"""{HARNESS_ALERTS}
-| summarize Fired30d = count(), StillNew = countif(State == "New"), arg_max(Fired, State, Severity, id), RuleId = take_any(RuleId) by Rule
-| project Rule, Severity, ["Fired (30 d)"] = Fired30d, ["Last fired"] = Fired, State, ["Still new"] = StillNew,
-    link_rule = strcat("{AZURE_RESOURCE}", RuleId), link_alert = strcat("{AZURE_RESOURCE}", id)
-| order by ["Last fired"] desc""", pos(0, 0, 24, 8), "Azure Resource Graph, subscription from the Subscription "
-          "variable: scheduled query rules, the W-4c Activity Log alert and the escalation metric alerts. State: the "
-          "current state of the newest alert of the rule (New: nobody acknowledged it). Still new: alerts of the rule "
-          "nobody acknowledged or closed. Click Rule for the alert rule, Last fired or State for the newest alert "
-          "(acknowledge or close it there).",
-          arg=True, links={"Rule": ("link_rule", "Alert rule"), "Last fired": ("link_alert", "Newest alert"),
-                           "State": ("link_alert", "Newest alert")},
-          header_links=[("Azure Monitor alerts", ALERTS_URL)], no_value="No harness alert fired in 30 days"),
+    alerts_per_rule("Azure alerts per rule (30 days)", ESTATE_PARTS, pos(0, 0, 24, 8),
+                    "the Azure and Entra rules (tag harness-part estate: Entra, Activity Log, W-4c, VPN and your own "
+                    "rules tagged estate). The harness's own rules (W-4, missed runs, paging health) are on Harness "
+                    "health.", "No Azure and Entra alert fired in 30 days"),
     table("Escalation steps (escalation Logic App)", f"""{T}
 {F_TIME}
 | where RecordType == "delivery" and channel == "escalation"
