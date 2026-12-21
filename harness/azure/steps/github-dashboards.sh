@@ -30,16 +30,10 @@ step_github_dashboards_plan() {
 github_dashboards_params() {  # writes the parameters file for dashboards.bicep, prints its path
   local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
   local tags; tags="$(tags_json github)" || exit 1
-  P_WS="$WS" P_LOC="$LOC" P_AN="$DASH_ACTION_NEEDED" P_H="$DASH_HEALTH" P_PA="$DASH_PRS_ACTIONS" P_AE="$DASH_AZURE_ENTRA" \
-  P_DAILY="$(get DAILY_WATCH_REPOS)" P_TAGS="$tags" python3 -I - "$f" <<'PY'
-import json, os, sys
-E = os.environ
-p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "actionNeededDashboardName": E["P_AN"],
-     "healthDashboardName": E["P_H"], "prsActionsDashboardName": E["P_PA"], "azureEntraDashboardName": E["P_AE"],
-     "dailyWatchRepos": [x.strip() for x in E["P_DAILY"].split(",") if x.strip()], "tags": json.loads(E["P_TAGS"])}
-json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
-PY
+  python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" \
+    "actionNeededDashboardName=$DASH_ACTION_NEEDED" "healthDashboardName=$DASH_HEALTH" \
+    "prsActionsDashboardName=$DASH_PRS_ACTIONS" "azureEntraDashboardName=$DASH_AZURE_ENTRA" \
+    "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" "tags:json=$tags"
   printf '%s' "$f"
 }
 

@@ -88,25 +88,14 @@ step_github_alerts_plan() {
 }
 
 github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 600), prints its path
-  local f; f="$(mktemp)"; chmod 600 "$f"; TMPFILES="$TMPFILES $f"
+  local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
   local tags; tags="$(tags_json github)" || exit 1
-  P_WS="$WS" P_LOC="$LOC" P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
-  P_FREQ="$(gpart_get FREQUENCY_MINUTES)" P_MISSED="$(gpart_get MISSED_RUN_RULES)" P_SEC="$(gpart_get SECURITY_ALERT_RULES)" \
-  P_W4="$GA_W4" P_EXPECTED="$(expected_repos | tr '\n' ',')" P_DAILY="$(get DAILY_WATCH_REPOS)" P_ESTATE="$(get ESTATE_REPO)" \
-  P_TAGS="$tags" python3 -I - "$f" <<'PY'
-import json, os, sys
-E = os.environ
-def csv(v):
-    return [x.strip() for x in v.split(",") if x.strip()]
-p = {"workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"],
-     "pageActionGroupName": E["P_AG_PAGE"], "notifyActionGroupName": E["P_AG_NOTIFY"],
-     "evaluationFrequencyMinutes": int(E["P_FREQ"]), "missedRunRulesEnabled": E["P_MISSED"] == "yes",
-     "securityRulesEnabled": E["P_SEC"] == "yes", "activityRulesEnabled": E["P_W4"] == "yes",
-     "expectedRepos": csv(E["P_EXPECTED"]), "dailyWatchRepos": csv(E["P_DAILY"]), "estateRepo": E["P_ESTATE"],
-     "tags": json.loads(E["P_TAGS"])}
-json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
-PY
+  python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" "installStem=$STEM" \
+    "pageActionGroupName=$(get AG_PAGE_NAME)" "notifyActionGroupName=$(get AG_NOTIFY_NAME)" \
+    "evaluationFrequencyMinutes:int=$(gpart_get FREQUENCY_MINUTES)" "missedRunRulesEnabled:bool=$(gpart_get MISSED_RUN_RULES)" \
+    "securityRulesEnabled:bool=$(gpart_get SECURITY_ALERT_RULES)" "activityRulesEnabled:bool=$GA_W4" \
+    "expectedRepos:csv=$(expected_repos | tr '\n' ',')" "dailyWatchRepos:csv=$(get DAILY_WATCH_REPOS)" \
+    "estateRepo=$(get ESTATE_REPO)" "tags:json=$tags"
   printf '%s' "$f"
 }
 
