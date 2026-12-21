@@ -139,5 +139,6 @@ def test_dashboards_have_no_display_map():
 
 def test_azure_schema_level_is_3_in_template_and_setup():
     assert "output schemaVersion int = 3" in (HARNESS / "azure" / "core" / "results.bicep").read_text()
-    assert "\nSCHEMA_TARGET=3\n" in (HARNESS / "azure" / "setup.sh").read_text()
+    import test_fix330_F_setup as S
+    assert "\nSCHEMA_TARGET=3\n" in S.setup_text()
     assert N.MIN_SCHEMA == 3

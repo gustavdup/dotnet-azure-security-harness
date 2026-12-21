@@ -1,0 +1,207 @@
+# shellcheck shell=bash
+# Sourced by harness/azure/setup.sh (3.4.0). GitHub side: environment guard, federated credentials, repo variables, schema level, connected repos.
+# Moved from setup.sh byte for byte unless a comment says otherwise; no code runs at source time
+# except plain assignments.
+
+oidc_subject() {
+  "$ROOT/harness/github/repo-baseline/repo-baseline" oidc --repo "$REPO" --environment "$ENVN" --subject-only
+}
+
+fic_name() {  # federated credential name for repo $1 (owner/name) and environment $2
+  # 3.3.0 final (R3-18): with 8 characters of a hash of "owner/name:environment", so a-b/c and
+  # a/b-c (both github-a-b-c-...) get two names and the second never replaces the first one's subject.
+  local n h
+  h="$(printf '%s:%s' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" "$2" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:8])')"
+  n="github-$(printf '%s-%s' "${1/\//-}" "$2" | tr -c 'A-Za-z0-9_-' '-')"
+  printf '%s-%s' "${n:0:110}" "$h"
+}
+fic_for_subject() {  # fic_for_subject SUBJECT: the name of the credential on the identity that has it, or nothing
+  az identity federated-credential list $(S) -g "$RG" --identity-name "$ID_NAME" --query "[].[name, subject]" -o tsv 2>/dev/null \
+    | awk -F'\t' -v s="$1" '$2 == s {print $1; exit}'
+}
+
+stage_e1() {
+  step "E1 managed identity and federated credential"
+  az identity create $(S) -g "$RG" -n "$ID_NAME" -l "$LOC" --tags $TAGS_CLI -o none
+  CLIENT_ID="$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv)"
+  PRINCIPAL_ID="$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query principalId -o tsv)"
+  add_fic
+}
+
+add_fic() {  # the federated credential for $REPO and $ENVN on identity $ID_NAME
+  local subject; subject="$(oidc_subject)" || die "could not read the OIDC subject for $REPO (gh signed in?)"
+  say "   subject: $subject"
+  # One credential per repo and environment: several product repos can share the identity, and a
+  # second repo must not overwrite the first one's credential (names allow letters, digits, - and _).
+  # A credential that already has this subject keeps its name (an install from before the hashed
+  # names): a second credential with the same issuer and subject is not created next to it.
+  local fic; fic="$(fic_for_subject "$subject")"; fic="${fic:-$(fic_name "$REPO" "$ENVN")}"
+  say "   credential: $fic"
+  az identity federated-credential create $(S) -g "$RG" --identity-name "$ID_NAME" --name "$fic" \
+    --issuer https://token.actions.githubusercontent.com --subject "$subject" --audiences api://AzureADTokenExchange -o none
+}
+
+# ------------------------------------------------------------------------------------- GitHub environment
+# The federated credential trusts every job that names environment $ENVN. Until that environment is
+# limited to the default branch, any branch (anyone with write access) can get the Azure token and
+# write rows: check rows that keep the missed-run rules quiet, or a page alert. So the limit is
+# checked BEFORE any identity or credential is created (env_guard): a new environment is created
+# limited to the default branch; an existing one with no limit, or one that allows more than the
+# default branch, stops setup and is never changed here (repo-baseline manages its settings).
+env_check() {  # read only: sets ENV_BRANCH and ENV_STATE (ok, new, empty, "refused: ..." or "unreadable: ...")
+  local mode pol
+  ENV_STATE=""
+  ENV_BRANCH="$(gh api "repos/$REPO" -q .default_branch 2>/dev/null || true)"
+  if [ -z "$ENV_BRANCH" ]; then ENV_STATE="unreadable: the default branch of $REPO could not be read (gh signed in as a repo admin?)"; return 0; fi
+  if ! mode="$(gh api "repos/$REPO/environments/$ENVN" \
+      -q '(.deployment_branch_policy // {}) | "\(.protected_branches // false) \(.custom_branch_policies // false)"' 2>&1)"; then
+    case "$mode" in *"HTTP 404"*) ENV_STATE=new ;; *) ENV_STATE="unreadable: the environment could not be read" ;; esac
+    return 0
+  fi
+  case "$mode" in
+    "false true") ;;
+    "true false") ENV_STATE="refused: it allows every protected branch, not only $ENV_BRANCH"; return 0 ;;
+    *) ENV_STATE="refused: it has no deployment branch limit, so any branch can use it"; return 0 ;;
+  esac
+  if ! pol="$(gh api "repos/$REPO/environments/$ENVN/deployment-branch-policies?per_page=100" \
+      -q '.branch_policies[] | "\(.type // "branch"):\(.name)"' 2>/dev/null)"; then
+    ENV_STATE="unreadable: its deployment branch policies could not be read"; return 0
+  fi
+  if [ -z "$pol" ]; then ENV_STATE=empty
+  elif [ "$pol" = "branch:$ENV_BRANCH" ]; then ENV_STATE=ok
+  else ENV_STATE="refused: it allows more than $ENV_BRANCH ($(printf '%s' "$pol" | tr '\n' ' ' | sed 's/ $//'))"; fi
+}
+
+env_text() {  # one line for the plan
+  env_check
+  case "$ENV_STATE" in
+    ok) printf 'environment %s exists, limited to %s' "$ENVN" "$ENV_BRANCH" ;;
+    new) printf 'environment %s is created first, limited to %s' "$ENVN" "$ENV_BRANCH" ;;
+    empty) printf 'environment %s exists with selected branches and none listed: %s is added first' "$ENVN" "$ENV_BRANCH" ;;
+    *) printf 'REFUSED: environment %s: %s (setup stops before creating any credential)' "$ENVN" "${ENV_STATE#*: }" ;;
+  esac
+}
+
+env_guard() {  # before any identity or federated credential: the environment is limited to the default branch, or setup stops
+  step "GitHub environment $ENVN on $REPO (checked before any credential is created)"
+  env_check
+  case "$ENV_STATE" in
+    new)
+      printf '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
+        | gh api --method PUT "repos/$REPO/environments/$ENVN" --input - >/dev/null || die "could not create environment $ENVN on $REPO"
+      gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$ENV_BRANCH" -f type=branch >/dev/null \
+        || die "could not limit environment $ENVN on $REPO to $ENV_BRANCH"
+      say "   environment created, limited to $ENV_BRANCH" ;;
+    empty)
+      gh api --method POST "repos/$REPO/environments/$ENVN/deployment-branch-policies" -f name="$ENV_BRANCH" -f type=branch >/dev/null \
+        || die "could not limit environment $ENVN on $REPO to $ENV_BRANCH"
+      say "   deployment branch policy: $ENV_BRANCH" ;;
+    ok) say "   limited to $ENV_BRANCH" ;;
+  esac
+  [ "$ENV_STATE" = ok ] || env_check
+  if [ "$ENV_STATE" != ok ]; then
+    die "refused: GitHub environment $ENVN on $REPO: ${ENV_STATE#*: }. Nothing was created in Azure. The federated
+credential trusts every job that names $ENVN, so it must be limited to $ENV_BRANCH first. Fix: repo Settings >
+Environments > $ENVN > Deployment branches and tags: Selected branches and tags, with $ENV_BRANCH only (or run
+repo-baseline apply, harness/docs/SETUP-GUIDE.md 1.3), then run setup.sh again."
+  fi
+}
+
+# ------------------------------------------------------------------------------------- repo variables
+# 3.3.0 final (R3-6; the names stay until 4.0): AZURE_CLIENT_ID, AZURE_TENANT_ID and
+# AZURE_SUBSCRIPTION_ID are the usual names for azure/login with OIDC, so a product repo may
+# already hold them for its own deploys. Each variable is read before anything is written: one of
+# those three with another value stops setup (plan: REFUSED), named; teardown deletes a variable
+# only when it still holds this install's value. AZURE_MONITOR_DCR_* are the harness's own names:
+# another value is shown as changed and replaced.
+GENERIC_VARS="AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID"
+HARNESS_VARS="AZURE_MONITOR_DCR_ENDPOINT AZURE_MONITOR_DCR_ID"
+var_get() {  # var_get OWNER/REPO NAME: prints the value; status 0 set, 3 not set, 1 could not be read
+  local out
+  if out="$(gh variable get "$2" --repo "$1" 2>&1)"; then printf '%s' "$out"; return 0; fi
+  case "$out" in *"was not found"*) return 3 ;; esac
+  return 1
+}
+var_mask() { local v="$1"; [ "${#v}" -le 8 ] && printf '****' || printf '%s****' "${v:0:4}"; }
+install_values() {  # this install's values, read only: VAL_<NAME>; empty when not known yet (a new install)
+  VAL_AZURE_CLIENT_ID="${CLIENT_ID:-$(az identity show $(S) -g "$RG" -n "$ID_NAME" --query clientId -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_TENANT_ID="$(get TENANT_ID)"; VAL_AZURE_SUBSCRIPTION_ID="$SUB"
+  VAL_AZURE_MONITOR_DCR_ENDPOINT="${DCR_ENDPOINT:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrEndpoint.value -o tsv 2>/dev/null || true)}"
+  VAL_AZURE_MONITOR_DCR_ID="${DCR_IMMUTABLE_ID:-$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.dcrImmutableId.value -o tsv 2>/dev/null || true)}"
+}
+vars_check() {  # vars_check OWNER/REPO: VAR_TEXT (one line for the plan) and VAR_PROBLEMS (refusals)
+  local v cur rc want state
+  VAR_TEXT=""; VAR_PROBLEMS=""
+  install_values
+  for v in $GENERIC_VARS $HARNESS_VARS; do
+    rc=0; cur="$(var_get "$1" "$v")" || rc=$?
+    eval "want=\${VAL_$v:-}"
+    if [ "$rc" = 3 ]; then state=new
+    elif [ "$rc" != 0 ]; then state="UNREADABLE"
+      VAR_PROBLEMS="$VAR_PROBLEMS
+   $v on $1 could not be read (gh signed in as a repo admin?): setup does not write a variable it cannot see."
+    elif [ -n "$want" ] && [ "$cur" = "$want" ]; then state=unchanged
+    elif case " $GENERIC_VARS " in *" $v "*) true ;; *) false ;; esac; then state="REFUSED, holds $(var_mask "$cur")"
+      VAR_PROBLEMS="$VAR_PROBLEMS
+   $v on $1 already holds $(var_mask "$cur"), not this install's value$( [ -n "$want" ] || printf ' (none yet)'). It is probably the repo's
+   own deploy login (azure/login); setup would overwrite it and teardown would delete it. Remove it if it
+   is stale, or move the repo's own workflows to other variable names, then run setup.sh again."
+    else state="changed from $(var_mask "$cur")"; fi
+    VAR_TEXT="$VAR_TEXT $v ($state),"
+  done
+  VAR_TEXT="${VAR_TEXT%,}"; VAR_TEXT="${VAR_TEXT# }"
+}
+
+stage_e2() {
+  step "E2 GitHub variables on $REPO (environment $ENVN was checked before E1)"
+  # Read again just before writing: nothing is overwritten that the plan did not show.
+  vars_check "$REPO"
+  [ -z "$VAR_PROBLEMS" ] || die "refused: GitHub variables on $REPO:$VAR_PROBLEMS"
+
+  gh variable set AZURE_CLIENT_ID --repo "$REPO" --body "$CLIENT_ID"
+  gh variable set AZURE_TENANT_ID --repo "$REPO" --body "$(get TENANT_ID)"
+  gh variable set AZURE_SUBSCRIPTION_ID --repo "$REPO" --body "$SUB"
+  gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo "$REPO" --body "$DCR_ENDPOINT"
+  gh variable set AZURE_MONITOR_DCR_ID --repo "$REPO" --body "$DCR_IMMUTABLE_ID"
+  say "   variables set: AZURE_CLIENT_ID=$CLIENT_ID AZURE_MONITOR_DCR_ID=$DCR_IMMUTABLE_ID"
+  set_schema_var "$REPO"
+}
+
+# ------------------------------------------------------------------------------------- schema level
+# HARNESS_AZURE_SCHEMA tells the workflows which HarnessResults_CL columns and RecordTypes this
+# install's DCR accepts (the ingestion API drops fields the stream does not declare). It is set
+# only from the deployed template's output, after harness-results deployed successfully, so a repo
+# never sends 3.2.0 rows to a 3.1.x table.
+SCHEMA_TARGET=3
+deployed_schema() {  # schemaVersion output of harness-results; 1 for a template from before 3.2.0
+  local v; v="$(az deployment group show $(S) -g "$RG" -n harness-results --query properties.outputs.schemaVersion.value -o tsv 2>/dev/null || true)"
+  case "$v" in ''|*[!0-9]*) echo 1 ;; *) echo "$v" ;; esac
+}
+set_schema_var() {  # set_schema_var OWNER/REPO: only when the deployed schema is SCHEMA_TARGET (3.3.0: 3) or more
+  if [ "${SCHEMA_LEVEL:-1}" -ge "$SCHEMA_TARGET" ]; then
+    if gh variable set HARNESS_AZURE_SCHEMA --repo "$1" --body "$SCHEMA_LEVEL"; then say "   HARNESS_AZURE_SCHEMA=$SCHEMA_LEVEL on $1"
+    else say "   WARNING: could not set HARNESS_AZURE_SCHEMA on $1 (repo admin needed); set it by hand to $SCHEMA_LEVEL"; fi
+  else
+    say "   HARNESS_AZURE_SCHEMA not set on $1: harness-results is at schema ${SCHEMA_LEVEL:-1} (redeploy harness/azure/core/results.bicep first)"
+  fi
+}
+# Repos connected to this install: one federated credential per repo and environment on the
+# identity. The subject names the repo (repo:OWNER/REPO:... or the immutable
+# repo:OWNER@id/REPO@id:...); a custom subject that names no repo is skipped with a note.
+connected_repos() {
+  az identity federated-credential list $(S) -g "$RG" --identity-name "$ID_NAME" --query "[].subject" -o tsv 2>/dev/null \
+    | sed -nE 's#^repo:([A-Za-z0-9_.-]+)(@[0-9]+)?/([A-Za-z0-9_.-]+)(@[0-9]+)?:.*#\1/\3#p' | sort -u
+}
+expected_repos() {  # GITHUB_REPO and every repo with a credential on the identity, one per line (missed-run rules)
+  { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
+}
+other_repos_text() {
+  local r out=""
+  for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || out="$out $r"; done
+  printf '%s' "${out:- none found}" | sed 's/^ //'
+}
+set_schema_other_repos() {  # every other repo with a credential on the identity
+  local r
+  for r in $(connected_repos); do [ "$(lc "$r")" = "$(lc "$REPO")" ] || set_schema_var "$r"; done
+}
+

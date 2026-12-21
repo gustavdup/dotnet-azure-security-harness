@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "harness/azure/setup-questions.json",
+  "type": "object",
+  "required": [
+    "version",
+    "run_order",
+    "example_header",
+    "steps",
+    "keys",
+    "rules",
+    "dashboards",
+    "questions",
+    "targets"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer"
+    },
+    "run_order": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "example_header": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "part",
+          "kind",
+          "optional",
+          "title",
+          "what",
+          "needs",
+          "roles",
+          "deployment",
+          "template_files",
+          "revision",
+          "template_hash",
+          "commands",
+          "by_hand",
+          "side_effects",
+          "pages_w4"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z-]*$"
+          },
+          "part": {
+            "enum": [
+              "core",
+              "github",
+              "estate",
+              ""
+            ]
+          },
+          "kind": {
+            "enum": [
+              "step",
+              "command"
+            ]
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "pages_w4": {
+            "type": "boolean"
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "commands": {
+            "type": "object",
+            "required": [
+              "plan",
+              "apply",
+              "check"
+            ]
+          },
+          "side_effects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "step",
+          "ask",
+          "question",
+          "help",
+          "pattern",
+          "check_on_load",
+          "default",
+          "sensitive",
+          "saved",
+          "valid",
+          "invalid",
+          "example",
+          "comment",
+          "targets",
+          "when"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "ask": {
+            "enum": [
+              "always",
+              "advanced",
+              "never",
+              "recorded"
+            ]
+          },
+          "sensitive": {
+            "enum": [
+              "no",
+              "contact",
+              "secret"
+            ]
+          },
+          "check_on_load": {
+            "type": "boolean"
+          },
+          "saved": {
+            "type": "boolean"
+          },
+          "valid": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comment": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "target"
+              ]
+            }
+          },
+          "when": {
+            "type": "string",
+            "pattern": "^$|^[A-Z][A-Z0-9_]*=\\S+$"
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      }
+    },
+    "dashboards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "suffix",
+          "title",
+          "file",
+          "part",
+          "step"
+        ]
+      }
+    },
+    "questions": {
+      "type": "array"
+    },
+    "targets": {
+      "type": "object"
+    }
+  }
+}

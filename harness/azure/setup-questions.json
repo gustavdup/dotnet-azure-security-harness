@@ -1,0 +1,2320 @@
+{
+  "$schema": "./setup-questions.schema.json",
+  "version": 1,
+  "about": "One definition of the Azure setup: steps, keys, questions and rule lists. setup.sh reads it at run time through lib/questions.py; the HTML guide and the Claude skill read it too. Edit here, then run: python3 harness/azure/lib/questions.py --write-example",
+  "run_order": [
+    "env",
+    "notify",
+    "logs",
+    "github-alerts",
+    "github-dashboards",
+    "estate-alerts",
+    "estate-dashboard"
+  ],
+  "example_header": [
+    "# Answers for harness/azure/setup.sh. Copy to harness/azure/setup.env (gitignored) and fill in,",
+    "# or run setup.sh without --config and answer the questions (it writes setup.env for you).",
+    "#   harness/azure/setup.sh --config harness/azure/setup.env --yes",
+    "# Empty value: not used. Lists are comma separated. Phone numbers: countrycode:number, without",
+    "# the + and without the leading 0 (for example 1:XXXXXXXXXX, with your own country code). Never",
+    "# commit real numbers or addresses: this file is an example; your answers go in setup.env."
+  ],
+  "steps": [
+    {
+      "id": "env",
+      "number": 1,
+      "part": "core",
+      "kind": "step",
+      "optional": false,
+      "title": "Results pipeline and GitHub connection",
+      "what": "Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.",
+      "needs": [],
+      "roles": [
+        "Owner on the resource group (Contributor on the subscription if the group is new)",
+        "GitHub repo admin"
+      ],
+      "deployment": "harness-results",
+      "template_files": [
+        "harness/azure/core/results.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan env",
+        "apply": "harness/azure/setup.sh env",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the data collection rule and the results table). Tell the on-call person before running it."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "notify",
+      "number": 2,
+      "part": "core",
+      "kind": "step",
+      "optional": false,
+      "title": "Who gets alerts",
+      "what": "Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
+      "needs": [
+        "env"
+      ],
+      "roles": [
+        "Owner on the resource group",
+        "Owner on the subscription only with ESCALATION=yes"
+      ],
+      "deployment": "harness-notify",
+      "template_files": [
+        "harness/azure/notify/notify.bicep",
+        "harness/azure/notify/modules/dcr-role.bicep",
+        "harness/azure/notify/modules/subscription-role.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan notify",
+        "apply": "harness/azure/setup.sh notify",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.",
+        "Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "logs",
+      "number": 3,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra logs into the workspace",
+      "what": "Exports the subscription Activity Log and the Entra audit log to the workspace (one time).",
+      "needs": [
+        "env"
+      ],
+      "roles": [
+        "Monitoring Contributor or Owner on the subscription",
+        "Entra Security Administrator"
+      ],
+      "deployment": "",
+      "template_files": [
+        "harness/azure/estate/activity-log.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan logs",
+        "apply": "harness/azure/setup.sh logs",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the subscription and Entra diagnostic settings). Tell the on-call person before running it.",
+        "Records ACTIVITY_LOG_IN_WORKSPACE in setup.env; github-alerts reads it to decide W-4 (it does not read the subscription's diagnostic settings, so Owner on the group is enough there)."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "github-alerts",
+      "number": 4,
+      "part": "github",
+      "kind": "step",
+      "optional": false,
+      "title": "Harness alert rules",
+      "what": "The alert rules on the harness's own rows (missed runs, failed verdicts, findings, overdue items) and W-4 (monitoring changed). Redeployed by every upgrade.",
+      "needs": [
+        "env",
+        "notify"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-github-alerts",
+      "template_files": [
+        "harness/azure/github/alerts.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan github-alerts",
+        "apply": "harness/azure/setup.sh github-alerts",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "github-dashboards",
+      "number": 5,
+      "part": "github",
+      "kind": "step",
+      "optional": false,
+      "title": "GitHub dashboards",
+      "what": "The dashboards Action needed, Harness health and Pull requests and Actions. Redeployed by every upgrade.",
+      "needs": [
+        "env"
+      ],
+      "roles": [
+        "Contributor on the resource group",
+        "Microsoft.Dashboard registered"
+      ],
+      "deployment": "harness-github-dashboards",
+      "template_files": [
+        "harness/azure/github/dashboards.bicep",
+        "harness/azure/dashboards/action-needed.json",
+        "harness/azure/dashboards/harness-health.json",
+        "harness/azure/dashboards/prs-and-actions.json"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan github-dashboards",
+        "apply": "harness/azure/setup.sh github-dashboards",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "estate-alerts",
+      "number": 6,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra alert rules (starter kit)",
+      "what": "Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.",
+      "needs": [
+        "notify",
+        "logs"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-alerts",
+      "template_files": [
+        "harness/azure/estate/alerts.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-alerts",
+        "apply": "harness/azure/setup.sh estate-alerts",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "estate-dashboard",
+      "number": 7,
+      "part": "estate",
+      "kind": "step",
+      "optional": false,
+      "title": "Azure and Entra dashboard",
+      "what": "The Azure and Entra dashboard (alerts fired, Entra changes, control-plane changes, VPN sign-ins). The team owns it after install.",
+      "needs": [
+        "env"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-dashboard",
+      "template_files": [
+        "harness/azure/estate/dashboard.bicep",
+        "harness/azure/dashboards/azure-and-entra.json"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-dashboard",
+        "apply": "harness/azure/setup.sh estate-dashboard",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "estate-vpn",
+      "number": 8,
+      "part": "estate",
+      "kind": "step",
+      "optional": true,
+      "title": "VPN sign-in alerts (optional)",
+      "what": "Alert rules on VPN sign-ins from the source in VPN_LOG_SOURCE. Run again after changing VPN_LOG_SOURCE.",
+      "needs": [
+        "notify",
+        "estate-dashboard"
+      ],
+      "roles": [
+        "Contributor on the resource group"
+      ],
+      "deployment": "harness-estate-vpn",
+      "template_files": [
+        "harness/azure/estate/vpn.bicep",
+        "harness/azure/estate/vpn-function.bicep",
+        "harness/azure/estate/vpn-forwarder.bicep"
+      ],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-vpn",
+        "apply": "harness/azure/setup.sh estate-vpn",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules, and with a forwarder a data collection rule). Tell the on-call person before running it."
+      ],
+      "pages_w4": true
+    },
+    {
+      "id": "estate-reader",
+      "number": 9,
+      "part": "core",
+      "kind": "step",
+      "optional": true,
+      "title": "Read-only estate identity (optional)",
+      "what": "A second identity, read only, used by the estate jobs in ESTATE_REPO alone.",
+      "needs": [
+        "env"
+      ],
+      "roles": [
+        "Owner on the subscription (role assignments)",
+        "Global Administrator once, for the Entra read"
+      ],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh plan estate-reader",
+        "apply": "harness/azure/setup.sh estate-reader",
+        "check": "harness/azure/setup.sh status"
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "upgrade",
+      "number": 20,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Upgrade",
+      "what": "Redeploys the GitHub part; env or notify too when their revision rose.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh upgrade --dry-run",
+        "apply": "harness/azure/setup.sh upgrade",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
+      ],
+      "pages_w4": false
+    },
+    {
+      "id": "add-repo",
+      "number": 21,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Connect one more repo",
+      "what": "Federated credential, GitHub environment and variables for one more repo, then github-alerts.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh add-repo --dry-run",
+        "apply": "harness/azure/setup.sh add-repo",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "migrate",
+      "number": 22,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Migrate a 3.3.x install",
+      "what": "Tags every resource with its part (once).",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh migrate --dry-run",
+        "apply": "harness/azure/setup.sh migrate",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
+      ],
+      "pages_w4": false
+    },
+    {
+      "id": "teardown",
+      "number": 23,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Remove",
+      "what": "teardown github | harness | all; bare teardown deletes nothing.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh teardown --dry-run",
+        "apply": "harness/azure/setup.sh teardown",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "status",
+      "number": 24,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Status",
+      "what": "Read only: each step installed or not, version, drift, what is the team's.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh status --dry-run",
+        "apply": "harness/azure/setup.sh status",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "doctor",
+      "number": 25,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Doctor",
+      "what": "Read only: tools, sign-in, providers, which steps the signed-in account can run.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh doctor --dry-run",
+        "apply": "harness/azure/setup.sh doctor",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    },
+    {
+      "id": "access",
+      "number": 26,
+      "part": "",
+      "kind": "command",
+      "optional": false,
+      "title": "Access check",
+      "what": "Read only: role assignments before and after setup, and which temporary rights to remove.",
+      "needs": [],
+      "roles": [],
+      "deployment": "",
+      "template_files": [],
+      "revision": 1,
+      "template_hash": "",
+      "commands": {
+        "plan": "harness/azure/setup.sh access --dry-run",
+        "apply": "harness/azure/setup.sh access",
+        "check": ""
+      },
+      "by_hand": [],
+      "side_effects": [],
+      "pages_w4": false
+    }
+  ],
+  "keys": [
+    {
+      "id": "SUBSCRIPTION_ID",
+      "step": "common",
+      "ask": "always",
+      "question": "Subscription id",
+      "help": "The current az subscription is offered; with --yes it must be set here.",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "00000000-0000-0000-0000-000000000000"
+      ],
+      "invalid": [
+        "abc",
+        "0000"
+      ],
+      "example": "00000000-0000-0000-0000-000000000000",
+      "comment": [
+        "# Required with --yes or without a terminal (setup never takes the current az subscription without",
+        "# asking). Empty with a terminal: asked, with the current az subscription offered."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "TENANT_ID",
+      "step": "common",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "11111111-2222-3333-4444-555555555555"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "LOCATION",
+      "step": "common",
+      "ask": "always",
+      "question": "Region for the new resource group (all resources)",
+      "help": "Asked only when the resource group does not exist yet.",
+      "pattern": "^[a-z0-9]{1,40}$",
+      "check_on_load": true,
+      "default": "eastus",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "eastus",
+        "westeurope"
+      ],
+      "invalid": [
+        "East US"
+      ],
+      "example": "eastus",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "RESOURCE_GROUP",
+      "step": "common",
+      "ask": "always",
+      "question": "Resource group (created if missing; every other name is derived from it)",
+      "help": "",
+      "pattern": "^[-A-Za-z0-9_.()]{1,90}$",
+      "check_on_load": true,
+      "default": "rg-harness",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "rg-harness"
+      ],
+      "invalid": [
+        "rg harness",
+        "a'b"
+      ],
+      "example": "rg-harness",
+      "comment": [
+        "# The only name you choose: every other name is derived from it (harness/docs/SETUP-GUIDE.md 2.2)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "WORKSPACE_MODE",
+      "step": "common",
+      "ask": "advanced",
+      "question": "new: create the group and workspace; existing: use WORKSPACE_ID",
+      "help": "",
+      "pattern": "^(new|existing)$",
+      "check_on_load": true,
+      "default": "new",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "new",
+        "existing"
+      ],
+      "invalid": [
+        "old"
+      ],
+      "example": "new",
+      "comment": [
+        "# new: create the group and workspace. existing: set WORKSPACE_ID to its resource id instead."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "WORKSPACE_NAME",
+      "step": "common",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9]{2,62}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "log-harness-330"
+      ],
+      "invalid": [
+        "l",
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Names: empty means derived from the resource group (log-<stem>, id-<stem>-github, ...), or, for an",
+        "# install from before 3.2.0, its fixed name (law-harness, id-harness-github, ...) when the group holds",
+        "# it. Any other existing name is used only when set here."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "WORKSPACE_ID",
+      "step": "common",
+      "ask": "advanced",
+      "question": "Existing workspace resource id",
+      "help": "",
+      "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[-A-Za-z0-9_.()]{1,90}/providers/Microsoft\\.OperationalInsights/workspaces/[A-Za-z0-9][-A-Za-z0-9]{2,62}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-x"
+      ],
+      "invalid": [
+        "log-x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "RETENTION_DAYS",
+      "step": "env",
+      "ask": "advanced",
+      "question": "Workspace default retention in days (AzureActivity, AuditLogs; 30 included in the price)",
+      "help": "",
+      "pattern": "^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "30",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "30",
+        "730"
+      ],
+      "invalid": [
+        "29",
+        "731"
+      ],
+      "example": "30",
+      "comment": [
+        "# Workspace default retention (AzureActivity, AuditLogs and every other table without its own)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "HARNESS_TABLE_RETENTION_DAYS",
+      "step": "env",
+      "ask": "advanced",
+      "question": "Days to keep harness rows (HarnessResults_CL; beyond 31 days about USD 0.10 per GB a month)",
+      "help": "Harness rows are small (well under 1 GB a year per repo), so a year costs cents. Trend panels need the history.",
+      "pattern": "^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "365",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "365"
+      ],
+      "invalid": [
+        "10"
+      ],
+      "example": "365",
+      "comment": [
+        "# HarnessResults_CL interactive retention, 30 to 730 days. 31 days are included in the ingestion",
+        "# price; beyond that about USD 0.10 per GB a month (VERIFY for your region). Harness rows are well",
+        "# under 1 GB a year per repo, so 365 days costs cents. The trend panels need the history."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "HARNESS_ACTIVITY_RETENTION_DAYS",
+      "step": "logs",
+      "ask": "advanced",
+      "question": "AzureActivity retention in days (empty: the workspace default)",
+      "help": "",
+      "pattern": "^$|^([3-9][0-9]|[1-6][0-9]{2}|7[0-2][0-9]|730)$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "90"
+      ],
+      "invalid": [
+        "5"
+      ],
+      "example": "",
+      "comment": [
+        "# AzureActivity retention on its own, 30 to 730. Empty: not changed (the workspace default applies).",
+        "# AzureActivity can be large in a busy subscription: check its size before raising it."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "FREQUENCY_MINUTES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Alert rule frequency in minutes: 5 (about USD 1.50 per rule a month), 10, or 15 (about USD 0.50)",
+      "help": "15 means an alert can arrive up to 15 minutes later.",
+      "pattern": "^(5|10|15)$",
+      "check_on_load": false,
+      "default": "15",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "5",
+        "15"
+      ],
+      "invalid": [
+        "20"
+      ],
+      "example": "15",
+      "comment": [
+        "# 5 (about USD 1.50 per rule per month) or 15 (about USD 0.50; alerts up to 15 minutes later)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "EMAILS",
+      "step": "notify",
+      "ask": "always",
+      "question": "Alert e-mail addresses, comma separated (all three action groups)",
+      "help": "Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.",
+      "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        "a@b.invalid",
+        "a@b.invalid,c@d.invalid"
+      ],
+      "invalid": [
+        "a b@c",
+        "nope"
+      ],
+      "example": "security-owner@example.invalid",
+      "comment": [
+        "# Alert receivers. setup.sh refuses an install that would alert nobody (3.3.1): PAGE_SMS or PAGE_VOICE",
+        "# needs at least one on-call number (the page group: e-mail alone wakes nobody), and EMAILS needs an",
+        "# address unless USE_TEAMS='yes' (the notify group). The address below is a placeholder, which",
+        "# setup.sh also refuses: replace it."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "PAGE_SMS",
+      "step": "notify",
+      "ask": "always",
+      "question": "On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
+      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "+15550100",
+        "1:12"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "PAGE_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "On-call voice numbers (same format)",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "=PAGE_SMS",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "BACKUP_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Backup SMS numbers (paged by the escalation only)",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "asked only with ESCALATION=yes",
+      "example": "",
+      "comment": [
+        "# Paged by the escalation only (ESCALATION='yes'); empty: the plan warns that the backup is nobody new."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "BACKUP_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Backup voice numbers",
+      "help": "",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "=BACKUP_SMS",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "asked only with ESCALATION=yes",
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "USE_TEAMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "y"
+      ],
+      "example": "no",
+      "comment": [
+        "# yes needs TEAMS_WEBHOOK_URL in the environment (the URL is a secret and is never saved here)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "PIPELINE_CALLER_IDS",
+      "step": "estate-alerts",
+      "ask": "advanced",
+      "question": "Deploy pipeline identities for W-3 (object or app ids, comma separated)",
+      "help": "Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md.",
+      "pattern": "^$|^[-0-9a-fA-F,]+$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "0000-aaaa"
+      ],
+      "invalid": [
+        "x y"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "GITHUB_REPO",
+      "step": "env",
+      "ask": "always",
+      "question": "GitHub repository (owner/name)",
+      "help": "Offered: the repo gh sees in this folder.",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "your-org/your-repo"
+      ],
+      "invalid": [
+        "noslash",
+        "a/b/c"
+      ],
+      "example": "your-org/your-repo",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "DAILY_WATCH_REPOS",
+      "step": "env",
+      "ask": "advanced",
+      "question": "Repos whose advisory watch runs once a day (OWNER/REPO, comma separated)",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "a/b",
+        "a/b,c/d"
+      ],
+      "invalid": [
+        "a",
+        "a/b,"
+      ],
+      "example": "",
+      "comment": [
+        "# Repos (OWNER/REPO, comma separated) whose advisory watch runs once a day, not every 4 hours: the",
+        "# harness repo itself, when it is connected to this install. Their watch-missed limit (rule and",
+        "# dashboards) is 30 hours instead of 10. Empty: none."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "GITHUB_ENVIRONMENT",
+      "step": "env",
+      "ask": "advanced",
+      "question": "GitHub environment the harness jobs use",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_.-]{1,255}$",
+      "check_on_load": true,
+      "default": "harness-main",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "harness-main"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "harness-main",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "IDENTITY_NAME",
+      "step": "env",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "id-harness-330-github"
+      ],
+      "invalid": [
+        "id x"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "DCR_NAME",
+      "step": "env",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{2,63}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "dcr-harness-330-results"
+      ],
+      "invalid": [
+        "x' || name!='"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "AG_PAGE_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "AG_BACKUP_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page-backup"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "AG_NOTIFY_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-notify"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "LOGIC_TEAMS_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,42}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "logic-harness-330-teams"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "LOGIC_ESCALATION_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,42}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "logic-harness-330-escalation"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "RULE_NAMES",
+      "step": "common",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(legacy|caf)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "caf"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "retired with decision D5 (installs from before 3.2.0)",
+      "example": "",
+      "comment": [
+        "# legacy (harness-w1-priv-role-added, ...) or caf (alert-<stem>-w1-privileged-role-added, ...)"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "DASHBOARD_NAME",
+      "step": "github-dashboards",
+      "ask": "advanced",
+      "question": "Start of the dashboard resource names (2 to 16 characters)",
+      "help": "Dashboards: <name>-action-needed, <name>-health, <name>-prs-actions, <name>-azure-entra (Azure allows 30 characters).",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9]{1,15}$",
+      "check_on_load": true,
+      "default": "security-harness",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "security-harness"
+      ],
+      "invalid": [
+        "a'b",
+        "a-dashboard-name-of-25-ch"
+      ],
+      "example": "security-harness",
+      "comment": [
+        "# Four dashboards (3.4.0): <name>-action-needed, <name>-health, <name>-prs-actions and <name>-azure-entra",
+        "# (16 characters at most)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_EXPORT",
+      "step": "logs",
+      "ask": "advanced",
+      "question": "Export the subscription Activity Log to the workspace",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "1"
+      ],
+      "example": "yes",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_SETTING",
+      "step": "logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "diag-harness-330-activity-log"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Diagnostic setting names, one per install. Empty: diag-<stem>-activity-log and",
+        "# diag-<stem>-entra-audit-<4 characters of the subscription id>; an existing export of this install",
+        "# (exactly harness-activity-log, harness-entra, their -<group>-<workspace> forms, or the diag- names",
+        "# above) keeps its name. setup.sh refuses a name that sends to another workspace. A setting of any",
+        "# other name that already sends to the workspace is another team's: setup.sh uses it as the source",
+        "# and never creates a second one, changes it or deletes it (3.3.0)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ENTRA_EXPORT",
+      "step": "logs",
+      "ask": "advanced",
+      "question": "Export Entra audit logs (needs Security Administrator or Global Administrator)",
+      "help": "AuditLogs export works on Entra ID Free. Without it, rules W-1, W-2, N-4 and N-8 are not created.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "maybe"
+      ],
+      "example": "yes",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ENTRA_SETTING",
+      "step": "logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "diag-harness-330-entra-audit-abcd"
+      ],
+      "invalid": [
+        "a/b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_SETTING_CREATED",
+      "step": "logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "true"
+      ],
+      "example": "",
+      "comment": [
+        "# Written by setup.sh when it created the export; teardown deletes an export only when this is yes",
+        "# (or the export has this install's diag- name)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ENTRA_SETTING_CREATED",
+      "step": "logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "false"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ENTRA_SIGNIN_LOGS",
+      "step": "logs",
+      "ask": "advanced",
+      "question": "Also export SignInLogs (needs Entra ID P1 or P2, more ingestion cost)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "no",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESCALATION",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Deploy the escalation Logic App (page the backup when nobody acknowledges)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "no"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "no",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESCALATION_WAIT_MINUTES",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Minutes to wait for an acknowledgement",
+      "help": "",
+      "pattern": "^([5-9]|[1-5][0-9]|60)$",
+      "check_on_load": false,
+      "default": "15",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "15"
+      ],
+      "invalid": [
+        "4",
+        "61"
+      ],
+      "example": "15",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "MISSED_RUN_RULES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Turn on the missed-run rules now (they fire once until GitHub sends its first rows)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "yes",
+      "comment": [
+        "# Missed-run rules, per repo (GITHUB_REPO and every repo added with add-repo). no: created disabled.",
+        "# Turn on later: set yes here, then setup.sh --config harness/azure/setup.env --yes github-alerts"
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "SECURITY_ALERT_RULES",
+      "step": "github-alerts",
+      "ask": "advanced",
+      "question": "Rules for open critical or high findings and overdue items (3 rules, about USD 1.50 a month)",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "yes",
+      "comment": [
+        "# Security rules (3.2.0): critical or high finding opened (notify), item past its due date (notify)",
+        "# and KEV item past its due date (page). About USD 0.50 a month each (USD 1.50 for the first at 5 minutes)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "RECOMMENDED",
+      "step": "common",
+      "ask": "never",
+      "question": "Use the recommended settings",
+      "help": "",
+      "pattern": "^(yes|no)$",
+      "check_on_load": false,
+      "default": "yes",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "kept in the file; no longer a question in 3.4.0 (--advanced asks every setting)",
+      "example": "yes",
+      "comment": [
+        "# yes: the recommended settings (the defaults above) without asking each one; no: ask each one."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ACTIVITY_LOG_IN_WORKSPACE",
+      "step": "logs",
+      "ask": "recorded",
+      "question": "",
+      "help": "Written by the logs step: yes when the subscription Activity Log reaches the workspace. github-alerts creates W-4 from this value.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "true"
+      ],
+      "example": "",
+      "comment": [
+        "# Written by the logs step (3.4.0): yes when the subscription Activity Log reaches the workspace.",
+        "# github-alerts decides W-4 from it, so that step needs no subscription read."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESTATE_PARTS",
+      "step": "estate-alerts",
+      "ask": "advanced",
+      "question": "Install the Azure and Entra part with `all` (all), or skip the steps logs, estate-alerts and estate-dashboard (none)",
+      "help": "",
+      "pattern": "^(all|none)$",
+      "check_on_load": true,
+      "default": "all",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "all",
+        "none"
+      ],
+      "invalid": [
+        "some"
+      ],
+      "example": "all",
+      "comment": [
+        "# 3.4.0. all: `setup.sh` (all) also runs the Azure and Entra steps logs, estate-alerts and estate-dashboard.",
+        "# none: skip them (another team owns the Azure and Entra alerts)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESTATE_REPO",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)",
+      "help": "The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).",
+      "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "your-org/security-harness"
+      ],
+      "invalid": [
+        "x"
+      ],
+      "example": "",
+      "comment": [
+        "# 3.4.0. The repo whose estate jobs read Azure and Entra (the harness repo). Empty: GITHUB_REPO."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESTATE_ENVIRONMENT",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "GitHub environment of the estate jobs",
+      "help": "",
+      "pattern": "^[A-Za-z0-9_.-]{1,255}$",
+      "check_on_load": true,
+      "default": "harness-estate",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "harness-estate"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "harness-estate",
+      "comment": [
+        "# GitHub environment the read-only estate identity trusts (ESTATE_REPO only)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "ESTATE_READER_IDENTITY_NAME",
+      "step": "estate-reader",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_]{2,127}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "id-harness-330-estate-reader"
+      ],
+      "invalid": [
+        "id x"
+      ],
+      "example": "",
+      "comment": [
+        "# Empty: id-<stem>-estate-reader (step estate-reader)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "USES_FORTIGATE",
+      "step": "estate-vpn",
+      "ask": "always",
+      "question": "Does the team run a FortiGate firewall or VPN?",
+      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (FortiOS advisories), EST-04 in estate.yml (nightly diff of the FortiGate configuration backups) and the estate-vpn step (VPN sign-in alerts). No: none of them is asked.",
+      "pattern": "^(yes|no)$",
+      "check_on_load": true,
+      "default": "no",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "yes",
+        "no"
+      ],
+      "invalid": [
+        "y"
+      ],
+      "example": "no",
+      "comment": [
+        "# 3.4.0. yes: the FortiGate settings below are asked and wired (stack manifest, estate.yml EST-04, estate-vpn).",
+        "# no: none of them is used."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": ""
+    },
+    {
+      "id": "FORTIGATE_OWNER",
+      "step": "estate-vpn",
+      "ask": "always",
+      "question": "Who patches the FortiGate (team or person, as the advisory watch should name them)",
+      "help": "Written as the owner of the fortigate-vpn component in the stack manifest: FortiOS advisories are assigned to them.",
+      "pattern": "^$|^[-A-Za-z0-9 ._@]{1,80}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "Network team"
+      ],
+      "invalid": [
+        "a'b"
+      ],
+      "example": "",
+      "comment": [
+        "# Team or person who patches the FortiGate: owner of the fortigate-vpn component in .harness/stack-manifest.yml."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "owner"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_STORAGE_ACCOUNT",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Storage account that holds the FortiGate configuration backups (EST-04; empty: EST-04 off)",
+      "help": "EST-04 compares the newest two backups every night. Schedule the backups on the FortiGate side: FortiOS cannot write to Azure Storage by itself, so use an automation stitch (Security Fabric > Automation: Schedule trigger, action Backup configuration or a CLI script running `execute backup config sftp ...`) to a host that copies the file to this container (for example with azcopy), or FortiManager's scheduled backups exported the same way. The estate identity needs Storage Blob Data Reader on the container (step estate-reader).",
+      "pattern": "^$|^[a-z0-9]{3,24}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fgbackups01"
+      ],
+      "invalid": [
+        "FG_Backups",
+        "ab"
+      ],
+      "example": "",
+      "comment": [
+        "# EST-04 (FortiGate configuration diff). Empty: EST-04 stays off. Written to .harness/estate.yml fortigate_diff",
+        "# (enabled when set). The FortiGate backups must be copied here on a schedule: see the question help."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "storage_account"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_CONTAINER",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Blob container of the FortiGate backups",
+      "help": "",
+      "pattern": "^$|^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fortigate-config"
+      ],
+      "invalid": [
+        "Fortigate",
+        "a"
+      ],
+      "example": "",
+      "comment": [
+        "# Blob container of the backups (EST-04)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "container"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIGATE_BACKUP_FOLDER",
+      "step": "estate-reader",
+      "ask": "advanced",
+      "question": "Folder (blob prefix) of the backups inside the container (empty: the container root)",
+      "help": "",
+      "pattern": "^$|^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "fw01/daily"
+      ],
+      "invalid": [
+        "/abs",
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Folder (blob prefix) inside the container. Empty: the container root."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "estate.yml",
+          "section": "fortigate_diff",
+          "field": "folder"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_LOG_SOURCE",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Where VPN sign-ins come from: none, entra-signin, fortigate-syslog or fortigate-cef",
+      "help": "entra-signin: VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 (Entra admin center > Overview > License). fortigate-syslog: the FortiGate sends syslog to a Linux forwarder with Azure Monitor Agent (table Syslog). fortigate-cef: the same in CEF, table CommonSecurityLog, ONLY when Microsoft Sentinel is already on the workspace. none: no VPN sign-in alerts yet. Change it later and run `setup.sh estate-vpn` again to switch.",
+      "pattern": "^(none|entra-signin|fortigate-syslog|fortigate-cef)$",
+      "check_on_load": true,
+      "default": "none",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "none",
+        "entra-signin",
+        "fortigate-syslog",
+        "fortigate-cef"
+      ],
+      "invalid": [
+        "ask",
+        "syslog"
+      ],
+      "example": "none",
+      "comment": [
+        "# 3.4.0, step estate-vpn (optional). none (default), entra-signin (VPN users sign in through Entra SAML and the",
+        "# tenant has Entra ID P1 or P2), fortigate-syslog (a Linux forwarder with Azure Monitor Agent, table Syslog) or",
+        "# fortigate-cef (table CommonSecurityLog, only when Microsoft Sentinel is on the workspace).",
+        "# Change it and run setup.sh estate-vpn again to switch. harness/azure/estate/VPN.md explains how to find out."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_ENTRA_APP",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Entra enterprise app of the VPN (display name or application id), entra-signin only",
+      "help": "",
+      "pattern": "^$|^[-A-Za-z0-9 ._()]{1,120}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "FortiGate SSL VPN"
+      ],
+      "invalid": [
+        "a'b"
+      ],
+      "example": "",
+      "comment": [
+        "# entra-signin only: the VPN's enterprise app in Entra (display name or application id)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_ALLOWED_COUNTRIES",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Countries VPN sign-ins may come from (two-letter codes, comma separated)",
+      "help": "",
+      "pattern": "^$|^[A-Z]{2}(,[A-Z]{2})*$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "ZA",
+        "ZA,GB"
+      ],
+      "invalid": [
+        "za",
+        "ZAF"
+      ],
+      "example": "",
+      "comment": [
+        "# Two-letter country codes, comma separated. A success from any other country sends an e-mail (V-1)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_ADMIN_USERS",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "VPN users whose every sign-in is reported (sign-in names, comma separated)",
+      "help": "",
+      "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        "",
+        "admin@example.invalid"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [
+        "# Sign-in names (user@domain), comma separated: each VPN sign-in by them sends an e-mail (V-6)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_WORK_HOURS",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Working hours for V-4, HH-HH in local time (V-4 is off by default)",
+      "help": "",
+      "pattern": "^$|^([01][0-9]|2[0-3])-([01][0-9]|2[0-3])$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "07-19"
+      ],
+      "invalid": [
+        "7-19",
+        "25-01"
+      ],
+      "example": "",
+      "comment": [
+        "# HH-HH local time, for V-4 (off by default). Empty: not used."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "VPN_UTC_OFFSET",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Local time offset from UTC for VPN_WORK_HOURS (for example +02:00)",
+      "help": "",
+      "pattern": "^$|^[+-](0[0-9]|1[0-4]):[0-5][0-9]$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "+02:00",
+        "-05:00"
+      ],
+      "invalid": [
+        "2",
+        "+2"
+      ],
+      "example": "",
+      "comment": [
+        "# For example +02:00. Empty: UTC."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "FORTIOS_VERSION",
+      "step": "estate-vpn",
+      "ask": "advanced",
+      "question": "Installed FortiOS version (optional; for example 7.4.5)",
+      "help": "FortiGate GUI: Dashboard > Status, the System Information widget, Firmware. Or CLI: get system status. Empty: advisories for every FortiOS version are reported.",
+      "pattern": "^$|^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "",
+        "7.4",
+        "7.4.5"
+      ],
+      "invalid": [
+        "v7.4",
+        "7"
+      ],
+      "example": "",
+      "comment": [
+        "# Optional. FortiGate GUI: Dashboard > Status, System Information widget, Firmware (CLI: get system status).",
+        "# Empty: the advisory watch reports advisories for every FortiOS version until it is set."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        },
+        {
+          "target": "stack-manifest",
+          "component": "fortigate-vpn",
+          "field": "version"
+        }
+      ],
+      "when": "USES_FORTIGATE=yes"
+    },
+    {
+      "id": "TEAMS_WEBHOOK_URL",
+      "step": "notify",
+      "ask": "never",
+      "question": "",
+      "help": "A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.",
+      "pattern": "",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "secret",
+      "saved": false,
+      "valid": [],
+      "invalid": [],
+      "example": "",
+      "comment": [],
+      "targets": [],
+      "when": ""
+    }
+  ],
+  "rules": {
+    "core": [
+      "page-not-acknowledged",
+      "teams-run-failed",
+      "escalation-run-failed"
+    ],
+    "github": [
+      "w6-exploited-vulnerability",
+      "advisory-watch-missed",
+      "nightly-check-missed",
+      "collector-missed",
+      "main-verdict-missing",
+      "main-verdict-failed",
+      "finding-opened",
+      "item-overdue",
+      "exploited-vulnerability-overdue",
+      "w4-monitoring-changed",
+      "estate-jobs-missed"
+    ],
+    "estate": [
+      "w1-privileged-role-added",
+      "w2-app-credential-added",
+      "w3-app-changed-outside-pipeline",
+      "n4-user-or-guest-added",
+      "n8-app-or-consent-added",
+      "n5-role-assigned",
+      "n6-key-vault-access-changed",
+      "w4c-activity-export-changed"
+    ],
+    "estate_on_request": [
+      "w4b-entra-audit-log-silent",
+      "w4c-activity-log-silent"
+    ],
+    "vpn": [
+      "v0-vpn-source-silent",
+      "v1-vpn-country-not-allowed",
+      "v2-vpn-impossible-travel",
+      "v3-vpn-repeated-failures",
+      "v3b-vpn-success-after-failures",
+      "v4-vpn-outside-work-hours",
+      "v5-vpn-unmanaged-device",
+      "v6-vpn-admin-user-signin",
+      "v6b-firewall-admin-login-outside-countries"
+    ]
+  },
+  "dashboards": [
+    {
+      "key": "action-needed",
+      "suffix": "action-needed",
+      "title": "Action needed",
+      "file": "harness/azure/dashboards/action-needed.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "health",
+      "suffix": "health",
+      "title": "Harness health",
+      "file": "harness/azure/dashboards/harness-health.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "prs-actions",
+      "suffix": "prs-actions",
+      "title": "Pull requests and Actions",
+      "file": "harness/azure/dashboards/prs-and-actions.json",
+      "part": "github",
+      "step": "github-dashboards"
+    },
+    {
+      "key": "azure-entra",
+      "suffix": "azure-entra",
+      "title": "Azure and Entra",
+      "file": "harness/azure/dashboards/azure-and-entra.json",
+      "part": "estate",
+      "step": "estate-dashboard"
+    }
+  ],
+  "questions": [
+    {
+      "id": "runs_fortigate",
+      "question": "Does the team run a FortiGate firewall?",
+      "answers": [
+        "yes",
+        "no"
+      ],
+      "default": "no",
+      "sets": {
+        "yes": {
+          "USES_FORTIGATE": "yes"
+        },
+        "no": {
+          "USES_FORTIGATE": "no"
+        }
+      },
+      "help": "Yes wires three places: the fortigate-vpn component in the stack manifest (advisories), EST-04 in estate.yml (configuration diff), and the estate-vpn step (VPN sign-in alerts).",
+      "note": "The same question as the key USES_FORTIGATE; kept for the guide's first page."
+    }
+  ],
+  "targets": {
+    "setup.env": {
+      "file": "harness/azure/setup.env",
+      "what": "read by setup.sh (gitignored)"
+    },
+    "stack-manifest": {
+      "file": ".harness/stack-manifest.yml",
+      "what": "the harness repo's stack manifest: component fortigate-vpn (advisory watch). Changed by pull request"
+    },
+    "estate.yml": {
+      "file": ".harness/estate.yml",
+      "what": "the harness repo's estate settings: EST-04 fortigate_diff (nightly configuration diff). Changed by pull request"
+    }
+  }
+}

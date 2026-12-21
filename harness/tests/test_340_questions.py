@@ -1,0 +1,195 @@
+"""3.4.0 (G0): harness/azure/setup-questions.json, the one definition of steps, keys, questions and
+rule lists (plan 2.12, decision D13), and lib/questions.py that reads it."""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+AZURE = ROOT / "harness" / "azure"
+QPY = AZURE / "lib" / "questions.py"
+DOC = json.loads((AZURE / "setup-questions.json").read_text())
+KEYS = {k["id"]: k for k in DOC["keys"]}
+
+
+def q(*args):
+    return subprocess.run([sys.executable, "-I", str(QPY), *args], capture_output=True, text=True)
+
+
+def test_the_file_is_valid_and_the_example_is_the_generator_output():
+    p = q("--check")
+    assert p.returncode == 0, p.stderr
+    assert (AZURE / "setup.env.example").read_text() == q("--example").stdout
+
+
+def test_schema_file_matches_when_jsonschema_is_available():
+    js = pytest.importorskip("jsonschema")
+    js.validate(DOC, json.loads((AZURE / "setup-questions.schema.json").read_text()))
+
+
+@pytest.mark.parametrize("kid", sorted(KEYS))
+def test_each_pattern_accepts_valid_and_refuses_invalid_in_python_and_grep(kid):
+    k = KEYS[kid]
+    if not k["pattern"]:
+        assert k["sensitive"] == "secret"
+        return
+    for v in k["valid"]:
+        assert re.search(k["pattern"], v), (kid, v)
+        assert subprocess.run(["grep", "-Eq", k["pattern"]], input=v + "\n", text=True).returncode == 0, (kid, v)
+    for v in k["invalid"]:
+        assert not re.search(k["pattern"], v), (kid, v)
+        assert subprocess.run(["grep", "-Eq", k["pattern"]], input=v + "\n", text=True).returncode == 1, (kid, v)
+    assert k["valid"] and k["invalid"], f"{kid}: needs valid and invalid examples"
+
+
+def test_every_key_the_setup_code_names_is_in_the_json_and_the_reverse():
+    import test_fix330_F_setup as S
+    text = S.setup_text()
+    used = set(re.findall(r"\bget ([A-Z][A-Z0-9_]+)", text)) | set(re.findall(r"\bput(?:_default)? ([A-Z][A-Z0-9_]+)", text)) \
+        | set(re.findall(r"\bask(?:_key)? ([A-Z][A-Z0-9_]+)", text))
+    used -= {"KEY"}   # "ask KEY ..." in a usage comment
+    assert used <= set(KEYS), used - set(KEYS)
+    saved = {k for k, v in KEYS.items() if v["saved"]}
+    example = set(re.findall(r"^([A-Z][A-Z0-9_]+)=", (AZURE / "setup.env.example").read_text(), re.M))
+    assert example == saved
+
+
+def test_phone_patterns_accept_a_number():
+    num = "1:" + "555" + "0100000"   # built here, so no number is committed as text
+    for kid in ("PAGE_SMS", "PAGE_VOICE", "BACKUP_SMS", "BACKUP_VOICE"):
+        assert re.search(KEYS[kid]["pattern"], num) and re.search(KEYS[kid]["pattern"], num + "," + num)
+
+
+def test_secrets_are_never_saved_or_asked():
+    for k in DOC["keys"]:
+        if k["sensitive"] == "secret":
+            assert not k["saved"] and k["ask"] == "never"
+    assert KEYS["TEAMS_WEBHOOK_URL"]["sensitive"] == "secret"
+    assert not re.search(r"^TEAMS_WEBHOOK_URL=", (AZURE / "setup.env.example").read_text(), re.M)
+
+
+def test_owner_decisions_are_in_the_keys():
+    assert re.fullmatch(KEYS["VPN_LOG_SOURCE"]["pattern"], "none") and KEYS["VPN_LOG_SOURCE"]["default"] == "none"  # D10
+    for src in ("entra-signin", "fortigate-syslog"):
+        assert re.search(KEYS["VPN_LOG_SOURCE"]["pattern"], src)
+    assert "Dashboard > Status" in KEYS["FORTIOS_VERSION"]["help"] and re.search(KEYS["FORTIOS_VERSION"]["pattern"], "")  # D11 optional
+    assert KEYS["ESTATE_REPO"]["step"] == "estate-reader"
+    assert "one-time confirmation code" in KEYS["EMAILS"]["help"] and "30 minutes" in KEYS["EMAILS"]["help"]   # group V
+    assert KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["step"] == "logs" and KEYS["ACTIVITY_LOG_IN_WORKSPACE"]["ask"] == "recorded"
+
+
+def test_steps_run_order_and_needs():
+    ids = [s["id"] for s in DOC["steps"]]
+    assert DOC["run_order"] == ["env", "notify", "logs", "github-alerts", "github-dashboards", "estate-alerts", "estate-dashboard"]  # D2
+    for s in ("estate-vpn", "estate-reader", "upgrade", "add-repo", "migrate", "teardown", "status", "doctor", "access"):
+        assert s in ids
+    parts = {s["id"]: s["part"] for s in DOC["steps"]}
+    assert parts["env"] == parts["notify"] == "core" and parts["github-alerts"] == parts["github-dashboards"] == "github"
+    assert {parts[s] for s in ("logs", "estate-alerts", "estate-dashboard", "estate-vpn")} == {"estate"}
+
+
+def test_steps_that_write_w4_resources_say_they_page():
+    for s in DOC["steps"]:
+        if s.get("pages_w4"):
+            assert any("W-4" in x for x in s["side_effects"]), s["id"]
+    notify = next(s for s in DOC["steps"] if s["id"] == "notify")
+    assert any("30 minutes" in x for x in notify["side_effects"])
+
+
+def test_rule_lists_do_not_overlap():
+    seen = {}
+    for part, names in DOC["rules"].items():
+        for n in names:
+            assert n not in seen, (n, part, seen.get(n))
+            seen[n] = part
+    assert "w4-monitoring-changed" in DOC["rules"]["github"] and "estate-jobs-missed" in DOC["rules"]["github"]
+    assert "w4c-activity-export-changed" in DOC["rules"]["estate"]
+
+
+def test_dashboards_have_proper_names_and_fit_30_characters():
+    titles = {d["key"]: d["title"] for d in DOC["dashboards"]}
+    assert titles == {"action-needed": "Action needed", "health": "Harness health", "prs-actions": "Pull requests and Actions",
+                      "azure-entra": "Azure and Entra"}   # D1
+    longest = max(len(d["suffix"]) for d in DOC["dashboards"])
+    assert re.fullmatch(KEYS["DASHBOARD_NAME"]["pattern"], "a" * (29 - longest))
+    assert not re.fullmatch(KEYS["DASHBOARD_NAME"]["pattern"], "a" * (30 - longest))
+    assert 16 + 1 + longest <= 30
+
+
+def test_bash_output_is_eval_safe_and_complete():
+    p = q("--bash")
+    assert p.returncode == 0, p.stderr
+    script = p.stdout + 'echo "$KEYS"; echo "$STEPS_RUN_ORDER"; echo "$KRE_DASHBOARD_NAME"; echo "$SNEEDS_github_alerts"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    keys, order, re_dash, needs = r.stdout.splitlines()[:4]
+    assert "TEAMS_WEBHOOK_URL" not in keys.split() and "ESTATE_REPO" in keys.split()
+    assert order.split() == DOC["run_order"] and re_dash == KEYS["DASHBOARD_NAME"]["pattern"] and needs == "env notify"
+
+
+def test_revision_hashes_are_current_at_release():
+    """D12: G10 runs `questions.py --update-revisions` on the release commit; then no hash is stale."""
+    version = (ROOT / "harness" / "VERSION").read_text().strip()
+    if tuple(int(x) for x in version.split(".")[:2]) < (3, 4):
+        pytest.skip(f"VERSION {version}: templates still change during the 3.4.0 build")
+    sys.path.insert(0, str(QPY.parent))
+    import questions
+    assert questions.stale_revisions(DOC) == []
+
+
+def test_update_revisions_raises_only_a_changed_step(tmp_path, monkeypatch):
+    sys.path.insert(0, str(QPY.parent))
+    import questions
+    (tmp_path / "a.bicep").write_text("one")
+    monkeypatch.setattr(questions, "ROOT", tmp_path)
+    doc = {"steps": [{"id": "x", "template_files": ["a.bicep"], "template_hash": "", "revision": 1},
+                     {"id": "y", "template_files": [], "template_hash": "", "revision": 1}]}
+    assert questions.update_revisions(doc) == ["x"] and doc["steps"][0]["revision"] == 1
+    assert questions.update_revisions(doc) == []
+    (tmp_path / "a.bicep").write_text("two")
+    assert questions.update_revisions(doc) == ["x"] and doc["steps"][0]["revision"] == 2
+
+
+def test_a_broken_file_is_refused(tmp_path, monkeypatch):
+    sys.path.insert(0, str(QPY.parent))
+    import questions
+    bad = json.loads(json.dumps(DOC))
+    bad["keys"][0]["valid"] = ["not a uuid"]
+    bad["rules"]["estate"].append("w4-monitoring-changed")
+    out = questions.problems(bad)
+    assert any("valid example" in x for x in out) and any("in both" in x for x in out)
+
+
+def test_fortigate_onboarding_keys_are_gated_and_name_where_they_go():
+    """Owner (21 Dec): FortiGate settings are part of onboarding, asked only for a team that runs one."""
+    assert KEYS["USES_FORTIGATE"]["ask"] == "always" and KEYS["USES_FORTIGATE"]["default"] == "no"
+    for kid in ("FORTIOS_VERSION", "FORTIGATE_OWNER", "FORTIGATE_BACKUP_STORAGE_ACCOUNT", "FORTIGATE_BACKUP_CONTAINER",
+                "FORTIGATE_BACKUP_FOLDER", "VPN_LOG_SOURCE", "VPN_ALLOWED_COUNTRIES"):
+        assert KEYS[kid]["when"] == "USES_FORTIGATE=yes", kid
+    where = {k: {t["target"] for t in KEYS[k]["targets"]} for k in KEYS}
+    assert "stack-manifest" in where["FORTIOS_VERSION"] and "stack-manifest" in where["FORTIGATE_OWNER"]
+    for k in ("FORTIGATE_BACKUP_STORAGE_ACCOUNT", "FORTIGATE_BACKUP_CONTAINER", "FORTIGATE_BACKUP_FOLDER"):
+        assert "estate.yml" in where[k]
+    assert "automation stitch" in KEYS["FORTIGATE_BACKUP_STORAGE_ACCOUNT"]["help"]
+    assert set(DOC["targets"]) == {"setup.env", "stack-manifest", "estate.yml"}
+    for k in DOC["keys"]:
+        assert k["targets"] or not k["saved"], k["id"]
+
+
+@pytest.mark.parametrize("uses, asked", [("no", False), ("yes", True)])
+def test_gated_keys_are_asked_only_when_the_gate_is_open(uses, asked):
+    script = f"""
+set -euo pipefail
+YES=1; DRY=0; CONFIG_GIVEN=1; ADVANCED=1; CONFIG=/dev/null
+. "{AZURE}/lib/common.sh"
+eval "$(python3 -I "{QPY}" --bash)"
+put USES_FORTIGATE {uses}
+ask_step_keys estate-vpn
+echo "VPN=[$(get VPN_LOG_SOURCE)]"
+"""
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert ("VPN=[none]" in r.stdout) is asked and ("VPN=[]" in r.stdout) is (not asked)
