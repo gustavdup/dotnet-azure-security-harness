@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Run every panel query of the four harness dashboards (3.4.0: Action needed, Harness health,
 Pull requests and Actions, Azure and Entra) read-only: Log Analytics panels against the workspace,
-Azure Resource Graph panels (Azure alerts joined to their rule's harness-part tag, the harness
-resources' last change, the W-4c watch) with `az graph query` over the subscription (T4 of
+Azure Resource Graph panels (Azure alerts joined to their rule's harness-part tag, the W-4c watch) with `az graph query` over the subscription (T4 of
 harness/docs/TESTING.md).
 
-  panel_queries.py --workspace-id GUID --subscription SUB [--days 7] [--dashboards DIR] [--skip KEY]...
+  panel_queries.py --workspace-id GUID --subscription SUB [--workspace-resource-id ID] [--days 7]
+                   [--dashboards DIR] [--skip KEY]...
 
 --skip KEY leaves out one dashboard (file stem): azure.sh skips azure-entra when the Azure and Entra
 dashboard is not deployed (step estate-dashboard). Grafana macros are replaced so the query runs as it
 does on the dashboard with every list filter on "All": $__timeFilter(col) becomes `col > ago(<days>d)`,
-$__contains(col, $var) becomes `true`, $sub the subscription, and a custom variable (state, show)
-takes its saved default. Prints one tab-separated row per panel: dashboard, panel title, status, rows.
+$__contains(col, $var) becomes `true`, $sub the subscription, $workspace the workspace resource id
+(--workspace-resource-id; Harness health's change panels read the resource group from it, so without
+it they come back EMPTY), and a custom variable (state, show) takes its saved default. Prints one tab-separated row per panel: dashboard, panel title, status, rows.
 Status: DATA (rows came back), EMPTY (the query ran, no rows: compare with TO-TEST 9), ERROR (the
 query failed: a dashboard bug or a schema mismatch), LINKS (3.3.1: the query ran but does not return a
 column that one of the panel's data links names, or its link_* column). Exit 1 when any panel is ERROR
@@ -90,9 +91,11 @@ def link_panels(dashboard: Path):
             if any(target_query(t) for t in p.get("targets") or [])}
 
 
-def plain(q: str, days: int, subscription: str = "") -> str:
+def plain(q: str, days: int, subscription: str = "", workspace: str = "") -> str:
     if subscription:
         q = re.sub(r"\$sub\b", subscription, q)
+    if workspace:
+        q = re.sub(r"\$\{workspace\}|\$workspace\b", lambda _: workspace, q)
     q = re.sub(r"\$__timeFilter\(([^)]+)\)", rf"\1 > ago({days}d)", q)
     q = re.sub(r"\$__contains\([^)]*\)", "true", q)
     return q
@@ -102,6 +105,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--workspace-id", required=True, help="the workspace customerId (GUID)")
     ap.add_argument("--subscription", required=True)
+    ap.add_argument("--workspace-resource-id", default="",
+                    help="the workspace resource id (/subscriptions/.../workspaces/NAME), put in for $workspace")
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--dashboards", default=str(ROOT / "harness/azure/dashboards"))
     ap.add_argument("--skip", action="append", default=[], help="a dashboard key (file stem) to leave out")
@@ -135,7 +140,7 @@ def main() -> int:
                 print(f"{dash.stem}\t{title}\tERROR\tResource Graph panel not run: the az extension resource-graph is "
                       "missing (az extension add -n resource-graph)")
                 continue
-            p = (run_arg if kind == "arg" else run)(plain(q, a.days, a.subscription))
+            p = (run_arg if kind == "arg" else run)(plain(q, a.days, a.subscription, a.workspace_resource_id))
             if p.returncode != 0:
                 errors += 1
                 msgs = re.findall(r'"message": "([^"]*)"', p.stderr) or [p.stderr.strip()[:200] or f"exit {p.returncode}"]
@@ -151,7 +156,7 @@ def main() -> int:
                     continue
             elif need.get(title):
                 # the columns the query returns, even with no rows: getschema reads them from the query
-                gs = run(plain(q, a.days, a.subscription) + "\n| getschema")
+                gs = run(plain(q, a.days, a.subscription, a.workspace_resource_id) + "\n| getschema")
                 got = {r.get("ColumnName") for r in json.loads(gs.stdout or "[]")} if gs.returncode == 0 else set(rows[0]) if rows else set()
                 missing = sorted(need[title] - got)
                 if got and missing:

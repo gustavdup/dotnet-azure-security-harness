@@ -7,7 +7,8 @@ by step: [SETUP-GUIDE.md](SETUP-GUIDE.md) part 2. Day to day: [harness README](.
 
 3.4.0 is a setup and structure release. Its goal, in the owner's words: the first install and a
 harness upgrade are easy, and things are split properly. 3.3.1 was never released: its changes ship
-in 3.4.0, and an install moves from 3.3.0 straight to 3.4.0.
+in 3.4.0. There is no migration from 3.3.x: 3.4.0 is installed fresh (a new resource group for the
+Azure part), and a product repo moves from 3.3.0 straight to 3.4.0 (CHANGELOG "Upgrading").
 
 ## 1. Rules that apply to everything
 
@@ -20,8 +21,8 @@ own alerting.
 
 **No backward compatibility before the hand-over** (owner, 21 Dec). Nothing is deployed anywhere
 yet except one test install. There are no shims, no legacy names, no "keep the old name so callers
-do not change" and no migration code for old layouts beyond the test install, which may simply be
-redeployed. Every name is chosen on its merits. Where the plan chose a low-churn design only to stay
+do not change" and no migration code for old layouts: the `migrate` step was dropped, and the test install was
+replaced by a fresh 3.4.0 install in a new resource group. Every name is chosen on its merits. Where the plan chose a low-churn design only to stay
 compatible, the clean design was built instead.
 
 **Three parts.**
@@ -52,7 +53,7 @@ Each resource carries the tag `harness-part` (`core`, `github`, `estate`) and `m
 | D11 | Does the team run a FortiGate, and which FortiOS version | **Yes, a FortiGate; version unknown.** `FORTIOS_VERSION` is an optional setting ("FortiGate web interface, Dashboard > Status, System Information, Firmware", or `get system status` on the CLI). Until it is set the advisory watch matches every FortiOS advisory. FortiGate is back in the harness repo's stack manifest as an estate component (`managed_by: team`) |
 | D12 | How an upgrade knows that core or notify changed | By a **step revision**, an integer per step in `setup-questions.json`; `lib/questions.py --update-revisions` raises it when the step's template hash changes, and a unit test fails when it is stale. Each deployment records it (output `stepRevision`); `upgrade` redeploys core or notify only when the shipped revision is higher, and says so in the plan |
 | D13 | Does `setup-questions.json` drive `setup.sh` | **Yes, at run time**: one list of steps, keys, questions, patterns and rule lists, read by `setup.sh`, the local guide and the skill |
-| D14 | The test install at migration | Add the new W-4c alert and delete the 48-hour W-4c rule by hand. Delete the 48-hour W-4b rule once EST-08 has passed twice |
+| D14 | The test install at the 3.4.0 change | Not migrated: 3.4.0 was installed fresh into a new resource group (the starter kit there has the new W-4c alert and no 48-hour W-4b or W-4c rule); the 3.3 test group is deleted once the fresh install passes its live check |
 | D15 | Does the Claude skill apply a step itself | **Yes, after a yes in chat for that step.** Plus what makes setup easy: a preflight (`setup.sh doctor`: tools, sign-in, subscription, providers, rights), resumable progress (`status` and a progress file the local guide shows live), a plain explanation of each step before it runs, a final summary with the dashboard links, and an access check that names the temporary rights to remove. The skill never signs in, never handles a secret, never tears down without the typed group name, never removes a role and adds no permission rules |
 | D16 | The word for the team-owned part | `estate` in tags and commands; "Azure and Entra" in every text a person reads |
 | D17 | Part B (the jobs split) in 3.4.0 | Same release, on its own branch, merged after Part A |
@@ -78,7 +79,7 @@ are binding for the code.
 | Which role reads the Entra diagnostic settings? | A Global Administrator can; for a managed identity **Reader at `/providers/Microsoft.aadiam`** (or a custom role with `microsoft.aadiam/diagnosticSettings/read`), granted once after elevating access. That it works for a service principal is still to be proven live | `core-reader` prints the command for the Global Administrator and never assigns it under `--yes`. Until then EST-08 reports its Entra half as NOT_CONFIGURED with the fix, never FAIL |
 | Does `CommonSecurityLog` exist without Microsoft Sentinel? | **No** | The FortiGate forwarder writes to `Syslog` by default; `fortigate-cef` (CommonSecurityLog) is refused unless Sentinel is on the workspace |
 | Can Owner on the resource group alone run core, notify, github-alerts, github-dashboards? | Only after two code changes, now made: `Microsoft.Dashboard` is registered only when it is not yet, and github-alerts takes its W-4 decision from `ACTIVITY_LOG_IN_WORKSPACE` (recorded by estate-logs) instead of reading the subscription's diagnostic settings. The group must exist and escalation must be off | As described. Not proven with a group-only account |
-| Does an unchanged action group redeploy send "you were added"? | Unknown (not testable without paging the owner) | Checked at the test install migration |
+| Does an unchanged action group redeploy send "you were added"? | Unknown (not testable without paging the owner) | Still open: 3.4.0 was installed fresh, so no unchanged action group was redeployed |
 
 ## 4. Defaults chosen by the builders
 
@@ -95,7 +96,7 @@ No owner decision was needed for these. Say so if you disagree.
   never redeploys core or notify.
 - **GitHub part.** `--rule` on github-alerts is refused (the harness rules deploy together). An
   upgrade with no recorded `stepRevision` redeploys that step. The old `-action` and `-activity`
-  dashboards are named by the plan and removed by `migrate --cleanup-records`; no delete runs
+  dashboards are named by the plan and removed by `teardown github` (by exact name); no delete runs
   outside teardown and that override.
 - **Azure and Entra part.** `estate-alerts` or `estate-dashboard` run by name once installed is
   refused: use `--rule NAME` or `--replace`. Inside `all`, an installed kit or dashboard is kept and

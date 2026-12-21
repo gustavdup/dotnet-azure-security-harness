@@ -1,4 +1,0 @@
-# Pending for G1. Strict xfail: the owner deletes a line when it ports or deletes the test.
-# The 36 tests G0 listed here (3.3.1 full flow) are ported to test_340_core_notify.py or pass unchanged (G1).
-# Old tests G1 breaks but does not own (core/results.bicep is core only; notify is built):
-test_340_cli.py::test_all_with_some_steps_unbuilt_stops_and_lists_them  G0: steps/notify.sh is built now (G1), so "notify" is no longer in the unbuilt list; name another unbuilt step or fake one

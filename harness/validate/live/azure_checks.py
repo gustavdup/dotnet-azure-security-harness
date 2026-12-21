@@ -103,7 +103,7 @@ def lists_from_rules(rules: list) -> tuple[set, set, str]:
     for r in rules:
         name = str(r.get("name", ""))
         q = rule_query(r)
-        if name.endswith(("-advisory-watch-missed", "-nightly-check-missed", "-collector-missed")):
+        if name.endswith(("-repo-watch-missed", "-repo-nightly-missed", "-collector-missed")):
             m = re.search(r"print repo = dynamic\((\[.*?\])\)", q)
             if m:
                 try:
@@ -211,7 +211,7 @@ def a3(a, d: Path) -> None:
     gp = (deps.get("harness-github-alerts") or {}).get("params") or {}
     if not installed(deps, "harness-github-alerts"):
         print("FAIL\tA3 github: deployment harness-github-alerts missing or not Succeeded (run setup.sh github-alerts; "
-              "an install from before 3.4.0: setup.sh migrate, then upgrade)")
+              "an install from before 3.4.0 is not upgraded: install 3.4.0 fresh)")
     conditional = {
         "w4-monitoring-changed": ("activityRulesEnabled", "ACTIVITY_LOG_IN_WORKSPACE is not yes (estate-logs)"),
         "estate-jobs-missed": ("estateRepo", "no ESTATE_REPO"),
@@ -219,7 +219,7 @@ def a3(a, d: Path) -> None:
         "item-overdue": ("securityRulesEnabled", "security rules off"),
         "exploited-vulnerability-overdue": ("securityRulesEnabled", "security rules off"),
     }
-    missed = {"advisory-watch-missed", "nightly-check-missed", "collector-missed", "main-verdict-missing", "estate-jobs-missed"}
+    missed = {"repo-watch-missed", "repo-nightly-missed", "collector-missed", "main-verdict-missing", "estate-jobs-missed"}
     for suffix in lists.get("github", []):
         r = find(rules, suffix)
         if suffix in conditional and not gp and r is None:
@@ -347,7 +347,7 @@ def a8(a, d: Path) -> None:
     if nopart:
         print(f"FAIL\tA8 {len(nopart)} harness resources carry no harness-part tag (core, github or estate): "
               f"{', '.join(sorted(nopart)[:6])}{' ...' if len(nopart) > 6 else ''}. An install from before 3.4.0: "
-              "run harness/azure/setup.sh migrate")
+              "install 3.4.0 fresh and delete these by hand")
     elif ours:
         count = Counter(t.get("harness-part") for _, t in ours)
         print(f"PASS\tA8 every harness resource carries a harness-part tag ({', '.join(f'{p} {count[p]}' for p in PARTS)})")
@@ -374,7 +374,7 @@ def a8(a, d: Path) -> None:
                       f"(run setup.sh {s})")
     for name in RETIRED_RECORDS:
         if name in deps:
-            print(f"note: A8 retired deployment record {name} still listed (setup.sh migrate --cleanup-records deletes it)")
+            print(f"note: A8 retired deployment record {name} still listed (from before 3.4.0: az deployment group delete -n {name})")
 
     dash = [(r, t) for r, t in ours if str(r.get("type", "")).lower() == DASHBOARD_TYPE]
     dash += [(r, t) for r, t in tags if str(r.get("type", "")).lower() == DASHBOARD_TYPE and (r, t) not in dash]

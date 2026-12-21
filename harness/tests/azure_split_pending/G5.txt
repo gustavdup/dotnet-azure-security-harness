@@ -1,2 +1,0 @@
-# Pending for G5 (split from G0 commit 2: dispatcher, lib/ split, removed flags, D1 names). Strict xfail:
-# G5 deletes a line when it ports or deletes the test.

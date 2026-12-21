@@ -108,8 +108,8 @@ not a failure (a team may not install it).
   template (`--print` shows them all) and plants the estate jobs rule, W-4 (a Tags API write never
   pages) and page-not-acknowledged; `vpn_kql.py` runs planted sign-ins through every VPN rule and
   made-up FortiGate and Entra rows through each parser (when `harness-estate-vpn` exists).
-- A8 (3.4.0): every harness resource carries the `harness-part` tag (else FAIL "run setup.sh
-  migrate"), the deployments are `harness-<step>`, and the four dashboards exist.
+- A8 (3.4.0): every harness resource carries the `harness-part` tag (else FAIL: an install from
+  before 3.4.0, install fresh), the deployments are `harness-<step>`, and the four dashboards exist.
 - The EST-08 check reads the exports the same way the `estate-azure` job does.
 - `--execute` with `--drill-config` adds the fire drills (A6) and the split drill (A9: plan all,
   upgrade never writes the Azure and Entra part, teardown github keeps it) on a throwaway group.

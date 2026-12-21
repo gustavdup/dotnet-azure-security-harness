@@ -237,9 +237,8 @@ def test_upgrade_includes_core_only_when_its_revision_rose(tmp_path, rev, includ
 
 
 def test_upgrade_stops_when_a_needed_core_step_is_not_built(tmp_path):
-    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
-    if (AZURE / "steps" / "core.sh").read_text().count("step_core_apply()"):
-        pytest.skip("core is built on this branch")
+    # every step is built in 3.4.0: the sandbox's core.sh defines no apply
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"}, steps={"core.sh": 'step_core_plan() { say "PLAN core"; }\n'})
     p, calls = sb.run(["upgrade"], env={"STUB_REV_harness_core": "0"})
     assert p.returncode == 1 and "not built yet" in p.stderr
     assert writes(calls) == []

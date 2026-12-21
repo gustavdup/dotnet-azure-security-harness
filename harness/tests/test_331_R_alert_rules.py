@@ -96,7 +96,7 @@ def test_missed_run_rules_count_only_completed_runs_as_the_dashboards():
     G = _load("build_dashboard_grafana_r", AZ / "dashboards" / "build_dashboard.py")
     completed = re.search(r"var completed = '(.*)'\n", src).group(1)
     assert completed == G.COMPLETED                      # one definition of a completed run
-    for suffix, wf in (("advisory-watch-missed", "repo-watch"), ("nightly-check-missed", "repo-nightly")):
+    for suffix, wf in (("repo-watch-missed", "repo-watch"), ("repo-nightly-missed", "repo-nightly")):
         q = _query(src, suffix)
         assert f'workflow == "{wf}"' in q                      # 3.4.0 workflow keys (S6)
         assert "summarize newest = maxif(TimeGenerated, overall in ${completed}) by repo = tolower(repo)" in q
@@ -149,8 +149,8 @@ def test_rules_kql_substitutes_every_rule_from_its_template_file():
     assert t.origin == want
     for name, q in t.rules.items():
         assert "${" not in q and "__FRESH__" not in q and "ingestion_time()" not in q, name
-    assert 'overall in ("PASS", "FAIL", "BASELINE")' in t.rules["nightly-check-missed"]
-    assert 'workflow == "repo-nightly"' in t.rules["nightly-check-missed"]
+    assert 'overall in ("PASS", "FAIL", "BASELINE")' in t.rules["repo-nightly-missed"]
+    assert 'workflow == "repo-nightly"' in t.rules["repo-nightly-missed"]
     assert 'dynamic(["o/a", "o/b"])' in t.rules["collector-missed"]
     assert 'tolower(repo) == "o/harness"' in t.rules["estate-jobs-missed"]
     assert '!~ "Microsoft.Resources/tags/write"' in t.rules["w4-monitoring-changed"]      # group V

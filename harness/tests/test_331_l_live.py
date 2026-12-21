@@ -30,7 +30,7 @@ sys.path.insert(0, str(LIVE))
 import drill_judge as dj  # noqa: E402
 from harnesslib import prcomment as pc  # noqa: E402
 
-SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+SHA = "a1b2c3d4" * 5   # a fake 40-character head commit, built so no secret scanner rule sees a token
 RUN = "777"
 
 
@@ -368,7 +368,7 @@ def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "", e
             if suffix in metric or suffix == "w4c-activity-export-changed" or suffix in drop:
                 continue
             q = "HarnessResults_CL"
-            if suffix in ("advisory-watch-missed", "nightly-check-missed"):
+            if suffix in ("repo-watch-missed", "repo-nightly-missed"):
                 wf = "repo-watch" if suffix.startswith("advisory") else "repo-nightly"
                 q = (f'union (HarnessResults_CL | where workflow == "{wf}"), (print repo = dynamic({json.dumps(expected)}) '
                      f'| mv-expand repo) | extend max_hours = iff(repo in~ (dynamic({json.dumps(list(daily))})), 30, 10)')
@@ -542,7 +542,7 @@ def test_azure_parts_tags_and_the_four_dashboards(tmp_path):
                        res("security-harness-action", DASH, None)]
     r = run_azure(tmp_path / "bad", a1=FRESH, a2=MARKERS, resources=bad, args=("--read-only", "--expect-estate"))
     assert ("FAIL  A8 2 harness resources carry no harness-part tag (core, github or estate): dcr-harness-test-results, "
-            "security-harness-action. An install from before 3.4.0: run harness/azure/setup.sh migrate") in r.stdout
+            "security-harness-action. An install from before 3.4.0: install 3.4.0 fresh and delete these by hand") in r.stdout
     assert f"FAIL  A8 estate resources marked managed-by=harness-setup (they are the team's, managed-by=team): alert-{STEM}-w1-privileged-role-added" in r.stdout
     assert "FAIL  A8 dashboard security-harness-action has a name from before 3.4.0 (D1)" in r.stdout
     assert "FAIL  A8 dashboard *-azure-entra missing (step estate-dashboard)" in r.stdout
@@ -669,6 +669,24 @@ else: print("[]")
     r = subprocess.run(cmd, capture_output=True, text=True, env={**env, "NO_EXT": "1"})
     assert r.returncode == 1 and "az extension add -n resource-graph" in r.stdout
     assert not any(c[:2] == ["extension", "add"] for c in (json.loads(x) for x in calls.read_text().splitlines()))
+
+
+def test_panel_queries_puts_the_workspace_resource_id_into_the_queries():
+    """Harness health's change panels read the resource group from $workspace: on a live run the
+    workspace resource id is put in, so they return the group's rows instead of nothing."""
+    import importlib.util  # noqa: PLC0415 (kept out of the header: line numbers of the file stay)
+    spec = importlib.util.spec_from_file_location("panel_queries", LIVE / "panel_queries.py")
+    pq = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pq)
+    wid = "/subscriptions/S/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law"
+    q = 'print rg = extract(@"(?i)/resourceGroups/([^/]+)", 1, "$workspace") | where x == "${workspace}"'
+    assert pq.plain(q, 7, "S", wid) == q.replace("${workspace}", wid).replace("$workspace", wid)
+    assert pq.plain(q, 7, "S") == q                       # no id given: unchanged
+    health = (HARNESS / "azure" / "dashboards" / "health.json")
+    used = [q for d in [health] for _, kind, q in pq.queries(d) if kind == "logs" and "$workspace" in q]
+    assert used and all("$workspace" not in pq.plain(q, 7, "S", wid) for q in used)
+    azure_sh = (LIVE / "azure.sh").read_text()
+    assert '--workspace-resource-id "$WSRID"' in azure_sh
 
 
 def test_azure_reports_drift_against_the_drift_record(tmp_path):
