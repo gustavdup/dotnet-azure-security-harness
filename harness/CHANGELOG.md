@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.3.1 does), and each one is listed under its "Breaking changes" heading.
 
-## 3.3.1 (17 Dec 2026)
+## 3.3.1 (21 Dec 2026)
 
 - Public content has no location hints: example phone country code is `1`, the example Azure region is `eastus`, the shipped `rollout.yml` template uses UTC (`timezone_offset_hours: 0`, also the default when the key is missing), and dates in docs say local time.
 - PR-06 reports `unit_test_project_removed` (and PR-06-SEC `security_test_removed`) when a test project is removed, instead of `no_unit_tests_found` with a `require_unit_tests` detail.
@@ -55,15 +55,21 @@ that says what to write instead.
 - **WF-01 `wf-settings-dir`.** A gate caller that passes a `settings-dir` other than the base
   commit's callers fails (locked). The settings folder then changes only by an administrator merge.
 - **WF-01 `skip_ci_marker`.** The gate blocks a pull request whose title, body or any commit message
-  holds a GitHub skip-CI marker (the bracketed skip ci, ci skip, no ci, skip actions and actions skip
-  forms, or a `skip-checks: true` trailer), in any case or spacing. A squash merge's message is built
-  from them, and GitHub then runs no workflow on the merge commit (seen on 16 Dec 2026; GH-GATEPROOF
-  caught it the next night). Locked: it always blocks. The policy job reads the title and body from
-  the event payload file, never through the shell. Rule `wf-skip-ci-marker`, with a fix hint. Limits:
-  the callers do not run on `edited`, so a title or body edited after the last gate run is checked at
-  the next push or re-run; the merge dialog lets the merger edit the squash message, which no
-  pull request check can see (GH-GATEPROOF `main_commit_without_gate_run` is the backstop); a marker
-  in the head commit itself makes GitHub start no run at all, so the required check stays pending.
+  holds a GitHub skip-CI marker (the bracketed skip ci, ci skip, no ci, skip actions and actions
+  skip forms, or a `skip-checks: true` trailer), in any case or spacing. A squash merge's message is
+  built from them, and GitHub then runs no workflow on the merge commit (seen on 16 Dec 2026;
+  GH-GATEPROOF caught it the next night). Locked: it always blocks. The policy job reads the title
+  and body from the event payload file, never through the shell. Rule `wf-skip-ci-marker`, with a
+  fix hint. Limits: the callers do not run on `edited`, so a title or body edited after the last
+  gate run is checked only when a new run starts: push a commit, or close and reopen the pull
+  request (re-running the jobs reads the old title and body again). A Dependabot pull request quotes
+  upstream release notes: edit its body, then close and reopen it or comment `@dependabot rebase`
+  (`@dependabot recreate` writes the body again). The commits are read as raw objects, so a record
+  separator, an encoding header, or an author, committer or co-author name cannot hide a marker; a
+  commit that cannot be read, or an empty event path on a pull request, is ERROR. The merge dialog
+  lets the merger edit the squash message, which no pull request check can see (GH-GATEPROOF
+  `main_commit_without_gate_run` is the backstop); a marker in the head commit itself makes GitHub
+  start no run at all, so the required check stays pending.
 - **NuGet Audit cannot be pointed at nothing.** A NuGet.Config whose audit sources leave out
   nuget.org, or whose package sources are cleared to feeds without nuget.org and have no audit
   source, fails HX-SUPPRESS, and PR-01 is ERROR `nuget_audit_no_vulnerability_source`, never a pass.
@@ -79,9 +85,9 @@ that says what to write instead.
   default branch in the last two days must have had a green "Final verdict" job in a real pr-gate
   run on its head commit, and every update of the default branch (push, force push, merge) a
   pr-gate push run. It reads the Actions jobs, never the check list, so a "Final verdict" posted by
-  another workflow proves nothing. FAIL `final_verdict_not_from_gate` (a fake check, a `[skip ci]`
+  another workflow proves nothing. FAIL `final_verdict_not_from_gate` (a fake check, a skip ci
   head, a cancelled or deleted gate run, a draft run only, or a merge past a red verdict), FAIL
-  `main_commit_without_gate_run` (a `[skip ci]` merge message, a force push), ERROR
+  `main_commit_without_gate_run` (a skip ci merge message, a force push), ERROR
   `github_api_error`. It detects; the organisation required workflow ([TO-CONFIGURE.md](docs/TO-CONFIGURE.md), "if the team moves to a
   GitHub organisation plan") is still the prevention.
 - **The README was wrong about the fake check.** 3.3.0 said a fake "Final verdict" needs a change
@@ -342,8 +348,12 @@ pull request), then these.
     ABP); the defaults are `team` and `repo`. Then expect, on the first 3.3.1 run: open vendor-managed
     items (for example Entra ID, App Service) and open estate items that the estate owner repo tracks
     are sent once as Resolved with the reason, and each feed reads its long history once, as on any
-    manifest change. Dedup keys do not change. The harness repo is the estate owner by default
-    (`estate_owner_repo` in `harness/github/advisory-watch/config.yml`, empty).
+    manifest change (`managed_by`, `scope` and the estate owner flag are part of the manifest hash).
+    Dedup keys do not change. The harness repo is the estate owner by default
+    (`estate_owner_repo` in `harness/github/advisory-watch/config.yml`, empty). A component marked
+    `scope: estate` must also be in the estate owner repo's manifest, or nobody tracks its non-KEV
+    advisories; the owner repo name must be right (only its format is checked), and change
+    `estate_owner_repo` only in a release every repo then pins.
 11. **Rollback (GitHub side).** Re-apply the 3.3.0 baseline with the 3.3.0 tool and revert the upgrade
     pull request. There is no tested rollback of the Azure deployment.
 
@@ -402,7 +412,7 @@ pull request), then these.
   `approved_change_invalid` and `tfm_unresolved`. New reasons are listed in
   [docs/CHECKS.md](docs/CHECKS.md).
 - **Live tests.** `drills.sh --confirm-once` (one yes for the whole plan); D19 posts a fake "Final
-  verdict" from a workflow on another branch, on a `[skip ci]` head and after the red gate run was
+  verdict" from a workflow on another branch, on a skip ci head and after the red gate run was
   deleted, and (c) earned against a drill base branch whose `pr-gate.yml` is a fake, then retargeted
   to main; it records whether GitHub lets the pull request merge. `azure.sh` A1 checks every repo in
   the deployed missed-run rules' expected list against its own limit (nightly 26 hours, advisory
@@ -467,7 +477,8 @@ pull request), then these.
   informational (severity info, summary route): no due date, never overdue, no Teams post, no
   finding-opened alert. A KEV advisory still pages, and an MSRC advisory with "Customer Action
   Required: Yes" is still a tracked finding. A vendor-reported "exploited" that is not in KEV stays
-  informational.
+  informational. An MSRC document where no vulnerability carries the "Customer Action Required"
+  note is a feed ERROR, so a renamed note cannot turn every vendor match informational.
 - **Stack manifest key `scope: estate`** for shared cloud and network components. Each advisory on
   one is tracked once, by the estate owner repo (`estate_owner_repo` in
   `harness/github/advisory-watch/config.yml`; empty, the default, means the harness repo). Other
@@ -476,7 +487,8 @@ pull request), then these.
 - **Items a repo no longer tracks are closed.** An open item whose component was removed from the
   manifest, is now vendor-managed with no customer action, or is an estate component in a repo that
   is not the estate owner is sent once as Resolved with its existing due and the reason, then
-  dropped. KEV items are never dropped this way.
+  dropped. KEV items are never dropped this way, except when the component is removed from the
+  manifest.
 - **The harness repo has its own `.harness/stack-manifest.yml`** (the example, with the FortiGate
   kept as `managed_by: team`, `scope: estate`, and the other keys set).
   `harness/github/advisory-watch/stack-manifest.yml` stays the full example and the tests' stack.
@@ -492,6 +504,11 @@ pull request), then these.
   8.30.1 and .NET SDK 10.0.406 as fixed values, so a Dependabot scanner bump failed the self-test. The
   tests now read the pinned versions from the Dockerfiles and `global.json` and build the newer
   releases from them.
+- **Semgrep 1.189.0 scans raw string literals.** A SQL injection in a `$$` raw interpolated string
+  is now found (PR-02-HX FAIL `new_findings`, blocks) where 1.188.0 reported the file not scanned
+  (ERROR `semgrep_file_not_scanned`). The plants `sqli-in-raw-dollar-string` and
+  `sqli-in-unparsed-span` accept either outcome, as long as PR-02-HX does not pass and the pull
+  request is blocked.
 - **T2 plants no longer depend on the run date or hour.** `y-checkov-first-baseline-ok` and
   `a2-offset-moved`: the base commit's settings dates move with the pull request's, and the offset
   plant is judged by the verdict's own clock.
@@ -947,7 +964,7 @@ Do the steps in this order. Steps 5 to 7 go in one short window per repo, away f
    - a draft pull request shows "Draft verdict" with "Final verdict" expected; `gh pr ready` runs
      the full gate;
    - Azure rows stored before the upgrade keep `INFRA` until they age out.
-11. **Rollback (GitHub side).** Re-apply the 3.2.1 baseline (`["verdict"]`) with the 3.2.1 tool and
+10. **Rollback (GitHub side).** Re-apply the 3.2.1 baseline (`["verdict"]`) with the 3.2.1 tool and
     revert the upgrade pull request. There is no tested rollback of the Azure schema.
 
 For the harness repo itself also: create the `harness-release` environment (repo-baseline does,

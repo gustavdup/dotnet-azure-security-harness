@@ -134,6 +134,7 @@ suites:
     - k1-noci-commit
     - k1-actionsskip-commit
     - k1-skipchecks-commit
+    - k1-hidden-rs-commit
     - k1-skipci-mention-ok
   baseline:
     - "control: baseline applied, verify"

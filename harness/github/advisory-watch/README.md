@@ -218,7 +218,7 @@ An open item whose component left the manifest, became `managed_by: vendor` (and
 no customer action), or has `scope: estate` in a repo that is not the estate owner, is sent once
 more as Resolved (same `dedup_key` and `due`, so the overdue rule sees the newer row) with the reason,
 then dropped from the tracked file (`retired_items` in the run summary). KEV items are never dropped
-this way. Dedup keys do not change: an item the owner repo already tracked keeps its due.
+this way, except when the component is removed from the manifest. Dedup keys do not change: an item the owner repo already tracked keeps its due.
 
 `github.page_allowed_sources` in the same file lists the KEV sources the notify step accepts a
 page from; a test fails when the two sections disagree. Every other match goes to **Teams**. Low-confidence matches never page, whatever
