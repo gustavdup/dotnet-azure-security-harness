@@ -150,6 +150,10 @@
         {
           "text": "Export the Entra audit log to the workspace (Entra admin center > Monitoring > Diagnostic settings; needs Security Administrator).",
           "az": ""
+        },
+        {
+          "text": "Keep AzureActivity as long as HARNESS_ACTIVITY_RETENTION_DAYS (never lower it: older rows are deleted).",
+          "az": "az monitor log-analytics workspace table update -g <RESOURCE_GROUP> --workspace-name <WORKSPACE_NAME> -n AzureActivity --retention-time <HARNESS_ACTIVITY_RETENTION_DAYS>"
         }
       ],
       "side_effects": [
@@ -259,7 +263,8 @@
         "estate-logs"
       ],
       "roles": [
-        "Contributor on the resource group"
+        "Contributor on the resource group",
+        "Reader on the subscription (W-4c, an Activity Log alert at subscription scope)"
       ],
       "deployment": "harness-estate-alerts",
       "template_files": [
@@ -384,23 +389,38 @@
         "Owner on the subscription (role assignments)",
         "Global Administrator once, for the Entra read"
       ],
-      "deployment": "",
-      "template_files": [],
+      "deployment": "harness-core-reader",
+      "template_files": [
+        "harness/azure/core/estate-reader.bicep",
+        "harness/azure/core/modules/blob-container-reader.bicep",
+        "harness/azure/core/modules/workspace-reader.bicep"
+      ],
       "revision": 1,
       "template_hash": "",
       "commands": {
         "plan": "harness/azure/setup.sh plan core-reader",
         "apply": "harness/azure/setup.sh core-reader",
-        "check": "harness/azure/setup.sh status"
+        "check": "harness/azure/setup.sh core-reader"
       },
       "by_hand": [
         {
-          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.",
-          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-estate-reader"
+          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core-reader -f harness/azure/core/estate-reader.bicep"
+        },
+        {
+          "text": "A Global Administrator elevates access, grants the reader Reader at /providers/Microsoft.aadiam (its object id is shown by harness/azure/setup.sh status), then removes the elevation. Without it EST-08 reports its Entra half as not configured.",
+          "az": "az role assignment create --assignee-object-id <estate reader object id> --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam"
+        },
+        {
+          "text": "Set the secret ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate of ESTATE_REPO (a GitHub token; setup never handles secrets).",
+          "az": ""
         }
       ],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
+        "Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -457,8 +477,10 @@
         "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Pages the on-call owner once through W-4: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -472,7 +494,7 @@
       "kind": "command",
       "optional": false,
       "title": "Migrate a 3.3.x install",
-      "what": "Tags every resource with its part (once).",
+      "what": "Once, 3.3.x to 3.4.0: redeploys each installed part with its part tags (inside the Bicep deployments), with a snapshot before and after that shows what changed.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -484,7 +506,16 @@
         "apply": "harness/azure/setup.sh migrate",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Snapshot before and after, then compare ids, createdAt, the DCR immutable id, the identity client id and the GitHub variable hashes.",
+          "az": "harness/azure/setup.sh status --snapshot before.json"
+        },
+        {
+          "text": "Remove the 3.3.1 deployment records and dashboards (security-harness-action, security-harness-activity) after the check.",
+          "az": "harness/azure/setup.sh migrate --cleanup-records"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
       ],
@@ -501,7 +532,7 @@
       "kind": "command",
       "optional": false,
       "title": "Remove",
-      "what": "teardown github | harness | all; bare teardown deletes nothing.",
+      "what": "teardown github | harness | all: removes one part by its tags and exact names; bare teardown deletes nothing.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -514,8 +545,11 @@
         "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Deletes resources (asks for the resource group name). Deleting alert rules and action groups is an operation W-4 watches: if W-4 is not removed in the same run, it pages once.",
+        "A Global Administrator removes the estate reader's Reader role at /providers/Microsoft.aadiam by hand (the command is printed)."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -529,7 +563,7 @@
       "kind": "command",
       "optional": false,
       "title": "Status",
-      "what": "Read only: each step installed or not, version, drift, what is the team's.",
+      "what": "Read only: each step installed or not, version, drift, what is the team's, the next step to run, dashboard links and the estate reader's object id.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -544,7 +578,9 @@
       "by_hand": [],
       "side_effects": [],
       "pages_w4": false,
-      "tools": [],
+      "tools": [
+        "az"
+      ],
       "why": "Shows what is installed, at which version, and what was changed outside setup."
     },
     {
@@ -569,7 +605,11 @@
       "by_hand": [],
       "side_effects": [],
       "pages_w4": false,
-      "tools": [],
+      "tools": [
+        "az",
+        "gh",
+        "python3"
+      ],
       "why": "Finds missing tools, sign-in, providers and rights before a step fails half way."
     },
     {
@@ -579,7 +619,7 @@
       "kind": "command",
       "optional": false,
       "title": "Access check",
-      "what": "Read only: role assignments before and after setup, and which temporary rights to remove.",
+      "what": "Read only: the roles setup added to its identities (with scope), your own role assignments before and after setup, and which temporary rights to remove.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -1404,36 +1444,6 @@
       ],
       "example": "",
       "comment": [],
-      "targets": [
-        {
-          "target": "setup.env"
-        }
-      ],
-      "when": "",
-      "default_from": ""
-    },
-    {
-      "id": "RULE_NAMES",
-      "step": "common",
-      "ask": "recorded",
-      "question": "",
-      "help": "",
-      "pattern": "^(legacy|caf)$",
-      "check_on_load": true,
-      "default": "",
-      "sensitive": "no",
-      "saved": true,
-      "valid": [
-        "caf"
-      ],
-      "invalid": [
-        "x"
-      ],
-      "note": "retired with decision D5 (installs from before 3.2.0)",
-      "example": "",
-      "comment": [
-        "# legacy (harness-w1-priv-role-added, ...) or caf (alert-<stem>-w1-privileged-role-added, ...)"
-      ],
       "targets": [
         {
           "target": "setup.env"

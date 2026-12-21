@@ -17,9 +17,9 @@
 #   core-reader             optional: the read-only identity of the estate jobs in ESTATE_REPO
 #   upgrade                 github-alerts and github-dashboards; core or notify too when their revision rose
 #   add-repo OWNER/REPO     connect one more repo (federated credential, environment, variables)
-#   migrate                 once, 3.3.x to 3.4.0: tag every resource with its part
+#   migrate                 once, 3.3.x to 3.4.0: redeploy each installed part with its part tags
 #   teardown github|harness|all   remove a part (asks for the resource group name); bare: deletes nothing
-#   status | doctor         read only: what is installed, drift; tools, sign-in, rights
+#   status | doctor         read only: what is installed, drift, next step, dashboard links; tools, sign-in, rights
 #   access snapshot|check   read only: role assignments before and after setup
 #
 # Flags:
@@ -34,8 +34,8 @@
 #   --remove-stale-rules    allow deleting alert rules whose log source no longer reaches the workspace
 #   --keep-github           teardown: keep the GitHub variables and environment
 #   --confirm-group NAME    teardown with --yes: the resource group name, typed
-#   --snapshot FILE         status: write a snapshot of the install (migration check)
-#   --cleanup-records       migrate: delete the retired deployment records
+#   --snapshot FILE         status: write a snapshot of the install; migrate: the base name of its two snapshots
+#   --cleanup-records       migrate: delete the 3.3.1 deployment records and dashboards it retired
 #
 # Removed in 3.4.0 (refused, with the replacement named): --only dashboard, --only missed-run-rules,
 # --teardown, --add-repo, --adopt.
@@ -66,7 +66,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CONFIG="$HERE/setup.env"
 HARNESS_VERSION="$( { tr -d '[:space:]' < "$ROOT/harness/VERSION"; } 2>/dev/null || echo unknown)"
-YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; TEARDOWN=0; KEEP_GITHUB=0; ONLY=""; ADD_REPO=""; ADOPT=0; CONFIRM_GROUP=
+YES=0; DRY=0; CONFIG_GIVEN=0; LOWER_RETENTION=0; REMOVE_STALE=0; KEEP_GITHUB=0; CONFIRM_GROUP=
 ADVANCED=0; RULES_ONLY=""; REPLACE=0; OVERWRITE_DRIFT=0; SNAPSHOT=""; CLEANUP_RECORDS=0
 COMMAND=""; TARGET=""; PLAN_OF=""
 
@@ -121,7 +121,7 @@ only_for --keep-github "${KEEP_GITHUB:-0}" teardown
 only_for --snapshot "$SNAPSHOT" status migrate
 only_for --cleanup-records "$CLEANUP_RECORDS" migrate
 
-for f in common names exports github; do
+for f in common names exports github drift; do
   # shellcheck source=/dev/null
   . "$HERE/lib/$f.sh"
 done

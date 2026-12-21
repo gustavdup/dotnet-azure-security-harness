@@ -388,7 +388,7 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-logs">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-logs">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-estate-logs"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-logs</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-logs</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Export the subscription Activity Log to the workspace (portal: Monitor &gt; Activity log &gt; Export Activity Logs).<div class="cmdbox" data-fill="az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep">az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep</div></li><li>Export the Entra audit log to the workspace (Entra admin center &gt; Monitoring &gt; Diagnostic settings; needs Security Administrator).</li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-logs"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-logs</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-logs</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Export the subscription Activity Log to the workspace (portal: Monitor &gt; Activity log &gt; Export Activity Logs).<div class="cmdbox" data-fill="az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep">az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep</div></li><li>Export the Entra audit log to the workspace (Entra admin center &gt; Monitoring &gt; Diagnostic settings; needs Security Administrator).</li><li>Keep AzureActivity as long as HARNESS_ACTIVITY_RETENTION_DAYS (never lower it: older rows are deleted).<div class="cmdbox" data-fill="az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;">az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;</div></li></ol></div>
   <div class="tabpanel" role="tabpanel" id="claude-estate-logs" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-logs</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Monitoring Contributor or Owner on the subscription; Entra Security Administrator. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-logs" data-roles="[{&quot;role&quot;: &quot;Monitoring Contributor&quot;, &quot;scope&quot;: &quot;subscription&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-logs"> This step is done</label></div>
 </section>
@@ -429,7 +429,7 @@ harness/azure/setup.sh doctor</div>
   <h2><span class="num">6</span> Azure and Entra alert rules (starter kit) <span class="badge">Azure and Entra, yours after install</span><span class="badge state" id="state-estate-alerts">not started</span></h2>
   <p class="lead">Starter alert rules on Entra and Azure activity (privileged roles, app credentials, deploys outside the pipeline, Key Vault access). The team owns them after install.</p>
   <p class="why">Starter rules for the changes an attacker makes first in Azure and Entra: privileged roles, app credentials, deploys outside the pipeline, Key Vault access. The team tunes and owns them.</p>
-  <dl class="meta"><dt>Command</dt><dd><code>estate-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra logs into the workspace</dd><dt>Tools</dt><dd>az</dd></dl>
+  <dl class="meta"><dt>Command</dt><dd><code>estate-alerts</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group; Reader on the subscription (W-4c, an Activity Log alert at subscription scope)</dd><dt>Do first</dt><dd>Who gets alerts, Azure and Entra logs into the workspace</dd><dt>Tools</dt><dd>az</dd></dl>
   <div class="warnbox" data-pages="estate-alerts"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (scheduled query rules). Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PIPELINE_CALLER_IDS">Deploy pipeline identities for W-3 (object or app ids, comma separated)<span class="key">PIPELINE_CALLER_IDS</span></label><input type="text" id="f-PIPELINE_CALLER_IDS" data-key="PIPELINE_CALLER_IDS" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">Deploys by any other identity page (W-3). Empty: every App Service deploy pages. See harness/azure/estate/README.md.</div><div class="err" id="err-PIPELINE_CALLER_IDS"></div></div></details>
   <div class="tabs" role="tablist" data-step="estate-alerts">
@@ -437,7 +437,7 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-alerts">Let Claude do it</button>
   </div>
   <div class="tabpanel" role="tabpanel" id="self-estate-alerts"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the starter alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-estate-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Reader on the subscription (W-4c, an Activity Log alert at subscription scope). Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Reader&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-alerts"> This step is done</label></div>
 </section>
 
@@ -477,14 +477,14 @@ harness/azure/setup.sh doctor</div>
   <h2><span class="num">9</span> Read-only identity for the estate jobs (optional, core part) <span class="badge">Core</span><span class="badge">optional</span><span class="badge state" id="state-core-reader">not started</span></h2>
   <p class="lead">A second identity, read only, used by the estate jobs in ESTATE_REPO alone.</p>
   <p class="why">The estate jobs need to read Azure and Entra settings. A separate read-only identity, trusted only by the harness repo, keeps that read away from product repos.</p>
-  <dl class="meta"><dt>Command</dt><dd><code>core-reader</code></dd><dt>Rights needed</dt><dd>Owner on the subscription (role assignments); Global Administrator once, for the Entra read</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az, gh</dd></dl>
-  
+  <dl class="meta"><dt>Command</dt><dd><code>core-reader</code></dd><dt>Rights needed</dt><dd>Owner on the subscription (role assignments); Global Administrator once, for the Entra read</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az, gh</dd><dt>Good to know</dt><dd>Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing.</dd></dl>
+  <div class="warnbox" data-pages="core-reader"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.</div>
   <h3>Settings for this step</h3><details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-ESTATE_REPO">Repo that runs the Azure and Entra estate jobs (OWNER/REPO; empty: GITHUB_REPO)<span class="key">ESTATE_REPO</span></label><input type="text" id="f-ESTATE_REPO" data-key="ESTATE_REPO" value="" placeholder="" spellcheck="false" autocomplete="off"><div class="help">The harness repo itself. Only this repo gets the read-only estate identity (Part B, 8.4).</div><div class="err" id="err-ESTATE_REPO"></div></div><div class="field"><label for="f-ESTATE_ENVIRONMENT">GitHub environment of the estate jobs<span class="key">ESTATE_ENVIRONMENT</span></label><input type="text" id="f-ESTATE_ENVIRONMENT" data-key="ESTATE_ENVIRONMENT" value="harness-estate" placeholder="harness-estate" spellcheck="false" autocomplete="off"><div class="err" id="err-ESTATE_ENVIRONMENT"></div></div></details>
   <div class="tabs" role="tablist" data-step="core-reader">
     <button type="button" role="tab" data-path="self" aria-controls="self-core-reader">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-core-reader">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-core-reader"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core-reader</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core-reader</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the read-only identity, its federated credential for ESTATE_REPO&#x27;s estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.<div class="cmdbox" data-fill="az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-estate-reader">az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-estate-reader</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="self-core-reader"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core-reader</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core-reader</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh core-reader</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the read-only identity, its federated credential for ESTATE_REPO&#x27;s estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep</div></li><li>A Global Administrator elevates access, grants the reader Reader at /providers/Microsoft.aadiam (its object id is shown by harness/azure/setup.sh status), then removes the elevation. Without it EST-08 reports its Entra half as not configured.<div class="cmdbox" data-fill="az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam">az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam</div></li><li>Set the secret ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate of ESTATE_REPO (a GitHub token; setup never handles secrets).</li></ol></div>
   <div class="tabpanel" role="tabpanel" id="claude-core-reader" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core-reader</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the subscription (role assignments); Global Administrator once, for the Entra read. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core-reader" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="core-reader"> This step is done</label></div>
 </section>
@@ -708,6 +708,10 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         {
           "text": "Export the Entra audit log to the workspace (Entra admin center > Monitoring > Diagnostic settings; needs Security Administrator).",
           "az": ""
+        },
+        {
+          "text": "Keep AzureActivity as long as HARNESS_ACTIVITY_RETENTION_DAYS (never lower it: older rows are deleted).",
+          "az": "az monitor log-analytics workspace table update -g <RESOURCE_GROUP> --workspace-name <WORKSPACE_NAME> -n AzureActivity --retention-time <HARNESS_ACTIVITY_RETENTION_DAYS>"
         }
       ],
       "side_effects": [
@@ -817,7 +821,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "estate-logs"
       ],
       "roles": [
-        "Contributor on the resource group"
+        "Contributor on the resource group",
+        "Reader on the subscription (W-4c, an Activity Log alert at subscription scope)"
       ],
       "deployment": "harness-estate-alerts",
       "template_files": [
@@ -942,23 +947,38 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "Owner on the subscription (role assignments)",
         "Global Administrator once, for the Entra read"
       ],
-      "deployment": "",
-      "template_files": [],
+      "deployment": "harness-core-reader",
+      "template_files": [
+        "harness/azure/core/estate-reader.bicep",
+        "harness/azure/core/modules/blob-container-reader.bicep",
+        "harness/azure/core/modules/workspace-reader.bicep"
+      ],
       "revision": 1,
       "template_hash": "",
       "commands": {
         "plan": "harness/azure/setup.sh plan core-reader",
         "apply": "harness/azure/setup.sh core-reader",
-        "check": "harness/azure/setup.sh status"
+        "check": "harness/azure/setup.sh core-reader"
       },
       "by_hand": [
         {
-          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles; set AZURE_ESTATE_CLIENT_ID on ESTATE_REPO.",
-          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-estate-reader"
+          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core-reader -f harness/azure/core/estate-reader.bicep"
+        },
+        {
+          "text": "A Global Administrator elevates access, grants the reader Reader at /providers/Microsoft.aadiam (its object id is shown by harness/azure/setup.sh status), then removes the elevation. Without it EST-08 reports its Entra half as not configured.",
+          "az": "az role assignment create --assignee-object-id <estate reader object id> --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam"
+        },
+        {
+          "text": "Set the secret ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate of ESTATE_REPO (a GitHub token; setup never handles secrets).",
+          "az": ""
         }
       ],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Pages the on-call owner once through W-4 (monitoring changed): this step creates a federated credential, an operation W-4 watches. Tell the on-call person before running it.",
+        "Creates role assignments (N-5 notifies). Creates GitHub environment ESTATE_ENVIRONMENT on ESTATE_REPO, limited to the default branch, if it is missing."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -1015,8 +1035,10 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Pages the on-call owner once through W-4: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -1030,7 +1052,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "kind": "command",
       "optional": false,
       "title": "Migrate a 3.3.x install",
-      "what": "Tags every resource with its part (once).",
+      "what": "Once, 3.3.x to 3.4.0: redeploys each installed part with its part tags (inside the Bicep deployments), with a snapshot before and after that shows what changed.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -1042,7 +1064,16 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "apply": "harness/azure/setup.sh migrate",
         "check": "harness/azure/setup.sh status"
       },
-      "by_hand": [],
+      "by_hand": [
+        {
+          "text": "Snapshot before and after, then compare ids, createdAt, the DCR immutable id, the identity client id and the GitHub variable hashes.",
+          "az": "harness/azure/setup.sh status --snapshot before.json"
+        },
+        {
+          "text": "Remove the 3.3.1 deployment records and dashboards (security-harness-action, security-harness-activity) after the check.",
+          "az": "harness/azure/setup.sh migrate --cleanup-records"
+        }
+      ],
       "side_effects": [
         "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (every harness resource: migrate redeploys the templates with the part tags, it never tags through the Tags API). Tell the on-call person before running it."
       ],
@@ -1059,7 +1090,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "kind": "command",
       "optional": false,
       "title": "Remove",
-      "what": "teardown github | harness | all; bare teardown deletes nothing.",
+      "what": "teardown github | harness | all: removes one part by its tags and exact names; bare teardown deletes nothing.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -1072,8 +1103,11 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
         "check": "harness/azure/setup.sh status"
       },
       "by_hand": [],
-      "side_effects": [],
-      "pages_w4": false,
+      "side_effects": [
+        "Deletes resources (asks for the resource group name). Deleting alert rules and action groups is an operation W-4 watches: if W-4 is not removed in the same run, it pages once.",
+        "A Global Administrator removes the estate reader's Reader role at /providers/Microsoft.aadiam by hand (the command is printed)."
+      ],
+      "pages_w4": true,
       "tools": [
         "az",
         "gh"
@@ -1087,7 +1121,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "kind": "command",
       "optional": false,
       "title": "Status",
-      "what": "Read only: each step installed or not, version, drift, what is the team's.",
+      "what": "Read only: each step installed or not, version, drift, what is the team's, the next step to run, dashboard links and the estate reader's object id.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -1102,7 +1136,9 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "by_hand": [],
       "side_effects": [],
       "pages_w4": false,
-      "tools": [],
+      "tools": [
+        "az"
+      ],
       "why": "Shows what is installed, at which version, and what was changed outside setup."
     },
     {
@@ -1127,7 +1163,11 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "by_hand": [],
       "side_effects": [],
       "pages_w4": false,
-      "tools": [],
+      "tools": [
+        "az",
+        "gh",
+        "python3"
+      ],
       "why": "Finds missing tools, sign-in, providers and rights before a step fails half way."
     },
     {
@@ -1137,7 +1177,7 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       "kind": "command",
       "optional": false,
       "title": "Access check",
-      "what": "Read only: role assignments before and after setup, and which temporary rights to remove.",
+      "what": "Read only: the roles setup added to its identities (with scope), your own role assignments before and after setup, and which temporary rights to remove.",
       "needs": [],
       "roles": [],
       "deployment": "",
@@ -1962,36 +2002,6 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
       ],
       "example": "",
       "comment": [],
-      "targets": [
-        {
-          "target": "setup.env"
-        }
-      ],
-      "when": "",
-      "default_from": ""
-    },
-    {
-      "id": "RULE_NAMES",
-      "step": "common",
-      "ask": "recorded",
-      "question": "",
-      "help": "",
-      "pattern": "^(legacy|caf)$",
-      "check_on_load": true,
-      "default": "",
-      "sensitive": "no",
-      "saved": true,
-      "valid": [
-        "caf"
-      ],
-      "invalid": [
-        "x"
-      ],
-      "note": "retired with decision D5 (installs from before 3.2.0)",
-      "example": "",
-      "comment": [
-        "# legacy (harness-w1-priv-role-added, ...) or caf (alert-<stem>-w1-privileged-role-added, ...)"
-      ],
       "targets": [
         {
           "target": "setup.env"

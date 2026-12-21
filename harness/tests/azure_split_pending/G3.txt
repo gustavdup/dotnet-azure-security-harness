@@ -1,25 +1,9 @@
 # Pending for G3 (G0 commit 3: no fallback to the 3.3.1 flow). Strict xfail.
 # The 14 tests below run the 3.3.1 full flow; G3 ported each to the estate steps (the new test is named).
 # They stay listed until their file's owner (G5) deletes the old test: the old file is not G3's.
-test_331_S_setup.py::test_rules_whose_source_has_gone_are_never_deleted_on_a_rerun  G3: 3.3.1 full flow; ported to test_340_estate.py::test_rules_whose_source_has_gone_are_never_deleted_on_a_rerun; G5 deletes this test
-test_331_S_setup.py::test_the_entra_family_is_kept_the_same_way  G3: 3.3.1 full flow; ported to test_340_estate.py::test_the_entra_family_is_kept_the_same_way; G5 deletes this test
-test_331_S_setup.py::test_the_override_deletes_them_after_the_plan_shows_it  G3: 3.3.1 full flow; ported to test_340_estate.py::test_the_override_deletes_them_after_the_plan_shows_it_and_never_w4; G5 deletes this test
-test_331_S_setup.py::test_no_rules_and_no_source_is_not_a_refusal  G3: 3.3.1 full flow; ported to test_340_estate.py::test_no_rules_and_no_source_is_not_a_refusal; G5 deletes this test
-test_final_E_setup.py::test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed  G3: 3.3.1 full flow; ported to test_340_estate.py::test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed; G5 deletes this test
-test_final_E_setup.py::test_an_export_name_this_install_created_is_still_written  G3: 3.3.1 full flow; ported to test_340_estate.py::test_an_export_name_this_install_created_is_still_written; G5 deletes this test
-test_final_E_setup.py::test_b2_sends_back_every_property_of_the_existing_setting  G3: 3.3.1 full flow; ported to test_340_estate.py::test_b2_sends_back_every_property_of_the_existing_setting; G5 deletes this test
-test_fix330_F_setup_exports.py::test_another_teams_entra_export_is_used_as_the_source_and_never_changed  G3: 3.3.1 full flow; ported to test_340_estate.py::test_another_teams_entra_export_is_used_as_the_source_and_never_changed; G5 deletes this test
-test_fix330_F_setup_exports.py::test_another_teams_activity_log_export_is_used_as_the_source_and_never_redeployed  G3: 3.3.1 full flow; ported to test_340_estate.py::test_another_teams_activity_log_export_is_used_as_the_source_and_never_redeployed; G5 deletes this test
-test_fix330_F_setup_exports.py::test_this_installs_existing_entra_export_keeps_the_categories_that_are_on  G3: 3.3.1 full flow; ported to test_340_estate.py::test_this_installs_existing_entra_export_keeps_the_categories_that_are_on; G5 deletes this test
-test_fix330_F_setup_exports.py::test_a_new_export_is_recorded_as_created  G3: 3.3.1 full flow; ported to test_340_estate.py::test_a_new_export_is_recorded_as_created_and_the_activity_log_is_recorded; G5 deletes this test
-test_layout.py::test_setup_names_exports_per_install_and_refuses_to_redirect  G3: 3.3.1 full flow; ported to test_340_estate.py::test_exports_are_named_per_install_and_never_redirected; G5 deletes this test
-test_layout.py::test_setup_default_export_names_differ_per_resource_group  G3: 3.3.1 full flow; ported to test_340_estate.py::test_default_export_names_differ_per_resource_group; G5 deletes this test
-test_layout.py::test_setup_refuses_when_exports_cannot_be_read  G3: 3.3.1 full flow; ported to test_340_estate.py::test_exports_that_cannot_be_read_are_refused_before_a_write; G5 deletes this test
 # Old tests G3 breaks by cutting estate/alerts.bicep to the starter rules (owners named):
 test_fix330_F_alert_rules.py::test_w4_watches_every_way_to_blind_the_alerts  G3: W-4 moved to github/alerts.bicep (G2); owner G6 reads it there
 test_331_R_alert_rules.py::test_every_logic_app_has_a_runs_failed_metric_alert  G3: Logic Apps and their metric alerts moved to notify/notify.bicep (G1); owner G6 reads them there
 test_331_R_alert_rules.py::test_teams_runs_failed_pages_and_has_both_names  G3: the Teams metric alert moved to notify/notify.bicep (G1); owner G6
 test_331_R_alert_rules.py::test_escalation_skips_an_alert_that_resolved_unacknowledged  G3: the escalation Logic App moved to notify/notify.bicep (G1); owner G6
-test_layout.py::test_bicep_names_default_to_the_old_literals  G3: no compatibility (owner, 21 Dec): estate/alerts.bicep has no action group or Logic App and ruleNameStyle defaults to caf; owner G5 rewrites or deletes
 test_340_cli.py::test_a_need_without_a_deployment_and_no_installed_function_stops  G3: estate-logs now defines step_estate_logs_installed; owner G0 points the example at core-reader (until S4 builds it) or deletes it
-test_fix330_F_setup.py::test_legacy_rule_list_names_every_rule_the_templates_create  G3: the escalation rule (and its legacy name) moved to notify/notify.bicep (G1); owner G0 drops LEGACY_RULES (no compatibility) or reads notify.bicep
