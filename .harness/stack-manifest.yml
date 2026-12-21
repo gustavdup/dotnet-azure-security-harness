@@ -1,0 +1,170 @@
+# stack-manifest.yml for the harness repo itself (3.3.1, K2). Before 3.3.1 the harness repo ran its
+# advisory watch and EST-01 against the harness example (harness/github/advisory-watch/stack-manifest.yml,
+# which stays as the full example and the tests' stack). This copy is the example without the
+# FortiGate: the team does not run one. Add it back (from the example or
+# harness/templates/settings/stack-manifest.yml) with the real FortiOS version if that changes.
+# The harness repo is the estate owner by default (config.yml estate_owner_repo empty), so the
+# scope: estate components below are tracked here, once for the estate.
+#
+# Fields per component:
+#   id               lower-case, hyphens; part of every dedup key, so do not rename casually
+#   name             human label
+#   vendor, product  the main vendor and product name
+#   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
+#   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
+#   owner            who acts on an alert
+#   managed_by       optional, team (default) or vendor. vendor: a service the vendor runs and patches
+#                    (Entra ID, the App Service platform, Azure SQL, Key Vault). Its advisories are
+#                    listed as informational (severity info, no due date, never overdue, no Teams
+#                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
+#                    customer action is required (MSRC "Customer Action Required: Yes")
+#   scope            optional, repo (default) or estate. estate: a shared cloud service or network
+#                    device, tracked once for the whole estate by the estate owner repo (the advisory
+#                    watch config.yml estate_owner_repo; empty means the harness repo). Other repos
+#                    that list it only alert its KEV (paging) matches. repo: this repo's own code
+#   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
+#                    EST-01 is ERROR when one does not match (a mis-spelt manifest), and when nothing
+#                    at all matches, never a quiet PASS
+#   match:
+#     vendors           vendor names as feeds spell them (defaults to vendor)
+#     products          exact product names as feeds spell them (defaults to product)
+#     product_patterns  case-insensitive regexes for product names (MSRC, Fortinet CSAF, KEV)
+#     kev_product_patterns  regexes tried on CISA KEV product text only (KEV spells products its own
+#                       way, e.g. ".NET Core and Visual Studio"); a KEV entry whose CVE already
+#                       matched this component through another feed matches too (CVE join)
+#     cpe               "vendor:product" pairs, CPE style (NVD)
+#     packages          {ecosystem, name} for the GitHub Advisory Database
+#     github_repos      owner/name for repo advisories and releases
+#     dotnet_channel    .NET release channel for dotnet feeds
+#     keywords          free-text words; a keyword-only hit is always low confidence
+schema_version: 1
+
+components:
+  - id: dotnet-runtime
+    name: .NET 10 runtime and ASP.NET Core shared framework (App Service and Functions isolated)
+    vendor: Microsoft
+    product: .NET
+    version: unknown        # set to the patch App Service reports, e.g. "10.0.16"
+    internet_facing: true
+    owner: "<dev-lead>"
+    kev_canary: [CVE-2023-38180]   # KEV ".NET Core and Visual Studio"
+    match:
+      vendors: [Microsoft]
+      products: [".NET", ".NET Core", "ASP.NET Core"]
+      product_patterns: ['^\.NET 10\.0\b', '^ASP\.NET Core 10\.0\b']
+      # KEV text: ".NET Core and Visual Studio", ".NET and Visual Studio", ".NET Framework and .NET",
+      # "ASP.NET Core", "Kestrel". Not ".NET Framework" alone (not run here).
+      kev_product_patterns: ['(?<![\w.])\.NET\b(?! Framework$)', '\bASP\.NET Core\b', '\bKestrel\b']
+      cpe: ["microsoft:.net", "microsoft:asp.net_core"]
+      dotnet_channel: "10.0"
+      # Runtime packs are per RID. App Service OS (Windows or Linux) is not
+      # confirmed, so both are listed. # VERIFY the OS and trim the other.
+      packages:
+        - {ecosystem: nuget, name: Microsoft.NETCore.App.Runtime.win-x64}
+        - {ecosystem: nuget, name: Microsoft.AspNetCore.App.Runtime.win-x64}
+        - {ecosystem: nuget, name: Microsoft.NETCore.App.Runtime.linux-x64}
+        - {ecosystem: nuget, name: Microsoft.AspNetCore.App.Runtime.linux-x64}
+      keywords: ["ASP.NET Core", ".NET 10"]
+
+  - id: abp-framework
+    name: ASP.NET Zero on ASP.NET Boilerplate (Abp.* packages)
+    vendor: Volosoft
+    product: ASP.NET Boilerplate
+    version: unknown        # e.g. "10.5.2"; the sample app uses ABP 10.5
+    internet_facing: true
+    owner: "<dev-lead>"
+    match:
+      vendors: [Volosoft, aspnetboilerplate]
+      products: [ASP.NET Boilerplate, ASP.NET Zero, aspnetboilerplate]
+      github_repos: [aspnetboilerplate/aspnetboilerplate]
+      packages:
+        - {ecosystem: nuget, name: Abp}
+        - {ecosystem: nuget, name: Abp.AspNetCore}
+        - {ecosystem: nuget, name: Abp.ZeroCore}
+        - {ecosystem: nuget, name: Abp.ZeroCore.EntityFrameworkCore}
+        - {ecosystem: nuget, name: Abp.EntityFrameworkCore}
+      keywords: ["ASP.NET Boilerplate", "aspnetboilerplate", "ASP.NET Zero", "AspNetZero"]
+
+  - id: azure-functions
+    name: Azure Functions host (isolated worker, code deploy)
+    vendor: Microsoft
+    product: Azure Functions
+    version: unknown        # FUNCTIONS_EXTENSION_VERSION, e.g. "~4"
+    internet_facing: true   # set false if every function is behind private endpoints
+    owner: "<dev-lead>"
+    scope: estate
+    match:
+      product_patterns: ['^Azure Functions\b']
+      keywords: ["Azure Functions"]
+
+  - id: app-service
+    name: Azure App Service (code deploy)
+    vendor: Microsoft
+    product: Azure App Service
+    version: unknown        # platform-managed
+    internet_facing: true
+    owner: "<dev-lead>"
+    managed_by: vendor
+    scope: estate
+    match:
+      product_patterns: ['^Azure App Service\b', '^Azure Web Apps\b']
+      keywords: ["Azure App Service", "Kudu"]
+
+  - id: azure-sql
+    name: Azure SQL Database
+    vendor: Microsoft
+    product: Azure SQL Database
+    version: unknown        # platform-managed
+    internet_facing: false  # set true if public network access is enabled
+    owner: "<dev-lead>"
+    managed_by: vendor
+    scope: estate
+    match:
+      product_patterns: ['^Azure SQL\b']
+      keywords: ["Azure SQL"]
+
+  - id: key-vault
+    name: Azure Key Vault
+    vendor: Microsoft
+    product: Azure Key Vault
+    version: unknown        # platform-managed
+    internet_facing: false  # set true if the vault allows public network access
+    owner: "<security-owner>"
+    managed_by: vendor
+    scope: estate
+    match:
+      product_patterns: ['^Azure Key Vault\b']
+      keywords: ["Key Vault"]
+
+  - id: entra-id
+    name: Microsoft Entra ID (tenant and app registrations)
+    vendor: Microsoft
+    product: Microsoft Entra ID
+    version: unknown        # platform-managed
+    internet_facing: true
+    owner: "<security-owner>"
+    managed_by: vendor
+    scope: estate
+    match:
+      products: [Microsoft Entra ID, Azure Active Directory]
+      product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
+      keywords: ["Entra ID", "Azure AD", "Azure Active Directory"]
+
+  - id: github-actions
+    name: GitHub Actions (hosted runners, workflows)
+    vendor: GitHub
+    product: GitHub Actions
+    version: unknown
+    internet_facing: false
+    owner: "<dev-lead>"
+    scope: estate
+    match:
+      vendors: [GitHub]
+      products: [GitHub Actions, Actions Runner]
+      product_patterns: ['^GitHub Actions\b']
+      github_repos: [actions/runner]
+      packages:
+        - {ecosystem: actions, name: actions/checkout}
+        - {ecosystem: actions, name: actions/setup-python}
+        - {ecosystem: actions, name: actions/cache}
+      keywords: ["GitHub Actions"]

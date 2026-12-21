@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -40,6 +42,28 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def estate_owner(cfg: dict, env=os.environ) -> bool:
+    """3.3.1 (K2): does this repo track the estate components (scope: estate)?
+
+    config.yml estate_owner_repo names the one repo (owner/name) that does; the harness's copy of
+    config.yml is the one every product repo runs, so the setting is estate-wide. Empty (the
+    default): the harness repo (HARNESS_CENTRAL=1, set by the workflow from GitHub's own contexts).
+    A local run with neither GITHUB_REPOSITORY nor HARNESS_CENTRAL tracks everything."""
+    name = str(cfg.get("estate_owner_repo") or "").strip()
+    if name and not _REPO.match(name):
+        raise ConfigError(f"config.yml: estate_owner_repo {name!r} must be owner/name (or empty: the harness repo)")
+    here = env.get("GITHUB_REPOSITORY", "").strip()
+    central = env.get("HARNESS_CENTRAL", "").strip()
+    if name:
+        return here.lower() == name.lower() if here else True
+    if central:
+        return central == "1"
+    return not here
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     try:
@@ -74,6 +98,7 @@ def main(argv=None) -> int:
             decisions=load_decisions(Path(args.decisions) if args.decisions else None, date.today()),
             open_items_file=Path(args.open_items) if args.open_items else None,
             tracked_file=Path(args.tracked_file) if args.tracked_file else None,
+            estate_owner=estate_owner(cfg),
         )
         http_cfg = cfg.get("http") or {}
         http = Http(timeout=float(http_cfg.get("timeout_seconds", 30)), retries=int(http_cfg.get("retries", 2)),

@@ -9,6 +9,15 @@
 #   version          exact ("7.4.8"), range (">=10.0.0, <11.0.0") or unknown
 #   internet_facing  true or false; drives the critical-internet-facing notify rule (teams, escalated after 24 h; only KEV pages)
 #   owner            who acts on an alert
+#   managed_by       optional, team (default) or vendor. vendor: a service the vendor runs and patches
+#                    (Entra ID, the App Service platform, Azure SQL, Key Vault). Its advisories are
+#                    listed as informational (severity info, no due date, never overdue, no Teams
+#                    post) unless the advisory is in CISA KEV (pages as before) or the vendor says
+#                    customer action is required (MSRC "Customer Action Required: Yes")
+#   scope            optional, repo (default) or estate. estate: a shared cloud service or network
+#                    device, tracked once for the whole estate by the estate owner repo (the advisory
+#                    watch config.yml estate_owner_repo; empty means the harness repo). Other repos
+#                    that list it only alert its KEV (paging) matches. repo: this repo's own code
 #   kev_canary       optional: CVE ids of historic KEV entries this component must match. The nightly
 #                    EST-01 is ERROR when one does not match (a mis-spelt manifest), and when nothing
 #                    at all matches, never a quiet PASS
@@ -79,6 +88,7 @@ components:
     version: unknown        # FUNCTIONS_EXTENSION_VERSION, e.g. "~4"
     internet_facing: true   # set false if every function is behind private endpoints
     owner: "<dev-lead>"
+    scope: estate
     match:
       product_patterns: ['^Azure Functions\b']
       keywords: ["Azure Functions"]
@@ -90,6 +100,8 @@ components:
     version: unknown        # platform-managed
     internet_facing: true
     owner: "<dev-lead>"
+    managed_by: vendor
+    scope: estate
     match:
       product_patterns: ['^Azure App Service\b', '^Azure Web Apps\b']
       keywords: ["Azure App Service", "Kudu"]
@@ -101,6 +113,8 @@ components:
     version: unknown        # platform-managed
     internet_facing: false  # set true if public network access is enabled
     owner: "<dev-lead>"
+    managed_by: vendor
+    scope: estate
     match:
       product_patterns: ['^Azure SQL\b']
       keywords: ["Azure SQL"]
@@ -112,6 +126,8 @@ components:
     version: unknown        # platform-managed
     internet_facing: false  # set true if the vault allows public network access
     owner: "<security-owner>"
+    managed_by: vendor
+    scope: estate
     match:
       product_patterns: ['^Azure Key Vault\b']
       keywords: ["Key Vault"]
@@ -123,6 +139,8 @@ components:
     version: unknown        # platform-managed
     internet_facing: true
     owner: "<security-owner>"
+    managed_by: vendor
+    scope: estate
     match:
       products: [Microsoft Entra ID, Azure Active Directory]
       product_patterns: ['^Microsoft Entra ID\b', '^Azure Active Directory\b', '^Azure Managed Service Identity\b']
@@ -135,6 +153,7 @@ components:
     version: unknown        # PLACEHOLDER: installed FortiOS version not yet known, e.g. "7.4.8"
     internet_facing: true
     owner: "<network-owner>"
+    scope: estate
     kev_canary: [CVE-2018-13379]   # KEV "FortiOS" SSL VPN path traversal
     match:
       vendors: [Fortinet]
@@ -152,6 +171,7 @@ components:
     version: unknown
     internet_facing: false
     owner: "<dev-lead>"
+    scope: estate
     match:
       vendors: [GitHub]
       products: [GitHub Actions, Actions Runner]
