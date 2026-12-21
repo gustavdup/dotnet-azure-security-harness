@@ -705,9 +705,11 @@ def test_azure_alert_panels_read_every_kind_of_harness_rule():
     only reads /scheduledqueryrules/ would drop their firings."""
     assert '/(scheduledqueryrules|activitylogalerts|metricalerts)/([^/]+)$", 2, RuleId)' in B.HARNESS_ALERTS
     for title in ("Azure alerts per rule (30 days)", "Azure alerts still new"):
-        assert B.HARNESS_ALERTS in _q(by_title(AZ_ENTRA, title)), title
+        assert B.alerts_of(B.ESTATE_PARTS) in _q(by_title(AZ_ENTRA, title)), title
         assert by_title(AZ_ENTRA, title)["targets"][0]["subscriptions"] == ["$sub"]
-    assert B.HARNESS_ALERTS in _q(by_title(ACTION, "Azure alerts still new"))
+    # Action needed counts every harness rule, whatever its part
+    action = _q(by_title(ACTION, "Azure alerts still new"))
+    assert B.HARNESS_ALERTS in action and "harness-part" not in action
     assert 'where State == "New"' in _q(by_title(AZ_ENTRA, "Azure alerts still new"))
 
 
@@ -802,3 +804,24 @@ def test_harness_health_lists_who_last_changed_the_harness_resources():
     assert "systemData.lastModifiedBy" in q and "systemData.lastModifiedAt" in q and "estate" not in q
     assert p["targets"][0]["subscriptions"] == ["$sub"]
     assert "--overwrite-drift" in p["description"]
+
+
+def test_harness_owned_alerts_are_on_harness_health_and_estate_alerts_on_azure_and_entra():
+    """W-4, the missed-run rules and the paging-health alerts are harness-owned (parts core and github):
+    they must be fully visible without the Azure and Entra part. The split is by the rule's tag
+    harness-part, read from Resource Graph resources (an alert carries no tag of its own)."""
+    assert B.HARNESS_PARTS == ("core", "github") and B.ESTATE_PARTS == ("estate",)
+    health = by_title(HEALTH, "Harness Azure alerts (core and GitHub rules, 30 d)")
+    q = _q(health)
+    assert B.alerts_of(B.HARNESS_PARTS) in q and 'tostring(tags["harness-part"]) in ("core", "github")' in q
+    assert "| join kind=inner (resources" in q and "on RuleKey" in q and "RuleKey = tolower(id)" in q
+    for t in B.ALERT_RULE_TYPES:
+        assert f'"{t}"' in q, t
+    for word in ("W-4", "missed runs", "estate jobs", "page not acknowledged"):
+        assert word in health["description"], word
+    assert health["targets"][0]["subscriptions"] == ["$sub"] and "Part" in output_columns(q)
+    estate = _q(by_title(AZ_ENTRA, "Azure alerts per rule (30 days)"))
+    assert 'tostring(tags["harness-part"]) in ("estate")' in estate and '"core"' not in estate
+    # the rule lists are per part: core and github here, estate, estate_on_request and vpn on Azure and Entra
+    rules = json.loads((AZURE / "setup-questions.json").read_text())["rules"]
+    assert {"core", "github", "estate", "estate_on_request", "vpn"} == set(rules)
