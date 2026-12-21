@@ -156,7 +156,7 @@ def _escalation_span(t: dict) -> timedelta:
 
 
 ESTATE_WATCH = "the harness repo's estate watch (estate-watch.yml)"
-REPO_WATCH = "each repo's own advisory watch (advisory-watch.yml)"
+REPO_WATCH = "each repo's own advisory watch (--scope repo)"
 
 
 def in_scope(comp: Component, scope: str) -> bool:
@@ -458,7 +458,7 @@ def run(
     # A baseline run names what it absorbed, and a lost state also says what it could not compare.
     error_feeds = sorted(f for f, i in summary["feeds"].items() if i.get("status") == "ERROR")
     summary["baseline_absorbed"] = list(absorbed)
-    if state_reset_reason or absorbed or opts.baseline:
+    if components and (state_reset_reason or absorbed or opts.baseline):   # empty scope: nothing was compared
         shown: list[str] = []
         for item in absorbed[:NAMED_MAX]:
             if sum(len(x) + 2 for x in shown) + len(item) > NAMED_CHARS:

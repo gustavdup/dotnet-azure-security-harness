@@ -110,7 +110,7 @@ def test_an_estate_watch_resolves_a_repo_component_item_once(tmp_path, component
     _tracked(tmp_path, "estate-watch", ("CVE-2026-8", "dotnet-runtime", True), ("CVE-2026-9", "fortigate-vpn", False))
     _kev(tmp_path, components, rules, "estate", check_id="estate-watch")
     got = {i["advisory_id"]: i for i in _items(tmp_path)}
-    assert got["CVE-2026-8"]["state"] == "Resolved" and "advisory-watch.yml" in got["CVE-2026-8"]["summary"]
+    assert got["CVE-2026-8"]["state"] == "Resolved" and "--scope repo" in got["CVE-2026-8"]["summary"]
     assert got["CVE-2026-9"]["state"] == "Open"
     _kev(tmp_path, components, rules, "estate", check_id="estate-watch", now=NOW + timedelta(hours=4))
     assert "CVE-2026-8" not in {i["advisory_id"] for i in _items(tmp_path)}
@@ -122,9 +122,9 @@ def test_no_component_in_scope_is_not_configured_and_still_retires(tmp_path, com
     http = FakeHttp()
     sink = Collect()
     code, summary = run(repo_only, rules, tmp_path / "state.json", [sink], http,
-                        RunOptions(feeds={"cisa_kev": {"enabled": True}}, scope="estate", check_id="estate-watch",
+                        RunOptions(feeds={"cisa_kev": {"enabled": True}}, scope="estate", check_id="estate-watch", baseline_if_missing=True,
                                    open_items_file=tmp_path / "items.json", result_file=tmp_path / "r.result"), now=NOW)
-    assert code == EXIT_OK and http.calls == [] and summary["overall"] == "NOT_CONFIGURED"
+    assert code == EXIT_OK and http.calls == [] and sink.alerts() == [] and summary["overall"] == "NOT_CONFIGURED"
     result = (tmp_path / "r.result").read_text()
     assert "CHECK_ID=estate-watch" in result and "STATUS=NOT_RUN" in result and "REASON=not_configured" in result
     assert "no scope: estate component" in result
