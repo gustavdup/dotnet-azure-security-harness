@@ -1,0 +1,470 @@
+/* Logic of the local setup guide. build.py inlines this file into index.html.
+   No network: the page never sends or requests anything over the network. The only file it
+   loads is setup-progress.js next to index.html, written by the harness-setup skill
+   (progress.py), through a script tag. The pure functions at the top are exported for the unit
+   tests (node), the rest runs in the browser. */
+(function () {
+  "use strict";
+
+  var STORE = "harness-setup-guide-v1";
+  var PROGRESS_FILE = "setup-progress.js";
+  var POLL_MS = 2500;
+  var STATES = ["pending", "explaining", "waiting-for-yes", "running", "done", "failed", "skipped"];
+  var STATE_TEXT = {
+    "pending": "not started",
+    "explaining": "Claude is explaining",
+    "waiting-for-yes": "waiting for your yes",
+    "running": "running",
+    "done": "done",
+    "failed": "failed",
+    "skipped": "skipped"
+  };
+  /* Dashboard suffixes and titles: harness/azure/lib/names.sh dashboard_names (naming 3.4.0). */
+  var DASHBOARDS = [
+    { suffix: "action-needed", title: "Action needed" },
+    { suffix: "health", title: "Harness health" },
+    { suffix: "prs-actions", title: "Pull requests and Actions" },
+    { suffix: "azure-entra", title: "Azure and Entra" }
+  ];
+  var LINK_PREFIXES = ["https://portal.azure.com/", "https://github.com/"];
+
+  function esc(s) {
+    return String(s === undefined || s === null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  function askable(key) {
+    return (key.ask === "always" || key.ask === "advanced") && key.sensitive !== "secret";
+  }
+
+  function keyById(data) {
+    var m = {};
+    (data.keys || []).forEach(function (k) { m[k.id] = k; });
+    return m;
+  }
+
+  /* One value against its key: the same pattern setup.sh uses, whole value. */
+  function validate(key, value) {
+    if (value === "") {
+      return "";
+    }
+    if (/['\n\r]/.test(value)) {
+      return "A single quote or a line break cannot be saved in setup.env. Remove it.";
+    }
+    if (key.valid && key.valid.length && key.valid.indexOf(value) < 0) {
+      return "Use one of: " + key.valid.join(", ") + ".";
+    }
+    if (key.pattern) {
+      var re;
+      try { re = new RegExp("^(?:" + key.pattern + ")$"); } catch (e) { return ""; }
+      if (!re.test(value)) {
+        return "This does not look right." + (key.example ? " Example: " + key.example : "");
+      }
+    }
+    return "";
+  }
+
+  /* values: {KEY: string}. Returns {text, errors}. Keys never asked, recorded or secret are left
+     out: setup.sh derives or records them. */
+  function buildEnv(data, values, version) {
+    var lines = [
+      "# harness/azure/setup.env, written by the local setup guide (harness " + (version || "") + ").",
+      "# Keep it out of git (it is ignored) and readable only by you: chmod 600 harness/azure/setup.env",
+      "# Never put a secret here. TEAMS_WEBHOOK_URL is set in your own shell only."
+    ];
+    var errors = [];
+    var step = null;
+    (data.keys || []).forEach(function (k) {
+      if (!askable(k)) { return; }
+      var v = Object.prototype.hasOwnProperty.call(values, k.id) ? values[k.id] : "";
+      if (v === "" && k.default !== undefined && k.default !== null) { v = String(k.default); }
+      var err = validate(k, v);
+      if (err) { errors.push(k.id + ": " + err); return; }
+      if (v === "" && k.ask === "always" && k.required !== false) {
+        errors.push(k.id + ": not filled in yet (" + (k.question || k.id) + ").");
+      }
+      if (k.step !== step) { step = k.step; lines.push("# " + step); }
+      lines.push(k.id + "='" + v + "'");
+    });
+    return { text: lines.join("\n") + "\n", errors: errors };
+  }
+
+  function normRoles(roles) {
+    return (roles || []).map(function (r) {
+      return typeof r === "string" ? { role: r, scope: "group" } : r;
+    });
+  }
+
+  function scopeOf(scope, values) {
+    var sub = values.SUBSCRIPTION_ID || "<subscription id>";
+    var rg = values.RESOURCE_GROUP || "<resource group>";
+    if (scope === "subscription") { return "/subscriptions/" + sub; }
+    if (scope === "group" || scope === "resource group") { return "/subscriptions/" + sub + "/resourceGroups/" + rg; }
+    return scope || "";
+  }
+
+  function removeCommand(role, values) {
+    var s = scopeOf(role.scope, values);
+    if (s.charAt(0) !== "/") {
+      return "# " + role.role + " (" + (role.scope || "") + "): remove it where it was granted.";
+    }
+    return "az role assignment delete --assignee <object id of the person> --role \"" + role.role +
+      "\" --scope \"" + s + "\"";
+  }
+
+  function dashboardLinks(values) {
+    if (!values.SUBSCRIPTION_ID || !values.RESOURCE_GROUP) { return []; }
+    var base = values.DASHBOARD_NAME || "security-harness";
+    return DASHBOARDS.map(function (d) {
+      return {
+        label: d.title,
+        url: "https://portal.azure.com/#resource/subscriptions/" + values.SUBSCRIPTION_ID +
+          "/resourceGroups/" + values.RESOURCE_GROUP + "/providers/Microsoft.Dashboard/dashboards/" +
+          base + "-" + d.suffix
+      };
+    });
+  }
+
+  function safeLink(url) {
+    url = String(url || "");
+    return LINK_PREFIXES.some(function (p) { return url.indexOf(p) === 0; }) ? url : "";
+  }
+
+  /* Progress written by the skill (progress.py) into a view model the page draws. */
+  function progressView(progress, data) {
+    var view = { connected: false, states: {}, banner: null, log: [], links: [], access: [] };
+    (data.steps || []).forEach(function (s) { view.states[s.id] = "pending"; });
+    if (!progress || typeof progress !== "object") { return view; }
+    view.connected = true;
+    var steps = progress.steps || {};
+    Object.keys(steps).forEach(function (id) {
+      var st = steps[id] && steps[id].state;
+      if (STATES.indexOf(st) >= 0 && Object.prototype.hasOwnProperty.call(view.states, id)) {
+        view.states[id] = st;
+      }
+    });
+    var cur = progress.current || "";
+    var curState = cur && view.states[cur] ? view.states[cur] : "";
+    var title = cur;
+    (data.steps || []).forEach(function (s) { if (s.id === cur) { title = s.title || s.id; } });
+    var msg = progress.message || "";
+    var cls = "";
+    var head = "Claude";
+    if (progress.waiting_for_yes || curState === "waiting-for-yes") {
+      cls = "waiting";
+      head = "Claude is waiting for your yes in the chat";
+    } else if (curState === "failed") {
+      cls = "failed";
+      head = "Step stopped";
+    } else if (curState === "running") {
+      head = "Claude is running";
+    } else if (curState === "explaining") {
+      head = "Claude is explaining";
+    } else if (curState === "done") {
+      head = "Done";
+    }
+    view.banner = { cls: cls, head: head, step: title, message: msg, updated: progress.updated || "" };
+    view.log = (progress.log || []).slice(-50).map(function (e) {
+      return (e.time || "") + "  " + (e.step || "") + "  " + (e.message || "");
+    });
+    view.links = (progress.links || []).map(function (l) {
+      return { label: l.label || "", url: safeLink(l.url) };
+    }).filter(function (l) { return l.url; });
+    view.access = (progress.access_to_remove || []).map(function (a) {
+      return { role: a.role || "", scope: a.scope || "", command: a.command || "" };
+    });
+    return view;
+  }
+
+  var Guide = {
+    validate: validate, buildEnv: buildEnv, progressView: progressView, removeCommand: removeCommand,
+    dashboardLinks: dashboardLinks, safeLink: safeLink, esc: esc, STATES: STATES, DASHBOARDS: DASHBOARDS
+  };
+
+  /* ---------------- browser only below ---------------- */
+
+  function load() {
+    try { return JSON.parse(window.localStorage.getItem(STORE) || "{}"); } catch (e) { return {}; }
+  }
+  function save(st) {
+    try { window.localStorage.setItem(STORE, JSON.stringify(st)); } catch (e) { /* private mode */ }
+  }
+
+  function copyText(text, btn) {
+    function ok() {
+      btn.textContent = "Copied";
+      btn.classList.add("ok");
+      setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("ok"); }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); ok(); } catch (e) { btn.textContent = "Select and copy"; }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(ok, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function addCopyButtons(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(".cmdbox"), function (box) {
+      if (box.querySelector("button.copy")) { return; }
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "copy";
+      b.textContent = "Copy";
+      b.addEventListener("click", function () {
+        var clone = box.cloneNode(true);
+        Array.prototype.forEach.call(clone.querySelectorAll(".label, button"), function (n) { n.remove(); });
+        copyText(clone.textContent.replace(/^\s+|\s+$/g, ""), b);
+      });
+      box.appendChild(b);
+    });
+  }
+
+  Guide.init = function () {
+    var data = JSON.parse(document.getElementById("setup-data").textContent);
+    var keys = keyById(data);
+    var st = load();
+    st.values = st.values || {};
+    st.contacts = st.contacts || {};
+    st.done = st.done || {};
+    st.path = st.path || {};
+    var remember = document.getElementById("remember-contacts");
+    remember.checked = !!st.rememberContacts;
+    var claudeStates = {};
+
+    function fields() { return document.querySelectorAll("[data-key]"); }
+
+    function values() {
+      var v = {};
+      Array.prototype.forEach.call(fields(), function (f) { v[f.getAttribute("data-key")] = f.value.trim(); });
+      return v;
+    }
+
+    function persist() {
+      var v = values();
+      st.values = {};
+      st.contacts = {};
+      Object.keys(v).forEach(function (id) {
+        var k = keys[id];
+        if (!k || v[id] === "") { return; }
+        if (k.sensitive === "contact") {
+          if (remember.checked) { st.contacts[id] = v[id]; }
+        } else {
+          st.values[id] = v[id];
+        }
+      });
+      st.rememberContacts = remember.checked;
+      save(st);
+    }
+
+    function check(f) {
+      var k = keys[f.getAttribute("data-key")];
+      var err = k ? validate(k, f.value.trim()) : "";
+      var out = document.getElementById("err-" + f.getAttribute("data-key"));
+      f.classList.toggle("invalid", !!err);
+      if (out) { out.textContent = err; }
+    }
+
+    function refreshOutputs() {
+      var v = values();
+      var env = buildEnv(data, v, document.body.getAttribute("data-version") || "");
+      document.getElementById("env-preview").textContent = env.text;
+      document.getElementById("env-errors").innerHTML = env.errors.length
+        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      var dl = document.getElementById("dashboard-links");
+      var links = dashboardLinks(v);
+      dl.innerHTML = links.length
+        ? links.map(function (l) { return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + "</a></li>"; }).join("")
+        : "<li>Fill in the subscription id and the resource group to see the links.</li>";
+      var acc = [];
+      (data.steps || []).forEach(function (s) {
+        normRoles(s.roles).forEach(function (r) {
+          var cmd = removeCommand(r, v);
+          if (acc.indexOf(cmd) < 0) { acc.push(cmd); }
+        });
+      });
+      var box = document.getElementById("access-remove");
+      box.innerHTML = '<p class="note">Only for roles that were granted just for the setup and that <code>access check</code> lists as new:</p>' +
+        '<div class="cmdbox"><span class="label">Run by the admin who granted the role</span>' + acc.map(esc).join("\n") + "</div>";
+      Array.prototype.forEach.call(document.querySelectorAll("[data-remove-for]"), function (el) {
+        var s = null;
+        (data.steps || []).forEach(function (x) { if (x.id === el.getAttribute("data-remove-for")) { s = x; } });
+        if (!s) { return; }
+        el.textContent = normRoles(s.roles).map(function (r) { return removeCommand(r, v); }).join("\n");
+      });
+      addCopyButtons(document);
+    }
+
+    function refreshProgress() {
+      var total = (data.steps || []).filter(function (s) { return !s.optional; }).length;
+      var done = 0;
+      (data.steps || []).forEach(function (s) {
+        var state = claudeStates[s.id] && claudeStates[s.id] !== "pending" ? claudeStates[s.id] : (st.done[s.id] ? "done" : "pending");
+        if (state === "done" && !s.optional) { done += 1; }
+        var nav = document.querySelector('[data-nav="' + s.id + '"]');
+        if (nav) { nav.parentNode.className = "st-" + state; }
+        var badge = document.getElementById("state-" + s.id);
+        if (badge) { badge.className = "badge state st-" + state; badge.textContent = STATE_TEXT[state] || state; }
+        var cb = document.querySelector('[data-done="' + s.id + '"]');
+        if (cb) { cb.checked = state === "done"; }
+      });
+      document.getElementById("progress-fill").style.width = (total ? Math.round(100 * done / total) : 0) + "%";
+      document.getElementById("progress-text").textContent = done + " of " + total + " steps done";
+    }
+
+    /* restore */
+    Array.prototype.forEach.call(fields(), function (f) {
+      var id = f.getAttribute("data-key");
+      var saved = st.values[id] !== undefined ? st.values[id] : st.contacts[id];
+      if (saved !== undefined) { f.value = saved; }
+      f.addEventListener("input", function () { check(f); persist(); refreshOutputs(); });
+      f.addEventListener("change", function () { check(f); persist(); refreshOutputs(); });
+      check(f);
+    });
+    remember.addEventListener("change", function () { persist(); });
+
+    /* guide-only questions set several keys at once */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-question]"), function (r) {
+      if (st.answers && st.answers[r.name] === r.value) { r.checked = true; }
+      r.addEventListener("change", function () {
+        var q = null;
+        (data.questions || []).forEach(function (x) { if ("q-" + x.id === r.name) { q = x; } });
+        st.answers = st.answers || {};
+        st.answers[r.name] = r.value;
+        (q && q.answers || []).forEach(function (a) {
+          if (String(a.value) !== r.value) { return; }
+          Object.keys(a.sets || {}).forEach(function (id) {
+            var f = document.querySelector('[data-key="' + id + '"]');
+            if (f) { f.value = a.sets[id]; check(f); }
+          });
+        });
+        persist();
+        refreshOutputs();
+      });
+    });
+
+    /* path tabs per step */
+    Array.prototype.forEach.call(document.querySelectorAll(".tabs"), function (tabs) {
+      var step = tabs.getAttribute("data-step");
+      var buttons = tabs.querySelectorAll("button");
+      function show(which) {
+        Array.prototype.forEach.call(buttons, function (b) {
+          var on = b.getAttribute("data-path") === which;
+          b.setAttribute("aria-selected", on ? "true" : "false");
+          document.getElementById(b.getAttribute("aria-controls")).hidden = !on;
+        });
+      }
+      Array.prototype.forEach.call(buttons, function (b) {
+        b.addEventListener("click", function () {
+          st.path[step] = b.getAttribute("data-path");
+          save(st);
+          show(st.path[step]);
+        });
+      });
+      show(st.path[step] || "self");
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-done]"), function (cb) {
+      cb.addEventListener("change", function () {
+        st.done[cb.getAttribute("data-done")] = cb.checked;
+        save(st);
+        refreshProgress();
+      });
+    });
+
+    st.extra = st.extra || {};
+    Array.prototype.forEach.call(document.querySelectorAll("[data-done-extra]"), function (cb) {
+      var id = cb.getAttribute("data-done-extra");
+      cb.checked = !!st.extra[id];
+      cb.addEventListener("change", function () { st.extra[id] = cb.checked; save(st); });
+    });
+
+    document.getElementById("env-copy").addEventListener("click", function (e) {
+      copyText(buildEnv(data, values(), document.body.getAttribute("data-version") || "").text, e.target);
+    });
+    document.getElementById("env-download").addEventListener("click", function () {
+      var blob = new Blob([buildEnv(data, values(), document.body.getAttribute("data-version") || "").text], { type: "text/plain" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "setup.env";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+
+    /* live progress from the skill: re-inject the script tag; works on file:// where fetch does not */
+    var live = document.getElementById("live");
+    function drawProgress() {
+      var view = progressView(window.HARNESS_PROGRESS, data);
+      claudeStates = view.connected ? view.states : {};
+      if (view.connected && view.banner) {
+        live.className = "live on " + view.banner.cls;
+        live.innerHTML = "<strong>" + esc(view.banner.head) + ".</strong> " +
+          (view.banner.step ? "Step: " + esc(view.banner.step) + ". " : "") + esc(view.banner.message) +
+          '<span class="when">' + esc(view.banner.updated) + "</span>";
+        document.getElementById("live-log").textContent = view.log.join("\n") || "No actions yet.";
+        if (view.links.length) {
+          document.getElementById("dashboard-links").innerHTML = view.links.map(function (l) {
+            return '<li><a href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' + esc(l.label) + "</a></li>";
+          }).join("");
+        }
+        if (view.access.length) {
+          document.getElementById("access-remove").innerHTML = '<p class="note">Claude found these temporary roles:</p>' +
+            '<div class="cmdbox"><span class="label">Run by the admin who granted the role</span>' +
+            view.access.map(function (a) { return esc(a.command || (a.role + " on " + a.scope)); }).join("\n") + "</div>";
+          addCopyButtons(document);
+        }
+      } else {
+        live.className = "live";
+      }
+      refreshProgress();
+    }
+    var tag = null;
+    function poll() {
+      if (tag) { tag.remove(); }
+      window.HARNESS_PROGRESS = undefined;
+      tag = document.createElement("script");
+      tag.src = PROGRESS_FILE + "?t=" + Date.now();
+      tag.onload = drawProgress;
+      tag.onerror = drawProgress;
+      document.body.appendChild(tag);
+    }
+    if (location.protocol === "file:" || location.protocol === "http:" || location.protocol === "https:") {
+      poll();
+      setInterval(function () { if (!document.hidden) { poll(); } }, POLL_MS);
+    }
+
+    /* current step in the nav */
+    var cards = document.querySelectorAll("section.card");
+    function markCurrent() {
+      var id = "start";
+      Array.prototype.forEach.call(cards, function (c) { if (c.getBoundingClientRect().top < 140) { id = c.id; } });
+      Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (a) {
+        a.classList.toggle("current", a.getAttribute("data-nav") === id || "step-" + a.getAttribute("data-nav") === id);
+      });
+    }
+    window.addEventListener("scroll", markCurrent, { passive: true });
+
+    addCopyButtons(document);
+    refreshOutputs();
+    refreshProgress();
+    markCurrent();
+  };
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = Guide;
+  } else {
+    Guide.init();
+  }
+}());

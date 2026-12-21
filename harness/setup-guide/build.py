@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""Build harness/setup-guide/index.html, the local setup guide, from harness/azure/setup-questions.json.
+
+The page is one file because a page opened from disk cannot load a second data file with fetch.
+This script inlines the questions file, guide.css and guide.js into template.html, pre-renders every
+step and every setting field (so a test can prove that no secret ever gets a field), and pins the
+inline script with a sha256 hash in the Content-Security-Policy.
+
+    python3 harness/setup-guide/build.py           write index.html
+    python3 harness/setup-guide/build.py --check   exit 1 when index.html is not up to date
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import html
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+QUESTIONS = REPO / "harness" / "azure" / "setup-questions.json"
+VERSION = REPO / "harness" / "VERSION"
+OUT = HERE / "index.html"
+
+PART_LABEL = {
+    "core": "Core",
+    "github": "GitHub part, upgraded with the harness",
+    "estate": "Azure and Entra, yours after install",
+}
+SCOPE_TEXT = {"group": "the resource group", "resource group": "the resource group", "subscription": "the subscription"}
+SKILL_COMMAND = "/harness-setup"
+# Steps that write resources rule W-4 watches (action groups, alert rules, data collection rules,
+# tables, Logic Apps, diagnostic settings): running them pages the on-call person (3.4.0 VERIFY).
+# A step in setup-questions.json can say so itself with "pages": true or false.
+PAGING_STEPS = {"env", "notify", "logs", "github-alerts", "estate-alerts", "estate-vpn", "upgrade", "migrate"}
+PAGES_TEXT = (
+    "Running this step pages the on-call person: alert rule W-4 sees the harness's own writes "
+    "(action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings) "
+    "and sends the SMS or voice call. Tell them before you run it; the page is expected and needs no action."
+)
+EMAIL_CONFIRM_TEXT = (
+    "After this step, every newly added e-mail receiver gets a message from Microsoft with a one-time "
+    "confirmation code. They must enter it within 30 minutes, or they get no alerts. Tell them before you apply."
+)
+
+
+def pages(step: dict) -> bool:
+    if "pages" in step:
+        return bool(step["pages"])
+    return step.get("id") in PAGING_STEPS
+
+
+def esc(value: object) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def askable(key: dict) -> bool:
+    return key.get("ask") in ("always", "advanced") and key.get("sensitive") != "secret"
+
+
+def roles_of(step: dict) -> list[dict]:
+    out = []
+    for r in step.get("roles") or []:
+        out.append({"role": r, "scope": "group"} if isinstance(r, str) else dict(r))
+    return out
+
+
+def role_text(r: dict) -> str:
+    text = r.get("role", "")
+    scope = r.get("scope")
+    if scope:
+        text += " on " + SCOPE_TEXT.get(scope, scope)
+    if r.get("when"):
+        text += " (only when " + r["when"] + ")"
+    return text
+
+
+def cmdbox(text: str, label: str = "", attrs: str = "") -> str:
+    lab = f'<span class="label">{esc(label)}</span>' if label else ""
+    return f'<div class="cmdbox"{attrs}>{lab}{esc(text)}</div>'
+
+
+def field_html(key: dict) -> str:
+    kid = key["id"]
+    label = key.get("question") or kid
+    help_text = key.get("help") or ""
+    default = key.get("default")
+    extra = ' data-contact="yes" autocomplete="off"' if key.get("sensitive") == "contact" else ' autocomplete="off"'
+    if key.get("valid"):
+        opts = "".join(
+            f'<option value="{esc(v)}"{" selected" if str(v) == str(default) else ""}>{esc(v)}</option>'
+            for v in key["valid"]
+        )
+        control = f'<select id="f-{esc(kid)}" data-key="{esc(kid)}"{extra}>{opts}</select>'
+    else:
+        ph = key.get("example") or ""
+        val = "" if default in (None, "") else str(default)
+        control = (
+            f'<input type="text" id="f-{esc(kid)}" data-key="{esc(kid)}" value="{esc(val)}" '
+            f'placeholder="{esc(ph)}" spellcheck="false"{extra}>'
+        )
+    help_html = f'<div class="help">{esc(help_text)}</div>' if help_text else ""
+    return (
+        f'<div class="field"><label for="f-{esc(kid)}">{esc(label)}<span class="key">{esc(kid)}</span></label>'
+        f'{control}{help_html}<div class="err" id="err-{esc(kid)}"></div></div>'
+    )
+
+
+def secret_html(key: dict) -> str:
+    kid = key["id"]
+    return (
+        f'<div class="field secret"><strong>{esc(key.get("question") or kid)}</strong> '
+        f'(<code>{esc(kid)}</code>) is a secret. This page has no field for it and setup.env never holds it. '
+        f'Set it in your own shell just before you run the step, without it landing in your shell history:'
+        f'{cmdbox("read -rs " + kid + " && export " + kid)}{esc(key.get("help") or "")}</div>'
+    )
+
+
+def keys_html(keys: list[dict]) -> str:
+    always = [k for k in keys if askable(k) and k.get("ask") == "always"]
+    advanced = [k for k in keys if askable(k) and k.get("ask") == "advanced"]
+    secrets = [k for k in keys if k.get("sensitive") == "secret"]
+    parts = [field_html(k) for k in always]
+    if advanced:
+        parts.append(
+            '<details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary>'
+            + "".join(field_html(k) for k in advanced)
+            + "</details>"
+        )
+    parts.extend(secret_html(k) for k in secrets)
+    return "\n".join(parts)
+
+
+def question_html(q: dict) -> str:
+    name = "q-" + q["id"]
+    radios = "".join(
+        f'<label><input type="radio" name="{esc(name)}" value="{esc(a.get("value"))}" data-question="{esc(q["id"])}"> '
+        f'{esc(a.get("label") or a.get("value"))}</label>'
+        for a in q.get("answers") or []
+    )
+    help_html = f'<div class="help">{esc(q.get("help"))}</div>' if q.get("help") else ""
+    return (
+        f'<div class="field"><label>{esc(q.get("question") or q["id"])}</label>'
+        f'<div class="radio">{radios}</div>{help_html}</div>'
+    )
+
+
+def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[str, str]) -> str:
+    sid = step["id"]
+    cmds = step.get("commands") or {}
+    roles = roles_of(step)
+    needs = step.get("needs") or []
+    side = step.get("side_effects") or []
+    badges = f'<span class="badge">{esc(PART_LABEL.get(step.get("part"), step.get("part") or ""))}</span>'
+    if step.get("optional"):
+        badges += '<span class="badge">optional</span>'
+    badges += f'<span class="badge state" id="state-{esc(sid)}">not started</span>'
+    meta = [f"<dt>Command</dt><dd><code>{esc(sid)}</code></dd>"]
+    meta.append(
+        "<dt>Rights needed</dt><dd>"
+        + (esc("; ".join(role_text(r) for r in roles)) if roles else "none beyond your sign-in")
+        + "</dd>"
+    )
+    meta.append(
+        "<dt>Do first</dt><dd>"
+        + (esc(", ".join(titles.get(n, n) for n in needs)) if needs else "nothing")
+        + "</dd>"
+    )
+    if side:
+        meta.append("<dt>Good to know</dt><dd>" + "<br>".join(esc(s) for s in side) + "</dd>")
+    warn = ""
+    if pages(step):
+        warn += f'<div class="warnbox" data-pages="{esc(sid)}"><strong>Pages the on-call person.</strong> {esc(PAGES_TEXT)}</div>'
+    if sid == "notify" or step.get("email_confirm"):
+        warn += f'<div class="warnbox" data-email-confirm="{esc(sid)}"><strong>E-mail receivers must confirm.</strong> {esc(EMAIL_CONFIRM_TEXT)}</div>'
+    settings = keys_html([k for k in keys if k.get("step") == sid])
+    qs = "\n".join(question_html(q) for q in questions if q.get("step") == sid)
+    settings_block = f"<h3>Settings for this step</h3>{qs}{settings}" if (settings or qs) else ""
+
+    self_parts = [
+        '<p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved '
+        '(see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p>'
+    ]
+    for kind, label in (("plan", "1. See what it would do (read only)"), ("apply", "2. Apply"), ("check", "3. Check")):
+        if cmds.get(kind):
+            self_parts.append(cmdbox(cmds[kind], label))
+    by_hand = step.get("by_hand") or []
+    if by_hand:
+        items = []
+        for b in by_hand:
+            item = f"<li>{esc(b.get('text'))}"
+            if b.get("az"):
+                item += cmdbox(b["az"])
+            items.append(item + "</li>")
+        self_parts.append(
+            '<details class="more"><summary>By hand, without setup.sh (portal or az)</summary>'
+            '<p class="note">Load your answers into the shell first: <code>set -a; . harness/azure/setup.env; set +a</code></p>'
+            f'<ol>{"".join(items)}</ol></details>'
+        )
+    claude_parts = [
+        "<p>In Claude Code, at the root of this repo, type:</p>",
+        cmdbox(f"{SKILL_COMMAND} {sid}"),
+        '<ul class="plain">'
+        "<li>Claude explains this step in plain words, then shows the read-only plan.</li>"
+        "<li>It changes nothing until you answer yes in the chat, for this step only.</li>"
+        "<li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul>",
+        "<p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. "
+        "Your account needs: " + (esc("; ".join(role_text(r) for r in roles)) if roles else "nothing extra")
+        + ". Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p>",
+        "<p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p>",
+        f'<div class="cmdbox" data-remove-for="{esc(sid)}"></div>',
+    ]
+    return f"""<section class="card" id="step-{esc(sid)}">
+  <h2><span class="num">{esc(step.get("number", ""))}</span> {esc(step.get("title") or sid)} {badges}</h2>
+  <p class="lead">{esc(step.get("what"))}</p>
+  <p class="why">{esc(step.get("why"))}</p>
+  <dl class="meta">{"".join(meta)}</dl>
+  {warn}
+  {settings_block}
+  <div class="tabs" role="tablist" data-step="{esc(sid)}">
+    <button type="button" role="tab" data-path="self" aria-controls="self-{esc(sid)}">I do it myself</button>
+    <button type="button" role="tab" data-path="claude" aria-controls="claude-{esc(sid)}">Let Claude do it</button>
+  </div>
+  <div class="tabpanel" role="tabpanel" id="self-{esc(sid)}">{"".join(self_parts)}</div>
+  <div class="tabpanel" role="tabpanel" id="claude-{esc(sid)}" hidden>{"".join(claude_parts)}</div>
+  <div class="row"><label class="check"><input type="checkbox" data-done="{esc(sid)}"> This step is done</label></div>
+</section>"""
+
+
+def nav_html(steps: list[dict]) -> str:
+    out = []
+    for s in steps:
+        opt = ' <span class="optional">optional</span>' if s.get("optional") else ""
+        out.append(
+            f'    <li><a href="#step-{esc(s["id"])}" data-nav="{esc(s["id"])}"><span class="dot">'
+            f'{esc(s.get("number", ""))}</span>{esc(s.get("title") or s["id"])}{opt}</a></li>'
+        )
+    return "\n".join(out)
+
+
+def script_hash(js: str) -> str:
+    return "sha256-" + base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode("ascii")
+
+
+def render(questions_path: Path = QUESTIONS) -> str:
+    raw = questions_path.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    steps = sorted(data.get("steps") or [], key=lambda s: (s.get("number") is None, s.get("number") or 0))
+    keys = data.get("keys") or []
+    questions = data.get("questions") or []
+    titles = {s["id"]: s.get("title") or s["id"] for s in steps}
+    version = VERSION.read_text(encoding="utf-8").strip() if VERSION.exists() else ""
+    js = (HERE / "guide.js").read_text(encoding="utf-8")
+    css = (HERE / "guide.css").read_text(encoding="utf-8")
+    csp = (
+        "default-src 'none'; "
+        f"script-src '{script_hash(js)}' file: 'self'; "
+        "style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    )
+    common = keys_html([k for k in keys if k.get("step") in ("common", "", None)])
+    general_q = "\n".join(question_html(q) for q in questions if not q.get("step"))
+    # The JSON is inlined as it is in the file; only "</" is escaped so it cannot close the tag.
+    data_json = raw.strip().replace("</", "<\\/")
+    page = (HERE / "template.html").read_text(encoding="utf-8")
+    for name, value in (
+        ("CSP", csp),
+        ("CSS", css.rstrip("\n")),
+        ("VERSION", esc(version)),
+        ("STEP_COUNT", str(len([s for s in steps if not s.get("optional")]))),
+        ("NAV_HTML", nav_html(steps)),
+        ("COMMON_HTML", common),
+        ("QUESTIONS_HTML", general_q),
+        ("STEPS_HTML", "\n\n".join(step_html(s, keys, questions, titles) for s in steps)),
+        ("DATA_JSON", data_json),
+    ):
+        page = page.replace("{{" + name + "}}", value)
+    page = page.replace("<body>", f'<body data-version="{esc(version)}">', 1)
+    # The script last: its text is what the CSP hash covers.
+    return page.replace("{{JS}}", js)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--check", action="store_true", help="exit 1 when index.html is not up to date")
+    ap.add_argument("--questions", type=Path, default=QUESTIONS, help=argparse.SUPPRESS)
+    ap.add_argument("--out", type=Path, default=OUT, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    page = render(args.questions)
+    if args.check:
+        current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
+        if current != page:
+            print(
+                f"{args.out} is not up to date with {args.questions}, guide.js, guide.css or template.html. "
+                "Run: python3 harness/setup-guide/build.py",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"{args.out} is up to date.")
+        return 0
+    args.out.write_text(page, encoding="utf-8")
+    print(f"Wrote {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

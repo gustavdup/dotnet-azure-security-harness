@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<!-- Source of harness/setup-guide/index.html. Edit this file, guide.css, guide.js or
+     harness/azure/setup-questions.json, then run: python3 harness/setup-guide/build.py -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security harness: Azure setup guide</title>
+<style>
+{{CSS}}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="steps" aria-label="Setup steps">
+  <h1>Azure setup guide</h1>
+  <p class="sub">Security harness {{VERSION}}. Works offline: nothing on this page is sent anywhere.</p>
+  <div class="progressbar" aria-hidden="true"><span id="progress-fill"></span></div>
+  <div class="progresstext" id="progress-text">0 of {{STEP_COUNT}} steps done</div>
+  <ol>
+    <li><a href="#start" data-nav="start"><span class="dot">0</span>Before you start</a></li>
+{{NAV_HTML}}
+    <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
+    <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
+  </ol>
+</nav>
+<main>
+<div class="live" id="live" role="status" aria-live="polite"></div>
+
+<section class="card" id="start">
+  <h2><span class="num">0</span> Before you start</h2>
+  <p class="lead">This guide sets up the harness's alerting and dashboards in Azure, one step at a time.
+  Each step says what it does, why, and which rights it needs. For every step you choose a path:</p>
+  <ul class="plain">
+    <li><strong>I do it myself:</strong> copy the exact commands (or follow the portal steps) and run them in your own terminal.</li>
+    <li><strong>Let Claude do it:</strong> type one line in Claude Code in this repo. Claude explains the step, shows the plan,
+      and changes nothing until you say yes in the chat. This page then follows along live.</li>
+  </ul>
+
+  <h3>1. Tools and sign-in (preflight)</h3>
+  <p>You sign in yourself. Nobody, Claude included, ever needs your password or a token.</p>
+  <div class="cmdbox"><span class="label">In a terminal at the root of the harness repo</span>az login
+gh auth login
+harness/azure/setup.sh doctor</div>
+  <p class="note"><code>doctor</code> only reads. It checks the tools, your sign-in, the subscription, the resource
+  providers and which steps your account has the rights to run. Fix what it reports before step 1.</p>
+  <div class="cmdbox"><span class="label">Record your rights now, so you can see later what was added for the setup</span>harness/azure/setup.sh access snapshot</div>
+
+  <div class="warnbox" id="pages-note"><strong>Expect pages while you set up.</strong> Alert rule W-4 pages the
+  on-call person (SMS or voice) whenever alert rules, action groups, data collection rules, tables, Logic Apps or
+  diagnostic settings are written, and the harness's own steps write them too. Steps that do this are marked
+  "Pages the on-call person". Tell whoever is on call before you start.</div>
+
+  <h3>2. Your answers</h3>
+  <p>Fill in the settings below and in each step. Every field is checked as you type, with the same rules
+  <code>setup.sh</code> uses. Contact details stay in this browser tab only, unless you tick the box.</p>
+{{COMMON_HTML}}
+{{QUESTIONS_HTML}}
+
+  <h3>3. Things you may need to find out first</h3>
+  <div class="findout" id="findout-vpn">
+    <h4>How do VPN users sign in?</h4>
+    <p>This decides where VPN sign-ins are read from (the VPN log source setting). It can be changed later:
+    run the VPN step again with the new value.</p>
+    <ul class="plain">
+      <li>In the Microsoft Entra admin center, look under Enterprise applications for a FortiGate SSL VPN
+        (or similar) application with recent sign-ins. If there is one, VPN users sign in through Entra (SAML).</li>
+      <li>On the FortiGate, look in the SAML or single sign-on settings under User and Authentication. A SAML
+        server pointing at login.microsoftonline.com means Entra. Local, LDAP or RADIUS users mean the FortiGate
+        logs the sign-ins itself (use a FortiGate log source).</li>
+      <li>Not sure: leave the setting at none. Nothing is deployed for VPN until it is set.</li>
+    </ul>
+    <h4>Does the tenant have Entra ID P1 or P2?</h4>
+    <ul class="plain">
+      <li>In the Microsoft Entra admin center, the Overview page shows the license (Free, P1 or P2).</li>
+      <li>Or, signed in with <code>az login</code>, list the tenant's licences and look for AAD_PREMIUM (P1) or AAD_PREMIUM_P2:</li>
+    </ul>
+    <div class="cmdbox"><span class="label">Read only</span>az rest --method get --url https://graph.microsoft.com/v1.0/subscribedSkus --query "value[].skuPartNumber" -o tsv</div>
+    <p class="note">Sign-in logs from Entra need P1 or P2. Without it, use a FortiGate log source. A FortiGate
+    source sends syslog to a small Linux forwarder and lands in the Syslog table; the CommonSecurityLog table is
+    only used when Microsoft Sentinel is already on the workspace.</p>
+    <h4>Which FortiOS version does the firewall run?</h4>
+    <ul class="plain">
+      <li>In the FortiGate web interface, the Dashboard (Status) page shows it in the System Information
+        widget as the firmware version, for example v7.4.4.</li>
+      <li>Or in the FortiGate CLI: <code>get system status</code> (the first line names the version).</li>
+      <li>Not known yet: leave it empty. The advisory watch then matches every FortiOS advisory until it is set.</li>
+    </ul>
+  </div>
+</section>
+
+{{STEPS_HTML}}
+
+<section class="card" id="entra-read">
+  <h2><span class="num">+</span> Let the nightly check read Entra's log settings <span class="badge">optional</span></h2>
+  <p class="lead">The nightly Azure and Entra check (EST-08) confirms that Entra's audit and sign-in logs still reach
+  the workspace. Reading Entra's diagnostic settings needs a role at the Entra scope, <code>/providers/Microsoft.aadiam</code>,
+  which only a Global Administrator can grant, once. Without it the check says "not configured" and explains this; nothing fails.</p>
+  <p class="why">Claude cannot do this step: it needs a Global Administrator to raise their own access for a few minutes.
+  Give these steps to that person.</p>
+  <ol>
+    <li>Raise access: in the Microsoft Entra admin center, Properties, set "Access management for Azure resources" to Yes
+      (or run the first command below), then sign in again with <code>az login</code>.</li>
+    <li>Grant Reader at the Entra scope to the harness's read-only identity (its object id is shown by
+      <code>harness/azure/setup.sh status</code> as the estate reader).</li>
+    <li>Lower access again: set the same switch back to No (or run the last command).</li>
+  </ol>
+  <div class="cmdbox"><span class="label">Run by a Global Administrator</span>az rest --method post --url "/providers/Microsoft.Authorization/elevateAccess?api-version=2016-07-01"
+az role assignment create --assignee &lt;object id of the estate reader identity&gt; --role Reader --scope /providers/Microsoft.aadiam
+az role assignment delete --assignee &lt;object id of the Global Administrator&gt; --role "User Access Administrator" --scope /</div>
+  <div class="row"><label class="check"><input type="checkbox" data-done-extra="entra-read"> Done, or not needed</label></div>
+</section>
+
+<section class="card" id="finish">
+  <h2><span class="num">&#10003;</span> Finish and tidy up</h2>
+  <h3>1. Save your answers as setup.env</h3>
+  <p>The file holds your settings and contact details (no passwords). Save it as <code>harness/azure/setup.env</code>;
+  git ignores that file. Claude reads it from there when you ask it to set things up.</p>
+  <div class="row">
+    <button class="primary" type="button" id="env-download">Download setup.env</button>
+    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
+    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
+  </div>
+  <div class="errors" id="env-errors"></div>
+  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
+chmod 600 harness/azure/setup.env
+harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
+  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+
+  <h3>2. Your dashboards</h3>
+  <p class="note">Links use your subscription, resource group and dashboard name above. They work once the dashboard steps are done.</p>
+  <ul class="plain" id="dashboard-links"></ul>
+
+  <h3>3. Remove the rights you only needed for the setup</h3>
+  <p>Compare your rights now with the snapshot from the start. It only reads.</p>
+  <div class="cmdbox"><span class="label">Read only</span>harness/azure/setup.sh access check</div>
+  <p>For each temporary role it lists, the admin who granted it removes it. Setup never removes a role itself.
+  Your object id for the admin: <code>az ad signed-in-user show --query id -o tsv</code>.</p>
+  <div id="access-remove"></div>
+
+  <h3>4. Last checks</h3>
+  <ul class="plain">
+    <li><code>harness/azure/setup.env</code> is mode 600 and not committed (<code>git status</code> does not list it).</li>
+    <li><code>TEAMS_WEBHOOK_URL</code> is no longer set in your shell: <code>unset TEAMS_WEBHOOK_URL</code>.</li>
+    <li>No federated credential exists beyond the repos you connected: <code>harness/azure/setup.sh status</code>.</li>
+    <li><code>harness/azure/setup.sh status</code> shows every step you ran as installed, with no drift.</li>
+    <li>Sign out: <code>az logout</code>.</li>
+  </ul>
+  <h3>Claude's log</h3>
+  <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
+</section>
+</main>
+</div>
+<script type="application/json" id="setup-data">{{DATA_JSON}}</script>
+<script>{{JS}}</script>
+</body>
+</html>
