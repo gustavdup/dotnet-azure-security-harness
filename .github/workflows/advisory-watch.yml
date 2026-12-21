@@ -4,6 +4,12 @@
 # own since 3.3.1; harness/github/advisory-watch/stack-manifest.yml is the full example).
 # The nightly estate check is the full sweep of the team's own estate; this is the fast path.
 #
+# Scope (3.4.0): this watch matches only the repo's own components (`scope: repo` in the manifest,
+# for example the .NET runtime and the app's frameworks). Components the whole estate shares
+# (`scope: estate`: Entra ID, Azure services, FortiGate, GitHub Actions) are matched once, in the
+# harness repo, by estate-watch.yml; this run names them in one summary line and never alerts on
+# them. The file name, workflow name and row key stay, so a product repo's caller needs no change.
+#
 # Cadence. Product repos: their caller (harness/templates/caller/advisory-watch.yml) runs it every
 # 4 hours (17 */4 * * *); AW-HEARTBEAT's max_hours_since_success (10) and the UptimeRobot heartbeat
 # interval match that. This repo (the cron below, 3.2.0): once a day at 05:17 UTC. Its manifest is
@@ -177,7 +183,8 @@ jobs:
           # step, which reads out/alerts.jsonl. An alert is marked seen once the file sink has it, but
           # that state is kept only when notify delivered everything (the gate below); a failed Teams
           # post is retried by the notify step on the next runs.
-          args=(--baseline-if-missing --sink stdout --sink file
+          # --scope repo: only this repo's components; estate-watch.yml covers the estate ones.
+          args=(--scope repo --baseline-if-missing --sink stdout --sink file
                 --state-dir "$GITHUB_WORKSPACE/harness-state/advisory-watch"
                 --result-file "$HARNESS_RESULTS_DIR/advisory-watch.result"
                 --summary-json "$GITHUB_WORKSPACE/harness-out/archive/advisory-watch-summary.json")

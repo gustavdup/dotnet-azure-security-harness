@@ -1,11 +1,15 @@
-# nightly-estate: the full sweep of the team's OWN estate (harness/README.md#what-runs-when, as changed on
-# 14 Dec 2026). 00:23 UTC (off the hour: GitHub delays or drops scheduled runs at the
-# start of an hour under load). It never blocks a pull request.
+# nightly-estate: the nightly sweep of ONE repo (harness/README.md#what-runs-when). Every product
+# repo runs it, and so does the harness repo, as a repo. 00:23 UTC (off the hour: GitHub delays or
+# drops scheduled runs at the start of an hour under load). It never blocks a pull request.
+# 3.4.0: it checks only the repo. What is shared by the whole estate runs once, in the harness repo:
+# estate-github.yml (organisation, release tags, estate KEV sweep), estate-azure.yml (FortiGate diff
+# EST-04, deployed runtime EST-05, log exports EST-08: the only job with an Azure read identity) and
+# estate-watch.yml (advisories for estate components). The file name, workflow name and row key stay,
+# so a product repo's caller needs no change.
 #
-#   EST-01        KEV full sweep (reuses the advisory-watch KEV adapter and the watch's state)
+#   EST-01        KEV full sweep of the repo's own components (scope: repo in the stack manifest;
+#                 reuses the advisory-watch KEV adapter and the watch's state)
 #   EST-02        .NET SDK and runtime currency (global.json and every TargetFramework)
-#   EST-04        FortiGate config diff         optional, NOT_CONFIGURED until enabled in estate.yml
-#   EST-05        deployed runtime and hash     optional, NOT_CONFIGURED until enabled in estate.yml
 #   EST-06        default-branch dependency rescan (NuGet Audit, all mode)
 #   EST-07        Dependabot (and, in Tier 1, code and secret scanning) alert summary
 #   GH-BASELINE   repo-baseline verify (settings drift)
@@ -17,7 +21,7 @@
 #                 reader token expiry
 #
 # Identity and Azure control-plane monitoring (Entra, RBAC, Key Vault, deploys outside the
-# pipeline) is NOT here: it runs Azure-native from harness/azure/alerts/, so GitHub never holds a
+# pipeline) is NOT here: it runs Azure-native from harness/azure/estate/, so GitHub never holds a
 # directory-read identity.
 #
 # Tokens: the job token cannot read every repo setting or secret scanning alerts. For Dependabot
@@ -94,8 +98,7 @@ jobs:
       pull-requests: read      # HX-VERSIONS: open Dependabot pull requests and their age; GH-GATEPROOF: merged ones
       security-events: read    # EST-07 code scanning alerts (Tier 1)
       vulnerability-alerts: read  # EST-07 Dependabot alerts with the job token (VERIFY; a reader token secret is the fallback)
-      deployments: read        # EST-05 deployment records
-      id-token: write          # azure/login with OIDC, only when the Azure variables are set
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
       packages: read           # pull the harness image when its package is private
     env:
       CI: "true"
@@ -189,7 +192,9 @@ jobs:
           path: harness-state/history/advisory-watch.json
           key: harness-history-advisory-watch-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: harness-history-advisory-watch-
-      - name: Azure login (OIDC)
+      - # The row login only: the identity may write rows to the DCR and read nothing (3.4.0, D20).
+        # No check in this workflow reads Azure; those run once in the harness repo (estate-azure.yml).
+        name: Azure login (OIDC, rows only)
         if: env.AZURE_ON == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -198,16 +203,8 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           # The identity only holds a role on the DCR, so it may see no subscription (VERIFY).
           allow-no-subscriptions: true
-      - name: Azure variables for the optional modules
-        if: env.AZURE_ON == 'true'
-        env:
-          CID: ${{ vars.AZURE_CLIENT_ID }}
-          TID: ${{ vars.AZURE_TENANT_ID }}
-          SID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        run: |
-          { echo "AZURE_CLIENT_ID=$CID"; echo "AZURE_TENANT_ID=$TID"; echo "AZURE_SUBSCRIPTION_ID=$SID"; } >> "$GITHUB_ENV"
 
-      - name: EST-01 KEV full sweep
+      - name: EST-01 KEV full sweep (this repo's components)
         if: always()
         run: python -m harnesslib estate EST-01 --aw-state harness-state/advisory-watch/state.json
       - name: EST-02 .NET currency
@@ -321,21 +318,6 @@ jobs:
         env:
           GH_API_TOKEN: ${{ github.token }}
         run: python -m harnesslib.gateproof
-      # Optional checks: each step is named on or off from estate.yml, so an off check is visible
-      # by name in the run, and the run summary lists it under "Not running in this repo" with why
-      # and how to turn it on. An off check records NOT_CONFIGURED; it is never a pass.
-      - name: Optional checks on or off (estate.yml)
-        id: switches
-        if: always()
-        run: python -m harnesslib estate-switches | tee -a "$GITHUB_OUTPUT"
-      - name: "EST-04 FortiGate diff (optional, ${{ steps.switches.outputs.est04 == 'on' && 'on' || 'OFF: not running, enable fortigate_diff in estate.yml' }})"
-        if: always()
-        run: python -m harnesslib estate EST-04
-      - name: "EST-05 deployed runtime and hash (optional, ${{ steps.switches.outputs.est05 == 'on' && 'on' || 'OFF: not running, enable deployed_runtime in estate.yml' }})"
-        if: always()
-        env:
-          GH_API_TOKEN: ${{ github.token }}
-        run: python -m harnesslib estate EST-05
 
       - name: Aggregate
         if: always()
