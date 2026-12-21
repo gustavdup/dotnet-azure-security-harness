@@ -66,3 +66,23 @@ def test_abp_repo_advisory_with_unlisted_package_keeps_the_repo_entry(components
     from advisory_watch.matching import match_all
     ms = [m for m in match_all([a], components) if m.confidence == "high"]
     assert ms, "the repo the component names must match without a keyword"
+
+
+def test_msrc_document_without_customer_action_notes_is_error(components):
+    """3.3.1 K4: a renamed or dropped Customer Action Required note would make every vendor-managed
+    MSRC match informational with no error. Most vulnerabilities carry it, or the feed is ERROR."""
+    doc = _dec()
+    for v in doc["Vulnerability"]:
+        v["Notes"] = [n for n in v.get("Notes") or [] if n.get("Type") != 6]
+    with pytest.raises(FeedError, match="Customer Action Required"):
+        fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)
+    doc = _dec()
+    for v in doc["Vulnerability"]:
+        for n in v.get("Notes") or []:
+            if n.get("Type") == 6:
+                n["Title"] = "Action Needed"           # renamed: not read, so the same ERROR
+    with pytest.raises(FeedError, match="Customer Action Required"):
+        fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)
+    doc = _dec()
+    doc["Vulnerability"][0]["Notes"] = [n for n in doc["Vulnerability"][0]["Notes"] if n.get("Type") != 6]
+    assert fetch("msrc", FakeHttp({DEC: json.dumps(doc)}), components)   # one missing of five: read as before

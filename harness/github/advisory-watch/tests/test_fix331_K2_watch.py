@@ -31,7 +31,8 @@ SSSD_CVRF = {
         "Notes": [{"Type": 2, "Title": "Description",
                    "Value": "<p>The SSSD idp provider maps Entra ID (Azure AD) groups by display name, so a user can "
                             "be placed in a group of the same name.</p>"},
-                  {"Type": 7, "Title": "Azure Linux", "Value": "Azure Linux"}],
+                  {"Type": 7, "Title": "Azure Linux", "Value": "Azure Linux"},
+                  {"Type": 6, "Title": "Customer Action Required", "Value": "Yes"}],
         "ProductStatuses": [{"Type": 3, "ProductID": ["20001", "20002"]}],
         "Threats": [{"Type": 3, "Description": {"Value": "Important"}, "ProductID": ["20001"]}],
     }],

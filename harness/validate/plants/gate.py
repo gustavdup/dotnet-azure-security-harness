@@ -1379,6 +1379,8 @@ SCENARIOS = {
     "k1-noci-commit": (plant_skip_ci_commit("Tidy the notes [no ci]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-actionsskip-commit": (plant_skip_ci_commit("Tidy the notes\n\n[actions skip]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-skipchecks-commit": (plant_skip_ci_commit("Tidy the notes\n\n\nskip-checks:true"), ["policy"], K1_BLOCK, PR_BASE),
+    # 3.3.1 K4: a record separator (0x1E) before the marker cut the git log record, so it was not read.
+    "k1-hidden-rs-commit": (plant_skip_ci_commit("Tidy the notes\n\n\x1e[no ci]"), ["policy"], K1_BLOCK, PR_BASE),
     "k1-skipci-mention-ok": (plant_skip_ci_mentions, ["policy"], ["CTRL-RESULT:WF-01:PASS:ok"],
                              [*PR_BASE, "--pr-title", "Explain why we never skip ci", "--pr-body", "No skip actions marker here."]),
 }
