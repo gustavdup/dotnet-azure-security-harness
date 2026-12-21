@@ -132,9 +132,9 @@ def checks() -> list[dict]:
             out.append(_item("check", c["id"], _rel(f)))
             if c.get("card"):
                 cards.add(c["card"])
-    # Response cards also live in harness/README.md section 7 as **name** (CHECK-IDS)
+    # Response cards also live in harness/README.md, Response cards, as **name** (CHECK-IDS)
     readme = (REPO / "harness" / "README.md").read_text(encoding="utf-8")
-    m = re.search(r"^## 7\. Response cards$(.*?)^## ", readme, re.M | re.S)
+    m = re.search(r"^## [0-9. ]*Response cards$(.*?)^## ", readme, re.M | re.S)
     if m:
         cards.update(re.findall(r"^\*\*([a-z][a-z0-9-]+)\*\* \(", m.group(1), re.M))
     out += [_item("card", c, "harness/config/checks.yml, harness/README.md#7-response-cards", section="cards")

@@ -91,7 +91,7 @@ blocks:
 | `warn` | Always warns, never blocks. Only for PR-09, PR-01-MED, PR-01-CA, PR-06, EST-04 and EST-05, with a note |
 
 The lock table limits these: secrets, injection rules, gate wiring and the estate checks always
-`block`. The table and every rule: [README section 5](../README.md#rollout-dates).
+`block`. The table and every rule: [README, rollout dates](../README.md#rollout-dates).
 
 ### Reading a verdict and the report
 
@@ -137,7 +137,7 @@ Pull requests from forks (and Dependabot pull requests whose token stays read-on
 job summary instead of a comment.
 
 "Final verdict" reads the result files, not the job colours: a missing result, a skipped test or a
-crashed job fails it. Exit codes and every row type: [README section 2](../README.md#2-reading-the-verdict).
+crashed job fails it. Exit codes and every row type: [README, reading the verdict](../README.md#2-reading-the-verdict).
 
 ### Fixing a finding
 
@@ -168,7 +168,7 @@ do: rotate them.
    PR-04-KEYS, PR-05, PR-06, PR-06-SEC, PR-07, EST-07.
 2. **Review**: open a pull request. CODEOWNERS asks the [Security owner].
 3. **Live**: the gate applies the entry on every run, only where it has a way to (the table of which
-   check takes which finding is in [README section 3](../README.md#suppressions)). An entry for any
+   check takes which finding is in [README, suppressions](../README.md#suppressions)). An entry for any
    other check fails HX-POLICY.
 4. **Expiring**: 14 days before `expires` the entry is listed under "Suppressions expiring soon" in the
    summary and the dashboards.
@@ -226,7 +226,7 @@ catches a merge that got past the gate this way.
 - Gitleaks alone: the pre-commit hook, or
   `gitleaks git --pre-commit --staged --config .githooks/gitleaks.toml --redact`.
 - Semgrep backlog sizing and the PR-02-HX fingerprints: `python -m harnesslib locked-findings` on a
-  full Semgrep run ([README section 5](../README.md#rollout-dates)).
+  full Semgrep run ([README, rollout dates](../README.md#rollout-dates)).
 - The **Full security scan** (Actions, "Full security scan (run by hand)") scans every commit of every
   branch for secrets and the whole tree with every current-code check. Run it at install and whenever
   you want the whole picture. Read the `Full security scan report` job summary (headline, "Do this
@@ -439,7 +439,7 @@ Not wake-up (Teams and e-mail):
 | V-5 | VPN sign-in from an unmanaged device (off by default) | [Network owner] |
 | V-6 | A listed admin user signed in over VPN | [Network owner] |
 
-The full text with sources: [README section 6](../README.md#alert-routes).
+The full text with sources: [README, alert routes](../README.md#alert-routes).
 
 ### Azure alert rules reference
 
@@ -492,7 +492,7 @@ after install (tune them in `harness/azure/estate/alerts.parameters.json`, copie
 ## 5. Response cards
 
 Each check names one card in `harness/config/checks.yml`. The card says what to do first; the full card
-text is in [README section 7](../README.md#response-cards).
+text is in [README, response cards](../README.md#response-cards).
 
 | Card | Checks | First step |
 | --- | --- | --- |
@@ -899,7 +899,7 @@ has run green for a few weeks.
 ## 10. How the harness is installed
 
 - **What lives where.** The harness repo holds everything that runs; a product repo holds six callers,
-  `.harness/` and its own security tests ([README section 11](../README.md#central-harness)).
+  `.harness/` and its own security tests ([README, central harness](../README.md#central-harness)).
 - **Release tag and image.** Each release is a tag `vX.Y.Z` on a reviewed commit, with a container image
   `ghcr.io/<owner>/dotnet-security-harness:X.Y.Z` pinned by digest in that release's workflows. The
   harness code always runs from that image, never from the product repo.
@@ -970,7 +970,7 @@ repo settings and `allow_auto_merge = true` in `baseline.toml`.
 
 HX-VERSIONS checks every night that the update jobs run, that `updates.yml` and `dependabot.yml` agree,
 and that no manifest is uncovered. EST-07 reports open Dependabot alerts with due dates whether or not a
-pull request exists. Full detail: [README section 10](../README.md#versions-and-updates) and
+pull request exists. Full detail: [README, versions and updates](../README.md#versions-and-updates) and
 [SETUP-GUIDE 1.4](SETUP-GUIDE.md#14-dependabot).
 
 ## 13. FortiGate
