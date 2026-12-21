@@ -5,7 +5,7 @@ advisory on an internet-facing component) is tracked from the run that first see
 person records a decision in <settings>/advisory-decisions.yml. Every run writes the tracked items
 to the run archive; the notify step sends them to HarnessResults_CL as `advisory_item` rows with a
 fixed `due` (first seen + escalate_if_open_hours) and state Open, so the overdue rule in
-harness/azure/core/results.bicep (overdueBase) escalates an item nobody decided in time. Once a
+harness/azure/github/alerts.bicep (overdueBase) escalates an item nobody decided in time. Once a
 decision exists the item is sent once more as Resolved (with the same due, which overdueBase needs
 to see the newer row) and then kept quiet while the decision holds. The tracked items live in their
 own file (load_tracked / save_tracked), saved after every run (3.3.1, W2).

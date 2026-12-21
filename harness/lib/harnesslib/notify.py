@@ -70,7 +70,7 @@ AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "gro
 
 def schema_level(env: dict | None = None) -> int:
     """The HarnessResults_CL schema this install accepts, from the Actions variable
-    HARNESS_AZURE_SCHEMA (setup.sh sets it after deploying harness/azure/core/results.bicep). 1 when unset or
+    HARNESS_AZURE_SCHEMA (setup.sh core sets it after deploying harness/azure/core/results.bicep). 1 when unset or
     not a number: an install from before 3.2.0, whose stream drops columns it does not declare.
     Nothing is sent to Azure below MIN_SCHEMA."""
     raw = str((os.environ if env is None else env).get("HARNESS_AZURE_SCHEMA", "")).strip()
