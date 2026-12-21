@@ -84,6 +84,7 @@ mask() { printf '%s' "$1" | sed -E 's/[0-9]{4}(,|$)/****\1/g; s/[^ ,@]+@/***@/g'
 S() { printf -- '--subscription %s' "$(get SUBSCRIPTION_ID)"; }
 
 put_default() { [ -n "$(get "$1")" ] || put "$1" "$2"; }
+estate_repo() { local r; r="$(get ESTATE_REPO)"; printf '%s' "${r:-$(get GITHUB_REPO)}"; }  # the repo that runs the estate jobs (ESTATE_REPO; empty: GITHUB_REPO)
 
 # Subscription, resource group and region. The subscription is the current az one unless setup.env
 # names one (always shown in the plan). The region is asked only for a new resource group.

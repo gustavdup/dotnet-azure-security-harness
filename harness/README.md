@@ -681,7 +681,9 @@ group does not exist yet). The W-5 web tests take the level when the starter kit
 after that setup has no command that redeploys them (TODO.md), so change their action group in the
 portal or redeploy `estate/alerts.bicep` by hand with the team's parameters file and the
 `pageLevels` map (`python3 harness/azure/lib/paging_levels.py --json`). `setup.sh status` shows the level
-each deployed rule has and flags one that differs from the file.
+each deployed rule has and flags one that differs from the file. `paging_levels.py --check` (run by every
+rule step) refuses a file that misses or misspells one of the default wake-up items, and a wake-up item no
+Azure rule follows (for example N-7, which only the notify step sends), so a typo never quietly notifies.
 
 | Level | What it does | Action group | Who (setup.env, optional per level) | Default items |
 | --- | --- | --- | --- | --- |

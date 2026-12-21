@@ -42,7 +42,7 @@ github_dashboards_params() {  # writes the parameters file for dashboards.bicep,
       --subscription "$SUB" --resource-group "$RG" --workspace "$WS" \
       --name "action-needed=$DASH_ACTION_NEEDED" --name "health=$DASH_HEALTH" \
       --name "prs-actions=$DASH_PRS_ACTIONS" --name "azure-entra=$DASH_AZURE_ENTRA" \
-      --daily-watch "$(get DAILY_WATCH_REPOS)" --estate-repo "$(get ESTATE_REPO)" || exit 1
+      --daily-watch "$(get DAILY_WATCH_REPOS)" --estate-repo "$(estate_repo)" || exit 1
     args="$args $param:file=$out"
   done
   # shellcheck disable=SC2086  # args: three NAME:file=PATH words, mktemp paths without spaces

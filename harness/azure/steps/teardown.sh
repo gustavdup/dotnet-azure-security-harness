@@ -142,7 +142,7 @@ teardown_assoc_text() { local a; a="$(get VPN_FORWARDER_ASSOCIATED)"; [ -z "$a" 
 teardown_repos() {  # GITHUB_REPO and every repo with a federated credential on the identity (read before it is deleted)
   { printf '%s\n' "$REPO"; connected_repos; } | awk 'NF && !seen[tolower($0)]++'
 }
-teardown_estate_repo() { local r; r="$(get ESTATE_REPO)"; printf '%s' "${r:-$REPO}"; }
+teardown_estate_repo() { local r; r="$(estate_repo)"; printf '%s' "${r:-$REPO}"; }
 teardown_estate_env() { local e; e="$(get ESTATE_ENVIRONMENT)"; printf '%s' "${e:-harness-estate}"; }
 
 teardown_created_export() {  # teardown_created_export activity|entra: this install created that export (recorded, or its own per-install name)

@@ -291,7 +291,7 @@ AuditLogs
   }
   {
     suffix: 'n5-role-assigned'
-    item: 'N-5 / N-8'
+    item: 'N-5'
     entra: false
     display: 'Security harness: role assigned at subscription or resource group (N-5)'
     severity: 2

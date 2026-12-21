@@ -553,12 +553,17 @@ def _gate_rows(repo: str, run: dict, w: dict, jobs, a: dict | None) -> list[dict
     # Mode and conclusion from the Actions API (the caller's outer job), never from the archive,
     # which the pull request could have written. The dashboard shows PASS only for a "Final
     # verdict" job that succeeded and an archive that says PASS in full mode.
+    # A "Branch verdict" run (3.4.0, a pull request into a HARNESS_GATE_BRANCHES branch) runs the full
+    # gate, so its archive says full; it is never the required check, so it is recorded as OTHER_BASE
+    # (as gateproof does), never as PASS, and never as MISSING.
     api_mode, vjob = _gate_job(jobs)
     overall = a["overall"] if a else "MISSING"        # no readable archive: never a pass
-    mode = api_mode if api_mode in ("full", "draft") else None
-    if api_mode is None or (a and a["mode"] != api_mode):
+    mode = api_mode if api_mode in ("full", "draft", "branch") else None
+    if api_mode is None or (a and a["mode"] != ("full" if api_mode == "branch" else api_mode)):
         overall = "MISSING"                            # no outer job we know, or the archive disagrees
-    conclusion = vjob.get("conclusion") if api_mode == "full" else ("draft" if api_mode == "draft" else None)
+    elif api_mode == "branch":
+        overall = "OTHER_BASE"
+    conclusion = vjob.get("conclusion") if api_mode in ("full", "branch") else ("draft" if api_mode == "draft" else None)
     rows = [{"RecordType": PR_RUN, **base, "conclusion": conclusion, "duration_s": w["duration_s"],
              "billable_minutes": w["billable_minutes"], "overall": overall, "mode": mode,
              "warnings": a["warnings"] if a else None, "harness_version": a["harness_version"] if a else None}]

@@ -20,7 +20,8 @@
 # env_guard, oidc_subject and fic_for_subject act on the estate repo, environment and identity.
 
 core_reader_vars() {  # ER_* values of this step; no Azure or GitHub call
-  ER_REPO="$(get ESTATE_REPO)"; ER_REPO="${ER_REPO:-$(get GITHUB_REPO)}"
+  ER_REPO="$(estate_repo)"
+  put_default ESTATE_REPO "$ER_REPO"   # recorded, so github-alerts (estate-jobs-missed) and the dashboards follow
   ER_ENV="$(get ESTATE_ENVIRONMENT)"; ER_ENV="${ER_ENV:-harness-estate}"
   put_default ESTATE_READER_IDENTITY_NAME "id-$STEM-estate-reader"
   ER_ID="$(get ESTATE_READER_IDENTITY_NAME)"

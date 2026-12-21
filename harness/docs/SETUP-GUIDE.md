@@ -1186,7 +1186,7 @@ harness/azure/setup.sh github-alerts
 | `finding-opened` | A critical or high finding opened by the nightly or a watch (`SECURITY_ALERT_RULES`) | notify | chosen |
 | `item-overdue`, `exploited-vulnerability-overdue` | An item past its due date; a KEV item past its due date (page) | notify, page | hourly |
 | `w4-monitoring-changed` (W-4) | Diagnostic settings, alert rules, action groups, DCRs, tables, Logic Apps, web tests, alert processing rules or federated credentials written or deleted (tag writes ignored) | page | chosen |
-| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; only with `ESTATE_REPO` | notify | hourly |
+| `estate-jobs-missed` | One of the harness repo's `estate-github`, `estate-azure` (26 hours) or `estate-watch` (10 hours) has no completed run; in `ESTATE_REPO` (empty: `GITHUB_REPO`) | notify | hourly |
 
 The missed-run rules are per repo: a repo that has never sent a row is reported only when it is on
 the expected list, which setup fills from `GITHUB_REPO` and every repo with a credential on the
@@ -1367,8 +1367,8 @@ harness/azure/setup.sh plan core-reader
 harness/azure/setup.sh core-reader
 ```
 
-`ESTATE_REPO` is the repo that runs the estate jobs (empty: `GITHUB_REPO`); setting it also turns on
-the `estate-jobs-missed` rule at the next `github-alerts` or `upgrade`.
+`ESTATE_REPO` is the repo that runs the estate jobs (empty: `GITHUB_REPO`, and setup records the value
+it used). `github-alerts` always creates the `estate-jobs-missed` rule for that repo.
 
 **By hand afterwards:**
 - A Global Administrator elevates access once, runs the printed
