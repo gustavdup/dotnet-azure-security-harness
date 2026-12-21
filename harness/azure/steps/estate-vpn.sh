@@ -24,9 +24,7 @@
 
 VPN_DEPLOYMENT=harness-estate-vpn
 VPN_ASSOCIATION=harness-vpn-forwarder
-VPN_SUFFIXES="v0-vpn-source-silent v1-vpn-country-not-allowed v2-vpn-impossible-travel v3-vpn-repeated-failures
-v3b-vpn-success-after-failures v4-vpn-outside-work-hours v5-vpn-unmanaged-device v6-vpn-admin-user-signin
-v6b-firewall-admin-login-outside-countries"
+VPN_SUFFIXES="v0-vpn-source-silent v1-vpn-country-not-allowed v2-vpn-impossible-travel v3-vpn-repeated-failures v3b-vpn-success-after-failures v4-vpn-outside-work-hours v5-vpn-unmanaged-device v6-vpn-admin-user-signin v6b-firewall-admin-login-outside-countries"
 
 vpn_get() {  # vpn_get KEY DEFAULT
   local v; v="$(get "$1")"
@@ -69,6 +67,12 @@ vpn_validate() {
     [ -z "$v" ] || printf '%s' "$v" | grep -Eq '^[A-Za-z0-9 ._@,()&-]*$' \
       || vpn_refuse "$k has a character that is not allowed (quotes, backslashes and brackets other than ( ) are not)."
   done
+  # The function writes country NAMES (geo_info_from_ip_address has no codes): a list of two-letter
+  # codes would make V-1 fire on every sign-in.
+  v="$(get VPN_ALLOWED_COUNTRIES)"
+  if [ -n "$v" ] && printf '%s' "$v" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -Eqx '[A-Za-z]{2}'; then
+    vpn_refuse "VPN_ALLOWED_COUNTRIES='$v' has a two-letter code. Write country names as HarnessSignin() writes them, for example 'United States,Canada' (VPN.md 'Settings')."
+  fi
   v="$(get VPN_FORWARDER_MACHINE)"
   [ -z "$v" ] || printf '%s' "$v" | grep -Eiq '^/subscriptions/[0-9a-f-]+/resourceGroups/[A-Za-z0-9._()-]+/providers/(Microsoft\.Compute/virtualMachines|Microsoft\.HybridCompute/machines)/[A-Za-z0-9._-]+$' \
     || vpn_refuse "VPN_FORWARDER_MACHINE is not the resource id of an Azure VM or an Azure Arc machine."

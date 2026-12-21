@@ -169,6 +169,13 @@ def sign(user, ip, country, minutes, result="success", service="vpn", source="Co
                 Device="", IsAdmin=service == "firewall-admin", Service=service, Source=source, DeviceTrust=trust)
 
 
+# Per plant settings for V-4 (the Tree for that plant is built with them).
+V4_SETTINGS = {
+    "P-V4": {"workStartHour": 12, "workEndHour": 12, "weekdaysOnly": False},
+    "C-V4": {"workStartHour": 0, "workEndHour": 24, "weekdaysOnly": False},
+}
+
+
 def rule_plants():
     """(name, rule suffix, rows, fires) for every V rule: a plant that fires and a control that does not."""
     us, other = "United States", "Elsewhere"
@@ -207,6 +214,12 @@ def rule_plants():
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="unmanaged")], True),
         ("C-V5 control: compliant device", "v5-vpn-unmanaged-device",
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="compliant")], False),
+        # V-4 is off by default and its result depends on the hour: the plants set the hours instead
+        # (12-12 makes every hour outside work, 0-24 every hour inside; see V4_SETTINGS).
+        ("P-V4 success outside working hours (work hours 12-12)", "v4-vpn-outside-work-hours",
+         [sign("g@example.com", "198.51.100.75", us, 3)], True),
+        ("C-V4 control: work hours 0-24 every day", "v4-vpn-outside-work-hours",
+         [sign("g@example.com", "198.51.100.75", us, 3)], False),
         ("P-V0 forwarder: last row 3 hours ago", "v0-vpn-source-silent", [beat(180)], True),
         ("C-V0 control: heartbeat 30 minutes ago", "v0-vpn-source-silent", [beat(30)], False),
     ]
@@ -293,7 +306,8 @@ def main() -> int:
         ap.error("--workspace-id and --subscription are needed unless --print")
     out = []
     for name, rule, rows, fires in rule_plants():
-        r = t.run(rule, rows)
+        extra = V4_SETTINGS.get(name.split(" ")[0])
+        r = (Tree(a.tree, a.workspace_id, a.subscription, extra) if extra else t).run(rule, rows)
         if isinstance(r, str):
             out.append((name, "ERROR", r))
             continue

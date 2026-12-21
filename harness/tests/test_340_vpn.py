@@ -51,7 +51,7 @@ def _rule_blocks():
 def test_rule_suffixes_are_the_fixed_list():
     assert list(_rule_blocks()) == SUFFIXES
     text = (STEP).read_text()
-    listed = re.search(r'VPN_SUFFIXES="(.*?)"', text, re.S).group(1).split()
+    listed = re.search(r'^VPN_SUFFIXES="(.*?)"$', text, re.M).group(1).split()  # one line: step files hold no command
     assert listed == SUFFIXES
 
 
@@ -199,9 +199,22 @@ def test_plan_plants_and_controls_are_wired():
     for _, rule, _, fires in K.rule_plants():
         covered.setdefault(rule, set()).add(fires)
     for s in SUFFIXES:
-        if s == "v4-vpn-outside-work-hours":
-            continue  # off by default; its result depends on the hour the plant runs
         assert covered.get(s) == {True, False}, s
+
+
+def test_v4_plants_do_not_depend_on_the_hour():
+    K = _kql()
+    p = K.Tree(str(ROOT), settings=K.V4_SETTINGS["P-V4"]).rules["v4-vpn-outside-work-hours"]
+    c = K.Tree(str(ROOT), settings=K.V4_SETTINGS["C-V4"]).rules["v4-vpn-outside-work-hours"]
+    assert "Hour < 12 or Hour >= 12 or (false and" in p
+    assert "Hour < 0 or Hour >= 24 or (false and" in c
+
+
+def test_country_codes_are_refused(tmp_path):
+    p, _ = _run(tmp_path, {"VPN_ALLOWED_COUNTRIES": "ZA,GB"}, "step_estate_vpn_plan")
+    assert p.returncode == 1 and "has a two-letter code" in p.stdout
+    p, _ = _run(tmp_path, {"VPN_ALLOWED_COUNTRIES": "United States, Canada"}, "step_estate_vpn_plan")
+    assert p.returncode == 0, p.stdout
 
 
 def test_plant_addresses_are_documentation_ranges_only():
