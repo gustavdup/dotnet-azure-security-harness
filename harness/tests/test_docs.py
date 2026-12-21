@@ -98,6 +98,8 @@ def test_every_markdown_anchor_the_code_links_to_exists():
             target = path.lstrip("/")
             target = target[target.index("harness/"):] if "harness/" in target else target
             md = ROOT / target
+            if not md.exists() and "/" not in target:
+                md = HARNESS / "docs" / target  # a link the code writes into a file under harness/docs/
             seen += 1
             if not md.exists():
                 bad.append(f"{p.relative_to(ROOT)}: {path}#{anchor} (no such file)")

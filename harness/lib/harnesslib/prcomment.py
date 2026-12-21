@@ -476,7 +476,7 @@ def _upcoming_text(u: dict) -> str:
 def _docs(ctx: Context, verdict: dict | None, server: str, repo: str) -> None:
     """Doc links at the harness release that ran (doclinks.harness_url), not the product repo."""
     v = verdict or {}
-    ctx.readme_url = doclinks.harness_url("reading-the-results", server, v.get("harness_source") or "", v.get("harness_version") or "", repo)
+    ctx.readme_url = doclinks.harness_url("guide-verdict", server, v.get("harness_source") or "", v.get("harness_version") or "", repo)
     ctx.rollout_url = doclinks.harness_url("rollout-dates", server, v.get("harness_source") or "", v.get("harness_version") or "", repo)
 
 
@@ -612,7 +612,7 @@ def render(verdict: dict | None, hints: Hints, ctx: Context) -> str:
     lines.append(FOOTER)
     body = "\n".join(lines) + "\n"
     if len(body) > MAX_BODY:
-        body = body[:MAX_BODY - 200] + (f"\n\n(cut to fit; see the [run summary]({run_url}))\n" if run_url else "\n\n(cut to fit; see the run summary)\n")
+        body = _cut(body, MAX_BODY - 200) + (f"\n\n(cut to fit; see the [run summary]({run_url}))\n" if run_url else "\n\n(cut to fit; see the run summary)\n")
     return body
 
 
@@ -821,6 +821,16 @@ def _entry_short(st: dict) -> str:
     return f"- {summary_line(st)}{link}"
 
 
+def _cut(text: str, n: int) -> str:
+    """text cut to n characters, never inside a template tag: a cut such as "<deta" would leave a
+    half tag in the comment (3.4.0 G13: the cut point moved when a link got longer)."""
+    text = text[:n]
+    lt = text.rfind("<")
+    if lt > text.rfind(">") and "\n" not in text[lt:] and re.match(r"<[A-Za-z/!]", text[lt:] + "a"):
+        text = text[:lt]
+    return text
+
+
 def compose(latest_state: dict, latest_content: str, entries: list) -> str:
     """The comment: the marker, the latest run in full, then the earlier runs newest first. Past
     COMMENT_BUDGET the oldest runs keep only their summary line (with a note); runs that do not fit
@@ -829,7 +839,7 @@ def compose(latest_state: dict, latest_content: str, entries: list) -> str:
     content = latest_content.strip("\n")
     if len(head_tag) + len(content) > COMMENT_BUDGET - 2000:
         # The latest run alone near the limit: cut it (the run summary has it all), keep room for the history.
-        content = content[:COMMENT_BUDGET - 2000 - len(head_tag)] + "\n\n(cut to fit; see the run summary)"
+        content = _cut(content, COMMENT_BUDGET - 2000 - len(head_tag)) + "\n\n(cut to fit; see the run summary)"
     top = f"{head_tag}{content}\n"
     if not entries:
         return top

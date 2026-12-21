@@ -139,7 +139,7 @@ def test_every_response_card_has_its_own_entry_in_using_md():
         assert re.search(r"`" + re.escape(card) + r"`", m.group(1)), f"response card {card} missing in USING.md"
 
 
-def test_every_check_with_a_card_is_in_the_guide_with_its_card():
+def test_every_check_id_appears_in_the_guide():
     text = _visible_text()
     for it in INVENTORY:
         if it["kind"] == "check":
@@ -188,3 +188,151 @@ def test_release_suite_t7_runs_the_guide_tests():
     t7 = text[text.index("T7"):]
     assert "test_guide_coverage.py" in t7
     assert "setup-guide/build.py" in t7 and "--check" in t7
+
+
+# ---- links (owner, 21 Dec: "the guides ... are linked") -----------------------------------------
+
+README_ROOT = REPO / "README.md"
+README_HARNESS = REPO / "harness" / "README.md"
+CHECKS_YML = REPO / "harness" / "config" / "checks.yml"
+
+
+def _top(path: Path, lines: int = 40) -> str:
+    return "\n".join(path.read_text(encoding="utf-8").splitlines()[:lines])
+
+
+def test_both_readmes_lead_to_the_guide_and_the_skill_near_the_top():
+    for readme in (README_ROOT, README_HARNESS):
+        top = _top(readme)
+        for needle in ("USING.md", "setup-guide/index.html", "/harness-setup"):
+            assert needle in top, f"{readme.relative_to(REPO)} does not point to {needle} in its first 40 lines"
+
+
+def test_every_internal_link_in_the_page_has_a_target():
+    page = INDEX.read_text(encoding="utf-8")
+    ids = set(re.findall(r'\bid="([^"]+)"', page))
+    hrefs = set(re.findall(r'href="#([^"]*)"', page))
+    assert len(hrefs) > 60
+    missing = sorted(h for h in hrefs if html.unescape(h) not in ids)
+    assert not missing, f"index.html links to anchors that do not exist: {missing[:10]}"
+
+
+def test_page_never_links_to_raw_operator_readme():
+    """The operator reference (harness/README.md) is on the page: a link to the .md file opens raw text."""
+    raw = re.findall(r'href="[^"#]*harness/README\.md[^"]*"', _visible_html())
+    assert not raw, f"index.html links to raw Markdown: {raw[:5]}"
+
+
+def test_page_says_how_to_start_the_skill_and_skill_names_page_anchors():
+    text = _visible_text()
+    assert "/harness-setup how do I" in text, "the page must say how to ask the skill a question"
+    assert "claude" in text and "clone of the harness repo" in text
+    skill = SKILL.read_text(encoding="utf-8")
+    for prefix in ("#use-", "#setup-", "#checks-", "#ref-", "#step-", "#card-"):
+        assert prefix in skill, f"the skill does not say how to link to {prefix} sections of the page"
+    assert "index.html#" in skill
+
+
+def test_every_check_entry_links_to_its_response_card():
+    import sys
+    sys.path.insert(0, str(REPO / "harness" / "lib"))
+    from harnesslib import checktable
+    checks = checktable.load()
+    assert len([c for c in checks if c.get("card")]) >= 30, "checks.yml was not read"
+    page = _visible_html()
+    for card in (it["id"] for it in INVENTORY if it["kind"] == "card"):
+        assert f'id="card-{card}"' in page, f"no anchor for response card {card}"
+    parts = re.split(r'<a id="check-', page)
+    entries = {p.split('"', 1)[0]: p for p in parts[1:]}
+    assert len(entries) >= 30, "the checks reference has no check-ID anchors"
+    for c in checks:
+        if not c.get("card"):
+            continue
+        assert c["id"] in entries, f"no anchor #check-{c['id']} in the checks reference"
+        entry = entries[c["id"]].split("</ul>", 1)[0]
+        assert f'href="#card-{c["card"]}"' in entry, f"check {c['id']} does not link to response card {c['card']}"
+
+
+def test_cards_table_links_back_to_the_checks():
+    page = _visible_html()
+    for card in ("secret-found", "code-finding"):
+        row = page.split(f'id="card-{card}"', 1)[1].split("</tr>", 1)[0]
+        assert 'href="#check-' in row, f"the {card} row does not link to its checks"
+
+
+def test_setup_steps_and_usage_topics_link_both_ways():
+    page = _visible_html()
+    for s in build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8"))):
+        card = page.split(f'id="step-{s["id"]}"', 1)[1].split("</section>", 1)[0]
+        assert re.search(r'href="#use-', card), f"step {s['id']} has no link to the usage half of the guide"
+        assert re.search(r'href="#setup-', card), f"step {s['id']} has no link to its full setup section"
+    setup_md = (REPO / "harness" / "docs" / "SETUP-GUIDE.md").read_text(encoding="utf-8")
+    assert "](USING.md" in setup_md, "SETUP-GUIDE.md does not link to USING.md"
+    using_md = USING.read_text(encoding="utf-8")
+    assert "](SETUP-GUIDE.md" in using_md, "USING.md does not link to SETUP-GUIDE.md"
+
+
+def test_skill_says_which_section_to_read():
+    skill = SKILL.read_text(encoding="utf-8")
+    assert "name the section" in skill.lower()
+    for flow in ("upgrade", "add-repo", "teardown"):
+        assert f"/harness-setup {flow}" in skill or f"`{flow}`" in skill, f"the skill has no flow for {flow}"
+
+
+# ---- 3.4.0 G13: one setup journey, in order, GitHub and Azure both complete (owner, 21 Dec 2026) ----
+
+JOURNEY = build.load_journey()
+
+
+def test_every_journey_step_says_why_what_first_how_success_and_failure():
+    for st in JOURNEY["github"] + JOURNEY["prove"]:
+        for key in ("why", "needs", "do", "success", "if_fails", "see", "who", "number", "title"):
+            assert st.get(key), f"journey step {st['id']} has no {key}"
+        assert any(d.get("cmd") or d.get("text") for d in st["do"]), f"{st['id']}: nothing to do"
+    steps = build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8")))
+    for s in steps:
+        out = JOURNEY["azure"].get(s["id"]) or {}
+        assert out.get("success") and out.get("if_fails"), (
+            f"Azure step {s['id']} has no success or failure text in harness/setup-guide/journey.json (azure)")
+
+
+def test_the_setup_journey_is_on_the_page_in_order():
+    page = _visible_html()
+    steps = build.install_steps(build.json.loads(build.QUESTIONS.read_text(encoding="utf-8")))
+    order = (["welcome", "stage-0", "prep", "stage-1"] + [s["id"] for s in JOURNEY["github"]]
+             + ["stage-2", "start", "answers-file"] + ["step-" + s["id"] for s in steps]
+             + ["finish", "stage-3"] + [s["id"] for s in JOURNEY["prove"]]
+             + ["daytoday", "stage-5", "step-upgrade", "step-add-repo", "step-teardown", "use-top"])
+    where = []
+    for anchor in order:
+        i = page.find(f'id="{anchor}"')
+        assert i >= 0, f"the page has no section #{anchor}"
+        where.append(i)
+    wrong = [order[n + 1] for n in range(len(where) - 1) if where[n + 1] < where[n]]
+    assert not wrong, f"the setup journey is out of order at: {wrong}"
+    # GitHub comes first: the Azure part says so
+    assert "stage 1 (the GitHub part) merged" in page.split('id="start"', 1)[1].split("</section>", 1)[0]
+    for st in JOURNEY["github"] + JOURNEY["prove"] + [JOURNEY["prep"]]:
+        assert f'data-done="{st["id"]}"' in page, f"{st['id']} has no done box (progress)"
+        assert f'data-nav="{st["id"]}"' in page, f"{st['id']} is not in the contents"
+
+
+def test_welcome_is_three_doors_and_the_page_shows_where_you_are():
+    page = _visible_html()
+    welcome = page.split('id="welcome"', 1)[1].split("</section>", 1)[0]
+    doors = re.findall(r'class="door[^"]*" href="#([^"]+)"', welcome)
+    assert doors == ["stage-0", "daytoday", "use-incident-and-page-response-what-to-do-when-paged"], doors
+    for needle in ('id="whereami"', 'id="journey-here"', 'data-whatsnext="1"', 'data-whatsnext="2"'):
+        assert needle in page, f"the page has no {needle} (you are here, what's next)"
+    js = (GUIDE / "guide.js").read_text(encoding="utf-8")
+    assert "You are here" in js and "Next:" in js
+
+
+def test_progress_and_the_skill_cover_the_github_part():
+    progress = _load("guide_progress_cov", GUIDE / "progress.py")
+    known = progress.known_steps()
+    for st in JOURNEY["github"] + JOURNEY["prove"]:
+        assert st["id"] in known, f"progress.py refuses journey step {st['id']}"
+    skill = SKILL.read_text(encoding="utf-8")
+    for needle in ("journey.json", "GitHub part (stage 1)", "Prove it works (stage 3)", "progress.py step gh-"):
+        assert needle in skill, f"the skill's setup mode does not cover: {needle}"

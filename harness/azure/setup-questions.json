@@ -51,11 +51,11 @@
         },
         {
           "text": "Create the identity GitHub signs in with and its federated credential for the repo's harness-main environment.",
-          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github"
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github && harness/github/repo-baseline/repo-baseline oidc --repo <GITHUB_REPO> --environment harness-main --subject-only && az identity federated-credential create -g <RESOURCE_GROUP> --identity-name id-<stem>-github -n github-<repo> --issuer https://token.actions.githubusercontent.com --subject <subject printed by the command before> --audiences api://AzureADTokenExchange"
         },
         {
-          "text": "Deploy the results table and data collection rule.",
-          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json"
+          "text": "Deploy the results table and data collection rule (copy harness/azure/core/results.parameters.example.json to harness/azure/core/results.parameters.json and fill it in first).",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @harness/azure/core/results.parameters.json"
         },
         {
           "text": "Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
@@ -240,8 +240,8 @@
       },
       "by_hand": [
         {
-          "text": "Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.",
-          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>"
+          "text": "Register Microsoft.Dashboard once if it is not registered. The dashboards have no one-line deployment by hand: the template takes the three definitions that harness/azure/lib/dashboard_definition.py builds (the commands are in the header of harness/azure/github/dashboards.bicep). Run the step, or import the JSON files in the portal (SETUP-GUIDE 3.1, Import by hand instead).",
+          "az": "az provider register --namespace Microsoft.Dashboard --wait"
         }
       ],
       "side_effects": [],
@@ -435,9 +435,12 @@
       "kind": "command",
       "optional": false,
       "title": "Upgrade",
-      "what": "Redeploys the GitHub part; env or notify too when their revision rose.",
+      "what": "Redeploys the GitHub part; core or notify too when their revision rose.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Contributor on the resource group",
+        "Owner on the resource group when the release changed core or notify"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -449,7 +452,7 @@
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -467,7 +470,10 @@
       "title": "Connect one more repo",
       "what": "Federated credential, GitHub environment and variables for one more repo, then github-alerts.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Owner on the resource group",
+        "GitHub repo admin of the new repo"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -497,7 +503,12 @@
       "title": "Remove",
       "what": "teardown github | harness | all: removes one part by its tags and exact names; bare teardown deletes nothing.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Owner on the resource group (role assignments, identities)",
+        "Owner on the subscription for teardown all (subscription-scope role assignments, the Activity Log export)",
+        "Entra Security Administrator for teardown all when the Entra export was created",
+        "GitHub repo admin of the connected repos (their variables)"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -935,7 +946,7 @@
       "id": "EMAILS",
       "step": "notify",
       "ask": "always",
-      "question": "Alert e-mail addresses, comma separated (all three action groups)",
+      "question": "Alert e-mail addresses, comma separated (every action group)",
       "help": "Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.",
       "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
       "check_on_load": false,
@@ -2566,7 +2577,7 @@
       "step": "notify",
       "ask": "never",
       "question": "",
-      "help": "A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.",
+      "help": "A bearer secret. Set it in your own shell with the command above, and unset TEAMS_WEBHOOK_URL afterwards. Never saved, never asked by the guide or the skill.",
       "pattern": "",
       "check_on_load": false,
       "default": "",

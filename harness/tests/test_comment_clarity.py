@@ -180,6 +180,19 @@ def test_doc_links_point_at_the_harness_release_not_the_product_repo():
     assert ctx.rollout_url.endswith("#rollout-dates")
 
 
+def test_comment_links_product_developers_to_the_setup_and_usage_guide():
+    """3.4.0 G13 (guide review M6): "how to read this" opens USING.md, rendered on GitHub, at the
+    harness release that ran, so a developer who has only the product repo reaches the guide."""
+    server, src, app = "https://example.test", "acme/" + "dotnet-security-harness", "acme/app"
+    ctx = _ctx()
+    P._docs(ctx, {"harness_version": "3.4.0", "harness_source": src}, server, app)
+    assert ctx.readme_url == f"{server}/{src}/blob/v3.4.0/harness/docs/USING.md#reading-a-verdict-and-the-report"
+    body = P.render({"overall": "PASS", "rows": [], "harness_source": src, "harness_version": "3.4.0"}, _hints(), ctx)
+    assert f"[how to read this]({ctx.readme_url})" in body
+    for key in ("guide-verdict", "guide-fixing", "guide-false-positive", "guide-cards"):
+        assert doclinks.path(key).startswith("harness/docs/USING.md#")
+
+
 def test_package_hints_name_the_fixed_version_and_say_no_fix_only_when_there_is_none():
     """3.2.0 upgrade finding: System.Data.SqlClient 4.8.5 has a fix (4.8.6), so the hint names it."""
     from harnesslib import prcomment as P
@@ -218,3 +231,9 @@ def test_package_hints_name_the_fixed_version_and_say_no_fix_only_when_there_is_
     ctx.dependabot = True
     dep = P.render(verdict, hints, ctx)
     assert "Fixed in 4.8.6: update" in dep
+
+
+def test_a_cut_comment_never_ends_in_half_a_tag():
+    assert P._cut("ok\n<details><summary>x</summary>", 8) == "ok\n"
+    assert P._cut("a < b and more", 6) == "a < b "
+    assert P._cut("ok <sub>x</sub>", 15) == "ok <sub>x</sub>"
