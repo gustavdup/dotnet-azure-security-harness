@@ -378,15 +378,15 @@ def test_nightly_report_lists_optional_checks_that_are_off(tmp_path, config_dir)
     from harnesslib import report as REP
     reg = PO.load_registry(HARNESS / "config" / "checks.yml")
     res = tmp_path / "res"
-    for c in reg.workflows["nightly-estate"]:
+    for c in reg.workflows["estate-azure"]:
         if c.id == "EST-04":
             R.not_configured(res, c.id, E.not_configured("fortigate_diff.enabled is false in estate.yml").detail)
         elif c.id == "EST-05":
             R.not_configured(res, c.id, "deployed_runtime.enabled is false in estate.yml")
         else:
             R.finish(res, c.id, "PASS", "ok", 1, 1)
-    v = A.aggregate(res, config_dir, "nightly-estate", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
+    v = A.aggregate(res, config_dir, "estate-azure", "schedule", {}, now=NOW, repo_root=_baselines(config_dir))
     md = REP.markdown(v)
     assert "**Not running in this repo (2)**" in md
-    assert "| EST-04 | FortiGate configuration diff | fortigate_diff.enabled is false in estate.yml | Set fortigate_diff.enabled: true" in md
-    assert "| EST-05 | Deployed runtime and package hash | deployed_runtime.enabled is false in estate.yml | Set deployed_runtime.enabled: true" in md
+    assert "| EST-04 | FortiGate configuration diff | fortigate_diff.enabled is false in estate.yml | In the harness repo: set fortigate_diff.enabled: true" in md
+    assert "| EST-05 | Deployed runtime and package hash | deployed_runtime.enabled is false in estate.yml | In the harness repo: set deployed_runtime.enabled: true" in md

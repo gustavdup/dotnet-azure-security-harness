@@ -128,20 +128,21 @@ def test_tier_switch_changes_expected_set(tmp_path, config_dir):
 
 
 def test_not_configured_vs_error_in_nightly(tmp_path, config_dir):
-    _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
+    # 3.4.0: the optional estate modules run in the harness repo's Azure estate job.
+    _all_pass(tmp_path / "res", ["EST-08"])
     R.not_configured(tmp_path / "res", "EST-04")
     R.not_configured(tmp_path / "res", "EST-05")
-    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    v = run(tmp_path, config_dir, workflow="estate-azure", event="schedule")
     assert (v.overall, v.exit_code) == ("PASS", 0)
     assert any(n.startswith("EST-04") for n in v.not_configured) and any(n.startswith("EST-05") for n in v.not_configured)
     # enabled without working credentials -> ERROR, fail closed
     R.finish(tmp_path / "res", "EST-05", "ERROR", "credentials_missing")
-    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    v = run(tmp_path, config_dir, workflow="estate-azure", event="schedule")
     assert (v.overall, v.exit_code) == ("ERROR", 2)
 
 
 def test_not_configured_on_required_check_blocks(tmp_path, config_dir):
-    _all_pass(tmp_path / "res", NIGHTLY_REQUIRED + ["EST-04", "EST-05"])
+    _all_pass(tmp_path / "res", NIGHTLY_REQUIRED)
     R.not_configured(tmp_path / "res", "EST-01")
     v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
     assert v.exit_code == 1
@@ -150,12 +151,12 @@ def test_not_configured_on_required_check_blocks(tmp_path, config_dir):
 def test_only_not_configured_is_not_a_pass(tmp_path, config_dir):
     cfg = config_dir / "checks.yml"
     data = yaml.safe_load(cfg.read_text())
-    data["workflows"]["nightly-estate"]["checks"] = [c for c in data["workflows"]["nightly-estate"]["checks"] if c.get("optional")]
+    data["workflows"]["estate-azure"]["checks"] = [c for c in data["workflows"]["estate-azure"]["checks"] if c["id"] in ("EST-04", "EST-05")]
     cfg.write_text(yaml.safe_dump(data))
     R.not_configured(tmp_path / "res", "EST-04")
     R.not_configured(tmp_path / "res", "EST-05")
     # HX-POLICY still passes, so there is one real PASS; remove that by breaking nothing else.
-    v = run(tmp_path, config_dir, workflow="nightly-estate", event="schedule")
+    v = run(tmp_path, config_dir, workflow="estate-azure", event="schedule")
     assert v.overall in ("PASS",) and len(v.not_configured) == 2
 
 

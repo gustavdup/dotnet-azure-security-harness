@@ -250,8 +250,8 @@ def test_estate_heartbeat_reads_the_estate_watch_and_has_no_daily_allowance(monk
 
 # ---------------------------------------------------------------- EST-08 log exports
 
-SUB = "00000000-0000-0000-0000-000000000001"
-WS = f"/subscriptions/{SUB}/resourceGroups/rg-h/providers/Microsoft.OperationalInsights/workspaces/log-h"
+SUB = "00000000-0000-0000-0000-000000000000"   # the zero GUID: no real subscription in the repo
+WS = f"/subscriptions/{SUB}/resourceGroups/rg-harness/providers/Microsoft.OperationalInsights/workspaces/log-h"
 OTHER_WS = WS.replace("log-h", "log-other")
 CFG = {"workspace": WS, "entra_max_silent_days": 7, "activity_max_silent_days": 3}
 
