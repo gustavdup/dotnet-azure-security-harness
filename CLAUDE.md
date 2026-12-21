@@ -12,7 +12,7 @@ and all the docs. The version is one line in `harness/VERSION`; every change get
 
 ## Layout
 
-- `.github/workflows/`: reusable workflows (`pr-gate`, `nightly-estate`, `advisory-watch`,
+- `.github/workflows/`: reusable workflows (`pr-gate`, `repo-nightly`, `repo-watch`,
   `codeql`, `dependabot-auto-merge`, `full-scan`), this repo's own callers (`gate`,
   `full-scan-harness`), `release`, `ghcr-cleanup`, `mirror-scanners`. `.github/CODEOWNERS` guards the gate.
 - `harness/lib/harnesslib/`: the code (`__main__.py` is the CLI, one subcommand per gate step;

@@ -93,7 +93,7 @@ def expected(rules):
     for r in rules:
         q = rule_query(r)
         m = re.search(r"print repo = dynamic\((\[.*?\])\)", q)
-        if m and ("advisory-watch" in q or "nightly-estate" in q):
+        if m and ("repo-watch" in q or "repo-nightly" in q):
             try:
                 exp |= {str(x).lower() for x in json.loads(m.group(1)) if x}
             except ValueError:
@@ -122,7 +122,7 @@ if kind == "a1":
         print("FAIL\tA1 no repo to check: no check rows in 2 days and no expected repo list in the missed-run rules")
     print(f"note: expected repos from the missed-run rules: {', '.join(sorted(exp)) or 'none'}; daily watch: {', '.join(sorted(daily)) or 'none'}")
     for repo in sorted(repos):
-        for wf, limit in (("nightly-estate", 26), ("advisory-watch", 30 if repo in daily else 10)):
+        for wf, limit in (("repo-nightly", 26), ("repo-watch", 30 if repo in daily else 10)):
             age = newest.get((repo, wf))
             if age is None:
                 print(f"FAIL\tA1 {repo} {wf}: no check rows in 2 days (limit {limit} h)")
@@ -199,7 +199,7 @@ if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): az monitor scheduled-
 fi
 
 section "A1 rows from every scheduled workflow, per repo (nightly 26 h, advisory watch 10 h or 30 h daily)"
-KQL_A1="HarnessResults_CL | where TimeGenerated > ago(2d) | where RecordType == 'check' and workflow in ('nightly-estate', 'advisory-watch') and isnotempty(repo)${APP:+ | where repo =~ '$APP'} | summarize newest = max(TimeGenerated) by repo = tolower(repo), workflow | extend age_h = round((now() - newest) / 1h, 1) | order by repo asc, workflow asc"
+KQL_A1="HarnessResults_CL | where TimeGenerated > ago(2d) | where RecordType == 'check' and workflow in ('repo-nightly', 'repo-watch') and isnotempty(repo)${APP:+ | where repo =~ '$APP'} | summarize newest = max(TimeGenerated) by repo = tolower(repo), workflow | extend age_h = round((now() - newest) / 1h, 1) | order by repo asc, workflow asc"
 if [ "$MODE" = dry-run ]; then log "WOULD RUN (read-only): $KQL_A1"; else
   q "$KQL_A1" > "$LOG.a1.json"
   check a1 "$LOG.a1.json" "$LOG.rules.json"

@@ -739,7 +739,7 @@ Dashboards: portal > Monitor > Dashboards with Grafana > "$DASH_ACTION_NEEDED" (
 $(dashboard_urls)
 Viewers need Reader on the dashboards and Monitoring Reader (or Log Analytics Reader) on the workspace
 (harness/docs/SETUP-GUIDE.md 3.2).
-Next: run the nightly on $(gh api "repos/$REPO" -q .default_branch 2>/dev/null || echo main) (Actions > nightly-estate > Run workflow) and check rows
+Next: run the nightly on $(gh api "repos/$REPO" -q .default_branch 2>/dev/null || echo main) (Actions > Repo nightly check > Run workflow) and check rows
 with: az monitor log-analytics query --subscription $SUB -w $(az monitor log-analytics workspace show $(S) -g "$RG" -n "$WS" --query customerId -o tsv) \\
   --analytics-query 'HarnessResults_CL | summarize count() by RecordType, workflow'
 EOF

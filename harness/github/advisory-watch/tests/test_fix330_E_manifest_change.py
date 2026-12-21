@@ -52,29 +52,30 @@ def test_new_package_reads_full_history_once(tmp_path, components, rules):
     assert any("updated" in p for p in h3.params if p) and not sink3.alerts()
 
 
-def _go_owner(tmp_path, comps, rules, http, estate_owner=True):
+def _go_scoped(tmp_path, comps, rules, http, scope="all"):
     sink = Collect()
     feeds = {"github_advisories": {"enabled": True}}
-    code, summary = run(comps, rules, tmp_path / "state.json", [sink], http, RunOptions(feeds=feeds, estate_owner=estate_owner), now=NOW)
+    code, summary = run(comps, rules, tmp_path / "state.json", [sink], http, RunOptions(feeds=feeds, scope=scope), now=NOW)
     return summary
 
 
 
-@pytest.mark.parametrize("change", ["managed_by", "scope", "estate_owner"])
-def test_managed_by_scope_and_the_owner_flag_read_full_history_once(tmp_path, components, rules, change):
-    """3.3.1 K4: the hash holds managed_by, scope and the estate owner flag, so a change in any of
-    them reads the long history once (a component moved to team, or a new estate owner)."""
-    assert _go_owner(tmp_path, components, rules, OldOnly())["feeds"]["github_advisories"]["full_history"] is False
+@pytest.mark.parametrize("change", ["managed_by", "scope", "run_scope"])
+def test_managed_by_scope_and_the_run_scope_read_full_history_once(tmp_path, components, rules, change):
+    """3.3.1 K4: the hash holds managed_by and scope, so a change in either reads the long history once
+    (a component moved to team). 3.4.0: the estate owner flag gave way to the run's --scope, which is
+    in the hash in its place."""
+    assert _go_scoped(tmp_path, components, rules, OldOnly())["feeds"]["github_advisories"]["full_history"] is False
     after = copy.deepcopy(components)
     rt = next(c for c in after if c.id == "dotnet-runtime")
-    owner = True
+    run_scope = "all"
     if change == "managed_by":
         rt.managed_by = "vendor" if rt.managed_by == "team" else "team"
     elif change == "scope":
         rt.scope = "estate" if rt.scope == "repo" else "repo"
     else:
-        owner = False
-    s = _go_owner(tmp_path, after, rules, OldOnly(), estate_owner=owner)
+        run_scope = "repo"
+    s = _go_scoped(tmp_path, after, rules, OldOnly(), scope=run_scope)
     assert s["feeds"]["github_advisories"]["full_history"] is True
-    s = _go_owner(tmp_path, after, rules, OldOnly(), estate_owner=owner)
+    s = _go_scoped(tmp_path, after, rules, OldOnly(), scope=run_scope)
     assert s["feeds"]["github_advisories"]["full_history"] is False

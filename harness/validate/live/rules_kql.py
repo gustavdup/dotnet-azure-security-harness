@@ -108,7 +108,7 @@ def main() -> int:
     rows = []
 
     def chk(repo, h):
-        return dict(RecordType="check", repo=repo, workflow="advisory-watch", run_id="1", overall="PASS", TimeGenerated=ago(hours=h))
+        return dict(RecordType="check", repo=repo, workflow="repo-watch", run_id="1", overall="PASS", TimeGenerated=ago(hours=h))
     r = t.run("advisory-watch-missed", [chk("o/a", 1), chk("o/b", 11)])
     if isinstance(r, str):
         rows.append(("P-E3 advisory watch: repo B silent 11 h, repo A fresh", "ERROR", r))
@@ -131,7 +131,7 @@ def main() -> int:
 
     # 3.3.1 (AZ-8, decision 9): a nightly that ERRORs every run is late, as on the dashboards.
     def night(repo, h, overall):
-        return dict(RecordType="check", repo=repo, workflow="nightly-estate", run_id="1", overall=overall, TimeGenerated=ago(hours=h))
+        return dict(RecordType="check", repo=repo, workflow="repo-nightly", run_id="1", overall=overall, TimeGenerated=ago(hours=h))
     judge("P-R1 nightly: repo B only ERROR runs for 30 h, repo A completed", "nightly-check-missed",
           [night("o/a", 2, "PASS")] + [night("o/b", h, "ERROR") for h in (2, 14, 28)], [("o/b", None)])
     judge("C-R1 control: FAIL and BASELINE are completed runs", "nightly-check-missed",

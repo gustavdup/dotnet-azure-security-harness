@@ -16,8 +16,12 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 WORKFLOW_NAMES = {
     "gate": "Security gate: harness repo (pull requests and main)",
     "pr-gate": "Security gate (shared, called by product repos)",
-    "nightly-estate": "Nightly security check (main, settings, updates)",
-    "advisory-watch": "New advisories watch (every 4 hours)",
+    "repo-nightly": "Repo nightly check (main, settings, updates)",
+    "repo-watch": "Repo advisories watch (every 4 hours)",
+    # 3.4.0: the estate jobs, harness repo only (no caller template).
+    "estate-github": "Estate nightly check (GitHub, harness repo)",
+    "estate-azure": "Estate nightly check (Azure, harness repo)",
+    "estate-watch": "Estate advisories watch (every 4 hours, harness repo)",
     "codeql": "CodeQL code scan",
     "dependabot-auto-merge": "Dependabot auto-merge (optional)",
 }

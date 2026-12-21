@@ -110,7 +110,7 @@ def test_no_archive_wrong_commit_or_green_job_never_pass():
     v = verdict({**ALL_PASS, "PR-04": "BLOCK"})
     body = comment(v)
     assert not dj.judge("FAIL:PR-04", "FAILURE", None, body, RUN)[0]
-    assert not dj.judge("FAIL:PR-04", "FAILURE", {**v, "workflow": "nightly-estate"}, body, RUN)[0]
+    assert not dj.judge("FAIL:PR-04", "FAILURE", {**v, "workflow": "repo-nightly"}, body, RUN)[0]
     ok, why = dj.judge("FAIL:PR-04", "FAILURE", v, body, "778")
     assert not ok and "from run 777, not the gate run 778" in why
     assert not dj.judge("FAIL:PR-04", "SUCCESS", v, body, RUN)[0]
@@ -288,7 +288,7 @@ def test_drills_confirm_once_no_terminal_changes_nothing(tmp_path, stub_path):
     plan = r.stderr
     for i in range(1, 19):
         assert f"D{i:02d}: push drill/" in plan, f"D{i:02d} missing from the plan"
-    assert "mark that pull request ready" in plan and "R4: dispatch nightly-estate.yml" in plan
+    assert "mark that pull request ready" in plan and "R4: dispatch repo-nightly.yml" in plan
     assert "close every drill pull request" in plan and "delete every drill/*-" in plan
 
 
@@ -351,7 +351,7 @@ def rules_json(expected: list[str], daily: list[str] = (), disabled: str = "") -
         for legacy, suffix in _re.findall(r"legacy: '([^']+)'\s*\n\s*suffix: '([^']+)'", (HARNESS / "azure" / f).read_text()):
             q = "HarnessResults_CL"
             if suffix in ("advisory-watch-missed", "nightly-check-missed"):
-                wf = "advisory-watch" if suffix.startswith("advisory") else "nightly-estate"
+                wf = "repo-watch" if suffix.startswith("advisory") else "repo-nightly"
                 q = (f'union (HarnessResults_CL | where workflow == "{wf}"), (print repo = dynamic({json.dumps(expected)}) '
                      f'| mv-expand repo) | extend max_hours = iff(repo in~ (dynamic({json.dumps(list(daily))})), 30, 10)')
             out.append({"name": f"alert-x-{suffix}", "enabled": suffix != disabled, "criteria": {"allOf": [{"query": q}]}})
@@ -379,7 +379,7 @@ def run_azure(tmp_path, *, a1, a2=None, rules=None, groups=GROUPS, args=("--read
                           start_new_session=True, timeout=120)
 
 
-FRESH = [{"repo": "o/app", "workflow": "nightly-estate", "age_h": 3.0}, {"repo": "o/app", "workflow": "advisory-watch", "age_h": 1.0}]
+FRESH = [{"repo": "o/app", "workflow": "repo-nightly", "age_h": 3.0}, {"repo": "o/app", "workflow": "repo-watch", "age_h": 1.0}]
 MARKERS = [{"repo": "o/app", "source": s, "outcome": "PASS"} for s in ("prs", "runs")] + \
           [{"repo": "o/other", "source": s, "outcome": "PASS"} for s in ("prs", "runs")]
 
@@ -387,19 +387,19 @@ MARKERS = [{"repo": "o/app", "source": s, "outcome": "PASS"} for s in ("prs", "r
 def test_azure_one_silent_repo_fails(tmp_path):
     """Two expected repos, one silent: A1 FAIL for the silent one (3.3.0 passed on any repo's rows)."""
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS)
-    assert "PASS  A1 o/app nightly-estate" in r.stdout
-    assert "FAIL  A1 o/other nightly-estate: no check rows in 2 days" in r.stdout
-    assert "FAIL  A1 o/other advisory-watch: no check rows in 2 days" in r.stdout
+    assert "PASS  A1 o/app repo-nightly" in r.stdout
+    assert "FAIL  A1 o/other repo-nightly: no check rows in 2 days" in r.stdout
+    assert "FAIL  A1 o/other repo-watch: no check rows in 2 days" in r.stdout
     assert r.returncode == 1
 
 
 def test_azure_watch_limit_10h_and_daily_30h(tmp_path):
-    a1 = FRESH + [{"repo": "O/Other", "workflow": "nightly-estate", "age_h": 2.0},
-                  {"repo": "o/other", "workflow": "advisory-watch", "age_h": 12.0}]
+    a1 = FRESH + [{"repo": "O/Other", "workflow": "repo-nightly", "age_h": 2.0},
+                  {"repo": "o/other", "workflow": "repo-watch", "age_h": 12.0}]
     r = run_azure(tmp_path, a1=a1, a2=MARKERS)
-    assert "FAIL  A1 o/other advisory-watch: newest row 12.0 h old (limit 10 h)" in r.stdout
+    assert "FAIL  A1 o/other repo-watch: newest row 12.0 h old (limit 10 h)" in r.stdout
     r = run_azure(tmp_path, a1=a1, a2=MARKERS, rules=rules_json(["o/app", "o/other"], daily=["O/other"]))
-    assert "PASS  A1 o/other advisory-watch: newest row 12.0 h old (limit 30 h)" in r.stdout
+    assert "PASS  A1 o/other repo-watch: newest row 12.0 h old (limit 30 h)" in r.stdout
 
 
 def test_azure_collector_marker_error_fails(tmp_path):
@@ -419,7 +419,7 @@ def test_azure_every_rule_and_receivers(tmp_path):
 
 def test_azure_repo_filter_ignores_case(tmp_path):
     r = run_azure(tmp_path, a1=FRESH, a2=MARKERS, args=("--read-only", "--repo", "O/App"))
-    assert "PASS  A1 o/app nightly-estate" in r.stdout and "o/other" not in r.stdout.split("A1 ")[1]
+    assert "PASS  A1 o/app repo-nightly" in r.stdout and "o/other" not in r.stdout.split("A1 ")[1]
     calls = (tmp_path / "canned" / "calls.txt").read_text()
     assert "repo =~ 'O/App'" in calls
 

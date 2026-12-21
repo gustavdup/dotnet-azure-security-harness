@@ -2,9 +2,7 @@
 # The 14 tests below run the 3.3.1 full flow; G3 ported each to the estate steps (the new test is named).
 # They stay listed until their file's owner (G5) deletes the old test: the old file is not G3's.
 test_331_S_setup.py::test_rules_whose_source_has_gone_are_never_deleted_on_a_rerun  G3: 3.3.1 full flow; ported to test_340_estate.py::test_rules_whose_source_has_gone_are_never_deleted_on_a_rerun; G5 deletes this test
-test_331_S_setup.py::test_the_entra_family_is_kept_the_same_way  G3: 3.3.1 full flow; ported to test_340_estate.py::test_the_entra_family_is_kept_the_same_way; G5 deletes this test
 test_331_S_setup.py::test_the_override_deletes_them_after_the_plan_shows_it  G3: 3.3.1 full flow; ported to test_340_estate.py::test_the_override_deletes_them_after_the_plan_shows_it_and_never_w4; G5 deletes this test
-test_331_S_setup.py::test_no_rules_and_no_source_is_not_a_refusal  G3: 3.3.1 full flow; ported to test_340_estate.py::test_no_rules_and_no_source_is_not_a_refusal; G5 deletes this test
 test_final_E_setup.py::test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed  G3: 3.3.1 full flow; ported to test_340_estate.py::test_an_export_name_in_setup_env_that_is_another_teams_is_not_redeployed; G5 deletes this test
 test_final_E_setup.py::test_an_export_name_this_install_created_is_still_written  G3: 3.3.1 full flow; ported to test_340_estate.py::test_an_export_name_this_install_created_is_still_written; G5 deletes this test
 test_final_E_setup.py::test_b2_sends_back_every_property_of_the_existing_setting  G3: 3.3.1 full flow; ported to test_340_estate.py::test_b2_sends_back_every_property_of_the_existing_setting; G5 deletes this test

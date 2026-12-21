@@ -4,7 +4,7 @@
     python -m harnesslib.collect runs --out harness-out/collect/runs.jsonl
     python -m harnesslib.collect send --rows DIR --result prs=success --result runs=failure
 
-Three jobs of nightly-estate.yml run them (see that file for their permissions):
+Three jobs of repo-nightly.yml run them (see that file for their permissions):
 
   collect-prs   pull-requests: read, actions: read. One security_pr row per open Dependabot pull
                 request and per Dependabot pull request merged or closed in the last WINDOW_DAYS:
@@ -159,7 +159,7 @@ def _iso(t: datetime | None) -> str | None:
 
 
 def marker(source: str, repo: str, outcome: str, rows: int, reason: str = "") -> dict:
-    return {"RecordType": SNAPSHOT, "source": source, "repo": repo, "workflow": "nightly-estate",
+    return {"RecordType": SNAPSHOT, "source": source, "repo": repo, "workflow": "repo-nightly",
             "run_id": os.environ.get("GITHUB_RUN_ID", "local"), "outcome": outcome, "row_count": rows,
             "reason": reason[:300], "harness_version": harness_version()}
 
@@ -400,7 +400,7 @@ def security_pr_rows(api, repo: str, now: datetime) -> list[dict]:
             age = max(0, (end - opened).days) if (end and opened) else None
             verdict = None
         title = str(p.get("title") or "")
-        rows.append({"RecordType": SECURITY_PR, "repo": repo, "workflow": "nightly-estate", "run_id": run_id, "pr_number": num,
+        rows.append({"RecordType": SECURITY_PR, "repo": repo, "workflow": "repo-nightly", "run_id": run_id, "pr_number": num,
                      "title": title[:200], "update_group": V.pr_group(p) or None, "package": _package(title),
                      "age_days": age, "opened_at": _iso(opened), "merged_at": _iso(merged),
                      "pr_status": "open" if is_open else ("merged" if merged else "closed"),

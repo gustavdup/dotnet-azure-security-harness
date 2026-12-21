@@ -115,8 +115,8 @@ class Component:
     # 3.3.1 (K2): "vendor" for a service the vendor runs and patches (Entra ID, the App Service
     # platform): its advisories are informational unless KEV or customer action is required.
     managed_by: str = "team"
-    # 3.3.1 (K2): "estate" for a shared cloud or network component, tracked once for the estate by
-    # the estate owner repo (config.yml estate_owner_repo); "repo" for this repo's own code.
+    # 3.3.1 (K2), 3.4.0: "estate" for a shared cloud or network component, watched once for the estate
+    # by the harness repo's estate watch (--scope estate); "repo" for this repo's own code (--scope repo).
     scope: str = "repo"
 
 

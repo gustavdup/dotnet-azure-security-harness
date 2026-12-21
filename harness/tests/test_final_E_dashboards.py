@@ -76,7 +76,7 @@ def test_gate_yml_is_a_gate_run_in_the_harness_repo_only(monkeypatch, central, w
 
 # ------------------------------------------------------------------------------------------- HTML dashboard
 
-def _rec(overall, hours, wf="nightly-estate", run_id="1", checks=()):
+def _rec(overall, hours, wf="repo-nightly", run_id="1", checks=()):
     return {"workflow": wf, "run_id": run_id, "timestamp": (NOW - timedelta(hours=hours)).isoformat().replace("+00:00", "Z"),
             "overall": overall, "checks": list(checks)}
 
@@ -115,7 +115,7 @@ def test_a_baseline_run_is_completed_not_late(monkeypatch):
 
 
 def test_the_harness_repo_watch_limit_is_a_day(monkeypatch):
-    hist = [_rec("PASS", 20, wf="advisory-watch")]
+    hist = [_rec("PASS", 20, wf="repo-watch")]
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
     assert "limit 30 h" in H.tile_heartbeat(hist, NOW) and ">PASS<" in H.tile_heartbeat(hist, NOW)
     monkeypatch.setenv("HARNESS_CENTRAL", "0")

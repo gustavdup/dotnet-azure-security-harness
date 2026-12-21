@@ -37,7 +37,7 @@ wake_up:
     first_step: "Check the last deployment. Roll back if it is recent."
   - id: W-6
     name: "KEV match on a component we run or ship (for example the FortiGate, or an app package with a Dependabot alert) (P-6)"
-    source: "advisory-watch, nightly EST-01, and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
+    source: "advisory-watch and nightly EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and Dependabot alerts joined with KEV (source dependabot-kev), through the notify step (route page)"
     owner: "[Network owner] for Fortinet, else [Security owner]"
     first_step: "Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now."
 
@@ -65,13 +65,16 @@ not_wake_up:
 #   teams    Teams plus a HarnessResults_CL row.
 #   summary  job summary, run archive and HarnessResults_CL only.
 github:
-  # Only these checks may ever page, and only with page=true (FAIL, high confidence).
-  page_allowed_checks: [advisory-watch, EST-01, EST-07]
+  # Only these checks may ever page, and only with page=true (FAIL, high confidence). estate-watch
+  # and EST-01-ESTATE (3.4.0) are the harness repo's estate watch and estate KEV sweep: the only place
+  # a KEV match on a shared service (FortiGate, Entra, App Service) is reported, so they page there.
+  # The harness repo's repo workflows (repo-watch, repo-nightly) still never page.
+  page_allowed_checks: [advisory-watch, EST-01, EST-07, estate-watch, EST-01-ESTATE]
   # A page is only valid for these sources, all KEV (exploited in the wild): cisa_kev (advisory
-  # watch), EST-01 (nightly KEV sweep) and dependabot-kev (an app Dependabot alert whose CVE is in
+  # watch), EST-01 and EST-01-ESTATE (nightly KEV sweeps) and dependabot-kev (an app Dependabot alert whose CVE is in
   # KEV; sent by EST-07 the first night it sees the alert in KEV, not when it is overdue).
   # Only KEV pages: advisory_watch.page_when below must agree (enforced in code and tested).
-  page_allowed_sources: [cisa_kev, EST-01, dependabot-kev]
+  page_allowed_sources: [cisa_kev, EST-01, dependabot-kev, EST-01-ESTATE]
   # Never a page: a critical advisory on an internet-facing component (not KEV) goes to the teams
   # route and is escalated when still open (advisory_watch.notify_when below, the one place).
   severity_route:

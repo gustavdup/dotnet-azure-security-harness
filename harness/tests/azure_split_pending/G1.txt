@@ -12,6 +12,3 @@ test_331_l_live.py::test_azure_every_rule_and_receivers  G6: live azure.sh reads
 test_access.py::test_alert_rules_do_not_fire_on_access_entry_rows  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
 test_collect.py::test_no_alert_rule_can_fire_on_collector_rows  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
 test_collect.py::test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never_pages  G2: reads the harness-row rules from core/results.bicep; point it at github/alerts.bicep
-test_final_E_dashboards.py::test_missed_run_rules_are_per_repo_with_a_two_day_window  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
-test_final_E_dashboards.py::test_finding_opened_takes_a_scheduled_check_in_error  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)
-test_final_E_dashboards.py::test_main_verdict_missing_covers_one_missed_collector_night  G4: reads the harness-row rules from core/results.bicep; they moved to github/alerts.bicep (G2)

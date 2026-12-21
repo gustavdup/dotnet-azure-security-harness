@@ -1,8 +1,9 @@
-# Security harness: the nightly estate sweep (00:23 UTC), run by the central harness at a pinned
-# release. Copy to .github/workflows/nightly-estate.yml; same pin as pr-gate.yml.
-name: Nightly security check (main, settings, updates)
+# Security harness: the repo nightly check (00:23 UTC), run by the central harness at a pinned
+# release. Copy to .github/workflows/repo-nightly.yml; same pin as pr-gate.yml. It checks this
+# repo only; what the whole estate shares runs once in the harness repo (3.4.0).
+name: Repo nightly check (main, settings, updates)
 # The run title in the Actions list: the event that started the run.
-run-name: "Nightly security check (${{ github.event_name }})"
+run-name: "Repo nightly check (${{ github.event_name }})"
 
 on:
   schedule:
@@ -19,10 +20,9 @@ jobs:
       pull-requests: read
       security-events: read
       vulnerability-alerts: read
-      deployments: read
       id-token: write
       packages: read
-    uses: OWNER/dotnet-security-harness/.github/workflows/nightly-estate.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
+    uses: OWNER/dotnet-security-harness/.github/workflows/repo-nightly.yml@CHANGE-ME-40-char-commit-sha # vX.Y.Z
     with:
       settings-dir: .harness
     secrets:
