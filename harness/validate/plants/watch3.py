@@ -249,12 +249,90 @@ def w2_due_fixed():
     return ok, f"due on each run: {dues}"
 
 
+def _k2_entra_cvrf(cve, title, product, desc):
+    return {"ProductTree": {"FullProductName": [{"ProductID": "1", "Value": product}]},
+            "Vulnerability": [{"CVE": cve, "Title": {"Value": title},
+                               "Notes": [{"Type": 2, "Title": "Description", "Value": f"<p>{desc}</p>"}],
+                               "ProductStatuses": [{"Type": 3, "ProductID": ["1"]}],
+                               "Threats": [{"Type": 3, "Description": {"Value": "Critical"}, "ProductID": ["1"]}]}]}
+
+
+def k2_sssd_not_entra():
+    """K2 (alert review item 4): an MSRC advisory for SSSD on Azure Linux whose text says Entra ID
+    matched component entra-id. The product field decides: nothing may match."""
+    from advisory_watch.feeds.msrc import parse_cvrf
+    from advisory_watch.manifest import load_manifest
+    from advisory_watch.matching import match_all
+    comps = load_manifest(AW / "stack-manifest.yml")
+    advs = parse_cvrf(_k2_entra_cvrf("CVE-2026-146567", "sssd: idp provider maps entra id groups by displayname",
+                                     "Azure Linux 3.0 x64", "SSSD maps Entra ID groups by display name."), "msrc")
+    got = [(m.component.id, m.basis) for m in match_all(advs, comps)]
+    return got == [], f"matches: {got}"
+
+
+def control_k2_entra_product():
+    """Control: an MSRC advisory whose affected product is Microsoft Entra ID still matches entra-id."""
+    from advisory_watch.feeds.msrc import parse_cvrf
+    from advisory_watch.manifest import load_manifest
+    from advisory_watch.matching import match_all
+    comps = load_manifest(AW / "stack-manifest.yml")
+    advs = parse_cvrf(_k2_entra_cvrf("CVE-2026-109490", "Authentication Methods Portal Extension Elevation of Privilege",
+                                     "Microsoft Entra ID", "An elevation of privilege."), "msrc")
+    got = [(m.component.id, m.confidence) for m in match_all(advs, comps)]
+    return got == [("entra-id", "high")], f"matches: {got}"
+
+
+def k2_vendor_service_overdue():
+    """K2 (item 5): a critical MSRC advisory for Entra ID (run and patched by Microsoft, no customer
+    action) became an open item with a due date, then overdue. It must be listed as informational:
+    severity info, not tracked, no open item."""
+    from advisory_watch import runner as R
+    from advisory_watch.feeds.base import FeedAdapter, FeedResult
+    from advisory_watch.feeds.msrc import parse_cvrf
+    from advisory_watch.manifest import load_manifest, load_yaml
+    from advisory_watch.rules import parse_rules
+    from advisory_watch.sinks.base import Sink
+    from tests.conftest import NOW as AW_NOW, FakeHttp
+    tree_manifest = tree / "harness/templates/settings/stack-manifest.yml"
+    comps = load_manifest(tree_manifest)
+    advs = parse_cvrf(_k2_entra_cvrf("CVE-2026-109489", "Microsoft Entra ID Elevation of Privilege", "Microsoft Entra ID",
+                                     "An elevation of privilege."), "msrc")
+
+    class Feed(FeedAdapter):
+        feed_id = "msrc"
+
+        def fetch(self, ctx):
+            return FeedResult(advs, len(advs))
+
+    class Keep(Sink):
+        name = "keep"
+
+        def __init__(self):
+            super().__init__({"routes": ["page", "teams", "status"]})
+            self.got = []
+
+        def emit(self, p, route):
+            self.got.append((route, p))
+    R.FEEDS["msrc"] = Feed
+    rules = parse_rules(load_yaml(tree / "harness/config/alert-routes.yml")["advisory_watch"])
+    sink = Keep()
+    with tempfile.TemporaryDirectory() as d:
+        items = Path(d) / "items.json"
+        R.run(comps, rules, Path(d) / "state.json", [sink], FakeHttp(), R.RunOptions(feeds={"msrc": {"enabled": True}}, open_items_file=items),
+              now=AW_NOW)
+        open_items = [i["advisory_id"] for i in json.loads(items.read_text())["items"] if i["state"] == "Open"]
+    sent = [(r, p["severity"]) for r, p in sink.got if p.get("advisory_id") == "CVE-2026-109489"]
+    return open_items == [] and sent == [("status", "info")], f"open items: {open_items}; sent: {sent}"
+
+
 ROWS = [("C-est07-dismissed", est07_dismissed, False), ("control: C-est07-dismissed-suppressed", control_est07_dismissed_suppressed, True),
         ("C-est07-secret-resolved", est07_secret_resolved, False), ("control: C-est07-secret-revoked", control_est07_secret_revoked, True),
         ("C-est07-codescan-page2", est07_codescan_page2, False), ("C-aw-heartbeat-branch", aw_heartbeat_branch, False),
         ("C-est02-props-tfm", est02_props_tfm, False), ("C-est02-tfm-unresolved", est02_tfm_unresolved, False),
         ("C-automerge-any-source", automerge_any_source, False), ("C-est04-approved-self", est04_approved_self, False),
-        ("W2-due-fixed-unsaved-state", w2_due_fixed, False)]
+        ("W2-due-fixed-unsaved-state", w2_due_fixed, False),
+        ("K2-sssd-not-entra-id", k2_sssd_not_entra, False), ("control: K2-entra-id-product", control_k2_entra_product, True),
+        ("K2-vendor-service-overdue", k2_vendor_service_overdue, False)]
 bad = 0
 for name, fn, control in ROWS:
     for mod in [m for m in list(sys.modules) if m.startswith(("advisory_watch", "harnesslib", "tests", "test_"))]:

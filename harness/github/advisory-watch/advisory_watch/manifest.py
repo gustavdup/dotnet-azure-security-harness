@@ -18,7 +18,14 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # Every key a component or its match block may hold (3.3.0 final review F4-9): a misspelt key
 # (kev_products_patterns, kev_canaries, match.kev_canary) used to load without a word, so the
 # manifest silently had no KEV patterns or canary.
-COMPONENT_KEYS = {"id", "name", "vendor", "product", "version", "internet_facing", "owner", "match", "kev_canary"}
+COMPONENT_KEYS = {"id", "name", "vendor", "product", "version", "internet_facing", "owner", "match", "kev_canary",
+                  "managed_by", "scope"}
+# 3.3.1 (K2). managed_by: who patches it. "vendor" (a service the vendor runs: Entra ID, the App
+# Service platform) makes its advisories informational unless KEV or the vendor says customer action
+# is required. scope: "estate" (a shared cloud or network component, tracked once by the estate owner
+# repo) or "repo" (this repo's own code).
+MANAGED_BY = ("team", "vendor")
+SCOPES = ("repo", "estate")
 MATCH_KEYS = {"vendors", "products", "product_patterns", "kev_product_patterns", "keywords", "cpe", "packages",
               "github_repos", "dotnet_channel"}
 
@@ -64,6 +71,12 @@ def load_manifest(path: str | Path) -> list[Component]:
                 parse_range(version)
             except VersionError as exc:
                 raise ConfigError(f"{where}.version: {exc}") from exc
+        managed_by = str(raw.get("managed_by", "team"))
+        if managed_by not in MANAGED_BY:
+            raise ConfigError(f"{where}.managed_by must be one of {list(MANAGED_BY)}")
+        scope = str(raw.get("scope", "repo"))
+        if scope not in SCOPES:
+            raise ConfigError(f"{where}.scope must be one of {list(SCOPES)}")
         ident = raw.get("match") or {}
         if not isinstance(ident, dict):
             raise ConfigError(f"{where}.match must be a mapping")
@@ -111,6 +124,8 @@ def load_manifest(path: str | Path) -> list[Component]:
                 dotnet_channel=str(ident["dotnet_channel"]) if ident.get("dotnet_channel") else None,
                 kev_product_patterns=kev_patterns,
                 kev_canary=canary,
+                managed_by=managed_by,
+                scope=scope,
             )
         )
     if not out:

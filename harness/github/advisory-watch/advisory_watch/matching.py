@@ -11,7 +11,10 @@ Order of evidence, strongest first:
    - If either side is unknown, confidence comes from the rules file
      (unknown_version_confidence, default high). This matters for the FortiGate,
      whose version is unknown: with "low" it could never page.
-2. Keyword match on title and summary: always low confidence.
+2. Keyword match on title and summary: always low confidence, and only for an advisory that names
+   no affected product, package, CPE, repo or channel at all (3.3.1, K2). When the feed says what is
+   affected, that field decides: free text never matches. CVE-2026-146567 (SSSD on Linux, listed by
+   MSRC under Azure Linux) matched entra-id only because its title says "Entra ID".
 """
 from __future__ import annotations
 
@@ -94,7 +97,7 @@ def match_advisory(adv: Advisory, comp: Component, unknown_version_confidence: s
         return Match(adv, comp, conf, hits_unknown[0], severity)
     if excluded:
         return None  # named, but our version is outside every affected range
-    if adv.keyword_matching:
+    if adv.keyword_matching and not adv.affected:
         kw = _keyword_hit(adv, comp)
         if kw:
             return Match(adv, comp, "low", f"keyword '{kw}'", severity)

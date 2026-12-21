@@ -245,6 +245,9 @@ suites:
     - C-automerge-any-source
     - C-est04-approved-self
     - W2-due-fixed-unsaved-state
+    - K2-sssd-not-entra-id
+    - "control: K2-entra-id-product"
+    - K2-vendor-service-overdue
   pipeline:
     - A01-keyfile-nel-name
     - A01-gitleaks-nel-name
