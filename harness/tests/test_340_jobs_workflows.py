@@ -109,7 +109,7 @@ def test_no_expression_inside_a_run_script(name):
 
 
 ALLOWED = {
-    ("estate-github.yml", "estate"): {"contents": "read", "actions": "read", "pull-requests": "read",
+    ("estate-github.yml", "estate"): {"contents": "read", "actions": "read", "pull-requests": "read", "checks": "read",
                                       "attestations": "read", "packages": "read", "id-token": "write"},
     ("estate-azure.yml", "estate"): {"contents": "read", "id-token": "write"},
     ("estate-azure.yml", "report"): {"contents": "read", "id-token": "write"},
@@ -177,6 +177,18 @@ def test_estate_secrets_reach_only_the_steps_that_need_them():
         assert "secrets.ESTATE_READER_TOKEN" not in text and "secrets.BASELINE_TOKEN" not in text, name
         for jid, job in _load(name)["jobs"].items():   # job-level env never carries a token
             assert "TOKEN" not in yaml.safe_dump(job.get("env") or {}), f"{name} {jid}"
+
+
+def test_each_scheduled_workflow_pings_its_own_heartbeat():
+    """One heartbeat secret per workflow: a ping from one job must not keep another's monitor green."""
+    owner = {}
+    for f in sorted(WF.glob("*.yml")):
+        for secret in set(re.findall(r"secrets\.([A-Z_]*HEARTBEAT_URL)\b", f.read_text(encoding="utf-8"))):
+            assert secret not in owner, f"{secret} is read by {owner.get(secret)} and {f.name}"
+            owner[secret] = f.name
+    assert owner["ESTATE_GITHUB_HEARTBEAT_URL"] == "estate-github.yml"
+    assert owner["ESTATE_AZURE_HEARTBEAT_URL"] == "estate-azure.yml"
+    assert owner["ESTATE_WATCH_HEARTBEAT_URL"] == "estate-watch.yml"
 
 
 # --------------------------------------------------------------------------- the repo jobs shrink

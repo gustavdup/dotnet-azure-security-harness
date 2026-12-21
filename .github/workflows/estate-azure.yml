@@ -147,7 +147,7 @@ jobs:
     env:
       CI: "true"
       TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
-      HEARTBEAT_URL: ${{ secrets.ESTATE_HEARTBEAT_URL }}
+      HEARTBEAT_URL: ${{ secrets.ESTATE_AZURE_HEARTBEAT_URL }}
       AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
       MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
     steps:
