@@ -107,7 +107,7 @@ def test_collector_missed_rule_per_repo_and_source():
         assert want in r, want
     q = _query(src, "collector-missed")
     # Expected repos: every repo with nightly check rows in 2 days, and every listed repo.
-    assert 'RecordType == "check" and workflow == "repo-nightly"' in q and "dynamic(${expectedList})" in q
+    assert 'RecordType == "check" and workflow == "nightly-estate"' in q and "dynamic(${expectedList})" in q
     assert 'dynamic(["security_pr", "workflow_run"])' in q
     # Only a PASS or WARN marker keeps it quiet; no marker at all fires (leftouter, null newest).
     assert 'RecordType == "inbox_snapshot" and outcome in ("PASS", "WARN")' in q

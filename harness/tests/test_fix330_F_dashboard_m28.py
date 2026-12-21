@@ -50,7 +50,7 @@ def test_late_workflows_starts_from_the_expected_workflows_of_every_repo():
     for w, h in B.SCHEDULED:
         assert f'print workflow = "{w}", ExpectedHours = {h}' in q
     assert "let repos" in q and "join kind=inner (expected" in q and "coalesce(LastCompleted, datetime(2000-01-01))" in q
-    assert {w for w, _ in B.SCHEDULED} == {"advisory-watch", "repo-nightly"}
+    assert {w for w, _ in B.SCHEDULED} == {"advisory-watch", "nightly-estate"}
 
 
 def test_heartbeat_lists_a_scheduled_workflow_that_never_sent_a_row():
