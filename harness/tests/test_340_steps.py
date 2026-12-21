@@ -98,8 +98,10 @@ def test_github_alerts_deploys_only_its_rules_and_its_drift_record(tmp_path):
     create = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"])
     assert create["argv"][create["argv"].index("-f") + 1].endswith("harness/azure/github/alerts.bicep")
     names = {r["name"] for r in sb.rules()}
-    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" not in names
-    assert "10 harness rules in rg-harness, W-4 included" in p.stdout
+    # 3.4.0 S1: no ESTATE_REPO means GITHUB_REPO, so its estate jobs are watched and the value recorded
+    assert f"alert-{STEM}-w4-monitoring-changed" in names and f"alert-{STEM}-estate-jobs-missed" in names
+    assert pr["estateRepo"] == S.REPO and "ESTATE_REPO" in sb.cfg.read_text() and S.REPO in sb.cfg.read_text()
+    assert "11 harness rules in rg-harness, W-4 included" in p.stdout
 
 
 def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
@@ -107,7 +109,7 @@ def test_github_alerts_plan_says_it_pages_and_changes_nothing(tmp_path):
     p, calls = sb.run(["plan", "github-alerts"])
     assert p.returncode == 0, p.stdout + p.stderr
     assert "NOTE: this run pages the on-call owner through W-4" in p.stdout and "github-alerts" in p.stdout
-    assert "Cost: 4 rules every 15 minutes x USD 0.50 + 6 hourly rules x USD 0.50 = USD 5.00 per month" in p.stdout
+    assert "Cost: 4 rules every 15 minutes x USD 0.50 + 7 hourly rules x USD 0.50 = USD 5.50 per month" in p.stdout
     assert writes(calls) == []
 
 

@@ -296,6 +296,17 @@ def test_first_install_deploys_the_starter_kit_with_the_estate_tags(tmp_path):
     assert "w4c-activity-export-changed (Activity Log alert, free, call (ag-harness-page): watches subscription setting diag-harness-activity-log)" in p.stdout
 
 
+@pytest.mark.parametrize("callers, sent", [("", None), ("0000aaaa-0000-0000-0000-000000000001", ["0000aaaa-0000-0000-0000-000000000001"])])
+def test_pipeline_caller_ids_are_passed_only_when_set(tmp_path, callers, sent):
+    """3.4.0 S13: an empty PIPELINE_CALLER_IDS must not replace the team's own pipelineCallerIds (its
+    parameters file is deployed first, setup's values after it)."""
+    p, calls, _ = run(tmp_path, ["estate-alerts"], cfg_over={**LOGS_DONE, "PIPELINE_CALLER_IDS": callers},
+                      stub_env={"STUB_SUB_EXPORTS": f"diag-harness-activity-log|{WS_ID}"})
+    assert p.returncode == 0, _ok(p)
+    [d] = _deploys(calls, "harness-estate-alerts")
+    assert _params(d).get("pipelineCallerIds") == sent
+
+
 def test_w4c_watches_another_teams_export_when_that_is_the_source(tmp_path):
     p, calls, _ = run(tmp_path, ["estate-alerts"], cfg_over={**LOGS_DONE, "ACTIVITY_LOG_SETTING": ""},
                       stub_env={"STUB_SUB_EXPORTS": f"diag-platform-activity|{WS_ID}"})

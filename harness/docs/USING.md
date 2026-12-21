@@ -1212,7 +1212,7 @@ by people.
 | Problem | Fix |
 | --- | --- |
 | "Final verdict" fails with "missing result" | A job crashed or was skipped; open the run, read the first red job, re-run. [SETUP-GUIDE 7.7](SETUP-GUIDE.md#77-final-verdict-fails-with-missing-result) |
-| "Final verdict" stays "expected" | Only a pull request that is not a draft, into the default branch, reports it: mark the draft ready. Pull requests into other branches report "Branch verdict" or "Draft verdict" |
+| "Final verdict" stays "expected" | Only a pull request that is not a draft, into the default branch, reports it: mark the draft ready. Pull requests into other branches report "Branch verdict" or "Draft verdict". A pull request retargeted to the default branch (GitHub does this when its base branch is deleted after a merge) starts no run: push a commit, or close and reopen it |
 | PR-01 fails with NU1004 or "lock file out of date" | `dotnet restore --force-evaluate`, commit the lock file ([7.9](SETUP-GUIDE.md#79-pr-01-fails-with-nu1004-or-lock-file-out-of-date)) |
 | PR-06 or PR-06-SEC ERROR `no_trx_files`, or `no_security_tests_found` | Name the security test project `*.SecurityTests` or add it to `security_test_projects` ([7.8](SETUP-GUIDE.md#78-pr-06-or-pr-06-sec-error-no_trx_files-or-pr-06-sec-fail-no_security_tests_found)) |
 | WF-01 `skip_ci_marker` | Remove the skip marker from the title, body or commit messages; push a commit |

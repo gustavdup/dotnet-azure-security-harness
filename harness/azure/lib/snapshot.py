@@ -255,7 +255,9 @@ def teardown_select(argv: list[str]) -> int:
             p = "existing"                       # a workspace the install did not create
         sel.append([p in parts and "delete" or "keep", p] + r[:3])
     left = [s for s in sel if s[0] == "keep"]
-    if left and "core" in parts:
+    # TD_EXPORTS=yes: this install's subscription or Entra export sends to the workspace and stays (the
+    # estate part is not in this teardown), so the core part that keeps it useful stays too (3.4.0 S6).
+    if (left or E.get("TD_EXPORTS") == "yes") and "core" in parts:
         for s in sel:
             if s[0] == "delete" and s[1] == "core" and s[2].lower() in hold_names:
                 s[0] = "hold"

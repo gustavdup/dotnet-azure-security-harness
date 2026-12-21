@@ -299,3 +299,15 @@ def test_step_names_folder_and_deployment_agree():
             assert s["deployment"] == "harness-" + s["id"], s["id"]
     for d in DOC["dashboards"]:
         assert d["file"].endswith("/" + d["key"] + ".json")
+
+
+def test_no_check_command_changes_anything():
+    """3.4.0 S9: the skill runs a step's check command without asking; it must be read only (core-reader's
+    was its apply command)."""
+    for s in DOC["steps"]:
+        c = s.get("commands") or {}
+        chk = c.get("check") or ""
+        if not chk:
+            continue
+        assert chk != c.get("apply"), s["id"]
+        assert chk in ("harness/azure/setup.sh status", "harness/azure/setup.sh access check", "harness/azure/setup.sh doctor"), (s["id"], chk)

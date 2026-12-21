@@ -30,14 +30,14 @@ step_github_dashboards_plan() {
 github_dashboards_params() {  # writes the parameters file for dashboards.bicep, prints its path
   # The dashboard JSONs go in with their markers replaced here (lib/dashboard_definition.py): Azure
   # refuses a string over 131072 characters made in the template, and Harness health is longer.
-  local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
+  local f; f="$(run_tmp)"
   local tags; tags="$(tags_json github)" || exit 1
   local tenant; tenant="$(get TENANT_ID)"
   [ -n "$tenant" ] || tenant="$(az account show $(S) --query tenantId -o tsv)" || exit 1
   local key param out args=""
   for key in action-needed:actionNeededJson health:healthJson prs-actions:prsActionsJson; do
     param="${key#*:}"; key="${key%%:*}"
-    out="$(mktemp)"; TMPFILES="$TMPFILES $out"
+    out="$(run_tmp)"
     python3 -I "$HERE/lib/dashboard_definition.py" "$out" "$HERE/dashboards/$key.json" --tenant "$tenant" \
       --subscription "$SUB" --resource-group "$RG" --workspace "$WS" \
       --name "action-needed=$DASH_ACTION_NEEDED" --name "health=$DASH_HEALTH" \

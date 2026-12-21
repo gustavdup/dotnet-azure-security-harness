@@ -62,18 +62,30 @@ teardown_read() {  # teardown_read TARGET: TD_ROWS (the selection), TD_GROUP (de
   rows="$(az resource list $(S) -g "$RG" --query "[].[name, type, id, tags.\"harness-install\", tags.\"harness-part\"]" -o tsv 2>/dev/null)" \
     || die "could not list the resources in $RG (az resource list failed; needs Reader): nothing deleted"
   gtags="$(az group show $(S) -n "$RG" --query "[tags.\"managed-by\", tags.\"harness-install\"]" -o tsv 2>/dev/null | tr '\t\n' '  ' || true)"
-  TD_ROWS="$(printf '%s\n' "$rows" | TD_STEM="$STEM" TD_PARTS="$(teardown_parts "$t")" TD_WSMODE="$(get WORKSPACE_MODE)" \
+  TD_EXPORTS=no   # this install's Activity Log or Entra export sends to $WS and this target keeps it
+  if ! teardown_has "$t" estate && { [ "$(get ACTIVITY_LOG_EXPORT)" = yes ] || [ "$(get ENTRA_EXPORT)" = yes ]; }; then TD_EXPORTS=yes; fi
+  TD_ROWS="$(printf '%s\n' "$rows" | TD_STEM="$STEM" TD_PARTS="$(teardown_parts "$t")" TD_WSMODE="$(get WORKSPACE_MODE)" TD_EXPORTS="$TD_EXPORTS" \
     TD_GITHUB="$(teardown_names github)" TD_CORE="$(teardown_names core)" TD_ESTATE="$(teardown_names estate)" \
-    TD_HOLD="$(lc "$WS $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
+    TD_HOLD="$(lc "$WS $( [ "$(get ESCALATION)" = yes ] && printf '%s' "$DCR_NAME") $(get AG_PAGE_NAME) $(get AG_PAGE_TEXT_NAME) $(get AG_BACKUP_NAME) $(get AG_NOTIFY_NAME) $(get LOGIC_TEAMS_NAME) $(get LOGIC_ESCALATION_NAME) $(for r in $RULES_CORE; do printf ' alert-%s-%s' "$STEM" "$r"; done)")" \
     python3 -I "$HERE/lib/snapshot.py" teardown-select)"
   TD_GROUP=keep
   TD_GROUP_WHY=""
   if [ "$t" = github ]; then TD_GROUP_WHY="teardown github never deletes the group"
   elif [ "$(get WORKSPACE_MODE)" = existing ]; then TD_GROUP_WHY="the workspace is an existing one (WORKSPACE_MODE=existing)"
   elif ! case " $gtags " in *" harness-setup $STEM "*) true ;; *) false ;; esac; then TD_GROUP_WHY="setup did not create it (tags managed-by=harness-setup and harness-install=$STEM missing)"
+  elif [ "$TD_EXPORTS" = yes ]; then TD_GROUP_WHY="this install's $(teardown_export_names) still send to $WS; teardown all removes them and the workspace"
   elif [ -n "$(teardown_rows keep)$(teardown_rows hold)" ]; then TD_GROUP_WHY="it also holds resources that stay"
   else TD_GROUP=delete; fi
 }
+
+teardown_export_names() {  # the exports this install created, in words
+  local a="" e=""
+  [ "$(get ACTIVITY_LOG_EXPORT)" != yes ] || a="Activity Log export ${ACT_NAME:-$(export_name activity)}"
+  [ "$(get ENTRA_EXPORT)" != yes ] || e="Entra export ${ENTRA_NAME:-$(export_name entra)}"
+  printf '%s%s%s' "$a" "${a:+${e:+ and }}" "$e"
+}
+
+teardown_dcr_held() { [ -n "$(teardown_rows hold core | awk -F'\t' -v n="$(lc "$DCR_NAME")" 'tolower($2) == n')" ]; }
 
 teardown_rows() {  # teardown_rows ACTION [PART]: "part<TAB>name<TAB>type<TAB>id" of the selection
   printf '%s\n' "$TD_ROWS" | awk -F'\t' -v a="$1" -v p="${2:-}" 'NF && $1 == a && (p == "" || $2 == p) {print $2 "\t" $3 "\t" $4 "\t" $5}'
@@ -104,8 +116,17 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
   done
   [ -n "$(teardown_rows delete)" ] || say "    (no resource of these parts found)"
   if [ -n "$(teardown_rows hold)" ]; then
-    say " Kept while other resources stay in the group (the team's rules page through the action groups):"
+    if [ "$TD_EXPORTS" = yes ]; then
+      say " Kept: $(teardown_export_names) of this install still send to $WS (teardown all removes them), so the workspace"
+      say " and what pages from it stay:"
+    else
+      say " Kept while other resources stay in the group (the team's rules page through the action groups):"
+    fi
     teardown_rows hold | awk -F'\t' '{printf "    %-7s %-48s %s\n", $1, $2, $3}'
+    if teardown_dcr_held; then
+      say "    (the DCR and table HarnessResults_CL stay with the escalation: its delivery rows go there and"
+      say "     page-not-acknowledged reads them, so a page nobody acknowledges still escalates)"
+    fi
   fi
   if [ -n "$(teardown_rows keep)" ]; then
     say " Kept:"
@@ -120,7 +141,8 @@ teardown_plan() {  # teardown_plan TARGET: read only, after teardown_read
   if teardown_has "$t" core; then
     say "    role assignments: the escalation Logic App's at subscription scope; the estate reader's ($(teardown_reader_name))"
     say "       at subscription, workspace and backup-container scope (ARM keeps them when the identity goes)"
-    say "    federated credentials: with their identities; table HarnessResults_CL$( [ -n "$(teardown_rows hold)" ] && echo " in $WS (its rows are lost)")"
+    if teardown_dcr_held; then say "    federated credentials: with their identities (table HarnessResults_CL stays, see above)"
+    else say "    federated credentials: with their identities; table HarnessResults_CL$( [ -n "$(teardown_rows hold)" ] && echo " in $WS (its rows are lost)")"; fi
     if [ "$KEEP_GITHUB" = 1 ]; then say "    GitHub variables: kept (--keep-github)"
     else
       say "    GitHub variables AZURE_* and HARNESS_AZURE_SCHEMA on $(teardown_repos | tr '\n' ' '): each only where it holds this install's value"
@@ -257,7 +279,7 @@ teardown_apply() {  # teardown_apply TARGET: after teardown_read, teardown_plan 
     # shellcheck disable=SC2086
     if [ -n "$ids" ]; then az resource delete $(S) --ids $ids -o none; say "deleted $(printf '%s\n' "$ids" | grep -c .) resources"; fi
     if [ "$ws_del" = yes ]; then az monitor log-analytics workspace delete $(S) -g "$RG" -n "$WS" --force true --yes -o none; say "deleted workspace $WS"
-    elif teardown_has "$t" core; then
+    elif teardown_has "$t" core && ! teardown_dcr_held; then
       az monitor log-analytics workspace table delete $(S) -g "$RG" --workspace-name "$WS" -n HarnessResults_CL --yes -o none 2>/dev/null || true
     fi
     local p

@@ -137,6 +137,7 @@ cmd_status() {
   local DRY=1 OVERWRITE_DRIFT=0 REFUSED=""
   if [ "$(status_step_state github-alerts)" = installed ]; then drift_plan github-alerts rule; fi
   if [ "$(status_step_state github-dashboards)" = installed ]; then drift_plan github-dashboards dashboard; fi
+  if [ "$(status_step_state notify)" = installed ]; then drift_plan notify actiongroup; fi
   if [ -n "$REFUSED" ]; then say "   The next upgrade refuses until the drift is kept or set back:$REFUSED"; fi
 
   say ""
@@ -152,7 +153,7 @@ cmd_status() {
 # ------------------------------------------------------------------------------------------- snapshot
 status_snapshot() {  # status_snapshot FILE: read only; the raw answers go to a private temp dir, lib/snapshot.py builds FILE
   local out="$1" d r v val n
-  d="$(mktemp -d)"; chmod 700 "$d"
+  d="$(mktemp -d "${RUNTMP:-${TMPDIR:-/tmp}}/snapshot.XXXXXX")"; chmod 700 "$d"   # inside RUNTMP: removed even when a step fails
   # createdTime comes from the ARM list with $expand (az resource list does not return it).
   az rest --method get --url "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/resources?api-version=2021-04-01&\$expand=createdTime,changedTime" \
     -o json > "$d/resources.json" 2>/dev/null || die "snapshot: could not list the resources in $RG (needs Reader)"

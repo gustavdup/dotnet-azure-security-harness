@@ -129,7 +129,7 @@ def test_first_apply_writes_the_record_as_an_empty_deployment_not_tags(tmp_path)
     rec = next(c for c in calls if c["argv"][:3] == ["deployment", "group", "create"] and "harness-github-alerts-drift" in c["argv"])
     tpl = json.loads(Path(rec["argv"][rec["argv"].index("-f") + 1]).read_text()) if Path(rec["argv"][rec["argv"].index("-f") + 1]).exists() else None
     base = json.loads(rec["param_files"][0]["text"])["parameters"]["baseline"]["value"]
-    assert base["step"] == "github-alerts" and len(base["resources"]) == 10
+    assert base["step"] == "github-alerts" and len(base["resources"]) == 11   # estate-jobs-missed: GITHUB_REPO (S1)
     assert not [c for c in calls if c["argv"][:1] == ["tag"] or "tags/write" in " ".join(c["argv"]) or c["argv"][:2] == ["resource", "tag"]]
     assert tpl is None or tpl["resources"] == []   # the template file is temporary; when still there, it has no resource
     assert "Drift: nothing to compare yet" in p.stdout

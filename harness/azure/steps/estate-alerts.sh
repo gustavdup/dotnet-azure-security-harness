@@ -212,8 +212,12 @@ step_estate_alerts_apply() {
 	    "tags": json.loads(E["P_TAGS"]), "onlyRules": json.loads(E["P_ONLY"]), "activityExportName": E["P_EXPORT"],
 	    "enableEntraRules": E["P_ENTRA"] == "yes", "enableActivityRules": E["P_ACT"] == "yes",
 	    "evaluationFrequencyMinutes": int(E["P_FREQ"] or 15),
-	    "pipelineCallerIds": [x.strip() for x in E["P_CALLERS"].split(",") if x.strip()],
 	}
+	# Only when PIPELINE_CALLER_IDS is set: an empty list here would replace the team's own
+	# pipelineCallerIds in its parameters file (deployed first), and every pipeline deploy would page W-3.
+	callers = [x.strip() for x in E["P_CALLERS"].split(",") if x.strip()]
+	if callers:
+	    p["pipelineCallerIds"] = callers
 	json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
 	           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
 	PY

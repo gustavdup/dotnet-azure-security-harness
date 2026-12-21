@@ -91,7 +91,7 @@ step_github_alerts_plan() {
 }
 
 github_alerts_params() {  # writes the parameters file for alerts.bicep (mode 600), prints its path
-  local f; f="$(mktemp)"; TMPFILES="$TMPFILES $f"
+  local f; f="$(run_tmp)"
   local tags; tags="$(tags_json github)" || exit 1
   python3 -I "$HERE/lib/deploy_params.py" "$f" "workspaceName=$WS" "location=$LOC" "installStem=$STEM" \
     "pageActionGroupName=$(get AG_PAGE_NAME)" "pageTextActionGroupName=$(paging_text_ag)" "notifyActionGroupName=$(get AG_NOTIFY_NAME)" \

@@ -83,6 +83,9 @@ mask() { printf '%s' "$1" | sed -E 's/[0-9]{4}(,|$)/****\1/g; s/[^ ,@]+@/***@/g'
 
 S() { printf -- '--subscription %s' "$(get SUBSCRIPTION_ID)"; }
 
+run_tmp() {  # run_tmp: a new mode-600 file in the run's temp folder (RUNTMP, removed on exit; safe inside $(...))
+  mktemp "${RUNTMP:-${TMPDIR:-/tmp}}/harness.XXXXXX"
+}
 put_default() { [ -n "$(get "$1")" ] || put "$1" "$2"; }
 estate_repo() { local r; r="$(get ESTATE_REPO)"; printf '%s' "${r:-$(get GITHUB_REPO)}"; }  # the repo that runs the estate jobs (ESTATE_REPO; empty: GITHUB_REPO)
 

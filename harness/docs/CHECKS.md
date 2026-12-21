@@ -288,7 +288,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** FortiGate configuration diff
 - **Owner:** [Network owner]; response card `fortigate-change`
-- **Turn it on:** In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh estate-reader) Storage Blob Data Reader on that container
+- **Turn it on:** In the harness repo: set fortigate_diff.enabled: true in .harness/estate.yml with storage_account, container and prefix, and give the estate reader identity (setup.sh core-reader) Storage Blob Data Reader on that container
 
 ### Deployed app runtime and package
 
@@ -299,7 +299,7 @@ are in small text. Do not edit the tables here: change `checks.yml` and run
 - **When:** Nightly, harness repo (Azure) (optional)
 - **Detail:** Deployed runtime and package hash
 - **Owner:** [Dev lead]; response card `unknown-deployment`
-- **Turn it on:** In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh estate-reader) needs Reader on each app's resource group
+- **Turn it on:** In the harness repo: set deployed_runtime.enabled: true in .harness/estate.yml and list the apps, each with the product repo it comes from (repo: owner/name); the estate reader identity (setup.sh core-reader) needs Reader on each app's resource group
 
 ### Sign-in and Azure activity logs arriving
 

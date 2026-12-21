@@ -209,7 +209,7 @@ step_core_reader_apply() {
   fic="$(fic_for_subject "$subject" || true)"; fic="${fic:-$(fic_name "$ER_REPO" "$ER_ENV")}"   # no identity yet: none
   step "core-reader: identity $ER_ID, credential $fic ($subject), read roles"
   t="$(tags_json core)" || exit 1
-  pf="$(mktemp)"
+  pf="$(run_tmp)"
   python3 -I -c 'if True:
       import json, sys
       pf, tags, ident, fic, subject, ws, stem, account, container, account_id = sys.argv[1:11]

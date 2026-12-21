@@ -134,5 +134,8 @@ for f in "$HERE"/steps/*.sh; do
 done
 
 TMPFILES=""
-trap 'rc=$?; rm -f $TMPFILES; exit $rc' EXIT
+# One temp folder per run (mode 700): files made inside $(...) (parameters, drift, snapshots) go here,
+# because a TMPFILES entry added in a subshell never reaches this trap.
+RUNTMP="$(mktemp -d)"; chmod 700 "$RUNTMP"
+trap 'rc=$?; rm -f $TMPFILES; rm -rf "$RUNTMP"; exit $rc' EXIT
 dispatch "$COMMAND" "$TARGET"

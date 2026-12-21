@@ -401,7 +401,7 @@
       "commands": {
         "plan": "harness/azure/setup.sh plan core-reader",
         "apply": "harness/azure/setup.sh core-reader",
-        "check": "harness/azure/setup.sh core-reader"
+        "check": "harness/azure/setup.sh status"
       },
       "by_hand": [
         {
