@@ -250,6 +250,12 @@ def test_cli_writes_the_result(tmp_path, monkeypatch):
     gh = good_repo()
     del gh.runs["m7"]
     monkeypatch.setattr(M, "gh_get_page", lambda p, token_from=None: gh(p))
+
+    class _Clock(G.datetime):   # main() reads the wall clock; the planted merges are dated around NOW
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+    monkeypatch.setattr(G, "datetime", _Clock)
     assert G.main([]) == 0
     r = RS.read(RS.path_for(tmp_path / "results", G.CHECK_ID))
     assert (r.status, r.reason) == ("FAIL", "main_commit_without_gate_run")

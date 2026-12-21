@@ -49,15 +49,16 @@ def test_kev_multiple_products_names_fortios_in_text_is_high(http, components, r
 
 def test_kev_multiple_products_text_match_can_be_switched_off(http, components, rules):
     advs = CisaKev().fetch(FetchContext(http=http, components=components, cache={}, now=NOW, options={"multiple_products_text_match": False})).advisories
-    m = match_advisory(by_id(advs, "CVE-2025-61624"), comp(components, "fortigate-vpn"))
-    assert m.confidence == "low" and m.basis.startswith("keyword")
+    # 3.3.1 (K2): with the text match off, the product field ("Multiple Products") decides; the
+    # description that names FortiOS no longer makes a keyword match.
+    assert match_advisory(by_id(advs, "CVE-2025-61624"), comp(components, "fortigate-vpn")) is None
 
 
 def test_kev_multiple_products_needs_vendor_match(components):
     adv = Advisory(feed="cisa_kev", advisory_id="CVE-X", title="Other vendor product mentions FortiOS", kev=True, severity="critical",
                    affected=[Affected(kind="product", vendor="SonicWall", name="SonicWall Multiple Products: works with FortiOS")])
-    m = match_advisory(adv, comp(components, "fortigate-vpn"))
-    assert m.confidence == "low"
+    # 3.3.1 (K2): another vendor's product field: no match at all (it was a low keyword hit).
+    assert match_advisory(adv, comp(components, "fortigate-vpn")) is None
 
 
 def test_unrelated_kev_entry_matches_nothing(http, components):
