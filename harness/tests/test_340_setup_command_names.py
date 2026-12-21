@@ -27,7 +27,7 @@ def test_every_setup_command_named_in_text_exists():
     bad = []
     for f in SOURCES:
         text = f.read_text(encoding="utf-8")
-        if f.name == "CHANGELOG.md":
+        if f.name in ("CHANGELOG.md", "TODO.md"):         # history, and commands proposed but not built
             continue
         for m in WORD.finditer(text):
             w = m.group(1)
