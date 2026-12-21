@@ -353,8 +353,8 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    (`OWNER/dotnet-security-harness/.github/workflows/*@*`) to the allowed actions. It also reads
    the repo's default branch and sets the callers' marked `branches:` lines to it (or says which
    callers to set when they are not copied yet). It also writes the local secret hook
-   (`.githooks/` and the `Directory.Build.targets` import, 1.12; on by default, never blocks a
-   commit; `--no-hooks` leaves it out). It reads the
+   (`.githooks/` and the `Directory.Build.targets` import, 1.12; on by default, blocks a commit
+   only for a staged secret; `--no-hooks` leaves it out). It reads the
    harness source from the clone's `origin` remote; pass `--harness-source OWNER/REPO` when the
    clone has no such remote. Run every repo-baseline command from the app checkout: the tool
    looks for `.github/dependabot.yml` from the current folder first, so run from the harness
@@ -648,7 +648,7 @@ Exposure monitors (N-3, Teams only):
 **Check:** UptimeRobot shows the heartbeats as "Up" after the next run of each workflow. The
 keyword monitors are "Up" while the keyword is absent.
 
-### 1.12 Local secret hook (on by default, never blocks)
+### 1.12 Local secret hook (on by default, blocks only a staged secret)
 
 **Where:** your machine, in the app repo. **Who:** written by `repo-baseline init` (1.3) into the
 onboarding pull request; reviewed by the dev lead and security owner (CODEOWNERS owns
@@ -656,8 +656,8 @@ onboarding pull request; reviewed by the dev lead and security owner (CODEOWNERS
 
 A pre-commit hook that runs Gitleaks with the PR-04 rules on staged changes, so a secret is
 caught before it is pushed (`harness/README.md#local-secret-hook`). It is part of every repo's
-onboarding and it never blocks anyone: without Gitleaks it prints how to install it and lets the
-commit through, `git commit --no-verify` skips it, and a clone that already has its own
+onboarding. It refuses a commit only when Gitleaks finds a staged secret, and never for any other
+reason: without Gitleaks (or with one that is too old or fails) it says so and lets the commit through, `git commit --no-verify` skips it, and a clone that already has its own
 `pre-commit` hook or `core.hooksPath` (Husky, pre-commit and similar) is left alone with a hint.
 The pull request gate stays the enforcement: the light check runs Gitleaks on every pull request.
 
@@ -840,7 +840,7 @@ the rules it is about to create.
 - **Setup pages the on-call person.** Rule W-4 (sev 0) pages on any write to the resources it
   guards: action groups, alert rules, data collection rules, tables, Logic Apps, diagnostic
   settings, federated credentials. So every run of `core`, `notify`, `estate-logs`,
-  `github-alerts`, `estate-alerts`, `estate-vpn`, `core-reader`, `add-repo`, `upgrade` and `migrate`
+  `github-alerts`, `estate-alerts`, `estate-vpn`, `core-reader`, `add-repo` and `upgrade`
   pages once after W-4 exists. The plan says so before the "yes", and names the writes that page.
   Tell the on-call person first. Tag writes alone never page: setup sets its tags inside the
   deployments, and W-4 ignores `Microsoft.Resources/tags/write`.
@@ -895,7 +895,6 @@ first.
 | `core`, `notify`, `estate-logs`, `github-alerts`, `github-dashboards`, `estate-alerts`, `estate-dashboard`, `estate-vpn`, `core-reader` | One step (2.3 to 2.12) |
 | `upgrade` | The github part, and core when its revision rose (2.15) |
 | `add-repo OWNER/REPO` | Connect one more product repo (2.17) |
-| `migrate` | Once, for an install from before 3.4.0 (2.15) |
 | `teardown github`, `teardown harness`, `teardown all` | Remove a part (2.19). A bare `teardown` prints the three plans and deletes nothing |
 | `status`, `doctor` | Read only: what is installed, versions, drift; tools, sign-in, rights (2.18) |
 | `access snapshot`, `access check` | Read only: role assignments before and after setup (2.18) |
@@ -912,8 +911,7 @@ first.
 | `--lower-retention` | Allow a retention below the current one (deletes older rows) |
 | `--remove-stale-rules` | Allow deleting alert rules whose log source no longer reaches the workspace |
 | `--keep-github`, `--confirm-group NAME` | `teardown`: keep the GitHub variables and environment; the group name typed, with `--yes` |
-| `--snapshot FILE` | `status`, `migrate`: write a snapshot of the install |
-| `--cleanup-records` | `migrate`: delete the retired deployment records and the 3.3.0 dashboards |
+| `--snapshot FILE` | `status`: write a snapshot of the install (ids, creation times, hashes; mode 600) |
 
 Removed in 3.4.0, each refused with its replacement named: `--only dashboard` (use
 `github-dashboards`), `--only missed-run-rules` (set `MISSED_RUN_RULES='yes'`, run `github-alerts`),
@@ -1180,8 +1178,8 @@ harness/azure/setup.sh github-alerts
 | Rule | Fires when | Route | Frequency |
 | --- | --- | --- | --- |
 | `w6-exploited-vulnerability` (W-6) | A KEV page row from the watch, the nightly or the estate jobs | page | chosen |
-| `advisory-watch-missed` | A repo's `repo-watch` has no completed run in 10 hours (30 for a repo in `DAILY_WATCH_REPOS`) | notify | hourly |
-| `nightly-check-missed` | A repo's `repo-nightly` has no completed run in 26 hours (a run that ends in ERROR every time counts as late) | notify | hourly |
+| `repo-watch-missed` | A repo's `repo-watch` has no completed run in 10 hours (30 for a repo in `DAILY_WATCH_REPOS`) | notify | hourly |
+| `repo-nightly-missed` | A repo's `repo-nightly` has no completed run in 26 hours (a run that ends in ERROR every time counts as late) | notify | hourly |
 | `collector-missed` | A nightly collector (Dependabot pull requests, Actions runs, gate runs) has no PASS or WARN marker for 26 hours, or an ERROR marker | notify | hourly |
 | `main-verdict-missing` | A push to main whose gate sent no check row | notify | hourly |
 | `main-verdict-failed` | The gate failed on main | notify | chosen |
@@ -1422,22 +1420,13 @@ step revision (shown in the plan). The Azure and Entra part is never touched: ne
 listed as "available", to add one by one with `estate-alerts --rule NAME`.
 
 A product repo's own upgrade is the Dependabot pull request that bumps the pin. 3.4.0 also renames
-the two scheduled callers in `.github/workflows/`: `nightly-estate.yml` becomes `repo-nightly.yml` and
-`advisory-watch.yml` becomes `repo-watch.yml` (copy them from `harness/templates/caller/`), and the
-Azure rows carry the workflow keys `repo-nightly` and `repo-watch` (`harness/CHANGELOG.md`, 3.4.0).
+the two scheduled callers in `.github/workflows/`: copy `repo-nightly.yml` and `repo-watch.yml` from
+`harness/templates/caller/` and delete the old nightly and watch callers they replace (the names are in
+`harness/CHANGELOG.md`, 3.4.0); the Azure rows carry the workflow keys `repo-nightly` and `repo-watch`.
 
-**An install from before 3.4.0** (the only one is a test install) has no `harness-part` tags, and
-every 3.4.0 command refuses it until it is migrated:
-
-```sh
-harness/azure/setup.sh plan migrate
-harness/azure/setup.sh migrate                     # redeploys every installed part with its tags (pages W-4 once)
-harness/azure/setup.sh migrate --cleanup-records   # deletes the retired records and the old -action and -activity dashboards
-```
-
-`migrate` takes a snapshot before and after (`--snapshot`) and compares resource ids, the DCR's
-immutable id and endpoint, the identity's client id, the action groups and the federated
-credentials: nothing is recreated.
+**An install from before 3.4.0** is not upgraded in place (owner decision, 21 Dec 2026: nothing was
+deployed for real, so 3.4.0 has no `migrate` command). Install 3.4.0 fresh into a new resource group
+(`harness/azure/setup.sh plan all`, then `all`), and remove the old group when you no longer need it.
 
 ### 2.16 Drift: a harness rule or dashboard changed in the portal
 
@@ -1534,8 +1523,7 @@ in your resource group, named by what it shows (3.4.0):
 | **Azure and Entra** | `security-harness-azure-entra` | `harness/azure/dashboards/azure-entra.json` | `estate-dashboard`, Azure and Entra (the team's after install) | Azure alerts of the starter and team rules, Entra and control-plane changes, the log exports (EST-08, newest row per log table, the W-4c watch), VPN sign-ins |
 
 The resource names start with `DASHBOARD_NAME` (default `security-harness`, 2 to 16 characters).
-The titles have no prefix; the Grafana tag `security-harness` groups them in the portal list. The
-3.3.0 dashboards `-action` and `-activity` are removed by `setup.sh migrate --cleanup-records`.
+The titles have no prefix; the Grafana tag `security-harness` groups them in the portal list.
 Azure and Entra shows "VPN kit not installed, or no VPN log rows in 30 days" in its VPN panels until
 `setup.sh estate-vpn` sets a source; its "Log tables: newest row" panel works before EST-08 runs.
 
@@ -1726,7 +1714,7 @@ Expected result per plant (each one alone on top of the default branch):
 
 | Plant | What to change | Check that must block |
 | --- | --- | --- |
-| Test secret | Add a SQL connection string (`Server=...;User Id=...;Password=...`) with a made-up password of 12 or more characters to an `appsettings*.json` file | PR-04 (Gitleaks) |
+| Test secret | Add a SQL connection string (`Server={server};User Id={user};Password={password};`) with a made-up password of 12 or more characters to an `appsettings*.json` file | PR-04 (Gitleaks) |
 | Key file | Commit any file named `drill.pfx` | PR-04-KEYS |
 | Vulnerable package | Add a package version with a known High advisory, for example `System.Data.SqlClient` 4.8.5 (GHSA-98g6-xh36-x2p7), then `dotnet restore --force-evaluate` so the lock file follows | PR-01 (NU1903) |
 | SQL by string concatenation | `new SqlCommand("SELECT * FROM Users WHERE Id = " + id)` in app code | PR-02 (Semgrep) |

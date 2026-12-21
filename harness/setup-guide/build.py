@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Build harness/setup-guide/index.html, the local setup guide, from harness/azure/setup-questions.json.
+"""Build harness/setup-guide/index.html, the Setup and usage guide, from its sources.
+
+Sources (edit these, never index.html):
+- harness/docs/USING.md: how to use the harness, for anyone on the team (the usage source);
+- harness/docs/SETUP-GUIDE.md and harness/azure/setup-questions.json: how to set it up (the setup
+  sources; the JSON drives the step-by-step Azure part and its settings fields);
+- harness/docs/CHECKS.md: the checks reference (generated from harness/config/checks.yml).
+harness/tests/test_guide_coverage.py checks that the page is current and that every item of the code
+inventory (harness/setup-guide/inventory.py) has an entry.
 
 The page is one file because a page opened from disk cannot load a second data file with fetch.
-This script inlines the questions file, guide.css and guide.js into template.html, pre-renders every
-step and every setting field (so a test can prove that no secret ever gets a field), and pins the
-inline script with a sha256 hash in the Content-Security-Policy.
+This script inlines the questions file, the three documents (rendered from a small Markdown subset:
+headings, paragraphs, lists, tables, code, links, bold), guide.css and guide.js into template.html,
+pre-renders every step and every setting field (so a test can prove that no secret ever gets a
+field), and pins the inline script with a sha256 hash in the Content-Security-Policy.
 
     python3 harness/setup-guide/build.py           write index.html
     python3 harness/setup-guide/build.py --check   exit 1 when index.html is not up to date
@@ -24,6 +33,13 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 QUESTIONS = REPO / "harness" / "azure" / "setup-questions.json"
 OUT = HERE / "index.html"
+DOCS_DIR = REPO / "harness" / "docs"
+# (prefix of the anchors, file, label in the navigation). Order = order on the page.
+DOCS = (
+    ("use", DOCS_DIR / "USING.md", "How to use the harness"),
+    ("setup", DOCS_DIR / "SETUP-GUIDE.md", "Setup guide, full text"),
+    ("checks", DOCS_DIR / "CHECKS.md", "Checks reference"),
+)
 
 PART_LABEL = {
     "core": "Core",
@@ -35,7 +51,7 @@ SKILL_COMMAND = "/harness-setup"
 # Steps that write resources rule W-4 watches (action groups, alert rules, data collection rules,
 # tables, Logic Apps, diagnostic settings): running them pages the on-call person (3.4.0 VERIFY).
 # A step in setup-questions.json can say so itself with "pages": true or false.
-PAGING_STEPS = {"core", "notify", "estate-logs", "github-alerts", "estate-alerts", "estate-vpn", "upgrade", "migrate"}
+PAGING_STEPS = {"core", "notify", "estate-logs", "github-alerts", "estate-alerts", "estate-vpn", "upgrade"}
 PAGES_TEXT = (
     "Running this step pages the on-call person: alert rule W-4 sees the harness's own writes "
     "(action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings) "
@@ -301,6 +317,224 @@ def nav_html(steps: list[dict]) -> str:
     return "\n".join(out)
 
 
+# ---- Markdown documents (USING.md, SETUP-GUIDE.md, CHECKS.md) ----------------------------------
+# A small subset, enough for the harness docs: ATX headings, paragraphs, - * and 1. lists (nested by
+# indent), | tables |, ``` fences, `code`, **bold**, [text](link) and <sub>. Everything else is text
+# and is escaped, so a document can never add a tag, a script or a remote load to the page.
+
+LIST_RX = re.compile(r"^(?P<indent> *)(?P<mark>[-*]|\d+\.) (?P<text>.*)$")
+HEADING_RX = re.compile(r"^(#{1,6}) +(.*?)\s*#*\s*$")
+LINK_RX = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+
+
+def slug(text: str) -> str:
+    """GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens."""
+    text = re.sub(r"<[^>]+>", "", text).replace("`", "").strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text)
+    return text.replace(" ", "-")
+
+
+class Doc:
+    """One rendered document: the anchors it has, so links between the documents stay on the page."""
+
+    def __init__(self, prefix: str, path: Path, label: str):
+        self.prefix, self.path, self.label = prefix, path, label
+        self.text = path.read_text(encoding="utf-8")
+        self.anchors: dict[str, str] = {}
+        counts: dict[str, int] = {}
+        in_fence = False
+        for line in self.text.splitlines():
+            if line.startswith("```"):
+                in_fence = not in_fence
+                continue
+            m = HEADING_RX.match(line)
+            if in_fence or not m:
+                continue
+            base = slug(m.group(2))
+            n = counts.get(base, 0)
+            counts[base] = n + 1
+            gh = base if n == 0 else f"{base}-{n}"
+            self.anchors[gh] = f"{prefix}-{gh}"
+
+
+def _link_target(url: str, doc: Doc, docs: dict[Path, Doc]) -> str:
+    if re.match(r"^(https?:|mailto:)", url):
+        return url
+    path, _, anchor = url.partition("#")
+    target = doc if not path else docs.get((doc.path.parent / path).resolve())
+    if target is not None:
+        if anchor and anchor in target.anchors:
+            return "#" + target.anchors[anchor]
+        if not anchor:
+            return "#" + target.prefix + "-top"
+    if not path:
+        return "#" + doc.prefix + "-" + anchor
+    rel = Path(*([".."] * len(HERE.relative_to(REPO).parts))) / (doc.path.parent / path).resolve().relative_to(REPO)
+    return rel.as_posix() + ("#" + anchor if anchor else "")
+
+
+def inline(text: str, doc: Doc, docs: dict[Path, Doc]) -> str:
+    """Escape a line of text, then turn `code`, **bold**, [links](...) and <sub> into tags."""
+    out = []
+    parts = text.split("`")
+    if len(parts) % 2 == 0:  # an odd backtick: leave it as text
+        parts = [text]
+    for i, part in enumerate(parts):
+        if i % 2:
+            out.append(f"<code>{esc(part)}</code>")
+            continue
+        links: list[str] = []
+
+        def keep_link(m: re.Match) -> str:
+            href = _link_target(m.group(2), doc, docs)
+            ext = ' rel="noreferrer"' if href.startswith("http") else ""
+            links.append(f'<a href="{esc(href)}"{ext}>{esc(m.group(1))}</a>')
+            return f"\x00{len(links) - 1}\x00"
+
+        chunk = esc(LINK_RX.sub(keep_link, part))
+        chunk = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", chunk)
+        chunk = chunk.replace("&lt;sub&gt;", "<sub>").replace("&lt;/sub&gt;", "</sub>")
+        chunk = re.sub("\x00(\\d+)\x00", lambda m: links[int(m.group(1))], chunk)
+        out.append(chunk)
+    return "".join(out)
+
+
+def _table(rows: list[str], doc: Doc, docs: dict[Path, Doc]) -> str:
+    def cells(row: str) -> list[str]:
+        row = row.strip()
+        row = row[1:] if row.startswith("|") else row
+        row = row[:-1] if row.endswith("|") else row
+        return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
+
+    head = cells(rows[0])
+    body = [cells(r) for r in rows[2:]] if len(rows) > 1 and re.match(r"^\|?[\s:|-]+\|?$", rows[1]) else [cells(r) for r in rows[1:]]
+    th = "".join(f"<th>{inline(c, doc, docs)}</th>" for c in head)
+    trs = "".join("<tr>" + "".join(f"<td>{inline(c, doc, docs)}</td>" for c in r) + "</tr>" for r in body)
+    return f'<div class="tablewrap"><table><thead><tr>{th}</tr></thead><tbody>{trs}</tbody></table></div>'
+
+
+def _list(items: list[tuple[int, str, str]], doc: Doc, docs: dict[Path, Doc]) -> str:
+    """items: (indent, mark, text). Nested by indent."""
+    html_out: list[str] = []
+    stack: list[tuple[int, str]] = []
+    for indent, mark, text in items:
+        tag = "ol" if mark[0].isdigit() else "ul"
+        while stack and indent < stack[-1][0]:
+            html_out.append(f"</li></{stack.pop()[1]}>")
+        if not stack or indent > stack[-1][0]:
+            html_out.append(f'<{tag} class="plain">' if tag == "ul" else "<ol>")
+            stack.append((indent, tag))
+        else:
+            html_out.append("</li>")
+        html_out.append("<li>" + inline(text, doc, docs))
+    while stack:
+        html_out.append(f"</li></{stack.pop()[1]}>")
+    return "".join(html_out)
+
+
+def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, str]]]:
+    """The document as cards (one per ## heading) and its navigation entries (id, title)."""
+    lines = doc.text.splitlines()
+    sections: list[list[str]] = [[]]
+    nav: list[tuple[str, str]] = []
+    counts: dict[str, int] = {}
+    para: list[str] = []
+    items: list[tuple[int, str, str]] = []
+    table: list[str] = []
+    i = 0
+
+    def flush() -> None:
+        if para:
+            sections[-1].append("<p>" + inline(" ".join(para), doc, docs) + "</p>")
+            para.clear()
+        if items:
+            sections[-1].append(_list(items, doc, docs))
+            items.clear()
+        if table:
+            sections[-1].append(_table(table, doc, docs))
+            table.clear()
+
+    title = doc.label
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("```"):
+            flush()
+            code = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith("```"):
+                code.append(lines[i])
+                i += 1
+            sections[-1].append(f'<pre class="cmdbox">{esc(chr(10).join(code))}</pre>')
+            i += 1
+            continue
+        if line.strip().startswith("<!--"):
+            while i < len(lines) and "-->" not in lines[i]:
+                i += 1
+            i += 1
+            continue
+        m = HEADING_RX.match(line)
+        if m:
+            flush()
+            level, text = len(m.group(1)), m.group(2)
+            base = slug(text)
+            n = counts.get(base, 0)
+            counts[base] = n + 1
+            hid = doc.prefix + "-" + (base if n == 0 else f"{base}-{n}")
+            if level == 1:
+                title = text
+            elif level == 2:
+                sections.append([f'<h2 id="{esc(hid)}">{inline(text, doc, docs)}</h2>'])
+                nav.append((hid, re.sub(r"`", "", text)))
+            else:
+                sections[-1].append(f'<h{level} id="{esc(hid)}">{inline(text, doc, docs)}</h{level}>')
+            i += 1
+            continue
+        if not line.strip():
+            flush()
+            i += 1
+            continue
+        if line.lstrip().startswith("|"):
+            if para or items:
+                flush()
+            table.append(line)
+            i += 1
+            continue
+        lm = LIST_RX.match(line)
+        if lm:
+            if para or table:
+                flush()
+            items.append((len(lm.group("indent")), lm.group("mark"), lm.group("text")))
+            i += 1
+            continue
+        if items and line.startswith(" "):
+            indent, mark, text = items[-1]
+            items[-1] = (indent, mark, text + " " + line.strip())
+            i += 1
+            continue
+        if table or items:
+            flush()
+        para.append(line.strip())
+        i += 1
+    flush()
+    intro, rest = sections[0], sections[1:]
+    cards = [f'<section class="card doc" id="{esc(doc.prefix)}-top"><h2 class="doctitle">{esc(title)}</h2>{"".join(intro)}</section>']
+    for sec, (hid, _) in zip(rest, nav):
+        cards.append(f'<section class="card doc" id="{esc(hid)}-card">{"".join(sec)}</section>')
+    return "\n".join(cards), nav
+
+
+def docs_html(doc_list: tuple = DOCS) -> dict[str, str]:
+    docs = {p.resolve(): Doc(prefix, p, label) for prefix, p, label in doc_list}
+    out = {}
+    for doc in docs.values():
+        body, nav = render_doc(doc, docs)
+        links = [f'    <li><a href="#{esc(doc.prefix)}-top" data-nav="{esc(doc.prefix)}-top">{esc(doc.label)}</a></li>']
+        links += [f'    <li class="sub"><a href="#{esc(h)}" data-nav="{esc(h)}-card">{esc(t)}</a></li>' for h, t in nav]
+        out[doc.prefix] = body
+        out[doc.prefix + "_nav"] = "\n".join(links)
+    return out
+
+
 def script_hash(js: str) -> str:
     return "sha256-" + base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode("ascii")
 
@@ -328,7 +562,14 @@ def render(questions_path: Path = QUESTIONS) -> str:
     # The JSON is inlined as it is in the file; only "</" is escaped so it cannot close the tag.
     data_json = raw.strip().replace("</", "<\\/")
     page = (HERE / "template.html").read_text(encoding="utf-8")
+    rendered = docs_html()
     for name, value in (
+        ("USE_NAV", rendered["use_nav"]),
+        ("USE_HTML", rendered["use"]),
+        ("SETUP_DOC_NAV", rendered["setup_nav"]),
+        ("SETUP_DOC_HTML", rendered["setup"]),
+        ("CHECKS_NAV", rendered["checks_nav"]),
+        ("CHECKS_HTML", rendered["checks"]),
         ("CSP", csp),
         ("CSS", css.rstrip("\n")),
         ("STEP_COUNT", str(len([s for s in steps if not s.get("optional")]))),
@@ -354,7 +595,8 @@ def main(argv: list[str] | None = None) -> int:
         current = args.out.read_text(encoding="utf-8") if args.out.exists() else ""
         if current != page:
             print(
-                f"{args.out} is not up to date with {args.questions}, guide.js, guide.css or template.html. "
+                f"{args.out} is not up to date with its sources (harness/docs/USING.md, SETUP-GUIDE.md, "
+                f"CHECKS.md, {args.questions}, guide.js, guide.css or template.html). "
                 "Run: python3 harness/setup-guide/build.py",
                 file=sys.stderr,
             )

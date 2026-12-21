@@ -1,9 +1,48 @@
 ---
 name: harness-setup
-description: Set up, resume or finish the security harness's Azure install (alerting, dashboards, Azure and Entra starter kit) one confirmed step at a time, with the local guide page following along live. Use when the person asks to set up, install, continue or finish the harness in Azure, or types /harness-setup [STEP|all|resume|finish].
+description: The security harness's Setup and usage guide in Claude Code. Sets up, resumes or finishes the Azure install (alerting, dashboards, Azure and Entra starter kit) one confirmed step at a time, with the local guide page following along live; and answers "how do I ..." and "what does ... do" questions about using the harness (pull request gate, verdicts, suppressions, the pre-commit hook, nightly, watch and estate jobs, alerts and pages, dashboards, settings, Dependabot, FortiGate, upgrades) from the same guide. Use when the person asks to set up, install, continue or finish the harness in Azure, asks how to do something with the harness, or types /harness-setup [STEP|all|resume|finish|QUESTION].
 ---
 
-# Harness setup in Azure, one confirmed step at a time
+# Setup and usage guide: harness setup in Azure, and "how do I ..."
+
+Two modes. **Usage mode**: the person asks how to do something with the harness, or what something
+means; you answer from the guide's sources and change nothing (section "Usage mode" below). **Setup
+mode**: the person asks to set up, resume or finish the Azure install, or names a step; you follow
+the rest of this file. When unsure which, ask.
+
+## Usage mode: answering "how do I ..."
+
+Answer from these files only, in this order, and name the section you used (for example "USING.md,
+section 2, Handling a false positive") so the person can read more:
+
+1. `harness/docs/USING.md`: the usage guide (pull requests, gate modes, verdicts, fixing findings,
+   suppressions, the pre-commit hook, skip-CI markers, scheduled jobs and schedules, alerts and pages,
+   response cards, dashboards, who to ask, the settings reference, recommended setups, install and
+   updates, Dependabot, FortiGate, paid GitHub features, identities, cost, onboarding, offboarding,
+   troubleshooting, limitations, glossary);
+2. `harness/docs/SETUP-GUIDE.md` and `harness/azure/setup-questions.json`: setup steps, rights, settings;
+3. `harness/docs/CHECKS.md`: every check; `harness/README.md`: the operator detail the guide links to.
+
+Rules for usage mode: read only; run nothing that changes a repo, GitHub or Azure. Never ask for or
+repeat a secret value (secrets are named, never shown). Say who owns a decision by role
+(`[Dev lead]`, `[Security owner]`, `[Entra admin]`, `[Network owner]`), never by a name. If the files
+do not answer the question, say so plainly and point to the closest section; do not guess. If the
+answer shows the guide is wrong or missing something, say so and offer to fix the guide (see
+"Keeping the guide current"). Offer the local page for browsing: `open harness/setup-guide/index.html`.
+
+## Keeping the guide current
+
+The Setup and usage guide is one guide: `harness/setup-guide/index.html` (generated) and this skill,
+both from `harness/docs/USING.md` (usage), `harness/docs/SETUP-GUIDE.md` and
+`harness/azure/setup-questions.json` (setup), and `harness/docs/CHECKS.md` (generated from
+`harness/config/checks.yml`). Whenever you change the harness itself (behaviour, a setting, a setup
+step or command, a workflow, a check, an alert rule, a script), update those sources in the same pull
+request and run `python3 harness/setup-guide/build.py`, then
+`(cd harness && python -m pytest -q tests/test_guide_coverage.py)`. The test fails when the page is
+stale or when anything in `python3 harness/setup-guide/inventory.py` has no guide entry. Fill in the
+pull request template's line "Setup and usage guide updated (or not needed because ...)".
+
+## Setup mode
 
 You guide a person through `harness/azure/setup.sh`. You run read-only commands freely, and you
 apply a step only after the person says yes to that step in the chat. The local guide,
