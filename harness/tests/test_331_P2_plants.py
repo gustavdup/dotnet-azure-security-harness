@@ -103,8 +103,8 @@ def test_a_bare_check_id_is_refused(tmp_path):
 
 
 EXACT = ("BLOCK:", "RESULT:", "CONTROL-FINDS:", "CTRL-RESULT:", "ANY:", "TODAY:", "JOB-FAILED-NO-RESULT:", "CONFIG:", "DETAIL:", "VERDICT:", "FINDINGS:",
-         "NOTPASS:", "ROW-WARN:", "!", "~", "=", "COMMENT-INERT", "NO-HX-RESULTS", "HX-RESULTS-LAYOUT")
-WHOLE = ("VERDICT", "DRAFT", "DRAFT-RESULT", "FINAL-RED", "TAMPER-COMMENT")
+         "NOTPASS:", "ROW-WARN:", "!", "~", "=", "COMMENT-INERT", "NO-HX-RESULTS", "HX-RESULTS-LAYOUT", "CALLER-NAME:")
+WHOLE = ("VERDICT", "DRAFT", "DRAFT-RESULT", "FINAL-RED", "TAMPER-COMMENT", "LIGHT", "FULL-RAN")
 
 
 def test_every_gate_scenario_names_exact_expectations():
