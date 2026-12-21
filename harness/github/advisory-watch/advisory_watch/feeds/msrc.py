@@ -62,6 +62,7 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
     require(len(vulns) > 0 or allow_empty, "MSRC CVRF: document has no vulnerabilities")
     out = []
     ids_all, ids_missing = 0, 0
+    action_notes = 0
     for v in vulns:
         cve = v.get("CVE")
         require(bool(cve), "MSRC CVRF: vulnerability without CVE")
@@ -85,14 +86,17 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
         affected = [Affected(kind="product", vendor="Microsoft", name=names[p]) for p in sorted(product_ids) if p in names]
         desc = ""
         action = None
+        noted = False
         for n in v.get("Notes") or []:
             if n.get("Type") == 6 and str(n.get("Title") or "").strip().lower() == "customer action required":
                 val = str(n.get("Value") or "").strip().lower()
                 action = True if val == "yes" else False if val == "no" else None
+                noted = True
             if n.get("Type") == 7 and n.get("Value"):  # product family, e.g. "Microsoft Exchange Server"
                 affected.append(Affected(kind="product", vendor="Microsoft", name=n["Value"]))
             if n.get("Type") == 2 and not desc:
                 desc = _text(n.get("Value", ""))
+        action_notes += noted
         summary = desc[:600]
         if exploited:
             summary = "Microsoft reports this as exploited. " + summary
@@ -112,6 +116,10 @@ def parse_cvrf(doc: dict, feed_id: str, allow_empty: bool = False) -> list[Advis
         )
     require(not ids_all or ids_missing / ids_all <= MAX_UNRESOLVED_SHARE,
             f"MSRC CVRF: {ids_missing} of {ids_all} product ids are not in the ProductTree (shape changed?)")
+    # 3.3.1 K4: a document whose vulnerabilities carry no Customer Action Required note at all means the
+    # note was renamed or dropped: ERROR, not every vendor-managed match quietly informational.
+    require(not vulns or action_notes > 0,
+            f"MSRC CVRF: none of {len(vulns)} vulnerabilities carry the Customer Action Required note (shape changed?)")
     return out
 
 

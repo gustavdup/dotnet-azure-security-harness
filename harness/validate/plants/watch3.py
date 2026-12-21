@@ -252,7 +252,9 @@ def w2_due_fixed():
 def _k2_entra_cvrf(cve, title, product, desc):
     return {"ProductTree": {"FullProductName": [{"ProductID": "1", "Value": product}]},
             "Vulnerability": [{"CVE": cve, "Title": {"Value": title},
-                               "Notes": [{"Type": 2, "Title": "Description", "Value": f"<p>{desc}</p>"}],
+                               # The live documents carry the note on every vulnerability (feed ERROR otherwise, 3.3.1 K4).
+                               "Notes": [{"Type": 2, "Title": "Description", "Value": f"<p>{desc}</p>"},
+                                         {"Type": 6, "Title": "Customer Action Required", "Value": "No"}],
                                "ProductStatuses": [{"Type": 3, "ProductID": ["1"]}],
                                "Threats": [{"Type": 3, "Description": {"Value": "Critical"}, "ProductID": ["1"]}]}]}
 

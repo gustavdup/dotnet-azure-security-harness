@@ -155,3 +155,97 @@ def test_cli_unreadable_event_is_error_never_pass(pr):
     assert pr(event=None)[0] == "ERROR"                       # no file
     assert pr(event=json.dumps({"action": "opened"}))[0] == "ERROR"
     assert pr(event=json.dumps({"pull_request": {"title": "x", "head": {"sha": "f" * 40}, "base": {"sha": "0" * 40}}}))[0] == "ERROR"
+
+
+# --------------------------------------------------------------------------- 3.3.1 K4: hidden markers
+
+
+def _hidden_commit_run(tmp_path, make_commit):
+    """A pull request of two commits: the first made by make_commit(repo), the head a plain one."""
+    repo = tmp_path / "hrepo"
+    settings = repo / ".harness"
+    settings.mkdir(parents=True)
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (settings / "rollout.yml").write_text(yaml.safe_dump({"default": "block", "gates": {}}))
+    _git(repo, "init", "-q")
+    ident = ["-c", "user.name=t", "-c", "user.email=t@x.invalid"]
+    _git(repo, "add", "-A")
+    _git(repo, *ident, "commit", "-q", "-m", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    make_commit(repo)
+    _git(repo, *ident, "commit", "-q", "--allow-empty", "-m", "head")
+    head = _git(repo, "rev-parse", "HEAD")
+    ev = tmp_path / "hevent.json"
+    ev.write_text(json.dumps({"pull_request": {"title": "Bump x", "body": "", "base": {"sha": base}, "head": {"sha": head}}}))
+    res = tmp_path / "hres"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "HARNESS_", "GIT_"))}
+    env.update({"PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo), "HARNESS_SETTINGS_DIR": str(settings),
+                "HARNESS_HOME": str(HARNESS), "HARNESS_RESULTS_DIR": str(res), "HARNESS_FINDINGS_DIR": str(tmp_path / "hf")})
+    p = subprocess.run([sys.executable, "-m", "harnesslib", "wf-guard", "--base-ref", base, "--event-path", str(ev)],
+                       capture_output=True, text=True, env=env, cwd=repo)
+    assert p.returncode == 0, p.stderr
+    r = RS.read(RS.path_for(res, "WF-01"))
+    return r.status, r.detail
+
+
+def _raw_commit(repo, raw: bytes):
+    """Write a commit object from raw bytes (parent: HEAD) and move the branch to it."""
+    sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin", "--literally"],
+                         input=raw, capture_output=True, check=True).stdout.decode().strip()
+    _git(repo, "update-ref", "HEAD", sha)
+
+
+def _raw(repo, message: bytes, author: bytes = b"t", extra: bytes = b"") -> bytes:
+    tree = _git(repo, "rev-parse", "HEAD^{tree}").encode()
+    parent = _git(repo, "rev-parse", "HEAD").encode()
+    who = author + b" <t@x.invalid> 1766300000 +0000"
+    return b"tree " + tree + b"\nparent " + parent + b"\nauthor " + who + b"\ncommitter t <t@x.invalid> 1766300000 +0000\n" + extra + b"\n" + message
+
+
+@pytest.mark.parametrize("case", ["record-separator", "author-name", "committer-name", "encoding-header-ascii",
+                                  "encoding-header-utf16", "co-authored-by"])
+def test_cli_finds_a_marker_hidden_in_the_raw_commit(tmp_path, case):
+    marker = mk("no", "ci")
+    enc = b"encoding UTF-16LE\n"
+    makers = {
+        # 0x1E cut the git log record, so the text after it was dropped.
+        "record-separator": lambda r: _git(r, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-q",
+                                           "--allow-empty", "-m", "Fix thing\n\n\x1e" + marker),
+        "author-name": lambda r: _raw_commit(r, _raw(r, b"Fix thing\n", author=b"t " + marker.encode())),
+        "committer-name": lambda r: _raw_commit(r, _raw(r, b"Fix thing\n").replace(b"committer t ", b"committer " + marker.encode() + b" ")),
+        # %B is re-coded by the encoding header: the marker's ASCII bytes came back as an empty message.
+        "encoding-header-ascii": lambda r: _raw_commit(r, _raw(r, b"Fix thing " + marker.encode() + b"\n", extra=enc)),
+        "encoding-header-utf16": lambda r: _raw_commit(r, _raw(r, ("Fix thing " + marker + "\n").encode("utf-16-le"), extra=enc)),
+        "co-authored-by": lambda r: _git(r, "-c", "user.name=t", "-c", "user.email=t@x.invalid", "commit", "-q", "--allow-empty",
+                                         "-m", "Fix thing\n\nCo-authored-by: x " + marker + " <x@x.invalid>"),
+    }
+    st, d = _hidden_commit_run(tmp_path, makers[case])
+    assert st == "FAIL" and "commit " in d and " contains " + marker in d
+    assert "Fix thing" not in d and "x@x.invalid" not in d       # the commit text is never echoed
+
+
+def test_cli_a_commit_object_that_cannot_be_read_is_error(tmp_path, monkeypatch):
+    # A git on PATH that refuses to print a commit object: the commit is unreadable, so WF-01 is ERROR, never PASS.
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True, check=True).stdout.strip()
+    (shim / "git").write_text(f'#!/bin/sh\ncase " $* " in *" cat-file commit "*) exit 128;; esac\nexec "{real}" "$@"\n')
+    (shim / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim}{os.pathsep}{os.environ['PATH']}")
+    st, d = _hidden_commit_run(tmp_path, lambda r: None)
+    assert st == "ERROR" and "could not be read" in d
+
+
+def test_cli_empty_event_path_is_error_never_pass(pr, tmp_path):
+    pr()   # build the repo
+    repo = tmp_path / "repo"
+    base = _git(repo, "rev-list", "--max-parents=0", "HEAD")
+    res = tmp_path / "eres"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "HARNESS_"))}
+    env.update({"PYTHONPATH": str(HARNESS / "lib"), "HARNESS_REPO_ROOT": str(repo), "HARNESS_SETTINGS_DIR": str(repo / ".harness"),
+                "HARNESS_HOME": str(HARNESS), "HARNESS_RESULTS_DIR": str(res), "HARNESS_FINDINGS_DIR": str(tmp_path / "ef")})
+    p = subprocess.run([sys.executable, "-m", "harnesslib", "wf-guard", "--base-ref", base, "--event-path", ""],
+                       capture_output=True, text=True, env=env, cwd=repo)
+    assert p.returncode == 0, p.stderr
+    r = RS.read(RS.path_for(res, "WF-01"))
+    assert r.status == "ERROR" and "event" in r.detail

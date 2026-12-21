@@ -201,7 +201,10 @@ each product repo read access to them under "Manage Actions access", as for the 
    watch `config.yml`; empty means the harness repo), tracks its advisories for the whole estate,
    and every other repo alerts only its KEV matches. Leave both out for the app's own code (.NET
    runtime, ABP): the defaults are `team` and `repo`. 3.3.0 refuses both keys, so add them in the
-   same pull request that moves the callers to 3.3.1.
+   same pull request that moves the callers to 3.3.1. A component marked `scope: estate` must also
+   be in the estate owner repo's manifest, or nobody tracks its non-KEV advisories; the owner repo
+   name must be right (only its format is checked); change `estate_owner_repo` only in a release
+   every repo then pins.
 5. Commit on the branch. Do not merge yet: finish 1.2 to 1.6 first, then open the pull request (1.9).
 
 **Check:** `.github/workflows/` holds `pr-gate.yml`, `nightly-estate.yml`, `advisory-watch.yml`,
