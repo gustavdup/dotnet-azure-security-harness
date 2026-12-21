@@ -23,6 +23,7 @@ AZURE = ROOT / "harness" / "azure"
 STEP = AZURE / "steps" / "core-reader.sh"
 TEMPLATE = AZURE / "core" / "estate-reader.bicep"
 MODULE = AZURE / "core" / "modules" / "blob-container-reader.bicep"
+WS_MODULE = AZURE / "core" / "modules" / "workspace-reader.bicep"
 READER = "id-harness-estate-reader"         # stem of rg-harness is "harness"
 CLIENT = "cccccccc-0000-0000-0000-00000000c11e"
 PRINCIPAL = "pppppppp-0000-0000-0000-00000000aaaa"
@@ -365,6 +366,86 @@ def test_entra_role_already_granted_is_reported_ok(tmp_path):
     assert "Entra read: granted" in after and "Access management for Azure resources: Yes" not in after
 
 
+# The interactive path (a terminal, NOASK=0): core_reader_entra_apply sourced directly, TTY a file or a FIFO.
+ENTRA = r'''
+set -euo pipefail
+NOASK=0; TTY="{tty}"; ER_PRINCIPAL="{principal}"; ER_ID=id-harness-estate-reader; ER_AADIAM=/providers/Microsoft.aadiam
+SUB="{sub}"
+get() {{ :; }}
+S() {{ printf -- '--subscription %s' "$SUB"; }}
+say() {{ printf '%s\\n' "$*"; }}
+die() {{ echo "die: $*"; exit 1; }}
+. "{step}"
+core_reader_entra_apply
+'''
+
+
+def _entra(tmp_path, az, answer=None):
+    import os
+    import threading
+    bin_, stub = tmp_path / "bin", tmp_path / "stub"
+    bin_.mkdir(); stub.mkdir()
+    (bin_ / "az").write_text(AZ); (bin_ / "az").chmod(0o755)
+    state = {"identity": True, "fics": [], "roles": []}
+    state.update(az)
+    (stub / "az.json").write_text(json.dumps(state))
+    tty = tmp_path / "tty"
+    prompt = []
+    if answer is None:
+        tty.write_text("")                     # end of input: no answer
+    else:
+        os.mkfifo(tty)
+        def talk():
+            with open(tty) as r:                # the prompt is written first
+                prompt.append(r.read())
+            with open(tty, "w") as w:           # then the answer is read
+                w.write(answer + "\n")
+        threading.Thread(target=talk, daemon=True).start()
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "STUB_DIR": str(stub), "STUB_SUB": S.SUB, "R_CLIENT": CLIENT,
+           "R_PRINCIPAL": PRINCIPAL, "R_ME": ME, "LANG": "C"}
+    p = subprocess.run(["bash", "-c", ENTRA.format(tty=tty, principal=PRINCIPAL, sub=S.SUB, step=STEP)], env=env,
+                       capture_output=True, text=True, timeout=60)
+    calls = [json.loads(x) for x in (stub / "calls.jsonl").read_text().splitlines()] if (stub / "calls.jsonl").exists() else []
+    creates = [c["argv"] for c in calls if c["argv"][:3] == ["role", "assignment", "create"]]
+    text = tty.read_text() if answer is None else "".join(prompt)
+    return p, creates, text
+
+
+def test_interactive_yes_by_a_user_who_can_assign_assigns_reader_at_aadiam(tmp_path):
+    p, creates, prompt = _entra(tmp_path, {"signed_in": True, "me_aadiam": ["User Access Administrator"]}, "yes")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Assign Reader there to id-harness-estate-reader" in prompt
+    assert creates == [["role", "assignment", "create", "--assignee-object-id", PRINCIPAL, "--assignee-principal-type",
+                        "ServicePrincipal", "--role", "Reader", "--scope", AADIAM, "-o", "none"]]
+    assert "Remove your elevated access" in p.stdout
+
+
+@pytest.mark.parametrize("answer", ["no", ""])
+def test_interactive_anything_but_yes_assigns_nothing(tmp_path, answer):
+    p, creates, prompt = _entra(tmp_path, {"signed_in": True, "me_aadiam": ["Owner"]}, answer)
+    assert p.returncode == 0, p.stderr
+    assert creates == [] and "Assign Reader there" in prompt
+    assert "NOT granted yet" in p.stdout and "Global Administrator" in p.stdout
+
+
+def test_interactive_end_of_input_assigns_nothing(tmp_path):
+    p, creates, _ = _entra(tmp_path, {"signed_in": True, "me_aadiam": ["User Access Administrator"]})
+    assert p.returncode == 0, p.stderr
+    assert creates == [] and "NOT granted yet" in p.stdout
+
+
+@pytest.mark.parametrize("az", [
+    {"signed_in": False},                                       # a service principal login: no user to check
+    {"signed_in": True, "me_aadiam": ["Reader"]},               # a user without the right to assign there
+    {"signed_in": True, "aadiam_fails": True},                  # the scope cannot be read
+])
+def test_interactive_user_who_cannot_assign_is_not_asked(tmp_path, az):
+    p, creates, prompt = _entra(tmp_path, az)
+    assert p.returncode == 0, p.stderr
+    assert creates == [] and prompt == ""
+    assert "az role assignment create --assignee-object-id %s" % PRINCIPAL in p.stdout
+
+
 # --------------------------------------------------------------------------------------------- check
 
 def test_access_check_lists_every_role_with_its_scope(tmp_path):
@@ -466,7 +547,7 @@ def test_installed_is_defined_because_the_step_has_no_deployment_record_to_check
 # --------------------------------------------------------------------------------------------- template
 
 def test_template_is_read_only_and_tags_come_from_the_parameter():
-    t = TEMPLATE.read_text() + MODULE.read_text()
+    t = TEMPLATE.read_text() + MODULE.read_text() + WS_MODULE.read_text()
     roles = set(re.findall(r"'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'", t))
     assert roles == {"73c42c96-874c-492b-b04d-ab87d138a893",   # Log Analytics Reader
                      "43d0d8ad-25c7-4714-9337-8ba259a9fe05",   # Monitoring Reader
@@ -474,11 +555,23 @@ def test_template_is_read_only_and_tags_come_from_the_parameter():
     assert "tags: tags" in TEMPLATE.read_text() and "param tags object" in TEMPLATE.read_text()
     assert "aadiam" not in re.sub(r"//.*", "", TEMPLATE.read_text()), "the Entra role is never deployed by the template"
     assert t.count("federatedIdentityCredentials@") == 1
-    assert "principalType: 'ServicePrincipal'" in MODULE.read_text()
+    assert "principalType: 'ServicePrincipal'" in MODULE.read_text() + WS_MODULE.read_text()
+
+
+def test_role_assignment_names_carry_the_principal_id():
+    """A recreated identity gets new assignments instead of colliding with orphaned ones."""
+    found = 0
+    for f in (TEMPLATE, MODULE, WS_MODULE, AZURE / "notify" / "modules" / "subscription-role.bicep"):
+        text = f.read_text()
+        for block in re.findall(r"roleAssignments@[^{]+\{\s*name: (guid\(.*)$", text, re.M):
+            assert "principalId" in block and "reader.id" not in block, (f.name, block)
+            found += 1
+    assert found == 3
+    assert "roleAssignments@" not in TEMPLATE.read_text(), "every assignment is in a module that takes principalId"
 
 
 @pytest.mark.skipif(shutil.which("az") is None, reason="needs az bicep")
-@pytest.mark.parametrize("f", [TEMPLATE, MODULE])
+@pytest.mark.parametrize("f", [TEMPLATE, MODULE, WS_MODULE])
 def test_template_builds(f):
     p = subprocess.run(["az", "bicep", "build", "-f", str(f), "--stdout"], capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr

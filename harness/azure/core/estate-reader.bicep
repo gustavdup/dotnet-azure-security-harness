@@ -26,7 +26,6 @@ param backupContainerName string = ''
 param backupStorageSubscriptionId string = subscription().subscriptionId
 param backupStorageResourceGroup string = resourceGroup().name
 
-var logAnalyticsReader = '73c42c96-874c-492b-b04d-ab87d138a893'
 var monitoringReader = '43d0d8ad-25c7-4714-9337-8ba259a9fe05'
 
 resource reader 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
@@ -45,18 +44,12 @@ resource credential 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedI
   }
 }
 
-resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: workspaceName
-}
-
 // EST-08: the AzureActivity and AuditLogs row counts.
-resource workspaceRead 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(workspace.id, reader.id, logAnalyticsReader)
-  scope: workspace
-  properties: {
+module workspaceRead 'modules/workspace-reader.bicep' = {
+  name: 'harness-core-reader-${stem}-ws'
+  params: {
+    workspaceName: workspaceName
     principalId: reader.properties.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logAnalyticsReader)
   }
 }
 
