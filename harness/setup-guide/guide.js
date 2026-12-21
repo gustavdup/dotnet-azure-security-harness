@@ -9,6 +9,10 @@
   var STORE = "harness-setup-guide-v1";
   var PROGRESS_FILE = "setup-progress.js";
   var POLL_MS = 2500;
+  /* After this many misses in a row (no setup-progress.js: Claude is not running), poll only every
+     SLOW_POLL_MS, and at once when the window gets focus again. */
+  var MISSES_BEFORE_SLOW = 3;
+  var SLOW_POLL_MS = 30000;
   var STATES = ["pending", "explaining", "waiting-for-yes", "running", "done", "failed", "skipped"];
   var STATE_TEXT = {
     "pending": "not started",
@@ -351,8 +355,11 @@
       var v = values();
       var env = buildEnv(data, v, "");
       document.getElementById("env-preview").textContent = env.text;
-      document.getElementById("env-errors").innerHTML = env.errors.length
-        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      var reach = (v.EMAILS || "") + (v.PAGE_SMS || "");
+      document.getElementById("env-errors").innerHTML = (env.errors.length
+        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "") +
+        (reach ? "" : (env.errors.length ? "<br>" : "") +
+          "Warning: EMAILS and PAGE_SMS are both empty, so alerts reach nobody. Fill in at least one.");
       Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
         el.hidden = !whenMet(el.getAttribute("data-when"), v);
       });
@@ -526,18 +533,50 @@
       refreshProgress();
     }
     var tag = null;
+    var misses = 0;
+    var lastPoll = 0;
     function poll() {
       if (tag) { tag.remove(); }
+      lastPoll = Date.now();
       window.HARNESS_PROGRESS = undefined;
       tag = document.createElement("script");
-      tag.src = PROGRESS_FILE + "?t=" + Date.now();
-      tag.onload = drawProgress;
-      tag.onerror = drawProgress;
+      tag.src = PROGRESS_FILE + "?t=" + lastPoll;
+      tag.onload = function () { misses = 0; drawProgress(); };
+      tag.onerror = function () { misses += 1; drawProgress(); };
       document.body.appendChild(tag);
     }
     if (location.protocol === "file:" || location.protocol === "http:" || location.protocol === "https:") {
       poll();
-      setInterval(function () { if (!document.hidden) { poll(); } }, POLL_MS);
+      setInterval(function () {
+        if (document.hidden) { return; }
+        if (misses >= MISSES_BEFORE_SLOW && Date.now() - lastPoll < SLOW_POLL_MS) { return; }
+        poll();
+      }, POLL_MS);
+      window.addEventListener("focus", function () { if (misses >= MISSES_BEFORE_SLOW) { poll(); } });
+    }
+
+    /* print: every <details> open, so nothing is left out on paper */
+    window.addEventListener("beforeprint", function () {
+      Array.prototype.forEach.call(document.querySelectorAll("details"), function (d) { d.open = true; });
+    });
+
+    /* contents filter: every word typed must be in the entry's text */
+    var nav = document.querySelector("nav.steps");
+    var filter = document.getElementById("nav-filter");
+    if (filter && nav) {
+      filter.addEventListener("input", function () {
+        var words = filter.value.toLowerCase().split(/\s+/).filter(function (w) { return w; });
+        nav.classList.toggle("filtering", words.length > 0);
+        Array.prototype.forEach.call(nav.querySelectorAll("li"), function (li) {
+          var text = li.textContent.toLowerCase();
+          li.classList.toggle("nomatch", words.length > 0 && !words.every(function (w) { return text.indexOf(w) >= 0; }));
+        });
+        Array.prototype.forEach.call(nav.querySelectorAll("h2.navgroup"), function (h) {
+          var list = h.nextElementSibling;
+          while (list && list.tagName !== "OL") { list = list.nextElementSibling; }
+          h.classList.toggle("nomatch", words.length > 0 && !!list && !list.querySelector("li:not(.nomatch)"));
+        });
+      });
     }
 
     /* current step in the nav */

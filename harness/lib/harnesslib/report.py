@@ -93,7 +93,8 @@ def markdown(v: Verdict, dashboard_note: str = "") -> str:
     if v.unexpected:
         lines += [f"Result files not expected by checks.yml (ignored): {', '.join(_cell(u) for u in v.unexpected)}", ""]
     lines.append(f"A skip is not a pass. {ERROR_TEXT}: it is never treated as PASS. "
-                 "See harness/README.md for how to read this report and the response cards.")
+                 "See the Setup and usage guide, harness/docs/USING.md (sections 2 and 5), for how to read this "
+                 "report and the response cards.")
     if dashboard_note:
         lines += ["", dashboard_note]
     return "\n".join(lines) + "\n"

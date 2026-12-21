@@ -19,9 +19,11 @@
 <nav class="steps" aria-label="Guide contents">
   <h1>Setup and usage guide</h1>
   <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
+  <input type="search" id="nav-filter" placeholder="Filter sections" autocomplete="off" aria-label="Filter the sections of this guide">
   <h2 class="navgroup">Start here</h2>
   <ol>
     <li><a href="#welcome" data-nav="welcome">What this guide covers</a></li>
+    <li><a href="#welcome-paths" data-nav="welcome">Pick your path</a></li>
   </ol>
   <h2 class="navgroup">How to use the harness</h2>
   <ol class="docnav">
@@ -32,9 +34,14 @@
   <div class="progresstext" id="progress-text">0 of {{STEP_COUNT}} steps done</div>
   <ol>
     <li><a href="#start" data-nav="start"><span class="dot">0</span>Before you start</a></li>
+    <li><a href="#answers-file" data-nav="answers-file"><span class="dot">&#8595;</span>Save your answers as setup.env</a></li>
 {{NAV_HTML}}
     <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
     <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
+  </ol>
+  <h2 class="navgroup">After the install</h2>
+  <ol>
+{{DAY_TWO_NAV}}
   </ol>
   <h2 class="navgroup">Setup guide, full text</h2>
   <ol class="docnav">
@@ -51,6 +58,7 @@
 </nav>
 <main>
 <div class="live" id="live" role="status" aria-live="polite"></div>
+<a class="totop" href="#welcome">Top</a>
 
 <section class="card" id="welcome">
   <h2>Setup and usage guide</h2>
@@ -64,10 +72,39 @@
     <li><strong>Azure setup, step by step:</strong> fill in your answers, then run each step yourself or let Claude
       run it with your yes. Start at <a href="#start">Before you start</a>.</li>
     <li><strong>Setup guide, full text:</strong> every setup step for GitHub and Azure in order, with the reasons.</li>
-    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.</li>
+    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.
+      Each check links to its <a href="#use-5-response-cards">response card</a>.</li>
+    <li><strong>Operator reference:</strong> the detail behind it all (<code>harness/README.md</code>): suppressions,
+      rollout dates, alert routes, the full response cards.</li>
   </ul>
-  <p class="note">In Claude Code, <code>/harness-setup</code> runs the setup with you, and answers "how do I ..." questions
-  from this same guide. Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
+
+  <h3 id="welcome-paths">Pick your path</h3>
+  <ul class="plain">
+    <li><strong>Setting it up for the first time</strong> (GitHub comes first, Azure after):
+      1. <a href="#use-9-recommended-setups">Choose a setup</a> (GitHub only, plus Azure, or full).
+      2. <a href="#setup-0-before-you-start">People, plans and tools</a>.
+      3. <a href="#setup-1-github">GitHub, per product repo</a> (2 to 3 hours).
+      4. <a href="#start">Azure, step by step</a> (2 hours, can be split over people and days).
+      5. <a href="#setup-5-how-to-test-fire-drill">Fire drill</a>.
+      6. <a href="#use-28-hand-over-checklist">Hand-over checklist</a>.</li>
+    <li><strong>Developer, first pull request:</strong> <a href="#use-2-day-to-day-developer-workflow">day-to-day workflow</a>,
+      then the <a href="#use-5-response-cards">response cards</a>.</li>
+    <li><strong>A finding you think is wrong:</strong> <a href="#use-handling-a-false-positive-the-suppression-lifecycle">handling a false positive</a>.</li>
+    <li><strong>Paged right now:</strong> <a href="#use-incident-and-page-response-what-to-do-when-paged">what to do when paged</a>,
+      then find the code in the <a href="#use-alert-routes-reference">alert routes table</a>.</li>
+    <li><strong>Upgrading, another repo, removing:</strong> <a href="#use-11-how-the-harness-updates">how the harness updates</a>,
+      <a href="#step-upgrade">upgrade</a>, <a href="#step-add-repo">connect one more repo</a>,
+      <a href="#use-21-offboarding-and-teardown">offboarding and teardown</a>.</li>
+    <li><strong>Something is broken:</strong> <a href="#use-26-troubleshooting-and-faq">troubleshooting</a>.</li>
+  </ul>
+  <p class="note">The filter box above the contents finds any section, including the smaller headings.</p>
+
+  <h3>Ask Claude</h3>
+  <p>With Claude Code: open a terminal in your clone of the harness repo, run <code>claude</code>, then type
+  <code>/harness-setup</code> to set up Azure step by step, or a question, for example
+  <code>/harness-setup how do I add a suppression?</code>, for an answer from this guide with the section to read.
+  A developer who has only a product repo clones the harness repo first (read access is enough).</p>
+  <p class="note">Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
   <code>harness/docs/CHECKS.md</code> and <code>harness/azure/setup-questions.json</code>; a test fails when this page
   is out of date or misses a workflow, setting, step, check or rule.</p>
 </section>
@@ -101,6 +138,9 @@ harness/azure/setup.sh doctor</div>
   <h3>2. Your answers</h3>
   <p>Fill in the settings below and in each step. Every field is checked as you type, with the same rules
   <code>setup.sh</code> uses. Contact details stay in this browser tab only, unless you tick the box.</p>
+  <p><strong>Before step 1:</strong> fill in the fields here and in every step card you plan to run, then
+  <a href="#answers-file">download setup.env</a> and save it as <code>harness/azure/setup.env</code>. Every step
+  reads it. You can come back, change an answer and download it again at any time.</p>
 {{COMMON_HTML}}
 {{QUESTIONS_HTML}}
 
@@ -144,6 +184,27 @@ harness/azure/setup.sh doctor</div>
   </div>
 </section>
 
+<section class="card" id="answers-file">
+  <h2><span class="num">&#8595;</span> Save your answers as setup.env</h2>
+  <p class="lead">Every step reads its answers from <code>harness/azure/setup.env</code>. Save the file before step 1.</p>
+  <p>Fill in the fields under <a href="#start">Before you start</a> and in each step card below that you plan to run,
+  then download the file. It holds your settings and contact details (no passwords); git ignores it. Claude reads it
+  from there when you ask it to set things up.</p>
+  <div class="row">
+    <button class="primary" type="button" id="env-download">Download setup.env</button>
+    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
+    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
+  </div>
+  <div class="errors" id="env-errors"></div>
+  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
+chmod 600 harness/azure/setup.env</div>
+  <div class="cmdbox"><span class="label">Read only: see every step's plan before you start</span>harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
+  <p class="note">Then run the steps one by one below (or <code>harness/azure/setup.sh all</code> for all of them, each with its
+  own plan). Keep a copy of the file where the team can get it: upgrades, another repo and on-call changes need it
+  (<a href="#use-keep-setup-env">keep this file</a>).</p>
+  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+</section>
+
 {{STEPS_HTML}}
 
 <section class="card" id="entra-read">
@@ -168,19 +229,8 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 
 <section class="card" id="finish">
   <h2><span class="num">&#10003;</span> Finish and tidy up</h2>
-  <h3>1. Save your answers as setup.env</h3>
-  <p>The file holds your settings and contact details (no passwords). Save it as <code>harness/azure/setup.env</code>;
-  git ignores that file. Claude reads it from there when you ask it to set things up.</p>
-  <div class="row">
-    <button class="primary" type="button" id="env-download">Download setup.env</button>
-    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
-    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
-  </div>
-  <div class="errors" id="env-errors"></div>
-  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
-chmod 600 harness/azure/setup.env
-harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
-  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+  <p class="note">Changed an answer on the way? <a href="#answers-file">Download setup.env again</a>, and keep a copy
+  where the team can get it (<a href="#use-keep-setup-env">keep this file</a>).</p>
 
   <div id="targets-block">
   <h3>FortiGate settings for the harness repo</h3>
@@ -211,6 +261,8 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   <h3>Claude's log</h3>
   <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
 </section>
+
+{{DAY_TWO_HTML}}
 
 {{SETUP_DOC_HTML}}
 

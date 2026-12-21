@@ -6,7 +6,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-he2+mgg25XSB4mnZEAEdDtmOuhIVh6M4v2NlR3Z9x9k=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BZ8OUYv07JXDSxXE7pDtViebzl1BDhvMWMYG+ibUO/s=' file: 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Security harness: Setup and usage guide</title>
@@ -229,15 +229,36 @@ ul.plain li { margin: 3px 0; }
 .findout h4 { margin: 4px 0; font-size: 0.95rem; }
 .errors { color: var(--bad); font-size: 0.9rem; }
 .log { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); max-height: 160px; overflow-y: auto; }
+/* Phone and narrow window: one column that never grows past the screen (a wide table or a long
+   command scrolls or wraps inside its card), and a contents list that takes at most half the screen. */
 @media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
-  nav.steps { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
-  main { padding: 20px; }
-  .live { margin: -20px -20px 20px; padding: 12px 20px; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  nav.steps { position: static; height: auto; max-height: 45vh; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
+  main { padding: 16px; min-width: 0; max-width: 100%; }
+  .live { margin: -16px -16px 16px; padding: 12px 16px; }
+  section.card { padding: 16px; }
+  .meta { grid-template-columns: minmax(0, 1fr); }
+  .meta dt { margin-top: 6px; }
+  code { overflow-wrap: anywhere; }
+  .cmdbox { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 14px; padding-top: 34px; }
+  .totop { right: 12px; bottom: 12px; }
 }
+/* Print: the whole guide in one column, both paths of every step with their label, every <details>
+   open (guide.js opens them before printing), no buttons, no contents list. */
 @media print {
-  nav.steps, .tabs, button { display: none; }
-  .tabpanel[hidden] { display: block; }
+  nav.steps, .tabs, button, .live, .progressbar, .progresstext, .totop, #nav-filter { display: none !important; }
+  body { background: #fff; }
+  .layout { display: block; }
+  main { padding: 0; max-width: none; }
+  .tabpanel, .tabpanel[hidden] { display: block; border: none; padding: 0; }
+  .tabpanel::before { content: attr(data-print-label); display: block; font-weight: 600; margin: 10px 0 4px; }
+  section.card { break-inside: auto; border: none; border-radius: 0; padding: 0; margin: 0 0 18px; }
+  h2, h3, h4 { break-after: avoid; }
+  .tablewrap { overflow: visible; }
+  code { overflow-wrap: anywhere; }
+  .cmdbox { background: #f3f4f6; color: #111; border: 1px solid #ccc; padding: 8px 10px; break-inside: avoid; }
+  .cmdbox .label { color: #555; }
+  a { color: inherit; }
 }
 
 /* Setup and usage guide: the rendered documents (USING.md, SETUP-GUIDE.md, CHECKS.md) */
@@ -251,6 +272,17 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
 .tablewrap table { border-collapse: collapse; font-size: 0.86rem; width: 100%; }
 .tablewrap th, .tablewrap td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
 .tablewrap th { background: var(--wash); }
+
+/* Contents filter, sub-entries, "Read more" and "Top" */
+#nav-filter { width: 100%; padding: 7px 10px; margin: 0 0 6px; border: 1px solid #c9ced8; border-radius: 8px; font: inherit; font-size: 0.88rem; }
+nav.steps ol.docnav li.sub2 { display: none; }
+nav.steps ol.docnav li.sub2 a { padding-left: 32px; font-size: 0.8rem; color: var(--muted); }
+nav.steps.filtering ol.docnav li.sub2 { display: list-item; }
+nav.steps li.nomatch, nav.steps.filtering li.sub2.nomatch, nav.steps h2.navgroup.nomatch { display: none; }
+.see { margin: 14px 0 0; font-size: 0.9rem; }
+.see ul.plain { margin-top: 2px; }
+.totop { position: fixed; right: 20px; bottom: 20px; z-index: 6; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; text-decoration: none; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
 </style>
 </head>
 <body>
@@ -258,9 +290,11 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
 <nav class="steps" aria-label="Guide contents">
   <h1>Setup and usage guide</h1>
   <p class="sub">Security harness. Works offline: nothing on this page is sent anywhere.</p>
+  <input type="search" id="nav-filter" placeholder="Filter sections" autocomplete="off" aria-label="Filter the sections of this guide">
   <h2 class="navgroup">Start here</h2>
   <ol>
     <li><a href="#welcome" data-nav="welcome">What this guide covers</a></li>
+    <li><a href="#welcome-paths" data-nav="welcome">Pick your path</a></li>
   </ol>
   <h2 class="navgroup">How to use the harness</h2>
   <ol class="docnav">
@@ -323,6 +357,7 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
   <div class="progresstext" id="progress-text">0 of 7 steps done</div>
   <ol>
     <li><a href="#start" data-nav="start"><span class="dot">0</span>Before you start</a></li>
+    <li><a href="#answers-file" data-nav="answers-file"><span class="dot">&#8595;</span>Save your answers as setup.env</a></li>
     <li><a href="#step-core" data-nav="core"><span class="dot">1</span>Core: results pipeline and GitHub connection</a></li>
     <li><a href="#step-notify" data-nav="notify"><span class="dot">2</span>Who gets alerts</a></li>
     <li><a href="#step-estate-logs" data-nav="estate-logs"><span class="dot">3</span>Azure and Entra logs into the workspace</a></li>
@@ -334,6 +369,12 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
     <li><a href="#step-core-reader" data-nav="core-reader"><span class="dot">9</span>Read-only identity for the estate jobs (optional, core part) <span class="optional">optional</span></a></li>
     <li><a href="#entra-read" data-nav="entra-read"><span class="dot">+</span>Entra read for the nightly check <span class="optional">optional</span></a></li>
     <li><a href="#finish" data-nav="finish"><span class="dot">&#10003;</span>Finish and tidy up</a></li>
+  </ol>
+  <h2 class="navgroup">After the install</h2>
+  <ol>
+    <li><a href="#step-upgrade" data-nav="step-upgrade"><span class="dot">&#8635;</span>Upgrade</a></li>
+    <li><a href="#step-add-repo" data-nav="step-add-repo"><span class="dot">&#8635;</span>Connect one more repo</a></li>
+    <li><a href="#step-teardown" data-nav="step-teardown"><span class="dot">&#8635;</span>Remove</a></li>
   </ol>
   <h2 class="navgroup">Setup guide, full text</h2>
   <ol class="docnav">
@@ -374,6 +415,7 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
 </nav>
 <main>
 <div class="live" id="live" role="status" aria-live="polite"></div>
+<a class="totop" href="#welcome">Top</a>
 
 <section class="card" id="welcome">
   <h2>Setup and usage guide</h2>
@@ -387,10 +429,39 @@ section.card.doc pre.cmdbox { white-space: pre-wrap; }
     <li><strong>Azure setup, step by step:</strong> fill in your answers, then run each step yourself or let Claude
       run it with your yes. Start at <a href="#start">Before you start</a>.</li>
     <li><strong>Setup guide, full text:</strong> every setup step for GitHub and Azure in order, with the reasons.</li>
-    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.</li>
+    <li><strong>Checks reference:</strong> every check, what it protects against, when it runs and how to switch it on.
+      Each check links to its <a href="#use-5-response-cards">response card</a>.</li>
+    <li><strong>Operator reference:</strong> the detail behind it all (<code>harness/README.md</code>): suppressions,
+      rollout dates, alert routes, the full response cards.</li>
   </ul>
-  <p class="note">In Claude Code, <code>/harness-setup</code> runs the setup with you, and answers "how do I ..." questions
-  from this same guide. Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
+
+  <h3 id="welcome-paths">Pick your path</h3>
+  <ul class="plain">
+    <li><strong>Setting it up for the first time</strong> (GitHub comes first, Azure after):
+      1. <a href="#use-9-recommended-setups">Choose a setup</a> (GitHub only, plus Azure, or full).
+      2. <a href="#setup-0-before-you-start">People, plans and tools</a>.
+      3. <a href="#setup-1-github">GitHub, per product repo</a> (2 to 3 hours).
+      4. <a href="#start">Azure, step by step</a> (2 hours, can be split over people and days).
+      5. <a href="#setup-5-how-to-test-fire-drill">Fire drill</a>.
+      6. <a href="#use-28-hand-over-checklist">Hand-over checklist</a>.</li>
+    <li><strong>Developer, first pull request:</strong> <a href="#use-2-day-to-day-developer-workflow">day-to-day workflow</a>,
+      then the <a href="#use-5-response-cards">response cards</a>.</li>
+    <li><strong>A finding you think is wrong:</strong> <a href="#use-handling-a-false-positive-the-suppression-lifecycle">handling a false positive</a>.</li>
+    <li><strong>Paged right now:</strong> <a href="#use-incident-and-page-response-what-to-do-when-paged">what to do when paged</a>,
+      then find the code in the <a href="#use-alert-routes-reference">alert routes table</a>.</li>
+    <li><strong>Upgrading, another repo, removing:</strong> <a href="#use-11-how-the-harness-updates">how the harness updates</a>,
+      <a href="#step-upgrade">upgrade</a>, <a href="#step-add-repo">connect one more repo</a>,
+      <a href="#use-21-offboarding-and-teardown">offboarding and teardown</a>.</li>
+    <li><strong>Something is broken:</strong> <a href="#use-26-troubleshooting-and-faq">troubleshooting</a>.</li>
+  </ul>
+  <p class="note">The filter box above the contents finds any section, including the smaller headings.</p>
+
+  <h3>Ask Claude</h3>
+  <p>With Claude Code: open a terminal in your clone of the harness repo, run <code>claude</code>, then type
+  <code>/harness-setup</code> to set up Azure step by step, or a question, for example
+  <code>/harness-setup how do I add a suppression?</code>, for an answer from this guide with the section to read.
+  A developer who has only a product repo clones the harness repo first (read access is enough).</p>
+  <p class="note">Built from <code>harness/docs/USING.md</code>, <code>harness/docs/SETUP-GUIDE.md</code>,
   <code>harness/docs/CHECKS.md</code> and <code>harness/azure/setup-questions.json</code>; a test fails when this page
   is out of date or misses a workflow, setting, step, check or rule.</p>
 </section>
@@ -476,6 +547,9 @@ harness/azure/setup.sh doctor</div>
   <h3>2. Your answers</h3>
   <p>Fill in the settings below and in each step. Every field is checked as you type, with the same rules
   <code>setup.sh</code> uses. Contact details stay in this browser tab only, unless you tick the box.</p>
+  <p><strong>Before step 1:</strong> fill in the fields here and in every step card you plan to run, then
+  <a href="#answers-file">download setup.env</a> and save it as <code>harness/azure/setup.env</code>. Every step
+  reads it. You can come back, change an answer and download it again at any time.</p>
 <div class="field"><label for="f-SUBSCRIPTION_ID">Subscription id<span class="key">SUBSCRIPTION_ID</span></label><input type="text" id="f-SUBSCRIPTION_ID" data-key="SUBSCRIPTION_ID" value="" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" autocomplete="off"><div class="help">The current az subscription is offered; with --yes it must be set here.</div><div class="err" id="err-SUBSCRIPTION_ID"></div></div>
 <div class="field"><label for="f-LOCATION">Region for the new resource group (all resources)<span class="key">LOCATION</span></label><input type="text" id="f-LOCATION" data-key="LOCATION" value="eastus" placeholder="eastus" spellcheck="false" autocomplete="off"><div class="help">Asked only when the resource group does not exist yet.</div><div class="err" id="err-LOCATION"></div></div>
 <div class="field"><label for="f-RESOURCE_GROUP">Resource group (created if missing; every other name is derived from it)<span class="key">RESOURCE_GROUP</span></label><input type="text" id="f-RESOURCE_GROUP" data-key="RESOURCE_GROUP" value="rg-harness" placeholder="rg-harness" spellcheck="false" autocomplete="off"><div class="err" id="err-RESOURCE_GROUP"></div></div>
@@ -525,6 +599,27 @@ harness/azure/setup.sh doctor</div>
   </div>
 </section>
 
+<section class="card" id="answers-file">
+  <h2><span class="num">&#8595;</span> Save your answers as setup.env</h2>
+  <p class="lead">Every step reads its answers from <code>harness/azure/setup.env</code>. Save the file before step 1.</p>
+  <p>Fill in the fields under <a href="#start">Before you start</a> and in each step card below that you plan to run,
+  then download the file. It holds your settings and contact details (no passwords); git ignores it. Claude reads it
+  from there when you ask it to set things up.</p>
+  <div class="row">
+    <button class="primary" type="button" id="env-download">Download setup.env</button>
+    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
+    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
+  </div>
+  <div class="errors" id="env-errors"></div>
+  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
+chmod 600 harness/azure/setup.env</div>
+  <div class="cmdbox"><span class="label">Read only: see every step's plan before you start</span>harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
+  <p class="note">Then run the steps one by one below (or <code>harness/azure/setup.sh all</code> for all of them, each with its
+  own plan). Keep a copy of the file where the team can get it: upgrades, another repo and on-call changes need it
+  (<a href="#use-keep-setup-env">keep this file</a>).</p>
+  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+</section>
+
 <section class="card" id="step-core">
   <h2><span class="num">1</span> Core: results pipeline and GitHub connection <span class="badge">Core</span><span class="badge state" id="state-core">not started</span></h2>
   <p class="lead">Resource group, Log Analytics workspace, the identity GitHub signs in with, the results table and data collection rule, and the six GitHub variables.</p>
@@ -537,8 +632,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-core">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-core">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-core"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the resource group and workspace (portal: Resource groups &gt; Create; Log Analytics workspaces &gt; Create).<div class="cmdbox" data-fill="az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;">az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;</div></li><li>Create the identity GitHub signs in with and its federated credential for the repo&#x27;s harness-main environment.<div class="cmdbox" data-fill="az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github">az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github</div></li><li>Deploy the results table and data collection rule.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json</div></li><li>Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings &gt; Secrets and variables &gt; Actions &gt; Variables).<div class="cmdbox" data-fill="gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;">gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-core" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group (Contributor on the subscription if the group is new); GitHub repo admin. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-core" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Create the resource group and workspace (portal: Resource groups &gt; Create; Log Analytics workspaces &gt; Create).<div class="cmdbox" data-fill="az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;">az group create -n &lt;RESOURCE_GROUP&gt; -l &lt;LOCATION&gt; &amp;&amp; az monitor log-analytics workspace create -g &lt;RESOURCE_GROUP&gt; -n log-&lt;stem&gt;</div></li><li>Create the identity GitHub signs in with and its federated credential for the repo&#x27;s harness-main environment.<div class="cmdbox" data-fill="az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github &amp;&amp; harness/github/repo-baseline/repo-baseline oidc --repo &lt;GITHUB_REPO&gt; --environment harness-main --subject-only &amp;&amp; az identity federated-credential create -g &lt;RESOURCE_GROUP&gt; --identity-name id-&lt;stem&gt;-github -n github-&lt;repo&gt; --issuer https://token.actions.githubusercontent.com --subject &lt;subject printed by the command before&gt; --audiences api://AzureADTokenExchange">az identity create -g &lt;RESOURCE_GROUP&gt; -n id-&lt;stem&gt;-github &amp;&amp; harness/github/repo-baseline/repo-baseline oidc --repo &lt;GITHUB_REPO&gt; --environment harness-main --subject-only &amp;&amp; az identity federated-credential create -g &lt;RESOURCE_GROUP&gt; --identity-name id-&lt;stem&gt;-github -n github-&lt;repo&gt; --issuer https://token.actions.githubusercontent.com --subject &lt;subject printed by the command before&gt; --audiences api://AzureADTokenExchange</div></li><li>Deploy the results table and data collection rule (copy harness/azure/core/results.parameters.example.json to harness/azure/core/results.parameters.json and fill it in first).<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @harness/azure/core/results.parameters.json">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core -f harness/azure/core/results.bicep -p @harness/azure/core/results.parameters.json</div></li><li>Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings &gt; Secrets and variables &gt; Actions &gt; Variables).<div class="cmdbox" data-fill="gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;">gh variable set AZURE_CLIENT_ID -R &lt;GITHUB_REPO&gt; -b &lt;client id&gt;</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-core" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group (Contributor on the subscription if the group is new); GitHub repo admin. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-23-step-core-results-pipeline-and-github-connection">Setup guide: 2.3 Step core: results pipeline and GitHub connection</a></li><li><a href="#use-15-identities-and-permissions">How to use: 15. Identities and permissions</a></li><li><a href="#use-16-azure-resources">How to use: 16. Azure resources</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="core"> This step is done</label></div>
 </section>
 
@@ -548,16 +644,17 @@ harness/azure/setup.sh doctor</div>
   <p class="why">Alerts need someone to reach: the call level (page group: voice, SMS, e-mail), the text level (page-text group: SMS, e-mail), the notify group (e-mail or Teams) and an optional escalation to a backup. The level of each alert is set in harness/config/alert-routes.yml.</p>
   <dl class="meta"><dt>Command</dt><dd><code>notify</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; Owner on the subscription only with ESCALATION=yes</dd><dt>Do first</dt><dd>Core: results pipeline and GitHub connection</dd><dt>Tools</dt><dd>az</dd></dl>
   <div class="warnbox" data-pages="notify"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (action groups and Logic Apps). Tell the on-call person before running it.</div><div class="warnbox" data-email-confirm="notify"><strong>E-mail receivers must confirm.</strong> Each NEW e-mail receiver gets a message with a one-time confirmation code from Azure: it must be entered within 30 minutes, or that address gets no alerts. The plan lists the new receivers.</div>
-  <h3>Settings for this step</h3><div class="field"><label for="f-EMAILS">Alert e-mail addresses, comma separated (all three action groups)<span class="key">EMAILS</span></label><input type="text" id="f-EMAILS" data-key="EMAILS" value="" placeholder="security-owner@example.invalid" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.</div><div class="err" id="err-EMAILS"></div></div>
+  <h3>Settings for this step</h3><div class="field"><label for="f-EMAILS">Alert e-mail addresses, comma separated (every action group)<span class="key">EMAILS</span></label><input type="text" id="f-EMAILS" data-key="EMAILS" value="" placeholder="security-owner@example.invalid" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.</div><div class="err" id="err-EMAILS"></div></div>
 <div class="field"><label for="f-PAGE_SMS">On-call SMS numbers for every paging level, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)<span class="key">PAGE_SMS</span></label><input type="text" id="f-PAGE_SMS" data-key="PAGE_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number. The default for CALL_SMS and TEXT_SMS (who each level texts).</div><div class="err" id="err-PAGE_SMS"></div></div>
 <details class="more"><summary>More settings (optional, the defaults are fine for most teams)</summary><div class="field"><label for="f-PAGE_VOICE">On-call voice numbers for call-level alerts (same format)<span class="key">PAGE_VOICE</span></label><input type="text" id="f-PAGE_VOICE" data-key="PAGE_VOICE" value="" placeholder="empty: the same as PAGE_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Asked when an alert-routes.yml wake-up item has level call (otherwise optional). The default for CALL_VOICE.</div><div class="err" id="err-PAGE_VOICE"></div></div><div class="field"><label for="f-CALL_VOICE">Who the call level rings (voice numbers, same format; empty: PAGE_VOICE)<span class="key">CALL_VOICE</span></label><input type="text" id="f-CALL_VOICE" data-key="CALL_VOICE" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_VOICE.</div><div class="err" id="err-CALL_VOICE"></div></div><div class="field"><label for="f-CALL_SMS">Who the call level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">CALL_SMS</span></label><input type="text" id="f-CALL_SMS" data-key="CALL_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Only for a team whose call-level receivers differ from PAGE_SMS.</div><div class="err" id="err-CALL_SMS"></div></div><div class="field"><label for="f-TEXT_SMS">Who the text level texts (SMS numbers, same format; empty: PAGE_SMS)<span class="key">TEXT_SMS</span></label><input type="text" id="f-TEXT_SMS" data-key="TEXT_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="help">Optional. Empty here and in PAGE_SMS: the page-text group is not created and text-level alerts page as call.</div><div class="err" id="err-TEXT_SMS"></div></div><div class="field"><label for="f-BACKUP_SMS">Backup SMS numbers (paged by the escalation only)<span class="key">BACKUP_SMS</span></label><input type="text" id="f-BACKUP_SMS" data-key="BACKUP_SMS" value="" placeholder="" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_SMS"></div></div><div class="field"><label for="f-BACKUP_VOICE">Backup voice numbers<span class="key">BACKUP_VOICE</span></label><input type="text" id="f-BACKUP_VOICE" data-key="BACKUP_VOICE" value="" placeholder="empty: the same as BACKUP_SMS" spellcheck="false" data-contact="yes" autocomplete="off"><div class="err" id="err-BACKUP_VOICE"></div></div><div class="field"><label for="f-USE_TEAMS">Post alerts to Teams through a Logic App (needs a Teams Workflows webhook URL)<span class="key">USE_TEAMS</span></label><select id="f-USE_TEAMS" data-key="USE_TEAMS" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-USE_TEAMS"></div></div><div class="field"><label for="f-ESCALATION">Deploy the escalation Logic App (page the backup when nobody acknowledges)<span class="key">ESCALATION</span></label><select id="f-ESCALATION" data-key="ESCALATION" autocomplete="off"><option value="yes">yes</option><option value="no" selected>no</option></select><div class="err" id="err-ESCALATION"></div></div><div class="field"><label for="f-ESCALATION_WAIT_MINUTES">Minutes to wait for an acknowledgement<span class="key">ESCALATION_WAIT_MINUTES</span></label><input type="text" id="f-ESCALATION_WAIT_MINUTES" data-key="ESCALATION_WAIT_MINUTES" value="15" placeholder="15" spellcheck="false" autocomplete="off"><div class="err" id="err-ESCALATION_WAIT_MINUTES"></div></div></details>
-<div class="field secret"><strong>TEAMS_WEBHOOK_URL</strong> (<code>TEAMS_WEBHOOK_URL</code>) is a secret. This page has no field for it and setup.env never holds it. Set it in your own shell just before you run the step, without it landing in your shell history:<div class="cmdbox">read -rs TEAMS_WEBHOOK_URL &amp;&amp; export TEAMS_WEBHOOK_URL</div>A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.</div>
+<div class="field secret"><code>TEAMS_WEBHOOK_URL</code> is a secret. This page has no field for it and setup.env never holds it. Set it in your own shell just before you run the step, without it landing in your shell history:<div class="cmdbox">read -rs TEAMS_WEBHOOK_URL &amp;&amp; export TEAMS_WEBHOOK_URL</div>A bearer secret. Set it in your own shell with the command above, and unset TEAMS_WEBHOOK_URL afterwards. Never saved, never asked by the guide or the skill.</div>
   <div class="tabs" role="tablist" data-step="notify">
     <button type="button" role="tab" data-path="self" aria-controls="self-notify">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-notify">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-notify"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan notify</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh notify</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the action groups and Logic Apps. Each new e-mail receiver must enter Azure&#x27;s confirmation code within 30 minutes.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-notify" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup notify</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group; Owner on the subscription only with ESCALATION=yes. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="notify" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-notify" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan notify</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh notify</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Deploy the action groups and Logic Apps. Each new e-mail receiver must enter Azure&#x27;s confirmation code within 30 minutes.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-notify -f harness/azure/notify/notify.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-notify" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup notify</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the resource group; Owner on the subscription only with ESCALATION=yes. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="notify" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-24-step-notify-who-gets-alerts">Setup guide: 2.4 Step notify: who gets alerts</a></li><li><a href="#use-what-reaches-whom">How to use: What reaches whom</a></li><li><a href="#use-incident-and-page-response-what-to-do-when-paged">How to use: Incident and page response: what to do when paged</a></li><li><a href="#setup-64-rotate-the-on-call-person">Setup guide: 6.4 Rotate the on-call person</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="notify"> This step is done</label></div>
 </section>
 
@@ -572,8 +669,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-logs">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-logs">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-estate-logs"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-logs</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-logs</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Export the subscription Activity Log to the workspace (portal: Monitor &gt; Activity log &gt; Export Activity Logs).<div class="cmdbox" data-fill="az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep">az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep</div></li><li>Export the Entra audit log to the workspace (Entra admin center &gt; Monitoring &gt; Diagnostic settings; needs Security Administrator).</li><li>Keep AzureActivity as long as HARNESS_ACTIVITY_RETENTION_DAYS (never lower it: older rows are deleted).<div class="cmdbox" data-fill="az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;">az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-estate-logs" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-logs</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Monitoring Contributor or Owner on the subscription; Entra Security Administrator. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-logs" data-roles="[{&quot;role&quot;: &quot;Monitoring Contributor&quot;, &quot;scope&quot;: &quot;subscription&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-logs" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-logs</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-logs</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Export the subscription Activity Log to the workspace (portal: Monitor &gt; Activity log &gt; Export Activity Logs).<div class="cmdbox" data-fill="az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep">az deployment sub create -l &lt;LOCATION&gt; -f harness/azure/estate/activity-log.bicep</div></li><li>Export the Entra audit log to the workspace (Entra admin center &gt; Monitoring &gt; Diagnostic settings; needs Security Administrator).</li><li>Keep AzureActivity as long as HARNESS_ACTIVITY_RETENTION_DAYS (never lower it: older rows are deleted).<div class="cmdbox" data-fill="az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;">az monitor log-analytics workspace table update -g &lt;RESOURCE_GROUP&gt; --workspace-name &lt;WORKSPACE_NAME&gt; -n AzureActivity --retention-time &lt;HARNESS_ACTIVITY_RETENTION_DAYS&gt;</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-logs" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-logs</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Monitoring Contributor or Owner on the subscription; Entra Security Administrator. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-logs" data-roles="[{&quot;role&quot;: &quot;Monitoring Contributor&quot;, &quot;scope&quot;: &quot;subscription&quot;}, {&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-25-step-estate-logs-azure-and-entra-logs-into-the-workspace">Setup guide: 2.5 Step estate-logs: Azure and Entra logs into the workspace</a></li><li><a href="#use-22-logs-and-retention">How to use: 22. Logs and retention</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-logs"> This step is done</label></div>
 </section>
 
@@ -588,8 +686,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-github-alerts">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-github-alerts">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-github-alerts"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the harness alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-github-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-github-alerts" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Deploy the harness alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-alerts -f harness/azure/github/alerts.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-github-alerts" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-26-step-github-alerts-harness-alert-rules">Setup guide: 2.6 Step github-alerts: harness alert rules</a></li><li><a href="#use-azure-alert-rules-reference">How to use: Azure alert rules reference</a></li><li><a href="#use-alert-routes-reference">How to use: Alert routes reference</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="github-alerts"> This step is done</label></div>
 </section>
 
@@ -604,8 +703,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-github-dashboards">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-github-dashboards">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-github-dashboards"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-dashboards</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-dashboards</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=&lt;workspace&gt;">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=&lt;workspace&gt;</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-github-dashboards" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-dashboards</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Microsoft.Dashboard registered. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-dashboards" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-github-dashboards" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan github-dashboards</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh github-dashboards</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Register Microsoft.Dashboard once if it is not registered. The dashboards have no one-line deployment by hand: the template takes the three definitions that harness/azure/lib/dashboard_definition.py builds (the commands are in the header of harness/azure/github/dashboards.bicep). Run the step, or import the JSON files in the portal (SETUP-GUIDE 3.1, Import by hand instead).<div class="cmdbox" data-fill="az provider register --namespace Microsoft.Dashboard --wait">az provider register --namespace Microsoft.Dashboard --wait</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-github-dashboards" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup github-dashboards</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Microsoft.Dashboard registered. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="github-dashboards" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-27-step-github-dashboards-the-github-dashboards">Setup guide: 2.7 Step github-dashboards: the GitHub dashboards</a></li><li><a href="#use-6-dashboards">How to use: 6. Dashboards</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="github-dashboards"> This step is done</label></div>
 </section>
 
@@ -620,8 +720,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-alerts">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-alerts">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-estate-alerts"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the starter alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-estate-alerts" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Reader on the subscription (W-4c, an Activity Log alert at subscription scope). Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Reader&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-alerts" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-alerts</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-alerts</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Deploy the starter alert rules.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-alerts -f harness/azure/estate/alerts.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-alerts" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-alerts</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group; Reader on the subscription (W-4c, an Activity Log alert at subscription scope). Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-alerts" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}, {&quot;role&quot;: &quot;Reader&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-28-step-estate-alerts-azure-and-entra-alert-rules-starter-kit">Setup guide: 2.8 Step estate-alerts: Azure and Entra alert rules (starter kit)</a></li><li><a href="#use-alert-routes-reference">How to use: Alert routes reference</a></li><li><a href="#use-azure-alert-rules-reference">How to use: Azure alert rules reference</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-alerts"> This step is done</label></div>
 </section>
 
@@ -636,8 +737,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-dashboard">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-dashboard">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-estate-dashboard"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-dashboard</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-dashboard</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the Azure and Entra dashboard.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-estate-dashboard" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-dashboard</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-dashboard" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-dashboard" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-dashboard</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-dashboard</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Deploy the Azure and Entra dashboard.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-dashboard -f harness/azure/estate/dashboard.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-dashboard" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-dashboard</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-dashboard" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-29-step-estate-dashboard-the-azure-and-entra-dashboard">Setup guide: 2.9 Step estate-dashboard: the Azure and Entra dashboard</a></li><li><a href="#use-6-dashboards">How to use: 6. Dashboards</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-dashboard"> This step is done</label></div>
 </section>
 
@@ -652,8 +754,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-estate-vpn">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-estate-vpn">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-estate-vpn"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-vpn</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-vpn</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Deploy the VPN rules for the source in VPN_LOG_SOURCE (harness/azure/estate/VPN.md).<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep</div></li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-estate-vpn" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-vpn</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-vpn" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-estate-vpn" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan estate-vpn</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh estate-vpn</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Deploy the VPN rules for the source in VPN_LOG_SOURCE (harness/azure/estate/VPN.md).<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-estate-vpn -f harness/azure/estate/vpn.bicep</div></li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-estate-vpn" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup estate-vpn</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Contributor on the resource group. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="estate-vpn" data-roles="[{&quot;role&quot;: &quot;Contributor&quot;, &quot;scope&quot;: &quot;group&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-210-step-estate-vpn-optional-vpn-sign-in-alerts">Setup guide: 2.10 Step estate-vpn (optional): VPN sign-in alerts</a></li><li><a href="#use-13-fortigate">How to use: 13. FortiGate</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="estate-vpn"> This step is done</label></div>
 </section>
 
@@ -668,8 +771,9 @@ harness/azure/setup.sh doctor</div>
     <button type="button" role="tab" data-path="self" aria-controls="self-core-reader">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-core-reader">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-core-reader"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core-reader</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core-reader</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh core-reader</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">What setup.sh does for this step, one action at a time. Names in angle brackets are filled in from your answers where the page knows them; setup.sh also checks, tags and records what it creates, so prefer it when you can.</p><ol class="plain"><li>Create the read-only identity, its federated credential for ESTATE_REPO&#x27;s estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep</div></li><li>A Global Administrator elevates access, grants the reader Reader at /providers/Microsoft.aadiam (its object id is shown by harness/azure/setup.sh status), then removes the elevation. Without it EST-08 reports its Entra half as not configured.<div class="cmdbox" data-fill="az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam">az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam</div></li><li>Set the secret ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate of ESTATE_REPO (a GitHub token; setup never handles secrets).</li></ol></div>
-  <div class="tabpanel" role="tabpanel" id="claude-core-reader" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core-reader</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the subscription (role assignments); Global Administrator once, for the Entra read. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core-reader" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="tabpanel" role="tabpanel" id="self-core-reader" data-print-label="I do it myself"><p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved (see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply changes Azure.</p><div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan core-reader</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh core-reader</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh core-reader</div><h3>Or by hand, without setup.sh (portal or az)</h3><p class="note">An outline of what setup.sh does, for people who must use the portal or their own pipeline. The commands are starting points, not a full run: parameters, tags and records are left out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your answers where the page knows them. Prefer setup.sh.</p><ol class="plain"><li>Create the read-only identity, its federated credential for ESTATE_REPO&#x27;s estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.<div class="cmdbox" data-fill="az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep">az deployment group create -g &lt;RESOURCE_GROUP&gt; -n harness-core-reader -f harness/azure/core/estate-reader.bicep</div></li><li>A Global Administrator elevates access, grants the reader Reader at /providers/Microsoft.aadiam (its object id is shown by harness/azure/setup.sh status), then removes the elevation. Without it EST-08 reports its Entra half as not configured.<div class="cmdbox" data-fill="az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam">az role assignment create --assignee-object-id &lt;estate reader object id&gt; --assignee-principal-type ServicePrincipal --role Reader --scope /providers/Microsoft.aadiam</div></li><li>Set the secret ESTATE_DEPLOYMENTS_TOKEN on environment harness-estate of ESTATE_REPO (a GitHub token; setup never handles secrets).</li></ol></div>
+  <div class="tabpanel" role="tabpanel" id="claude-core-reader" data-print-label="Let Claude do it" hidden><p>In Claude Code, at the root of this repo, type:</p><div class="cmdbox">/harness-setup core-reader</div><ul class="plain"><li>Claude explains this step in plain words, then shows the read-only plan.</li><li>It changes nothing until you answer yes in the chat, for this step only.</li><li>It stops if the plan says REFUSED, and this page shows each action as it happens.</li></ul><p><strong>Access to grant:</strong> Claude runs the commands as you, with your own sign-in. Your account needs: Owner on the subscription (role assignments); Global Administrator once, for the Entra read. Claude Code asks before each command; allow them one at a time, do not add a permanent rule.</p><p><strong>Afterwards:</strong> if a role was granted to you only for this setup, the admin removes it:</p><div class="cmdbox" data-remove-for="core-reader" data-roles="[{&quot;role&quot;: &quot;Owner&quot;, &quot;scope&quot;: &quot;subscription&quot;}]"></div></div>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-212-step-core-reader-optional-read-only-identity-for-the-estate-jobs">Setup guide: 2.12 Step core-reader (optional): read-only identity for the estate jobs</a></li><li><a href="#use-15-identities-and-permissions">How to use: 15. Identities and permissions</a></li></ul></div>
   <div class="row"><label class="check"><input type="checkbox" data-done="core-reader"> This step is done</label></div>
 </section>
 
@@ -695,19 +799,8 @@ az role assignment delete --assignee &lt;object id of the Global Administrator&g
 
 <section class="card" id="finish">
   <h2><span class="num">&#10003;</span> Finish and tidy up</h2>
-  <h3>1. Save your answers as setup.env</h3>
-  <p>The file holds your settings and contact details (no passwords). Save it as <code>harness/azure/setup.env</code>;
-  git ignores that file. Claude reads it from there when you ask it to set things up.</p>
-  <div class="row">
-    <button class="primary" type="button" id="env-download">Download setup.env</button>
-    <button class="secondary" type="button" id="env-copy">Copy setup.env</button>
-    <label class="check"><input type="checkbox" id="remember-contacts"> Remember my contact details in this browser</label>
-  </div>
-  <div class="errors" id="env-errors"></div>
-  <div class="cmdbox"><span class="label">Then, in the repo (the download lands in your Downloads folder)</span>mv ~/Downloads/setup.env harness/azure/setup.env
-chmod 600 harness/azure/setup.env
-harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
-  <details class="more"><summary>Show the setup.env text</summary><pre class="cmdbox" id="env-preview"></pre></details>
+  <p class="note">Changed an answer on the way? <a href="#answers-file">Download setup.env again</a>, and keep a copy
+  where the team can get it (<a href="#use-keep-setup-env">keep this file</a>).</p>
 
   <div id="targets-block">
   <h3>FortiGate settings for the harness repo</h3>
@@ -737,6 +830,54 @@ harness/azure/setup.sh plan all --config harness/azure/setup.env</div>
   </ul>
   <h3>Claude's log</h3>
   <div class="log" id="live-log">No progress from Claude yet. When you use Claude, this page shows each action here.</div>
+</section>
+
+<section class="card" id="step-upgrade">
+  <h2><span class="num">&#8635;</span> Upgrade <span class="badge">after the install</span></h2>
+  <p class="lead">Redeploys the GitHub part; core or notify too when their revision rose.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>upgrade</code></dd><dt>Rights needed</dt><dd>Contributor on the resource group; Owner on the resource group when the release changed core or notify</dd><dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install (<a href="#use-keep-setup-env">keep this file</a>)</dd></dl>
+  <div class="warnbox" data-pages="upgrade"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it.</div>
+  <h3>I do it myself</h3>
+  <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
+  <div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan upgrade</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh upgrade</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div>
+  <h3>Let Claude do it</h3>
+  <p>In Claude Code, at the root of this repo, type:</p>
+  <div class="cmdbox">/harness-setup upgrade</div>
+  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.
+  For a teardown you type the resource group name in the chat yourself.</p>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-215-upgrade-the-harness-in-azure">Setup guide: 2.15 Upgrade the harness in Azure</a></li><li><a href="#use-11-how-the-harness-updates">How to use: 11. How the harness updates</a></li></ul></div>
+</section>
+
+<section class="card" id="step-add-repo">
+  <h2><span class="num">&#8635;</span> Connect one more repo <span class="badge">after the install</span></h2>
+  <p class="lead">Federated credential, GitHub environment and variables for one more repo, then github-alerts.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>add-repo</code></dd><dt>Rights needed</dt><dd>Owner on the resource group; GitHub repo admin of the new repo</dd><dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install (<a href="#use-keep-setup-env">keep this file</a>)</dd></dl>
+  <div class="warnbox" data-pages="add-repo"><strong>Pages the on-call person.</strong> Pages the on-call owner once through W-4: a new federated credential (and the github-alerts rule writes) are operations W-4 watches. Tell the on-call person first.</div>
+  <h3>I do it myself</h3>
+  <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
+  <div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan add-repo OWNER/REPO</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh add-repo OWNER/REPO</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div>
+  <h3>Let Claude do it</h3>
+  <p>In Claude Code, at the root of this repo, type:</p>
+  <div class="cmdbox">/harness-setup add-repo OWNER/REPO</div>
+  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.
+  For a teardown you type the resource group name in the chat yourself.</p>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-217-connect-one-more-repo">Setup guide: 2.17 Connect one more repo</a></li><li><a href="#use-19-onboarding-a-new-product-repo">How to use: 19. Onboarding a new product repo</a></li></ul></div>
+</section>
+
+<section class="card" id="step-teardown">
+  <h2><span class="num">&#8635;</span> Remove <span class="badge">after the install</span></h2>
+  <p class="lead">teardown github | harness | all: removes one part by its tags and exact names; bare teardown deletes nothing.</p>
+  <dl class="meta"><dt>Command</dt><dd><code>teardown</code></dd><dt>Rights needed</dt><dd>Owner on the resource group (role assignments, identities); Owner on the subscription for teardown all (subscription-scope role assignments, the Activity Log export); Entra Security Administrator for teardown all when the Entra export was created; GitHub repo admin of the connected repos (their variables)</dd><dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install (<a href="#use-keep-setup-env">keep this file</a>)</dd><dt>Good to know</dt><dd>A Global Administrator removes the estate reader&#x27;s Reader role at /providers/Microsoft.aadiam by hand (the command is printed).</dd></dl>
+  <div class="warnbox" data-pages="teardown"><strong>Pages the on-call person.</strong> Deletes resources (asks for the resource group name). Deleting alert rules and action groups is an operation W-4 watches: if W-4 is not removed in the same run, it pages once.</div>
+  <h3>I do it myself</h3>
+  <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
+  <div class="cmdbox"><span class="label">1. See what it would do (read only)</span>harness/azure/setup.sh plan teardown github|harness|all</div><div class="cmdbox"><span class="label">2. Apply</span>harness/azure/setup.sh teardown github|harness|all</div><div class="cmdbox"><span class="label">3. Check</span>harness/azure/setup.sh status</div>
+  <h3>Let Claude do it</h3>
+  <p>In Claude Code, at the root of this repo, type:</p>
+  <div class="cmdbox">/harness-setup teardown github|harness|all</div>
+  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.
+  For a teardown you type the resource group name in the chat yourself.</p>
+  <div class="see"><strong>Read more:</strong><ul class="plain"><li><a href="#setup-219-remove-a-part">Setup guide: 2.19 Remove a part</a></li><li><a href="#use-21-offboarding-and-teardown">How to use: 21. Offboarding and teardown</a></li></ul></div>
 </section>
 
 <section class="card doc" id="setup-top"><h2 class="doctitle">Security harness: setup guide</h2><p>The setup half of the <strong>Setup and usage guide</strong>; how to use the harness day to day is in <a href="#use-top">USING.md</a>. Both, with every check, are on one local page, <code>harness/setup-guide/index.html</code> (open it from disk), and in Claude Code as <code>/harness-setup</code> (<a href="#use-9-recommended-setups">section 9 of USING.md</a> helps you choose how much to set up).</p><p><strong>The order for a first install:</strong> part 0 (people, plans, tools), part 1 (GitHub, per product repo), part 2 (Azure), part 5 (fire drill), then the <a href="#use-28-hand-over-checklist">hand-over checklist</a>.</p><p>For a .NET developer who is not a security specialist. Follow the parts in order. Each step says <strong>where</strong> you do it, <strong>who</strong> can do it, <strong>what</strong> to type or set, and <strong>how to check</strong> it worked.</p><p>Anything marked <strong>VERIFY</strong> has not been proven end to end. It was built and checked locally (lint, unit tests, scanners on copies of the sample app), but not run against a real GitHub repository, Azure tenant, Teams channel or phone. Run the fire drill in part 5 to prove it.</p><p>Examples use the harness repository <code>OWNER/dotnet-security-harness</code> and a product repository <code>OWNER/APP</code>. Replace them with yours.</p><p>---</p></section>
@@ -895,11 +1036,11 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
         },
         {
           "text": "Create the identity GitHub signs in with and its federated credential for the repo's harness-main environment.",
-          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github"
+          "az": "az identity create -g <RESOURCE_GROUP> -n id-<stem>-github && harness/github/repo-baseline/repo-baseline oidc --repo <GITHUB_REPO> --environment harness-main --subject-only && az identity federated-credential create -g <RESOURCE_GROUP> --identity-name id-<stem>-github -n github-<repo> --issuer https://token.actions.githubusercontent.com --subject <subject printed by the command before> --audiences api://AzureADTokenExchange"
         },
         {
-          "text": "Deploy the results table and data collection rule.",
-          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @core/results.parameters.json"
+          "text": "Deploy the results table and data collection rule (copy harness/azure/core/results.parameters.example.json to harness/azure/core/results.parameters.json and fill it in first).",
+          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @harness/azure/core/results.parameters.json"
         },
         {
           "text": "Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
@@ -1084,8 +1225,8 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       },
       "by_hand": [
         {
-          "text": "Register Microsoft.Dashboard once if it is not registered, then deploy the three dashboards.",
-          "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>"
+          "text": "Register Microsoft.Dashboard once if it is not registered. The dashboards have no one-line deployment by hand: the template takes the three definitions that harness/azure/lib/dashboard_definition.py builds (the commands are in the header of harness/azure/github/dashboards.bicep). Run the step, or import the JSON files in the portal (SETUP-GUIDE 3.1, Import by hand instead).",
+          "az": "az provider register --namespace Microsoft.Dashboard --wait"
         }
       ],
       "side_effects": [],
@@ -1279,9 +1420,12 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       "kind": "command",
       "optional": false,
       "title": "Upgrade",
-      "what": "Redeploys the GitHub part; env or notify too when their revision rose.",
+      "what": "Redeploys the GitHub part; core or notify too when their revision rose.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Contributor on the resource group",
+        "Owner on the resource group when the release changed core or notify"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -1293,7 +1437,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       },
       "by_hand": [],
       "side_effects": [
-        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; env and notify resources when their revision rose). Tell the on-call person before running it."
+        "Pages the on-call owner once through W-4 (monitoring changed): this step writes resources W-4 watches (the harness alert rules; core and notify resources when their revision rose). Tell the on-call person before running it."
       ],
       "pages_w4": true,
       "tools": [
@@ -1311,7 +1455,10 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       "title": "Connect one more repo",
       "what": "Federated credential, GitHub environment and variables for one more repo, then github-alerts.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Owner on the resource group",
+        "GitHub repo admin of the new repo"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -1341,7 +1488,12 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       "title": "Remove",
       "what": "teardown github | harness | all: removes one part by its tags and exact names; bare teardown deletes nothing.",
       "needs": [],
-      "roles": [],
+      "roles": [
+        "Owner on the resource group (role assignments, identities)",
+        "Owner on the subscription for teardown all (subscription-scope role assignments, the Activity Log export)",
+        "Entra Security Administrator for teardown all when the Entra export was created",
+        "GitHub repo admin of the connected repos (their variables)"
+      ],
       "deployment": "",
       "template_files": [],
       "revision": 1,
@@ -1779,7 +1931,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       "id": "EMAILS",
       "step": "notify",
       "ask": "always",
-      "question": "Alert e-mail addresses, comma separated (all three action groups)",
+      "question": "Alert e-mail addresses, comma separated (every action group)",
       "help": "Azure sends each NEW address a one-time confirmation code: enter it within 30 minutes or that address gets no alerts.",
       "pattern": "^$|^[^ ,@]+@[^ ,@]+(,[^ ,@]+@[^ ,@]+)*$",
       "check_on_load": false,
@@ -3410,7 +3562,7 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       "step": "notify",
       "ask": "never",
       "question": "",
-      "help": "A bearer secret: set it in your own shell (export TEAMS_WEBHOOK_URL=...). Never saved, never asked by the guide or the skill.",
+      "help": "A bearer secret. Set it in your own shell with the command above, and unset TEAMS_WEBHOOK_URL afterwards. Never saved, never asked by the guide or the skill.",
       "pattern": "",
       "check_on_load": false,
       "default": "",
@@ -3530,6 +3682,10 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
   var STORE = "harness-setup-guide-v1";
   var PROGRESS_FILE = "setup-progress.js";
   var POLL_MS = 2500;
+  /* After this many misses in a row (no setup-progress.js: Claude is not running), poll only every
+     SLOW_POLL_MS, and at once when the window gets focus again. */
+  var MISSES_BEFORE_SLOW = 3;
+  var SLOW_POLL_MS = 30000;
   var STATES = ["pending", "explaining", "waiting-for-yes", "running", "done", "failed", "skipped"];
   var STATE_TEXT = {
     "pending": "not started",
@@ -3872,8 +4028,11 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       var v = values();
       var env = buildEnv(data, v, "");
       document.getElementById("env-preview").textContent = env.text;
-      document.getElementById("env-errors").innerHTML = env.errors.length
-        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "";
+      var reach = (v.EMAILS || "") + (v.PAGE_SMS || "");
+      document.getElementById("env-errors").innerHTML = (env.errors.length
+        ? "Still to fix before setup can run without questions:<br>" + env.errors.map(esc).join("<br>") : "") +
+        (reach ? "" : (env.errors.length ? "<br>" : "") +
+          "Warning: EMAILS and PAGE_SMS are both empty, so alerts reach nobody. Fill in at least one.");
       Array.prototype.forEach.call(document.querySelectorAll("[data-when]"), function (el) {
         el.hidden = !whenMet(el.getAttribute("data-when"), v);
       });
@@ -4047,18 +4206,50 @@ PYTHONPATH=harness/lib .venv/bin/python -P -m harnesslib.releasecheck verify v3.
       refreshProgress();
     }
     var tag = null;
+    var misses = 0;
+    var lastPoll = 0;
     function poll() {
       if (tag) { tag.remove(); }
+      lastPoll = Date.now();
       window.HARNESS_PROGRESS = undefined;
       tag = document.createElement("script");
-      tag.src = PROGRESS_FILE + "?t=" + Date.now();
-      tag.onload = drawProgress;
-      tag.onerror = drawProgress;
+      tag.src = PROGRESS_FILE + "?t=" + lastPoll;
+      tag.onload = function () { misses = 0; drawProgress(); };
+      tag.onerror = function () { misses += 1; drawProgress(); };
       document.body.appendChild(tag);
     }
     if (location.protocol === "file:" || location.protocol === "http:" || location.protocol === "https:") {
       poll();
-      setInterval(function () { if (!document.hidden) { poll(); } }, POLL_MS);
+      setInterval(function () {
+        if (document.hidden) { return; }
+        if (misses >= MISSES_BEFORE_SLOW && Date.now() - lastPoll < SLOW_POLL_MS) { return; }
+        poll();
+      }, POLL_MS);
+      window.addEventListener("focus", function () { if (misses >= MISSES_BEFORE_SLOW) { poll(); } });
+    }
+
+    /* print: every <details> open, so nothing is left out on paper */
+    window.addEventListener("beforeprint", function () {
+      Array.prototype.forEach.call(document.querySelectorAll("details"), function (d) { d.open = true; });
+    });
+
+    /* contents filter: every word typed must be in the entry's text */
+    var nav = document.querySelector("nav.steps");
+    var filter = document.getElementById("nav-filter");
+    if (filter && nav) {
+      filter.addEventListener("input", function () {
+        var words = filter.value.toLowerCase().split(/\s+/).filter(function (w) { return w; });
+        nav.classList.toggle("filtering", words.length > 0);
+        Array.prototype.forEach.call(nav.querySelectorAll("li"), function (li) {
+          var text = li.textContent.toLowerCase();
+          li.classList.toggle("nomatch", words.length > 0 && !words.every(function (w) { return text.indexOf(w) >= 0; }));
+        });
+        Array.prototype.forEach.call(nav.querySelectorAll("h2.navgroup"), function (h) {
+          var list = h.nextElementSibling;
+          while (list && list.tagName !== "OL") { list = list.nextElementSibling; }
+          h.classList.toggle("nomatch", words.length > 0 && !!list && !list.querySelector("li:not(.nomatch)"));
+        });
+      });
     }
 
     /* current step in the nav */

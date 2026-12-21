@@ -152,8 +152,14 @@ def test_every_step_offers_both_paths():
         assert f'id="self-{s["id"]}"' in page and f'id="claude-{s["id"]}"' in page
         assert f"/harness-setup {s['id']}" in page
     for s in _data()["steps"]:
-        if s.get("kind") == "command":
+        if s.get("kind") == "command" and s["id"] not in build.DAY_TWO:
             assert f'id="step-{s["id"]}"' not in page, f'{s["id"]} is a command, not an install step'
+    # 3.4.0 G13 (guide review N8): the day-two commands that change Azure get a card of their own,
+    # with both paths, but no progress state (they are not install steps).
+    for cid in build.DAY_TWO:
+        card = page.split(f'id="step-{cid}"', 1)[1].split("</section>", 1)[0]
+        assert f"setup.sh plan {cid}" in card and f"/harness-setup {cid}" in card, cid
+        assert f'id="state-{cid}"' not in page, cid
 
 
 def test_role_removal_commands_name_real_azure_roles():

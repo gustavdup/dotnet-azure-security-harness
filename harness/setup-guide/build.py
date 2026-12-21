@@ -66,6 +66,29 @@ PAGES_TEXT = (
     "(action groups, alert rules, data collection rules, tables, Logic Apps or diagnostic settings) "
     "and sends the SMS or voice call. Tell them before you run it; the page is expected and needs no action."
 )
+# "Read more" links of each step card: its full section in the setup guide, then the usage topics.
+# test_guide_coverage.py checks that every step has both kinds and that every anchor exists.
+SEE = {
+    "core": ["setup-23-step-core-results-pipeline-and-github-connection", "use-15-identities-and-permissions",
+             "use-16-azure-resources"],
+    "notify": ["setup-24-step-notify-who-gets-alerts", "use-what-reaches-whom",
+               "use-incident-and-page-response-what-to-do-when-paged", "setup-64-rotate-the-on-call-person"],
+    "estate-logs": ["setup-25-step-estate-logs-azure-and-entra-logs-into-the-workspace", "use-22-logs-and-retention"],
+    "github-alerts": ["setup-26-step-github-alerts-harness-alert-rules", "use-azure-alert-rules-reference",
+                      "use-alert-routes-reference"],
+    "github-dashboards": ["setup-27-step-github-dashboards-the-github-dashboards", "use-6-dashboards"],
+    "estate-alerts": ["setup-28-step-estate-alerts-azure-and-entra-alert-rules-starter-kit", "use-alert-routes-reference",
+                      "use-azure-alert-rules-reference"],
+    "estate-dashboard": ["setup-29-step-estate-dashboard-the-azure-and-entra-dashboard", "use-6-dashboards"],
+    "estate-vpn": ["setup-210-step-estate-vpn-optional-vpn-sign-in-alerts", "use-13-fortigate"],
+    "core-reader": ["setup-212-step-core-reader-optional-read-only-identity-for-the-estate-jobs",
+                    "use-15-identities-and-permissions"],
+    "upgrade": ["setup-215-upgrade-the-harness-in-azure", "use-11-how-the-harness-updates"],
+    "add-repo": ["setup-217-connect-one-more-repo", "use-19-onboarding-a-new-product-repo"],
+    "teardown": ["setup-219-remove-a-part", "use-21-offboarding-and-teardown"],
+}
+# Commands with a card of their own under "After the install": they change Azure like a step.
+DAY_TWO = ("upgrade", "add-repo", "teardown")
 EMAIL_CONFIRM_TEXT = (
     "After this step, every newly added e-mail receiver gets a message from Microsoft with a one-time "
     "confirmation code. They must enter it within 30 minutes, or they get no alerts. Tell them before you apply."
@@ -172,9 +195,10 @@ def field_html(key: dict) -> str:
 
 def secret_html(key: dict) -> str:
     kid = key["id"]
+    name = key.get("question") or kid
+    label = f"<code>{esc(kid)}</code>" if name == kid else f"<strong>{esc(name)}</strong> (<code>{esc(kid)}</code>)"
     return (
-        f'<div class="field secret"><strong>{esc(key.get("question") or kid)}</strong> '
-        f'(<code>{esc(kid)}</code>) is a secret. This page has no field for it and setup.env never holds it. '
+        f'<div class="field secret">{label} is a secret. This page has no field for it and setup.env never holds it. '
         f'Set it in your own shell just before you run the step, without it landing in your shell history:'
         f'{cmdbox("read -rs " + kid + " && export " + kid)}{esc(key.get("help") or "")}</div>'
     )
@@ -263,7 +287,8 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
 
     self_parts = [
         '<p>Run these at the root of the harness repo, with <code>harness/azure/setup.env</code> saved '
-        '(see "Finish and tidy up"). The plan only reads; the apply changes Azure.</p>'
+        '(see <a href="#answers-file">Save your answers as setup.env</a>). The plan only reads; the apply '
+        'changes Azure.</p>'
     ]
     for kind, label in (("plan", "1. See what it would do (read only)"), ("apply", "2. Apply"), ("check", "3. Check")):
         if cmds.get(kind):
@@ -279,9 +304,10 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
             items.append(item + "</li>")
         self_parts.append(
             "<h3>Or by hand, without setup.sh (portal or az)</h3>"
-            "<p class=\"note\">What setup.sh does for this step, one action at a time. Names in angle brackets "
-            "are filled in from your answers where the page knows them; setup.sh also checks, tags and records "
-            "what it creates, so prefer it when you can.</p>"
+            "<p class=\"note\">An outline of what setup.sh does, for people who must use the portal or their own "
+            "pipeline. The commands are starting points, not a full run: parameters, tags and records are left "
+            "out, and setup.sh also checks what it creates. Names in angle brackets are filled in from your "
+            "answers where the page knows them. Prefer setup.sh.</p>"
             f'<ol class="plain">{"".join(items)}</ol>'
         )
     claude_parts = [
@@ -309,10 +335,73 @@ def step_html(step: dict, keys: list[dict], questions: list[dict], titles: dict[
     <button type="button" role="tab" data-path="self" aria-controls="self-{esc(sid)}">I do it myself</button>
     <button type="button" role="tab" data-path="claude" aria-controls="claude-{esc(sid)}">Let Claude do it</button>
   </div>
-  <div class="tabpanel" role="tabpanel" id="self-{esc(sid)}">{"".join(self_parts)}</div>
-  <div class="tabpanel" role="tabpanel" id="claude-{esc(sid)}" hidden>{"".join(claude_parts)}</div>
+  <div class="tabpanel" role="tabpanel" id="self-{esc(sid)}" data-print-label="I do it myself">{"".join(self_parts)}</div>
+  <div class="tabpanel" role="tabpanel" id="claude-{esc(sid)}" data-print-label="Let Claude do it" hidden>{"".join(claude_parts)}</div>
+  {see_html(sid)}
   <div class="row"><label class="check"><input type="checkbox" data-done="{esc(sid)}"> This step is done</label></div>
 </section>"""
+
+
+def see_html(sid: str) -> str:
+    links = SEE.get(sid) or []
+    if not links:
+        return ""
+    names = {"setup": "Setup guide", "use": "How to use"}
+    items = "".join(
+        f'<li><a href="#{esc(a)}">{esc(names[a.split("-", 1)[0]])}: {esc(_anchor_title(a))}</a></li>' for a in links)
+    return f'<div class="see"><strong>Read more:</strong><ul class="plain">{items}</ul></div>'
+
+
+_TITLES: dict[str, str] = {}
+
+
+def _anchor_title(anchor: str) -> str:
+    """The heading text of a page anchor (filled by docs_html), else the anchor itself."""
+    return _TITLES.get(anchor, anchor.split("-", 1)[1].replace("-", " "))
+
+
+def command_html(cmd: dict) -> str:
+    """A day-two command (upgrade, add-repo, teardown) as a card: what, rights, the page, the commands,
+    and the line for Claude Code. It has no settings: it reads setup.env."""
+    sid = cmd["id"]
+    cmds = cmd.get("commands") or {}
+    roles = cmd.get("roles") or []
+    side = [x for x in cmd.get("side_effects") or [] if "W-4" not in x]
+    paging = [x for x in cmd.get("side_effects") or [] if "W-4" in x]
+    meta = [f"<dt>Command</dt><dd><code>{esc(sid)}</code></dd>",
+            "<dt>Rights needed</dt><dd>" + (esc("; ".join(role_text(r) for r in roles)) if roles else "none beyond your sign-in") + "</dd>",
+            "<dt>Reads</dt><dd><code>harness/azure/setup.env</code> of the install "
+            '(<a href="#use-keep-setup-env">keep this file</a>)</dd>']
+    if side:
+        meta.append("<dt>Good to know</dt><dd>" + "<br>".join(esc(x) for x in side) + "</dd>")
+    warn = ""
+    if cmd.get("pages_w4"):
+        warn = (f'<div class="warnbox" data-pages="{esc(sid)}"><strong>Pages the on-call person.</strong> '
+                f'{esc(" ".join(paging) or PAGES_TEXT)}</div>')
+    boxes = "".join(cmdbox(cmds[k], label) for k, label in (
+        ("plan", "1. See what it would do (read only)"), ("apply", "2. Apply"), ("check", "3. Check")) if cmds.get(k))
+    arg = {"add-repo": " OWNER/REPO", "teardown": " github|harness|all"}.get(sid, "")
+    return f"""<section class="card" id="step-{esc(sid)}">
+  <h2><span class="num">&#8635;</span> {esc(cmd.get("title") or sid)} <span class="badge">after the install</span></h2>
+  <p class="lead">{esc(cmd.get("what"))}</p>
+  <dl class="meta">{"".join(meta)}</dl>
+  {warn}
+  <h3>I do it myself</h3>
+  <p>At the root of the harness repo, with the install's <code>harness/azure/setup.env</code> in place:</p>
+  {boxes}
+  <h3>Let Claude do it</h3>
+  <p>In Claude Code, at the root of this repo, type:</p>
+  {cmdbox(SKILL_COMMAND + " " + sid + arg)}
+  <p class="note">Claude explains it, shows the plan and asks for your yes before it changes anything.
+  For a teardown you type the resource group name in the chat yourself.</p>
+  {see_html(sid)}
+</section>"""
+
+
+def day_two_nav(cmds: list[dict]) -> str:
+    return "\n".join(
+        f'    <li><a href="#step-{esc(c["id"])}" data-nav="step-{esc(c["id"])}"><span class="dot">&#8635;</span>'
+        f'{esc(c.get("title") or c["id"])}</a></li>' for c in cmds)
 
 
 def nav_html(steps: list[dict]) -> str:
@@ -583,6 +672,11 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
 
 def docs_html(doc_list: tuple = DOCS) -> dict[str, str]:
     docs = {p.resolve(): Doc(prefix, p, label) for prefix, p, label in doc_list}
+    for d in docs.values():
+        for line in d.text.splitlines():
+            m = HEADING_RX.match(line)
+            if m:
+                _TITLES.setdefault(f"{d.prefix}-{slug(m.group(2))}", re.sub(r"`", "", m.group(2)))
     out = {}
     for doc in docs.values():
         body, nav = render_doc(doc, docs)
@@ -610,6 +704,7 @@ def render(questions_path: Path = QUESTIONS) -> str:
     keys = data.get("keys") or []
     questions = data.get("questions") or []
     titles = {s["id"]: s.get("title") or s["id"] for s in steps}
+    day_two = [c for i in DAY_TWO for c in data.get("steps") or [] if c.get("id") == i]
     js = (HERE / "guide.js").read_text(encoding="utf-8")
     css = (HERE / "guide.css").read_text(encoding="utf-8")
     csp = (
@@ -626,7 +721,7 @@ def render(questions_path: Path = QUESTIONS) -> str:
     # The JSON is inlined as it is in the file; only "</" is escaped so it cannot close the tag.
     data_json = raw.strip().replace("</", "<\\/")
     page = (HERE / "template.html").read_text(encoding="utf-8")
-    rendered = docs_html()
+    rendered = docs_html()  # first: it fills _TITLES for the steps' "Read more" links
     for name, value in (
         ("USE_NAV", rendered["use_nav"]),
         ("USE_HTML", rendered["use"]),
@@ -643,6 +738,8 @@ def render(questions_path: Path = QUESTIONS) -> str:
         ("COMMON_HTML", common),
         ("QUESTIONS_HTML", general_q),
         ("STEPS_HTML", "\n\n".join(step_html(s, keys, questions, titles) for s in steps)),
+        ("DAY_TWO_NAV", day_two_nav(day_two)),
+        ("DAY_TWO_HTML", "\n\n".join(command_html(c) for c in day_two)),
         ("DATA_JSON", data_json),
     ):
         page = page.replace("{{" + name + "}}", value)
