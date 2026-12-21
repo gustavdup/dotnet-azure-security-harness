@@ -218,7 +218,7 @@ ul.plain li { margin: 3px 0; }
 .log { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); max-height: 160px; overflow-y: auto; }
 /* Phone and narrow window: one column that never grows past the screen (a wide table or a long
    command scrolls or wraps inside its card), and a contents list that takes at most half the screen. */
-@media (max-width: 860px) {
+@media screen and (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   nav.steps { position: static; height: auto; max-height: 45vh; padding: 16px; border-right: none; border-bottom: 1px solid var(--line); }
   main { padding: 16px; min-width: 0; max-width: 100%; }
@@ -226,9 +226,10 @@ ul.plain li { margin: 3px 0; }
   section.card { padding: 16px; }
   .meta { grid-template-columns: minmax(0, 1fr); }
   .meta dt { margin-top: 6px; }
-  code { overflow-wrap: anywhere; }
+  main p, main li, main dd, code { overflow-wrap: anywhere; }
   .tablewrap code { overflow-wrap: normal; }  /* a table scrolls inside its card instead of breaking names */
-  .cmdbox { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 14px; padding-top: 34px; }
+  /* Commands keep their lines (aligned comments, safe to copy) and scroll inside the box. */
+  .cmdbox, main section.card.doc pre.cmdbox { white-space: pre; word-break: normal; overflow-x: auto; max-width: 100%; padding-right: 14px; padding-top: 34px; }
   .totop { right: 12px; bottom: 12px; }
 }
 /* Print: the whole guide in one column, both paths of every step with their label, every <details>
@@ -243,7 +244,9 @@ ul.plain li { margin: 3px 0; }
   section.card { break-inside: auto; border: none; border-radius: 0; padding: 0; margin: 0 0 18px; }
   h2, h3, h4 { break-after: avoid; }
   .tablewrap { overflow: visible; }
-  code { overflow-wrap: anywhere; }
+  .tablewrap table { width: 100%; }
+  code, .tablewrap td, .tablewrap th, .tablewrap code { overflow-wrap: anywhere; }
+  .cmdbox, main section.card.doc pre.cmdbox { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
   .cmdbox { background: #f3f4f6; color: #111; border: 1px solid #ccc; padding: 8px 10px; break-inside: avoid; }
   .cmdbox .label { color: #555; }
   a { color: inherit; }

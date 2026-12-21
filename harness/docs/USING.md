@@ -166,9 +166,10 @@ Fix them before then, or move the date in rollout.yml with a reviewed change (ro
 | PR-04 Secrets in code | A secret was found: generic-api-key | src/Api/appsettings.json:12 | Rotate it at the source today, remove it, read it from Key Vault |
 ```
 
-A draft pull request gets a **Draft verdict** instead, for example "Draft verdict: the quick checks
-passed. Mark the pull request ready for the full checks.", and the rows that did not run read
-"not run: draft".
+A draft pull request gets a **Draft verdict** instead, with a line such as "Draft: quick checks
+passed. The full security checks run when you mark this pull request ready for review (gh pr ready).
+Merging needs the full checks." (or "Draft: 2 problems found, see below. ..."), and the rows that
+did not run read "not run: draft".
 
 "Final verdict" reads the result files, not the job colours: a missing result, a skipped test or a
 crashed job fails it. Exit codes and every row type: [README, reading the verdict](../README.md#2-reading-the-verdict).
@@ -236,9 +237,11 @@ today. What you can do:
    safe API, a constant instead of a built string).
 2. **Before PR-02's `backlog_blocks_from` date only**: add the finding to the dated Semgrep baseline
    (`.harness/baselines/semgrep.baseline.json`, written with `python -m harnesslib semgrep-baseline
-   --merge`, [README, sizing the backlog](../README.md#sizing-the-backlog)) in a reviewed pull request.
-   It then warns as backlog instead of blocking. This only delays: on `backlog_blocks_from` the
-   baseline's findings block too, and the baseline expires at most 90 days ahead.
+   --merge`, [README, sizing the backlog](../README.md#sizing-the-backlog)). The gate reads the baseline
+   from the pull request's own tree, so the same pull request can carry it; the code owners of the
+   settings folder review it. The finding then warns as backlog instead of blocking. This only delays:
+   on `backlog_blocks_from` (2027-01-11 in the shipped `rollout.yml`) the baseline's findings block
+   too, and the baseline expires at most 90 days ahead.
 3. **Ask the harness owner** to change or drop the rule in the harness (a harness release). A product
    repo cannot switch off one community rule; its own rules in `.harness/semgrep-rules/` only add.
 
@@ -786,19 +789,28 @@ gitignored, so it exists only on the machine where setup was run. Keep a copy in
 manager or secret store (it holds phone numbers and e-mail addresses, no passwords), and name its
 keeper in the hand-over.
 
-**When it is lost**, no command rebuilds it, but most of it can be written again:
+**When it is lost**, no command rebuilds it (TODO row 60), but most of it can be written again:
 
 1. Copy `harness/azure/setup.env.example` to `harness/azure/setup.env` (mode 600) and set
-   `SUBSCRIPTION_ID` and `RESOURCE_GROUP` (and `WORKSPACE_MODE`, `WORKSPACE_ID` for an existing
-   workspace, `DASHBOARD_NAME` if it was changed). Every resource name is derived from the group, so
-   the default names come back by themselves.
-2. Run `harness/azure/setup.sh status` (read only). Every step you had installed must show as
-   installed; one that shows "not installed" used a name that was set by hand: find it in the portal
-   and put it in the file.
+   `SUBSCRIPTION_ID`, `RESOURCE_GROUP`, `GITHUB_REPO` (the first repo connected) and, for an existing
+   workspace, `WORKSPACE_MODE` and `WORKSPACE_ID`; `DASHBOARD_NAME` if it was changed. Every resource
+   name is derived from the group, and a name the file does not hold is derived again.
+2. Check the names: `harness/azure/setup.sh status` (read only) lists every resource in the group, and
+   `harness/azure/setup.sh plan core` prints the names it would use, each marked `setup.env` or `new`
+   (derived). A derived name that is not in the status list was set by hand at install: put the real
+   name from the status list in the file under the key the plan names (`WORKSPACE_NAME`,
+   `IDENTITY_NAME`, `DCR_NAME`, `AG_PAGE_NAME`, `AG_PAGE_TEXT_NAME`, `AG_BACKUP_NAME`, `AG_NOTIFY_NAME`,
+   `LOGIC_TEAMS_NAME`, `LOGIC_ESCALATION_NAME`).
 3. Write the contacts again (`PAGE_SMS`, `PAGE_VOICE`, `EMAILS` and the level and backup numbers) from
    the action groups in the portal (Monitor, Alerts, Action groups). Setup never prints them in full.
-4. Set the other answers you had changed from the default (escalation, Teams, FortiGate and VPN keys).
-5. Before any apply, run `setup.sh plan STEP` for the step and read it: a change you did not expect
+4. Set the other answers you had changed from the default (escalation, Teams, FortiGate and VPN keys,
+   `DAILY_WATCH_REPOS`).
+5. The export records are lost for good. `status` shows `estate-logs` as not installed until it runs
+   again: `setup.sh plan estate-logs`, then `estate-logs` finds the exports that exist and records
+   `ACTIVITY_LOG_SETTING`, `ENTRA_SETTING` and `ACTIVITY_LOG_IN_WORKSPACE` again. Do this before an
+   `upgrade` or `github-alerts`: rule W-4 is created from `ACTIVITY_LOG_IN_WORKSPACE`. The exports then
+   count as found, not created, so a later `teardown all` leaves them in place.
+6. Before any apply, run `setup.sh plan STEP` for the step and read it: a change you did not expect
    means a value is still wrong. **Never run `notify`, or an `upgrade` that redeploys notify, before the
    contacts are back**: it would replace the receivers with what the file says.
 

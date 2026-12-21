@@ -448,7 +448,7 @@ class Doc:
         counts: dict[str, int] = {}
         in_fence = False
         for line in self.text.splitlines():
-            if line.startswith("```"):
+            if line.lstrip().startswith("```"):
                 in_fence = not in_fence
                 continue
             a = ANCHOR_LINE_RX.match(line)
@@ -554,7 +554,8 @@ def _list(items: list[tuple[int, str, str]], doc: Doc, docs: dict[Path, Doc]) ->
         while stack and indent < stack[-1][0]:
             html_out.append(f"</li></{stack.pop()[1]}>")
         if not stack or indent > stack[-1][0]:
-            html_out.append(f'<{tag} class="plain">' if tag == "ul" else "<ol>")
+            start = int(mark[:-1]) if tag == "ol" else 1
+            html_out.append(f'<{tag} class="plain">' if tag == "ul" else (f'<ol start="{start}">' if start != 1 else "<ol>"))
             stack.append((indent, tag))
         else:
             html_out.append("</li>")
@@ -589,12 +590,15 @@ def render_doc(doc: Doc, docs: dict[Path, Doc]) -> tuple[str, list[tuple[str, st
     title = doc.label
     while i < len(lines):
         line = lines[i]
-        if line.startswith("```"):
+        if line.lstrip().startswith("```"):
+            # A fence, also one indented inside a list item: the list is closed before it, and the
+            # next item of a numbered list continues the numbering (<ol start>).
             flush()
+            indent = len(line) - len(line.lstrip())
             code = []
             i += 1
-            while i < len(lines) and not lines[i].startswith("```"):
-                code.append(lines[i])
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                code.append(lines[i][indent:] if lines[i][:indent].strip() == "" else lines[i].lstrip())
                 i += 1
             sections[-1].append(f'<pre class="cmdbox">{esc(chr(10).join(code))}</pre>')
             i += 1
