@@ -258,7 +258,7 @@ put() { eval "CFG_$1=\$2"; }
 save_config() { :; }
 S() { printf -- '--subscription 00000000-0000-0000-0000-000000000000'; }
 csv_json() { python3 -I -c 'import json,sys; print(json.dumps([x.strip() for x in sys.argv[1].split(",") if x.strip()]))' "$1"; }
-RG=rg-harness-test; WS=log-harness-test; STEM=harness-test
+RG=rg-harness; WS=log-harness-test; STEM=harness-test
 CFG_AG_NOTIFY_NAME=ag-harness-test-notify; CFG_AG_PAGE_NAME=ag-harness-test-page
 '''
 
@@ -386,7 +386,7 @@ def test_plan_uses_the_registry_refuse_when_there_is_one(tmp_path):
 
 
 def test_apply_associates_the_forwarder_once_and_removes_it_on_switch(tmp_path):
-    vm = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-net/providers/Microsoft.Compute/virtualMachines/fwd-1"
+    vm = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-harness/providers/Microsoft.Compute/virtualMachines/fwd-1"
     p, log = _run(tmp_path, {"VPN_LOG_SOURCE": "fortigate-syslog", "VPN_FORWARDER_MACHINE": vm}, "step_estate_vpn_apply")
     assert p.returncode == 0, p.stderr
     assert f"association create --subscription 00000000-0000-0000-0000-000000000000 --name harness-vpn-forwarder" in log.replace("  ", " ") \
@@ -397,7 +397,7 @@ def test_apply_associates_the_forwarder_once_and_removes_it_on_switch(tmp_path):
     p, log = _run(tmp_path, {"VPN_LOG_SOURCE": "none", "VPN_FORWARDER_ASSOCIATED": vm}, "step_estate_vpn_plan; step_estate_vpn_apply")
     assert p.returncode == 0, p.stderr
     assert "REMOVE          association harness-vpn-forwarder on fwd-1" in p.stdout
-    assert "az monitor data-collection rule delete -g rg-harness-test -n dcr-harness-test-vpn-forwarder" in p.stdout
+    assert "az monitor data-collection rule delete -g rg-harness -n dcr-harness-test-vpn-forwarder" in p.stdout
     assert "association delete" in log and f"--resource {vm}" in log
     assert "data-collection rule delete" not in log  # the rule itself is deleted by hand only
 
@@ -418,4 +418,4 @@ def test_vpn_md_explains_how_to_find_out_and_how_to_switch():
 def test_no_dashes_in_g8_files():
     for f in FILES:
         text = f.read_text()
-        assert "—" not in text and "–" not in text, f
+        assert "\u2014" not in text and "\u2013" not in text, f

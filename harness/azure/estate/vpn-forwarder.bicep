@@ -20,7 +20,7 @@ param workspaceName string
 
 param location string = resourceGroup().location
 
-@description('Stem of this install (resource group name without rg-).')
+@description('Stem of this install (the resource group name without its prefix).')
 param installStem string = 'harness'
 
 @description('Data collection rule name.')

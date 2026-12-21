@@ -101,7 +101,7 @@ param evaluationFrequencyMinutes int = 15
 
 // ---- names and tags -----------------------------------------------------------------------------
 
-@description('Stem of this install (resource group name without rg-), used in rule names.')
+@description('Stem of this install (the resource group name without its prefix), used in rule names.')
 param installStem string = 'harness'
 
 @description('Existing notify (e-mail) action group, deployed by the notify step.')
