@@ -385,3 +385,23 @@ def test_bicep_builds(name, tmp_path):
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr
     assert "Error" not in p.stderr
+
+
+def test_every_rule_carries_the_github_part_tags():
+    """G4 contract: Harness health lists fired alerts by the rule's harness-part tag (Resource Graph), so every rule
+    resource takes the tags parameter (required, no default), which setup fills with tags_json github."""
+    text = (AZURE / "github" / "alerts.bicep").read_text()
+    resources = re.findall(r"^resource \w+ 'Microsoft\.Insights/scheduledQueryRules@[^']+' = .*?^}", text, re.M | re.S)
+    assert resources
+    for r in resources:
+        assert re.search(r"^  tags: tags$", r, re.M), r[:80]
+    assert re.search(r"^param tags object$", text, re.M)
+
+
+def test_the_rules_deployment_gets_workload_and_part_tags(tmp_path):
+    sb = Sandbox(tmp_path, {"ACTIVITY_LOG_IN_WORKSPACE": "yes"})
+    p, calls = sb.run(["github-alerts"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    tags = params(calls, "harness-github-alerts")["tags"]
+    assert tags["workload"] == "security-harness" and tags["harness-part"] == "github" and tags["harness-install"] == STEM
+    assert all(r["tags"] == tags for r in sb.rules())
