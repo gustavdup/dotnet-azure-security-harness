@@ -1519,10 +1519,11 @@ A Git pre-commit hook that runs Gitleaks on the staged changes, with the same ru
 secret caught there never leaves the machine, so it never needs rotating. Since 3.4.0 it is part of
 every repo's onboarding: `repo-baseline init` writes it (SETUP-GUIDE 1.12; `--no-hooks` leaves it
 out), and `repo-baseline verify` shows whether `.githooks/pre-commit` is on the default branch
-(`local.githooks`, information only, never a failure). It never blocks anyone: the pull request
-gate stays the enforcement, the hook lets the commit through when Gitleaks is missing or fails (it
-prints how to install it), `--no-verify` skips it, and a clone with its own hook or
-`core.hooksPath` is left alone.
+(`local.githooks`, information only, never a failure). It blocks a commit only when Gitleaks finds a
+staged secret ("COMMIT BLOCKED"), and never for any other reason: it lets the commit through when
+Gitleaks is missing, too old or fails (it prints how to install it), `--no-verify` skips it (the pull
+request gate then fails instead), and a clone with its own hook or `core.hooksPath` is left alone. The
+pull request gate stays the enforcement.
 
 - **Install**: `repo-baseline init` runs this for you; on its own, from the release tree:
   ```sh

@@ -1214,11 +1214,11 @@ by people.
 | "Final verdict" fails with "missing result" | A job crashed or was skipped; open the run, read the first red job, re-run. [SETUP-GUIDE 7.7](SETUP-GUIDE.md#77-final-verdict-fails-with-missing-result) |
 | "Final verdict" stays "expected" | Only a pull request that is not a draft, into the default branch, reports it: mark the draft ready. Pull requests into other branches report "Branch verdict" or "Draft verdict" |
 | PR-01 fails with NU1004 or "lock file out of date" | `dotnet restore --force-evaluate`, commit the lock file ([7.9](SETUP-GUIDE.md#79-pr-01-fails-with-nu1004-or-lock-file-out-of-date)) |
-| PR-06 or PR-06-SEC ERROR `no_trx_files`, or `no_security_tests_found` | Name the security test project `*.SecurityTests` or add it to `security_test_projects` ([7.8](SETUP-GUIDE.md#7-troubleshooting)) |
+| PR-06 or PR-06-SEC ERROR `no_trx_files`, or `no_security_tests_found` | Name the security test project `*.SecurityTests` or add it to `security_test_projects` ([7.8](SETUP-GUIDE.md#78-pr-06-or-pr-06-sec-error-no_trx_files-or-pr-06-sec-fail-no_security_tests_found)) |
 | WF-01 `skip_ci_marker` | Remove the skip marker from the title, body or commit messages; push a commit |
 | ERROR from missing token permissions | Give `BASELINE_TOKEN` the read permissions in Appendix B ([7.3](SETUP-GUIDE.md#73-error-from-missing-token-permissions)) |
 | `AADSTS700213` or "No matching federated identity record found" | The repo is not connected or the subject changed: `setup.sh add-repo` ([7.1](SETUP-GUIDE.md#71-aadsts700213-or-no-matching-federated-identity-record-found)) |
-| Rows do not arrive in `HarnessResults_CL` | [7.2](SETUP-GUIDE.md#7-troubleshooting) |
+| Rows do not arrive in `HarnessResults_CL` | [7.2](SETUP-GUIDE.md#72-rows-do-not-arrive-in-harnessresults_cl) |
 | Scheduled workflows stopped running | A public repo with 60 days of no activity: re-enable them ([7.10](SETUP-GUIDE.md#710-scheduled-workflows-stopped-running)) |
 | W-3 fires for every deploy | Set `PIPELINE_CALLER_IDS` ([7.12](SETUP-GUIDE.md#712-rule-w-3-fires-for-every-pipeline-deploy)) |
 | Entra rules never fire | The Entra export is missing: `setup.sh estate-logs` ([7.11](SETUP-GUIDE.md#711-entra-rules-never-fire)) |

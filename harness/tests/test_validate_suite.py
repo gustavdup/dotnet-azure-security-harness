@@ -76,3 +76,16 @@ def test_docs_check_passes_on_this_tree():
     p = subprocess.run([sys.executable, str(VALIDATE / "docs_check.py"), "--root", str(ROOT), "--skip-names"],   # no names file in CI
                        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_docs_check_anchors_follow_github():
+    """GitHub keeps an underscore inside a word in a heading anchor and drops emphasis and code marks."""
+    spec = importlib.util.spec_from_file_location("docs_check", VALIDATE / "docs_check.py")
+    dc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dc)
+    assert dc.slug("7.2 Rows do not arrive in `HarnessResults_CL`") == "72-rows-do-not-arrive-in-harnessresults_cl"
+    assert dc.slug('7.8 PR-06 or PR-06-SEC ERROR "no_trx_files", or PR-06-SEC FAIL "no_security_tests_found"') == \
+        "78-pr-06-or-pr-06-sec-error-no_trx_files-or-pr-06-sec-fail-no_security_tests_found"
+    assert dc.slug("**Bold** and _emphasis_ and __strong__") == "bold-and-emphasis-and-strong"
+    assert dc.slug("See [the guide](x.md) (2.15)") == "see-the-guide-215"
+    assert dc.slug("A <sub>tag</sub> & more") == "a-tag--more"

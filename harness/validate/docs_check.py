@@ -34,8 +34,14 @@ SCOPE = (".github/", "harness/", "examples/", "README.md")
 
 
 def slug(text: str) -> str:
-    s = re.sub(r"[`*_]|<[^>]+>", "", text.strip().lower())
+    """GitHub's anchor for a heading: the rendered text in lower case, every character dropped except
+    letters, digits, "_", "-" and spaces, then each space a "-". Emphasis markers (`*`, and `_` that
+    opens or closes emphasis) and code backticks are not text; an "_" inside a word (`no_trx_files`,
+    `HarnessResults_CL`) is, and stays."""
+    s = re.sub(r"<[^>]+>", "", text.strip().lower())
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"[`*]", "", s)
+    s = re.sub(r"(?<!\w)_+|_+(?!\w)", "", s)
     s = re.sub(r"[^\w\- ]", "", s)
     return s.replace(" ", "-")
 

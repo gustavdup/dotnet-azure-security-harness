@@ -1217,9 +1217,13 @@ harness/azure/setup.sh github-dashboards
 
 ```sh
 az provider show --subscription $SUB -n Microsoft.Dashboard --query registrationState -o tsv   # Registered? else: az provider register ... --wait
-az deployment group create --subscription $SUB -g $RG -n harness-github-dashboards \
-  -f harness/azure/github/dashboards.bicep -p workspaceName=log-$STEM
 ```
+
+There is no one-line deployment by hand: `github/dashboards.bicep` takes the three dashboard
+definitions as parameters (`actionNeededJson`, `healthJson`, `prsActionsJson`), which the step builds
+with `harness/azure/lib/dashboard_definition.py` (Azure refuses a string longer than 131072 characters
+that a template function makes, so the markers are replaced before the deployment). Run the step, or
+import the dashboard JSON files by hand (3.1, "Import by hand instead").
 
 **Check:** the step prints the three portal links; portal > Monitor > **Dashboards with Grafana**
 lists `<DASHBOARD_NAME>-action-needed`, `-health` and `-prs-actions`.
@@ -1630,7 +1634,8 @@ python3 harness/azure/dashboards/build_dashboard.py --queries > /dev/null
 harness/azure/setup.sh github-dashboards --config harness/azure/setup.env --yes
 ```
 `github-dashboards` deploys the three GitHub dashboards and nothing else (no rule, action group or
-GitHub change). By hand: `az deployment group create --subscription $SUB -g $RG -n harness-github-dashboards -f harness/azure/github/dashboards.bicep -p workspaceName=<workspace>`.
+GitHub change). There is no one-line deployment by hand (the template takes the three definitions that
+`harness/azure/lib/dashboard_definition.py` builds, 2.7): use the step, or import by hand as below.
 
 **Import by hand instead** (another organisation, or no script), once per file:
 
