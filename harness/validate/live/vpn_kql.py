@@ -50,7 +50,7 @@ SETTINGS = {
     "travelHours": 4,
     "workStartHour": 7,
     "workEndHour": 19,
-    "utcOffsetHours": 0,
+    "utcOffsetMinutes": 0,
     "weekdaysOnly": True,
     "source": "fortigate-syslog",
 }
@@ -105,7 +105,7 @@ class Tree:
             "__TRAVELH__": str(s["travelHours"]),
             "__START__": str(s["workStartHour"]),
             "__END__": str(s["workEndHour"]),
-            "__OFFSET__": str(s["utcOffsetHours"]),
+            "__OFFSET__": str(s["utcOffsetMinutes"]),
             "__WEEKDAYS__": "true" if s["weekdaysOnly"] else "false",
             "__SILENTH__": "2" if s["source"] == "fortigate-syslog" else "48",
         }
@@ -199,16 +199,16 @@ def rule_plants():
          [sign("Admin@example.com", "198.51.100.60", us, 3)], True),
         ("C-V6 control: sign-in by another user", "v6-vpn-admin-user-signin",
          [sign("e@example.com", "198.51.100.60", us, 3)], False),
-        ("P-V6b FortiGate admin login from outside the allowed countries", "v6b-firewall-admin-login-abroad",
+        ("P-V6b FortiGate admin login from outside the allowed countries", "v6b-firewall-admin-login-outside-countries",
          [sign("fwadmin", "203.0.113.61", other, 3, service="firewall-admin")], True),
-        ("C-V6b control: FortiGate admin login from an allowed country", "v6b-firewall-admin-login-abroad",
+        ("C-V6b control: FortiGate admin login from an allowed country", "v6b-firewall-admin-login-outside-countries",
          [sign("fwadmin", "198.51.100.61", us, 3, service="firewall-admin")], False),
         ("P-V5 Entra sign-in from an unmanaged device", "v5-vpn-unmanaged-device",
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="unmanaged")], True),
         ("C-V5 control: compliant device", "v5-vpn-unmanaged-device",
          [sign("f@example.com", "198.51.100.70", us, 3, source="SigninLogs", trust="compliant")], False),
-        ("P-V0 forwarder: last row 3 hours ago", "v0-vpn-log-silent", [beat(180)], True),
-        ("C-V0 control: heartbeat 30 minutes ago", "v0-vpn-log-silent", [beat(30)], False),
+        ("P-V0 forwarder: last row 3 hours ago", "v0-vpn-source-silent", [beat(180)], True),
+        ("C-V0 control: heartbeat 30 minutes ago", "v0-vpn-source-silent", [beat(30)], False),
     ]
 
 

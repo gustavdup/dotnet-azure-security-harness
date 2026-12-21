@@ -54,10 +54,10 @@ param workStartHour int = 7
 @maxValue(24)
 param workEndHour int = 19
 
-@description('V-4: local time minus UTC in whole hours, for example 0 for UTC or -5.')
-@minValue(-12)
-@maxValue(14)
-param utcOffsetHours int = 0
+@description('V-4: local time minus UTC in minutes, for example 0 for UTC, 120 for UTC+02:00 or -300 for UTC-05:00.')
+@minValue(-720)
+@maxValue(840)
+param utcOffsetMinutes int = 0
 
 @description('V-4: true counts Saturday and Sunday as outside working hours.')
 param weekdaysOnly bool = true
@@ -139,7 +139,7 @@ var people = '("vpn", "entra")'
 
 var rules = [
   {
-    suffix: 'v0-vpn-log-silent'
+    suffix: 'v0-vpn-source-silent'
     item: 'V-0'
     display: 'VPN: no sign-in log rows for ${silentHours} hours, the log source may be broken (V-0)'
     severity: 2
@@ -238,7 +238,7 @@ union
 ''', '__PEOPLE__', people), '__FAILS__', string(failureThreshold)), '__SPRAY__', string(sprayUserThreshold)), '__FRESH__', fresh)
   }
   {
-    suffix: 'v4-vpn-out-of-hours'
+    suffix: 'v4-vpn-outside-work-hours'
     item: 'V-4'
     display: 'VPN: successful sign-in outside working hours (V-4)'
     severity: 3
@@ -251,11 +251,11 @@ union
 HarnessSignin()
 | where __FRESH__
 | where Service in __PEOPLE__ and Result == "success"
-| extend Local = TimeGenerated + __OFFSET__h
+| extend Local = TimeGenerated + __OFFSET__m
 | extend Hour = hourofday(Local), Day = toint(dayofweek(Local) / 1d)
 | where Hour < __START__ or Hour >= __END__ or (__WEEKDAYS__ and Day in (0, 6))
 | project TimeGenerated, Local, User, SrcIp, Country
-''', '__FRESH__', fresh), '__PEOPLE__', people), '__OFFSET__', string(utcOffsetHours)), '__START__', string(workStartHour)), '__END__', string(workEndHour)), '__WEEKDAYS__', weekdaysOnly ? 'true' : 'false')
+''', '__FRESH__', fresh), '__PEOPLE__', people), '__OFFSET__', string(utcOffsetMinutes)), '__START__', string(workStartHour)), '__END__', string(workEndHour)), '__WEEKDAYS__', weekdaysOnly ? 'true' : 'false')
   }
   {
     suffix: 'v5-vpn-unmanaged-device'
@@ -294,7 +294,7 @@ HarnessSignin()
 ''', '__FRESH__', fresh), '__PEOPLE__', people), '__ADMINS__', adminList)
   }
   {
-    suffix: 'v6b-firewall-admin-login-abroad'
+    suffix: 'v6b-firewall-admin-login-outside-countries'
     item: 'V-6b'
     display: 'VPN: FortiGate administrator login from outside the allowed countries (V-6b, page)'
     severity: 0
@@ -382,6 +382,8 @@ resource vpnRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = 
 }]
 
 output source string = source
+@description('The setup.env value this deployment matches: VPN_LOG_SOURCE fortigate-cef is source fortigate-syslog with the CommonSecurityLog table.')
+output logSource string = source == 'fortigate-syslog' && forwarderTable == 'CommonSecurityLog' ? 'fortigate-cef' : source
 output ruleNames array = [for r in rules: '${rulePrefix}-${r.suffix}']
 output forwarderDcrId string = forwarder.?outputs.dcrId ?? ''
 output enabledRules array = [for r in rules: r.enabled ? '${rulePrefix}-${r.suffix}' : '']

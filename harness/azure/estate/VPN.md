@@ -19,7 +19,8 @@ panel: you change one setting and run the step again.
 |---|---|---|
 | `none` (default) | nowhere yet. The function returns no rows; the rules are deployed but off | nothing |
 | `entra-signin` | Entra `SigninLogs`, filtered to the VPN's enterprise app | VPN users sign in through Entra (SAML) and the tenant has Entra ID P1 or P2 |
-| `fortigate-syslog` | the FortiGate's own logs, through a small Linux forwarder with Azure Monitor Agent | a Linux machine (Azure VM or Azure Arc server) the FortiGate can reach |
+| `fortigate-syslog` | the FortiGate's own logs (plain syslog, table `Syslog`), through a small Linux forwarder with Azure Monitor Agent | a Linux machine (Azure VM or Azure Arc server) the FortiGate can reach |
+| `fortigate-cef` | the same in CEF format, table `CommonSecurityLog` | as above, and Microsoft Sentinel already on the workspace (see "Which table") |
 
 Recommended: `entra-signin` when both of its needs are true (nothing to run), otherwise
 `fortigate-syslog`. The next two sections tell you how to find out.
@@ -66,14 +67,13 @@ Dashboard > Status, "System Information", Firmware; or `get system status` in th
 
 | Key | Default | What it does |
 |---|---|---|
-| `VPN_LOG_SOURCE` | `none` | `none`, `entra-signin` or `fortigate-syslog` |
+| `VPN_LOG_SOURCE` | `none` | `none`, `entra-signin`, `fortigate-syslog` or `fortigate-cef` |
 | `VPN_ENTRA_APP` | empty | entra-signin: the VPN enterprise app's display name. Empty: every Entra sign-in is watched (Service `entra`) |
-| `VPN_FORWARDER_TABLE` | `Syslog` | fortigate-syslog: `Syslog` (plain syslog). `CommonSecurityLog` (CEF) only when Microsoft Sentinel is already on the workspace (see "Which table") |
-| `VPN_FORWARDER_MACHINE` | empty | fortigate-syslog: resource id of the forwarder, `/subscriptions/.../providers/Microsoft.Compute/virtualMachines/NAME` or `.../Microsoft.HybridCompute/machines/NAME` |
+| `VPN_FORWARDER_MACHINE` | empty | fortigate-syslog or fortigate-cef: resource id of the forwarder, `/subscriptions/.../providers/Microsoft.Compute/virtualMachines/NAME` or `.../Microsoft.HybridCompute/machines/NAME` |
 | `VPN_ALLOWED_COUNTRIES` | empty | country names people work from, comma separated, as the function writes them (for example `United States,Canada`). Empty: V-1 and V-6b are off |
 | `VPN_ADMIN_USERS` | empty | user names whose every VPN sign-in sends an e-mail (V-6). Empty: V-6 is off |
 | `VPN_WORK_HOURS` | `07-19` | V-4 working hours, local time |
-| `VPN_UTC_OFFSET` | `0` | V-4: local time minus UTC, whole hours |
+| `VPN_UTC_OFFSET` | empty (UTC) | V-4: local time minus UTC, for example `+02:00` or `-05:00` |
 | `VPN_OPTIONAL_RULES` | empty | rules that are off by default: `out-of-hours` (V-4), `unmanaged-device` (V-5) |
 
 To see the country names in your own data once rows arrive:
@@ -88,15 +88,15 @@ E-mail goes to the notify group, page to the page group (with escalation, if it 
 
 | Id | Rule (`alert-<stem>-...`) | Default | When it fires | What to do |
 |---|---|---|---|---|
-| V-0 | `v0-vpn-log-silent` | on, e-mail | forwarder: no FortiGate row (the 5-minute heartbeat included) for 2 hours. Entra: no VPN sign-in for 48 hours | check the forwarder and the FortiGate's syslog setting. On Entra a long holiday fires it too (the most a log alert can look back is 2 days) |
+| V-0 | `v0-vpn-source-silent` | on, e-mail | forwarder: no FortiGate row (the 5-minute heartbeat included) for 2 hours. Entra: no VPN sign-in for 48 hours | check the forwarder and the FortiGate's syslog setting. On Entra a long holiday fires it too (the most a log alert can look back is 2 days) |
 | V-1 | `v1-vpn-country-not-allowed` | on when `VPN_ALLOWED_COUNTRIES` is set, e-mail | a successful sign-in from another country | ask the person. A travel day is fine; otherwise reset the password, revoke sessions |
 | V-2 | `v2-vpn-impossible-travel` | on, e-mail | one user signed in successfully from two countries within 4 hours | one of the two is probably not the person: treat as V-1 |
 | V-3 | `v3-vpn-repeated-failures` | on, e-mail | 10 failures for one user in 15 minutes, or 8 users failing from one address in 30 minutes (password spray) | block the address on the FortiGate if it is not yours; check the user's account is locked or protected |
 | V-3b | `v3b-vpn-success-after-failures` | on, page | a success for a user, or from an address, within the hour after such a burst | likely compromise: disable the account or end its VPN session, reset the password, look at what it did |
-| V-4 | `v4-vpn-out-of-hours` | off | a success outside `VPN_WORK_HOURS` (and at weekends) | noisy for a team that works late: turn on only if out-of-hours access is rare |
+| V-4 | `v4-vpn-outside-work-hours` | off | a success outside `VPN_WORK_HOURS` (and at weekends) | noisy for a team that works late: turn on only if out-of-hours access is rare |
 | V-5 | `v5-vpn-unmanaged-device` | off, Entra only | a success from a device Entra does not see as managed or compliant | with Entra ID P2, a Conditional Access sign-in risk policy does this better |
 | V-6 | `v6-vpn-admin-user-signin` | on when `VPN_ADMIN_USERS` is set, e-mail | any VPN sign-in by a listed user | confirm it was them |
-| V-6b | `v6b-firewall-admin-login-abroad` | on for the forwarder with allowed countries, page | a FortiGate administrator login from outside the allowed countries | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
+| V-6b | `v6b-firewall-admin-login-outside-countries` | on for the forwarder with allowed countries, page | a FortiGate administrator login from outside the allowed countries | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
 
 "New country for this user" and "new device for this user" need weeks of history, which a log
 alert cannot read (2 days at most): that is why V-1 uses an allowed list.
@@ -128,7 +128,7 @@ The parsers are a starting point. If your FortiOS version writes a field differe
 parser in `vpn-function.bicep` (or the saved search in the portal), never a rule. A source table
 that does not exist yet gives no rows rather than an error.
 
-## The forwarder (fortigate-syslog)
+## The forwarder (fortigate-syslog, fortigate-cef)
 
 1. A Linux machine the FortiGate can reach on UDP or TCP 514: a new Azure VM (size B1s is enough) or
    an existing server connected with Azure Arc. Its resource id goes in `VPN_FORWARDER_MACHINE`.
@@ -156,7 +156,7 @@ that does not exist yet gives no rows rather than an error.
    end
    ```
 
-   Use `set format cef` only with `VPN_FORWARDER_TABLE='CommonSecurityLog'`. Turning traffic logs off on the
+   Use `set format cef` only with `VPN_LOG_SOURCE='fortigate-cef'`. Turning traffic logs off on the
    FortiGate keeps the forwarder's own disk and network quiet; the data collection rule drops them
    anyway, so a mistake here costs nothing in Azure. Event logging must be on for VPN, user and
    system events (Log & Report > Log Settings, "Event Logging").
@@ -183,8 +183,8 @@ Prices are Azure list prices (VERIFY for your region and currency).
 |---|---|
 | Rules: 6 on at 15 minutes | USD 3.00 a month (USD 0.50 each); V-0 USD 0.50; rules that are off cost nothing |
 | `entra-signin` ingestion | 50 users, 30 sign-ins a day: about 75 MB a month, under USD 0.25. The export sends every Entra sign-in of the tenant, not only VPN ones: a larger tenant costs more |
-| `fortigate-syslog` machine | about USD 8 to 10 a month for a new B1s VM; nothing extra for a server you already run |
-| `fortigate-syslog` ingestion | about 1 MB a day, cents a month. Traffic logs would be gigabytes a day: the data collection rule drops them |
+| forwarder machine | about USD 8 to 10 a month for a new B1s VM; nothing extra for a server you already run |
+| forwarder ingestion | about 1 MB a day, cents a month. Traffic logs would be gigabytes a day: the data collection rule drops them |
 
 ## This step pages the on-call person
 
@@ -197,11 +197,11 @@ switch included. The plan says so before you apply. Tell the on-call person firs
 
 `CommonSecurityLog` (the CEF table) exists only in a workspace with Microsoft Sentinel on it;
 without Sentinel Azure refuses it (checked in 3.4.0 on a throwaway workspace). So the forwarder
-writes the `Syslog` table by default, and the FortiGate sends plain syslog (`set format default`).
+writes the `Syslog` table (`fortigate-syslog`), and the FortiGate sends plain syslog (`set format default`).
 If Sentinel is already on the harness workspace and you prefer CEF, set
-`VPN_FORWARDER_TABLE='CommonSecurityLog'`, `set format cef` on the FortiGate, and run `estate-vpn`
-again: the parser and the data collection rule both follow that one key, and `HarnessSignin()`
-hides which table is used, so no rule or panel changes. The plan refuses `CommonSecurityLog` when
+`VPN_LOG_SOURCE='fortigate-cef'`, `set format cef` on the FortiGate, and run `estate-vpn`
+again: the parser and the data collection rule both follow that one value, and `HarnessSignin()`
+hides which table is used, so no rule or panel changes. The plan refuses `fortigate-cef` when
 the workspace does not have it.
 
 ## Acceptance checklist (the team, once a source is on)
