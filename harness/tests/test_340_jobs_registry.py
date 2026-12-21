@@ -594,3 +594,25 @@ def test_est_azure_result_missing_has_a_fix_hint_for_each_azure_check():
     hints = yaml.safe_load((HARNESS / "config" / "fix-hints.yml").read_text())["reasons"]
     for cid in AZURE_READ:
         assert f"{cid}:estate_azure_result_missing" in hints
+
+
+# ---------------------------------------------------------------- CLI dispatch of the new checks
+
+
+@pytest.mark.parametrize("check,cfg,reason", [
+    ("EST-08", "log_exports: { workspace: '' }\n", "log_exports_not_set"),
+    ("EST-08", f"log_exports: {{ workspace: '{WS}' }}\n", "credentials_missing"),
+    ("EST-09", "repos: []\n", "repos_not_listed"),
+    ("EST-05", "repos: [o/a]\ndeployed_runtime: { enabled: false }\n", "not_configured"),
+    ("EST-05", "repos: [bad]\n", "configuration_error"),
+])
+def test_cli_dispatches_each_new_estate_check_to_its_result_file(tmp_path, monkeypatch, check, cfg, reason):
+    from harnesslib import __main__ as M
+    (tmp_path / "estate.yml").write_text("version: 1\n" + cfg)
+    monkeypatch.setattr(M, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(M, "S", lambda name: tmp_path / name if (tmp_path / name).exists() else HARNESS / "config" / name)
+    for k in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "ESTATE_GITHUB_TOKEN", "ESTATE_DEPLOYMENTS_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    M.main(["estate", check])
+    text = (tmp_path / "results" / f"{check}.result").read_text()
+    assert f"CHECK_ID={check}" in text and f"REASON={reason}" in text, text
