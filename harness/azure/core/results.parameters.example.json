@@ -3,28 +3,16 @@
   "contentVersion": "1.0.0.0",
   "parameters": {
     "workspaceName": {
-      "value": "law-harness"
+      "value": "log-harness"
+    },
+    "dcrName": {
+      "value": "dcr-harness-results"
     },
     "harnessPrincipalId": {
       "value": ""
     },
-    "pageActionGroupId": {
-      "value": ""
-    },
-    "notifyActionGroupId": {
-      "value": ""
-    },
     "retentionDays": {
       "value": 365
-    },
-    "evaluationFrequencyMinutes": {
-      "value": 15
-    },
-    "missedRunRulesEnabled": {
-      "value": true
-    },
-    "securityRulesEnabled": {
-      "value": true
     }
   }
 }
