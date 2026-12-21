@@ -1,5 +1,5 @@
 # Nightly estate check settings for ONE repo (harness/README.md#what-runs-when): the repo nightly,
-# nightly-estate.yml, that every product repo runs.
+# repo-nightly.yml, that every product repo runs.
 #
 # 3.4.0: the checks of what the whole estate shares run once, in the harness repo, with that repo's
 # own .harness/estate.yml: the FortiGate diff (EST-04, fortigate_diff), the deployed runtime and hash
@@ -48,7 +48,7 @@ github_alerts:                        # EST-07
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 
 advisory_watch_heartbeat:             # AW-HEARTBEAT
-  workflow_file: advisory-watch.yml
+  workflow_file: repo-watch.yml
   max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
 
 versions:                             # HX-VERSIONS (harness/versions.yml, harness/config/updates.yml)

@@ -4,7 +4,7 @@
 #
 # What it matches: the `scope: estate` components of this repo's .harness/stack-manifest.yml
 # (Entra ID, App Service, Azure SQL, Key Vault, Azure Functions, FortiGate, GitHub Actions). The repo
-# watch (advisory-watch.yml, every product repo) matches only `scope: repo` components, so an Entra
+# watch (repo-watch.yml, every product repo) matches only `scope: repo` components, so an Entra
 # or FortiGate advisory reaches the team once, from here. Vendor-managed components stay
 # informational unless the advisory is in CISA KEV or the vendor asks for customer action.
 #
@@ -15,7 +15,7 @@
 # (estate-jobs-missed).
 #
 # State (dedup, ERROR streaks, tracked items) lives in actions/cache under its own prefixes
-# (estate-watch-*), never shared with the repo watch's advisory-watch-* entries. The delivery rules
+# (estate-watch-*), never shared with the repo watch's repo-watch-* entries. The delivery rules
 # are the repo watch's: the state is saved only when notify delivered everything, so an alert that
 # reached no channel is sent again on the next run.
 name: Estate advisories watch (every 4 hours, harness repo)
@@ -105,7 +105,7 @@ jobs:
           BASELINE: ${{ inputs.baseline }}
         run: |
           # stdout and file sinks only: Teams, Azure Monitor and paging go through the shared notify
-          # step, which reads out/alerts.jsonl (as in advisory-watch.yml).
+          # step, which reads out/alerts.jsonl (as in repo-watch.yml).
           # --scope estate: only the components the whole estate shares.
           args=(--scope estate --baseline-if-missing --sink stdout --sink file
                 --state-dir "$GITHUB_WORKSPACE/harness-state/estate-watch"
@@ -130,7 +130,7 @@ jobs:
             --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
           echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
       - # A failed login must not skip the Teams post or lose a match: it is recorded, notify still
-        # runs, the watch state is not saved and the run ends red (as in advisory-watch.yml).
+        # runs, the watch state is not saved and the run ends red (as in repo-watch.yml).
         name: Azure login (OIDC, rows only)
         id: azlogin
         if: env.AZURE_ON == 'true'
@@ -157,7 +157,7 @@ jobs:
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         run: bash "$HARNESS_HOME/bin/notify.sh" estate-watch "" "harness-out/archive/estate-watch-alerts.jsonl"
       - # save: the watch state only when notify delivered everything. alive: the heartbeat pings only
-        # when the watch ran (exit 0 or 2) and notify ran (0 or 2). Same script as advisory-watch.yml.
+        # when the watch ran (exit 0 or 2) and notify ran (0 or 2). Same script as repo-watch.yml.
         name: Delivered and alive
         id: gate
         if: always()
@@ -223,7 +223,7 @@ jobs:
         run: |
           # Red on ERROR (feed down, delivery failed, an alert that reached no channel, Azure login
           # failed), a configuration error and any exit nobody expects; green on new matches that
-          # were delivered and on a first run's BASELINE. Same rules as advisory-watch.yml.
+          # were delivered and on a first run's BASELINE. Same rules as repo-watch.yml.
           red=0
           [ "${WATCH_EXIT:-}" = "0" ] || red=1
           case "${VERDICT_EXIT:-}" in

@@ -1,5 +1,5 @@
-"""3.4.0 Part B: the scheduled jobs split by scope (plan section 8). The per-repo jobs keep their
-files (nightly-estate.yml, advisory-watch.yml, D18) and lose every estate check and Azure read; the
+"""3.4.0 Part B: the scheduled jobs split by scope (plan section 8). The per-repo jobs are named by
+what they do (repo-nightly.yml, repo-watch.yml; D18 reversed on 21 Dec, nothing deployed yet) and lose every estate check and Azure read; the
 three estate jobs run only in the harness repo (estate-github.yml, estate-azure.yml,
 estate-watch.yml), and only estate-azure.yml's checks job holds the read-only Azure identity (D20).
 The step scripts are run as scripts where they decide something (no substring checks on `if:`)."""
@@ -17,7 +17,7 @@ TPL = ROOT / "harness" / "templates"
 BASH = shutil.which("bash")
 
 ESTATE = ("estate-github.yml", "estate-azure.yml", "estate-watch.yml")
-REPO_JOBS = ("nightly-estate.yml", "advisory-watch.yml")
+REPO_JOBS = ("repo-nightly.yml", "repo-watch.yml")
 CRON = {"estate-github.yml": "53 0 * * *", "estate-azure.yml": "23 1 * * *", "estate-watch.yml": "47 */4 * * *"}
 SHA_PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
@@ -58,18 +58,18 @@ def test_estate_workflows_run_on_their_schedule_and_by_hand_only(name):
 def test_estate_schedules_are_off_the_hour_and_off_the_repo_jobs():
     minutes = {n: CRON[n].split()[0] for n in ESTATE}
     assert all(m not in ("0", "00") for m in minutes.values())
-    repo_watch = _on(_load("advisory-watch.yml"))["schedule"][0]["cron"].split()[0]
-    caller_watch = yaml.safe_load((TPL / "caller" / "advisory-watch.yml").read_text())
+    repo_watch = _on(_load("repo-watch.yml"))["schedule"][0]["cron"].split()[0]
+    caller_watch = yaml.safe_load((TPL / "caller" / "repo-watch.yml").read_text())
     assert minutes["estate-watch.yml"] not in (repo_watch, _on(caller_watch)["schedule"][0]["cron"].split()[0])
-    assert _on(_load("nightly-estate.yml"))["schedule"][0]["cron"] == "23 0 * * *"   # unchanged (D18)
+    assert _on(_load("repo-nightly.yml"))["schedule"][0]["cron"] == "23 0 * * *"   # the repo nightly keeps its time
 
 
 @pytest.mark.parametrize("name", REPO_JOBS)
-def test_repo_jobs_keep_their_names_and_stay_callable(name):
+def test_repo_jobs_are_reusable_and_named_by_what_they_do(name):
     wf = _load(name)
     assert "workflow_call" in _on(wf)
-    assert wf["name"] == {"nightly-estate.yml": "Nightly security check (main, settings, updates)",
-                          "advisory-watch.yml": "New advisories watch (every 4 hours)"}[name]
+    assert wf["name"] == {"repo-nightly.yml": "Repo nightly check (main, settings, updates)",
+                          "repo-watch.yml": "Repo advisories watch (every 4 hours)"}[name]
 
 
 @pytest.mark.parametrize("name", ESTATE)
@@ -195,11 +195,11 @@ def test_each_scheduled_workflow_pings_its_own_heartbeat():
 
 
 def test_repo_nightly_runs_no_estate_check_and_no_azure_read():
-    wf = _load("nightly-estate.yml")
-    text = (WF / "nightly-estate.yml").read_text(encoding="utf-8")
+    wf = _load("repo-nightly.yml")
+    text = (WF / "repo-nightly.yml").read_text(encoding="utf-8")
     for jid, job in wf["jobs"].items():
         assert "deployments" not in (job.get("permissions") or {}), jid
-    runs = "\n".join(str(s.get("run", "")) for _, s in _all_steps("nightly-estate.yml"))
+    runs = "\n".join(str(s.get("run", "")) for _, s in _all_steps("repo-nightly.yml"))
     for gone in ("estate EST-04", "estate EST-05", "estate EST-08", "estate-switches", "orgaccess", "HX-RELEASE",
                  "EST-01-ESTATE", "EST-09", "AW-HEARTBEAT-ESTATE"):
         assert gone not in runs, gone
@@ -207,12 +207,12 @@ def test_repo_nightly_runs_no_estate_check_and_no_azure_read():
     assert "AZURE_CLIENT_ID=" not in runs
     assert "steps.switches" not in text
     # EST-01 sweeps only scope: repo components (harnesslib decides by check id, no flag).
-    est01 = _step("nightly-estate.yml", "estate", prefix="EST-01")["run"]
-    assert est01 == "python -m harnesslib estate EST-01 --aw-state harness-state/advisory-watch/state.json"
+    est01 = _step("repo-nightly.yml", "estate", prefix="EST-01")["run"]
+    assert est01 == "python -m harnesslib estate EST-01 --aw-state harness-state/repo-watch/state.json"
 
 
 def test_repo_watch_matches_repo_components_and_the_estate_watch_estate_ones():
-    repo = _step("advisory-watch.yml", "watch", prefix="Run advisory watch")["run"]
+    repo = _step("repo-watch.yml", "watch", prefix="Run advisory watch")["run"]
     estate = _step("estate-watch.yml", "watch", prefix="Run the estate advisory watch")["run"]
     assert "args=(--scope repo " in repo and "--scope estate" not in repo
     assert "args=(--scope estate " in estate and "--scope repo" not in estate
@@ -222,12 +222,12 @@ def test_repo_watch_matches_repo_components_and_the_estate_watch_estate_ones():
 
 
 def test_caller_template_no_longer_grants_deployments():
-    caller = yaml.safe_load((TPL / "caller" / "nightly-estate.yml").read_text(encoding="utf-8"))
+    caller = yaml.safe_load((TPL / "caller" / "repo-nightly.yml").read_text(encoding="utf-8"))
     perms = caller["jobs"]["harness"]["permissions"]
     assert "deployments" not in perms
     # Whatever the reusable workflow asks for, the template grants (a missing grant fails the call).
     asked = set()
-    for job in _load("nightly-estate.yml")["jobs"].values():
+    for job in _load("repo-nightly.yml")["jobs"].values():
         asked |= set(job.get("permissions") or {})
     assert asked <= set(perms)
 
@@ -250,19 +250,19 @@ def _cache_keys(name: str) -> tuple[set, set]:
 
 
 def test_the_estate_watch_and_the_repo_watch_never_share_a_cache_entry():
-    aw_saves, aw_restores = _cache_keys("advisory-watch.yml")
+    aw_saves, aw_restores = _cache_keys("repo-watch.yml")
     ew_saves, ew_restores = _cache_keys("estate-watch.yml")
     assert ew_saves and ew_restores
     for rk in ew_restores:
         assert not any(s.startswith(rk) for s in aw_saves), f"estate-watch restores {rk}, which the repo watch saves"
         assert any(s.startswith(rk) for s in ew_saves), rk
     for rk in aw_restores:
-        assert not any(s.startswith(rk) for s in ew_saves), f"advisory-watch restores {rk}, which the estate watch saves"
+        assert not any(s.startswith(rk) for s in ew_saves), f"repo-watch restores {rk}, which the estate watch saves"
     # The estate EST-01 reads the estate watch's state, the repo EST-01 the repo watch's.
     _, eg_restores = _cache_keys("estate-github.yml")
-    assert "estate-watch-state-" in eg_restores and not any(r.startswith("advisory-watch") for r in eg_restores)
-    _, ne_restores = _cache_keys("nightly-estate.yml")
-    assert "advisory-watch-state-" in ne_restores and not any(r.startswith("estate-watch") for r in ne_restores)
+    assert "estate-watch-state-" in eg_restores and not any(r.startswith("repo-watch") for r in eg_restores)
+    _, ne_restores = _cache_keys("repo-nightly.yml")
+    assert "repo-watch-state-" in ne_restores and not any(r.startswith("estate-watch") for r in ne_restores)
 
 
 @pytest.mark.parametrize("name", ESTATE)
@@ -371,14 +371,14 @@ def _gate(tmp_path, name: str, **env):
 ])
 def test_estate_watch_saves_state_and_pings_exactly_like_the_repo_watch(tmp_path, watch, notify, az):
     env = {"WATCH_EXIT": watch, "NOTIFY": notify, "AZ_TOKEN": az}
-    assert _gate(tmp_path, "estate-watch.yml", **env) == _gate(tmp_path, "advisory-watch.yml", **env)
+    assert _gate(tmp_path, "estate-watch.yml", **env) == _gate(tmp_path, "repo-watch.yml", **env)
 
 
 @pytest.mark.parametrize("name, job", [("estate-github.yml", "estate"), ("estate-azure.yml", "report")])
 def test_estate_nightlies_alive_and_result_match_the_repo_nightly(name, job):
     for sid_or_name in ("gate", "Result"):
         if sid_or_name == "gate":
-            mine, ref = _step(name, job, sid="gate")["run"], _step("nightly-estate.yml", "estate", sid="gate")["run"]
+            mine, ref = _step(name, job, sid="gate")["run"], _step("repo-nightly.yml", "estate", sid="gate")["run"]
             assert mine == ref
         else:
             mine = _step(name, job, prefix="Result")["run"]
@@ -398,7 +398,7 @@ def test_product_estate_settings_have_no_estate_sections(path):
     data = _yml(path)
     for gone in ("fortigate_diff", "deployed_runtime", "log_exports", "repos", "estate_watch_heartbeat"):
         assert gone not in data, f"{path}: {gone} lives in the harness repo's .harness/estate.yml"
-    assert data["advisory_watch_heartbeat"]["workflow_file"] == "advisory-watch.yml"
+    assert data["advisory_watch_heartbeat"]["workflow_file"] == "repo-watch.yml"
 
 
 def test_harness_repo_estate_settings_hold_the_estate_sections():

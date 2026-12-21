@@ -1,6 +1,6 @@
 # Estate settings of the HARNESS repo itself (3.4.0). Two parts:
 #
-# 1. The repo nightly (nightly-estate.yml), which the harness repo runs as a repo like every product
+# 1. The repo nightly (repo-nightly.yml), which the harness repo runs as a repo like every product
 #    repo: kev, dotnet_currency, github_alerts, advisory_watch_heartbeat, versions. Same keys and
 #    defaults as harness/templates/settings/estate.yml.
 # 2. The estate jobs, which run only here (harness/README.md#what-runs-when):
@@ -48,7 +48,7 @@ github_alerts:                        # EST-07
   secret_scanning: auto               # auto = only when HARNESS_SECRET_PROTECTION is true
 
 advisory_watch_heartbeat:             # AW-HEARTBEAT
-  workflow_file: advisory-watch.yml
+  workflow_file: repo-watch.yml
   max_hours_since_success: 10         # the watch runs every 4 hours; two missed runs plus slack
 
 versions:                             # HX-VERSIONS (harness/versions.yml, .harness/updates.yml (else harness/config/updates.yml))

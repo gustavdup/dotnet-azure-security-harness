@@ -174,7 +174,7 @@ jobs:
           HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
         run: bash "$HARNESS_HOME/bin/notify.sh" estate-github "harness-out/archive/verdict.json" ""
       - # The heartbeat pings only when the checks were aggregated and notify ran, whatever the
-        # verdict (same script as nightly-estate.yml).
+        # verdict (same script as repo-nightly.yml).
         name: Alive
         id: gate
         if: always()
