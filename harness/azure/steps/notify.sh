@@ -1,4 +1,199 @@
 # shellcheck shell=bash
-# Step notify (3.4.0). Defines step_notify_plan, step_notify_apply, step_notify_check, optionally step_notify_ask,
-# and optionally step_notify_installed. Contract in steps/_registry.sh.
-# Empty until its group builds it: setup.sh notify stops with "not built yet".
+# Step notify (3.4.0, part core): harness/azure/notify/notify.bicep (deployment harness-notify): the
+# three action groups, the optional Teams and escalation Logic Apps (with the escalation's two role
+# assignments) and the alerts that watch the paging path itself (D3: page-not-acknowledged,
+# teams-run-failed, escalation-run-failed). Needs step core (the escalation writes to the harness DCR).
+# Contract in steps/_registry.sh. Installed: the default (deployment harness-notify Succeeded).
+#
+# Guards ported from the 3.3.1 full run (none may be lost):
+#   receiver_check  alerts that would reach nobody, and placeholder addresses, are REFUSED; an
+#                   escalation with no backup number is a warning
+#   Teams webhook   a bearer secret: read from TEAMS_WEBHOOK_URL or asked (hidden), never saved, never an
+#                   argument, only tested with ${TEAMS_WEBHOOK_URL:+set}; it reaches the deployment through
+#                   the mode-600 parameters file. USE_TEAMS=yes without it is REFUSED (an empty URL would
+#                   drop the Teams receiver on the full PUT of the action groups)
+#   escalation      ESC_OFF and escalation_notice are gone: core runs before notify, so the escalation is
+#                   deployed in one pass, and with ESCALATION=yes it is never deployed off (REFUSED when
+#                   the core outputs are missing)
+# Group V: each NEW e-mail receiver must enter Azure's one-time confirmation code within 30 minutes or
+# gets no alerts (the plan lists them); writing action groups and Logic Apps pages W-4 once.
+
+# 3.3.1 (AZ-3, decision 8): every rule fires into an action group, so a group with no receiver is a
+# silent install. The page group (W-1 to W-6, KEV) must have an SMS or voice number: e-mail alone
+# does not wake anyone. The notify group (missed-run, findings, W-4b/W-4c) must reach someone by
+# e-mail or Teams. A placeholder address (RFC 2606 and 6761 names: example.com/.net/.org, *.example,
+# *.invalid, *.test, *.localhost), as in setup.env.example, reaches nobody and is refused too.
+placeholder_domains() {  # placeholder_domains "a@b,c@d": the placeholder domains in the list, one per line
+  printf '%s\n' "$1" | tr ',' '\n' | awk -F@ 'NF > 1 { d = tolower($NF)
+    if (d ~ /(^|\.)(example|invalid|test|localhost)$/ || d ~ /(^|\.)example\.(com|net|org)$/) print d }' | sort -u
+}
+receiver_check() {  # sets RECEIVER_PROBLEMS (refusals) and RECEIVER_WARNINGS
+  RECEIVER_PROBLEMS=""; RECEIVER_WARNINGS=""
+  local bad
+  bad="$(placeholder_domains "$(get EMAILS)" | tr '\n' ' ' | sed 's/ $//')"
+  if [ -n "$bad" ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   EMAILS holds a placeholder address (at $bad), which nobody receives: set the real addresses in $CONFIG."
+  fi
+  if [ -z "$(get PAGE_SMS)$(get PAGE_VOICE)" ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   The page group $(get AG_PAGE_NAME) has no SMS or voice number (PAGE_SMS, PAGE_VOICE): its alerts (W-1 to W-6,
+   overdue KEV) would wake nobody. Set at least one on-call number in $CONFIG."
+  fi
+  if [ -z "$(get EMAILS)" ] && [ "$(get USE_TEAMS)" != yes ]; then
+    RECEIVER_PROBLEMS="$RECEIVER_PROBLEMS
+   The notify group $(get AG_NOTIFY_NAME) has no e-mail address and no Teams (EMAILS, USE_TEAMS): missed-run,
+   open finding and source-silent alerts would reach nobody. Set EMAILS, or USE_TEAMS='yes'."
+  fi
+  if [ "$(get ESCALATION)" = yes ] && [ -z "$(get BACKUP_SMS)$(get BACKUP_VOICE)" ]; then
+    RECEIVER_WARNINGS="WARNING: ESCALATION='yes' but BACKUP_SMS and BACKUP_VOICE are empty: an unacknowledged page escalates to the
+   backup group $(get AG_BACKUP_NAME), which then holds only the same e-mail addresses. Set a backup number."
+  fi
+}
+
+notify_webhook() {  # the Teams webhook URL: from TEAMS_WEBHOOK_URL, else asked (hidden) when there is a terminal
+  [ "$(get USE_TEAMS)" = yes ] || return 0
+  if [ -z "${TEAMS_WEBHOOK_URL:+set}" ] && [ "$NOASK" = 0 ]; then
+    printf 'Teams Workflows webhook URL (hidden, not saved): ' > "$TTY"; IFS= read -rs TEAMS_WEBHOOK_URL < "$TTY"; echo > "$TTY"
+  fi
+  [ -n "${TEAMS_WEBHOOK_URL+set}" ] || TEAMS_WEBHOOK_URL=""
+  export TEAMS_WEBHOOK_URL
+}
+
+step_notify_ask() {
+  ask_step_keys notify
+  put_default ESCALATION_WAIT_MINUTES 15
+  notify_webhook
+}
+
+notify_new_emails() {  # NOTIFY_NEW_EMAILS: the EMAILS addresses not on the page group yet (they get a confirmation code), one per line
+  local cur
+  NEW_EMAILS_UNREAD=no
+  if ! cur="$(az monitor action-group show $(S) -g "$RG" -n "$(get AG_PAGE_NAME)" --query "emailReceivers[].emailAddress" -o tsv 2>&1)"; then
+    case "$cur" in *ResourceNotFound*|*"was not found"*|*"could not be found"*|*ResourceGroupNotFound*) ;; *) NEW_EMAILS_UNREAD=yes ;; esac
+    cur=""
+  fi
+  NOTIFY_NEW_EMAILS="$(printf '%s\n' "$(get EMAILS)" | tr ',' '\n' | awk -v cur="$(lc "$cur" | tr '\n\t' '  ')" \
+    'BEGIN { n = split(cur, c, " "); for (i = 1; i <= n; i++) have[c[i]] = 1 }
+     { gsub(/^ +| +$/, "") } NF && !(tolower($0) in have) { print }')"
+}
+
+notify_frequency() { local f; f="$(get FREQUENCY_MINUTES)"; case "$f" in 5|10|15) printf '%s' "$f" ;; *) printf 15 ;; esac; }
+
+step_notify_plan() {
+  receiver_check
+  other_w4_warning
+  local new n esc_text teams_text
+  notify_new_emails
+  new="$NOTIFY_NEW_EMAILS"
+  n="$(printf '%s\n' "$new" | awk 'NF' | wc -l | tr -d ' ')"
+  teams_text=no
+  if [ "$(get USE_TEAMS)" = yes ]; then teams_text="yes, Logic App $(get LOGIC_TEAMS_NAME) and alert alert-$STEM-teams-run-failed (pages when its runs fail)"; fi
+  esc_text=no
+  if [ "$(get ESCALATION)" = yes ]; then
+    esc_text="yes, Logic App $LA_ESC (wait $(get ESCALATION_WAIT_MINUTES) min), Monitoring Reader on the subscription and
+    Monitoring Metrics Publisher on the DCR for its own identity, alerts alert-$STEM-page-not-acknowledged
+    and alert-$STEM-escalation-run-failed (both page the backup group). Needs Owner on the subscription"
+  fi
+  cat <<-EOF
+	 harness/azure/notify/notify.bicep (deployment $(kv SDEPLOY notify), revision $(kv SREV notify)):
+	    action groups $(get AG_PAGE_NAME) (page: SMS, voice, e-mail), $(get AG_BACKUP_NAME) (backup), $(get AG_NOTIFY_NAME) (notify: e-mail, Teams)
+	      e-mail: $(mask "$(get EMAILS)")   page SMS: $(mask "$(get PAGE_SMS)")   page voice: $(mask "$(get PAGE_VOICE)")
+	      backup SMS: $(mask "$(get BACKUP_SMS)")   backup voice: $(mask "$(get BACKUP_VOICE)")
+	    Teams: $teams_text
+	    Escalation: $esc_text
+	 Each action group is a full PUT: receivers not in $CONFIG are removed from it.
+	EOF
+  if [ "$n" -gt 0 ]; then
+    say " NEW e-mail receivers ($n): $(mask "$(printf '%s' "$new" | tr '\n' ',' | sed 's/,$//')")"
+    say "    Azure sends each one an e-mail with a one-time confirmation code. It must be entered within 30 minutes,"
+    say "    or that address gets no alerts. Tell them before you apply."
+  else
+    say " New e-mail receivers: none$( [ "$NEW_EMAILS_UNREAD" = yes ] && echo ' known (the page group could not be read: treat every address as new)')"
+  fi
+  say " New SMS or voice numbers get a \"you were added\" message from Azure."
+  say " W-4: writing action groups and Logic Apps pages the on-call owner once through W-4 (monitoring changed)."
+  if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
+    if [ "$DRY" = 1 ]; then say "NOTE: USE_TEAMS='yes': the real run needs TEAMS_WEBHOOK_URL in the environment (it is never saved)."
+    else refuse "USE_TEAMS='yes' needs TEAMS_WEBHOOK_URL in the environment (never saved; nothing asks for it without a terminal).
+   An empty URL would remove the Teams receiver from the action groups."; fi
+  fi
+  if [ "$(get ESCALATION)" = yes ]; then
+    results_outputs
+    if [ -z "$DCR_RESOURCE_ID" ]; then
+      case " ${STEP_LIST:-} " in
+        *" core "*) say " Escalation: the DCR comes from step core in this run (deployed before notify)." ;;
+        *) refuse "ESCALATION='yes' needs the harness DCR (deployment $CORE_DEPLOYMENT has no outputs): run harness/azure/setup.sh core first.
+   The escalation is never deployed off on a page group that should have it." ;;
+      esac
+    fi
+  fi
+  [ -z "$RECEIVER_WARNINGS" ] || say "$RECEIVER_WARNINGS"
+  [ -z "$RECEIVER_PROBLEMS" ] || refuse "alerts would reach nobody:$RECEIVER_PROBLEMS"
+}
+
+notify_params() {  # notify_params FILE TAGS-JSON HASH: the parameters file (mode 600); the webhook URL comes from the environment
+  P_EMAILS="$(get EMAILS)" P_PAGE_SMS="$(get PAGE_SMS)" P_PAGE_VOICE="$(get PAGE_VOICE)" P_BACKUP_SMS="$(get BACKUP_SMS)" \
+  P_BACKUP_VOICE="$(get BACKUP_VOICE)" P_TEAMS="$(get USE_TEAMS)" P_WAIT="$(get ESCALATION_WAIT_MINUTES)" P_FREQ="$(notify_frequency)" \
+  P_WS="$WS" P_LOC="$LOC" P_ESC="$(get ESCALATION)" P_DCR_EP="${DCR_ENDPOINT:-}" P_DCR_IMM="${DCR_IMMUTABLE_ID:-}" P_DCR_ID="${DCR_RESOURCE_ID:-}" \
+  P_STEM="$STEM" P_AG_PAGE="$(get AG_PAGE_NAME)" P_AG_BACKUP="$(get AG_BACKUP_NAME)" P_AG_NOTIFY="$(get AG_NOTIFY_NAME)" \
+  P_LA_TEAMS="$(get LOGIC_TEAMS_NAME)" P_LA_ESC="$LA_ESC" P_TAGS="$2" P_HASH="$3" P_REV="$(kv SREV notify)" \
+  python3 -I - "$1" <<-'PY'
+	import json, os, sys
+	E = os.environ
+	def csv(v):
+	    return [x.strip() for x in v.split(",") if x.strip()]
+	def phones(v, kind):
+	    return [{"name": f"{kind}-{i+1}", "countryCode": x.split(":")[0], "phoneNumber": x.split(":")[1]} for i, x in enumerate(csv(v))]
+	esc = E["P_ESC"] == "yes"
+	p = {
+	    "workspaceName": E["P_WS"], "location": E["P_LOC"], "installStem": E["P_STEM"],
+	    "pageSmsReceivers": phones(E["P_PAGE_SMS"], "page-sms"), "pageVoiceReceivers": phones(E["P_PAGE_VOICE"], "page-voice"),
+	    "backupSmsReceivers": phones(E["P_BACKUP_SMS"], "backup-sms"), "backupVoiceReceivers": phones(E["P_BACKUP_VOICE"], "backup-voice"),
+	    "emailReceivers": [{"name": f"email-{i+1}", "emailAddress": e} for i, e in enumerate(csv(E["P_EMAILS"]))],
+	    "useTeamsLogicApp": E["P_TEAMS"] == "yes",
+	    "enableEscalation": esc, "escalationWaitMinutes": int(E["P_WAIT"] or 15),
+	    "harnessDcrEndpoint": E["P_DCR_EP"] if esc else "", "harnessDcrImmutableId": E["P_DCR_IMM"] if esc else "",
+	    "harnessDcrResourceId": E["P_DCR_ID"] if esc else "",
+	    "evaluationFrequencyMinutes": int(E["P_FREQ"]),
+	    "pageActionGroupName": E["P_AG_PAGE"], "backupActionGroupName": E["P_AG_BACKUP"], "notifyActionGroupName": E["P_AG_NOTIFY"],
+	    "teamsLogicAppName": E["P_LA_TEAMS"], "escalationLogicAppName": E["P_LA_ESC"],
+	    "tags": json.loads(E["P_TAGS"]), "actionGroupHash": E["P_HASH"], "stepRevision": int(E["P_REV"] or 0),
+	}
+	if E["P_TEAMS"] == "yes":
+	    p["teamsWebhookUrl"] = E.get("TEAMS_WEBHOOK_URL", "")
+	json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+	           "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in p.items()}}, open(sys.argv[1], "w"), indent=1)
+	PY
+}
+
+step_notify_apply() {
+  if [ "$(get USE_TEAMS)" = yes ] && [ -z "${TEAMS_WEBHOOK_URL:+set}" ]; then
+    die "USE_TEAMS='yes' but no TEAMS_WEBHOOK_URL: an empty URL would silently drop the Teams receiver; nothing deployed"
+  fi
+  if [ "$(get ESCALATION)" = yes ]; then
+    results_outputs
+    [ -n "$DCR_RESOURCE_ID" ] || die "ESCALATION='yes' but deployment $CORE_DEPLOYMENT has no DCR outputs: run harness/azure/setup.sh core first; nothing deployed"
+  fi
+  local tags hash="" pf
+  tags="$(tags_json core)"
+  # Drift stamp (lib/drift.sh, G2) when that helper exists: the hash of the receiver lists, as a tag in the deployment.
+  if declare -F drift_action_group_hash >/dev/null; then hash="$(drift_action_group_hash)"; fi
+  pf="$(mktemp)"; chmod 600 "$pf"; TMPFILES="$TMPFILES $pf"
+  notify_params "$pf" "$tags" "$hash"
+  step "Action groups, Logic Apps, paging-health alerts (harness/azure/notify/notify.bicep, deployment $(kv SDEPLOY notify))"
+  az deployment group create $(S) -g "$RG" -n "$(kv SDEPLOY notify)" -f "$ROOT/harness/azure/notify/notify.bicep" \
+    -p @"$pf" --query properties.provisioningState -o tsv
+  if [ -n "$(printf '%s' "${NOTIFY_NEW_EMAILS:-}" | tr -d '[:space:]')" ]; then
+    say "   NOW: each new e-mail receiver ($(mask "$(printf '%s' "$NOTIFY_NEW_EMAILS" | awk 'NF' | tr '\n' ',' | sed 's/,$//')")) has an e-mail from Azure"
+    say "   with a one-time confirmation code: enter it within 30 minutes, or that address gets no alerts."
+  fi
+}
+
+step_notify_check() {
+  local g
+  for g in "$(get AG_PAGE_NAME)" "$(get AG_BACKUP_NAME)" "$(get AG_NOTIFY_NAME)"; do
+    az monitor action-group show $(S) -g "$RG" -n "$g" --query name -o tsv >/dev/null || die "check: action group $g not found in $RG"
+  done
+  say "   notify: action groups $(get AG_PAGE_NAME), $(get AG_BACKUP_NAME), $(get AG_NOTIFY_NAME)$( [ "$(get ESCALATION)" = yes ] && echo ", escalation on")"
+}

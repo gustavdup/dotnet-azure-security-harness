@@ -8,6 +8,9 @@ limited to the default branch: a new one is created limited; an existing one wit
 "protected branches", or with more than the default branch stops setup (non-zero, with the
 environment and the fix named), on the full run and on add-repo.
 
+3.4.0: the M11 and M12 tests of the full run moved to test_340_core_notify.py (steps core and notify,
+command add-repo), which uses this sandbox. The add-repo tests below run here unchanged.
+
 Every process the script starts goes through a logging wrapper (az, gh and python3 stubs; real
 sed, awk, grep, tr, mktemp and the rest), so "never an argument" is checked for all of them."""
 import json
@@ -272,41 +275,6 @@ PROTECTED = {"protected_branches": True, "custom_branch_policies": False}
 
 # ---------------------------------------------------------------------------------------------- M12
 
-@pytest.mark.parametrize("state, policies, why", [
-    (UNLIMITED, (), "no deployment branch limit"),
-    (PROTECTED, (), "every protected branch"),
-    (SELECTED, ("branch:main", "branch:*"), "allows more than main"),
-    (SELECTED, ("branch:main", "tag:v*"), "allows more than main"),
-], ids=["no-limit", "protected-branches", "wildcard", "tag"])
-def test_unlimited_environment_stops_before_any_credential(tmp_path, state, policies, why):
-    args = ["add-repo", REPO]
-    p, calls, after = _run(tmp_path, args, state, policies)
-    assert p.returncode != 0, p.stdout + p.stderr
-    assert not _created_credentials(calls), "a credential was created for an environment any branch can use"
-    assert "refused: GitHub environment harness-main on o/app" in p.stderr and why in p.stderr
-    assert "Deployment branches and tags" in p.stderr and "main only" in p.stderr      # the fix is named
-    assert after["env"] == state and list(after["policies"]) == list(policies)       # never changed here
-
-
-def test_full_run_stops_before_anything_is_created_in_azure(tmp_path):
-    p, calls, after = _run(tmp_path, [], UNLIMITED)
-    assert p.returncode != 0 and "refused: GitHub environment harness-main" in p.stderr
-    assert not _created_credentials(calls)
-    assert not [c for c in calls if c["tool"] == "az" and ("create" in c["argv"] or "delete" in c["argv"])]
-
-
-@pytest.mark.parametrize("args", [[], ["add-repo", REPO]], ids=["full", "add-repo"])
-def test_new_environment_is_limited_before_the_credential(tmp_path, args):
-    p, calls, after = _run(tmp_path, args, None)
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert after["env"] == SELECTED and after["policies"] == ["branch:main"]
-    limit = _index(calls, lambda c: c["tool"] == "gh" and "POST" in c["argv"] and any("deployment-branch-policies" in x for x in c["argv"]))
-    fic = _index(calls, lambda c: c["tool"] == "az" and c["argv"][:3] == ["identity", "federated-credential", "create"])
-    assert limit is not None and fic is not None and limit < fic
-    ident = _index(calls, lambda c: c["tool"] == "az" and c["argv"][:2] == ["identity", "create"])
-    assert ident is None or limit < ident
-
-
 def test_limited_environment_is_left_alone(tmp_path):
     p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ("branch:main",))
     assert p.returncode == 0, p.stdout + p.stderr
@@ -318,47 +286,3 @@ def test_selected_branches_with_none_listed_gets_main_first(tmp_path):
     p, calls, after = _run(tmp_path, ["add-repo", REPO], SELECTED, ())
     assert p.returncode == 0, p.stdout + p.stderr
     assert after["policies"] == ["branch:main"]
-
-
-def test_dry_run_shows_the_refusal_and_changes_nothing(tmp_path):
-    p, calls, after = _run(tmp_path, ["--dry-run"], UNLIMITED)
-    assert p.returncode == 0 and "REFUSED: environment harness-main" in p.stdout
-    assert not [c for c in calls if c["tool"] == "gh" and ("PUT" in c["argv"] or "POST" in c["argv"])]
-
-
-# ---------------------------------------------------------------------------------------------- M11
-
-def test_webhook_url_is_never_an_argument_or_in_a_trace(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), use_teams="yes", trace=True, url=URL)
-    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
-    assert calls and {"az", "gh", "python3", "sed", "grep"} <= {c["tool"] for c in calls}
-    for c in calls:
-        assert not any("MARKER" in x for x in c["argv"]), c
-    assert "MARKER" not in p.stdout and "MARKER" not in p.stderr          # the bash -x trace is on stderr
-    deploys = [c for c in calls if c["tool"] == "az" and "harness-monitoring" in c["argv"] and "create" in c["argv"]]
-    assert deploys
-    for c in deploys:
-        files = c["param_files"]
-        assert any(json.loads(f["text"])["parameters"].get("teamsWebhookUrl", {}).get("value") == URL for f in files)
-        assert all(f["mode"] == 0o600 for f in files)
-
-
-def test_no_teams_sends_no_webhook_parameter(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), use_teams="no")
-    assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
-    for c in calls:
-        if c["tool"] == "az" and "harness-monitoring" in c["argv"] and "create" in c["argv"]:
-            assert all("teamsWebhookUrl" not in f["text"] for f in c["param_files"])
-            assert not any("teamsWebhookUrl" in x for x in c["argv"])
-
-
-def test_legacy_rule_list_names_every_rule_the_templates_create():
-    """setup.sh finds and tears down rules by these exact names: a rule missing here is left behind."""
-    text = setup_text()
-    listed = set(re.search(r'LEGACY_RULES="([^"]*)"', text).group(1).split())
-    want = set()
-    for f in ("harness/azure/core/results.bicep", "harness/azure/estate/alerts.bicep"):
-        b = (ROOT / f).read_text()
-        want |= set(re.findall(r"legacy: '([a-z0-9-]+)'", b)) | set(re.findall(r"legacyNames \? '([a-z0-9-]+)'", b))
-    assert "harness-gate-result-missing" in want and "harness-escalate-to-backup" in want
-    assert want <= listed, want - listed

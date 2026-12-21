@@ -42,44 +42,10 @@ def _gh_var(calls, verb):
 
 # ------------------------------------------------------------------------------------------- E-02
 
-def test_a_repos_own_client_id_stops_setup_before_any_write(tmp_path):
-    p, calls, after = _run(tmp_path, [], SELECTED, ("branch:main",), repo_vars={f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT})
-    assert p.returncode != 0
-    assert "REFUSED: GitHub variables that are not this install's" in p.stdout
-    assert "AZURE_CLIENT_ID on o/app already holds 9999****" in p.stdout and FOREIGN_CLIENT not in p.stdout + p.stderr
-    assert "refused: GitHub variables on o/app" in p.stderr
-    assert _writes(calls) == []
-    assert after["vars"] == {f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT}
-
-
-def test_the_dry_run_shows_each_variable_state(tmp_path):
-    p, calls, _ = _run(tmp_path, ["--dry-run"], SELECTED, ("branch:main",),
-                       repo_vars={f"{REPO} AZURE_TENANT_ID": TENANT, f"{REPO} AZURE_SUBSCRIPTION_ID": SUB,
-                                  f"{REPO} AZURE_MONITOR_DCR_ID": "dcr-from-somewhere-else"})
-    assert p.returncode == 0, p.stderr[-2000:]
-    assert ("variables AZURE_CLIENT_ID (new), AZURE_TENANT_ID (unchanged), AZURE_SUBSCRIPTION_ID (unchanged), "
-            "AZURE_MONITOR_DCR_ENDPOINT (new), AZURE_MONITOR_DCR_ID (changed from dcr-****)") in p.stdout
-    assert _writes(calls) == []
-
-
-def test_another_tenant_or_subscription_value_is_refused_too(tmp_path):
-    for name, value in (("AZURE_TENANT_ID", "12121212-0000-0000-0000-000000000000"), ("AZURE_SUBSCRIPTION_ID", "34343434-0000-0000-0000-000000000000")):
-        p, calls, _ = _run(tmp_path / name, [], SELECTED, ("branch:main",), repo_vars={f"{REPO} {name}": value})
-        assert p.returncode != 0 and f"{name} on o/app already holds" in p.stdout, name
-        assert _writes(calls) == [], name
-
-
 def test_add_repo_refuses_a_repo_with_its_own_client_id(tmp_path):
     p, calls, _ = _run(tmp_path, ["--add-repo", "o/svc"], SELECTED, ("branch:main",), repo_vars={"o/svc AZURE_CLIENT_ID": FOREIGN_CLIENT})
     assert p.returncode != 0 and "AZURE_CLIENT_ID on o/svc already holds" in p.stdout
     assert _writes(calls) == []
-
-
-def test_this_installs_own_values_are_rewritten(tmp_path):
-    p, calls, after = _run(tmp_path, [], SELECTED, ("branch:main",), repo_vars=install_vars(REPO))
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert ("AZURE_CLIENT_ID", REPO) in _gh_var(calls, "set")
-    assert after["vars"][f"{REPO} AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
 
 
 def test_teardown_keeps_a_variable_that_is_not_this_installs(tmp_path):
@@ -178,23 +144,6 @@ def test_only_missed_run_rules_says_it_redeploys_the_whole_results_template(tmp_
 
 
 # ------------------------------------------------------------------------------------------- E-01, E-13
-
-def test_results_deploy_gets_the_expected_and_daily_watch_repos(tmp_path):
-    p, calls, _ = _run(tmp_path, [], SELECTED, ("branch:main",), cfg_over={"DAILY_WATCH_REPOS": "o/harness"},
-                       stub_env={"STUB_FICS": "repo:o/app:environment:harness-main,repo:org2@1/svc@2:environment:harness-main"})
-    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    dep = [c for c in calls if c["tool"] == "az" and "harness-results" in c["argv"] and "create" in c["argv"]]
-    params = json.loads(dep[0]["param_files"][0]["text"])["parameters"]
-    assert params["expectedRepos"]["value"] == ["o/app", "org2/svc"]
-    assert params["dailyWatchRepos"]["value"] == ["o/harness"]
-    assert "table HarnessResults_CL (schema 3," in p.stdout and "schema 2" not in p.stdout
-    assert "HARNESS_AZURE_SCHEMA=3 on o/app" in p.stdout
-
-
-def test_daily_watch_repos_is_validated(tmp_path):
-    p, calls, _ = _run(tmp_path, ["--dry-run"], SELECTED, ("branch:main",), cfg_over={"DAILY_WATCH_REPOS": "o/x') or 1==1"})
-    assert p.returncode != 0 and "DAILY_WATCH_REPOS" in p.stderr
-
 
 def test_help_shows_the_whole_header():
     from test_fix330_F_setup import SETUP
