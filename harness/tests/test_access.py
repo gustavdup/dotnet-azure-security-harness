@@ -542,7 +542,7 @@ def test_notify_sends_access_rows_from_the_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(N, "notify", fake_notify)
     import argparse
     a = argparse.Namespace(verdict=None, payloads=None, state=None, rows_verdict=None, archive=str(rep_dir),
-                           workflow="nightly-estate", event="schedule")
+                           workflow="repo-nightly", event="schedule")
     assert M.cmd_notify(a) == 0
     acc_rows = [r for r in seen["rows"] if r["RecordType"] == "access_entry"]
     assert len(acc_rows) == len(rep["entries"]) and acc_rows
@@ -572,7 +572,7 @@ def test_access_rows_capped_findings_first_and_batch_under_ingestion_limit():
              "update_error": "security_update_not_possible_" + "x" * 31, "pr_number": 123456}
     vrows, _ = cli._vuln_alert_rows({"repository": repo, "dependabot_alerts": [dict(worst, number=i) for i in range(cli.MAX_VULN_ROWS)]},
                                     datetime(2026, 2, 10, tzinfo=timezone.utc) + timedelta(days=1))
-    envelope = {"workflow": "nightly-estate", "run_id": "12345678901", "repo": repo, "commit": "f" * 40}
+    envelope = {"workflow": "repo-nightly", "run_id": "12345678901", "repo": repo, "commit": "f" * 40}
     body = [notify.azure_row({"TimeGenerated": "2027-01-01T00:00:00Z", **envelope, **r}) for r in vrows + rows]
     size = len(json.dumps(body).encode()) + 150_000
     assert size < 900_000, size

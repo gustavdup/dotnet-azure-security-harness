@@ -151,7 +151,7 @@ def _on(doc: dict):
     return doc.get("on", doc.get(True))
 
 
-HARNESS_WORKFLOWS = ("pr-gate.yml", "nightly-estate.yml", "advisory-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
+HARNESS_WORKFLOWS = ("pr-gate.yml", "repo-nightly.yml", "repo-watch.yml", "codeql.yml", "dependabot-auto-merge.yml",
                      "full-scan.yml")
 HARNESS_INPUTS = ("settings-dir", "harness-image")
 

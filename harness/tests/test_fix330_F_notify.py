@@ -56,7 +56,7 @@ def test_no_archive_sends_verdict_missing(tmp_path):
 @pytest.mark.parametrize("text", [
     "{not json",
     "[]",
-    json.dumps({"workflow": "nightly-estate", "overall": "PASS", "rows": []}),
+    json.dumps({"workflow": "repo-nightly", "overall": "PASS", "rows": []}),
     "TAMPERED-RUN",                                       # another run's verdict (seal of the run id)
     "TAMPERED-OVERALL",                                   # an overall the aggregator never writes
     "TAMPERED-ROWS",                                      # rows not in the verdict format
@@ -75,8 +75,8 @@ def test_a_good_verdict_is_used_as_before(tmp_path):
     assert {c["overall"] for c in checks} == {"PASS"}
 
 
-@pytest.mark.parametrize("workflow, event", [("nightly-estate", "schedule"), ("pr-gate", "pull_request"),
-                                             ("advisory-watch", "schedule")])
+@pytest.mark.parametrize("workflow, event", [("repo-nightly", "schedule"), ("pr-gate", "pull_request"),
+                                             ("repo-watch", "schedule")])
 def test_only_pr_gate_on_push(tmp_path, workflow, event):
     """A synthetic nightly check row would keep the nightly missed-run rule quiet."""
     assert VM.synthetic_for(str(tmp_path / "none.json"), workflow, event) is None

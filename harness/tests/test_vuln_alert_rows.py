@@ -101,7 +101,7 @@ def _run_notify(tmp_path, monkeypatch, schema):
         monkeypatch.delenv("HARNESS_AZURE_SCHEMA", raising=False)
     else:
         monkeypatch.setenv("HARNESS_AZURE_SCHEMA", schema)
-    cli.main(["notify", "--workflow", "nightly-estate", "--event", "schedule", "--archive", str(arch),
+    cli.main(["notify", "--workflow", "repo-nightly", "--event", "schedule", "--archive", str(arch),
               "--state", str(tmp_path / "state.json")])
     rec = arch / "records.jsonl"
     rows = [json.loads(x) for x in rec.read_text().splitlines()] if rec.exists() else []
@@ -177,7 +177,7 @@ def test_full_batch_stays_under_the_ingestion_limit():
              "update_error": "security_update_not_possible_" + "x" * 31, "pr_number": 123456}
     rows, _ = cli._vuln_alert_rows({"repository": "o" * 39 + "/" + "r" * 100,
                                     "dependabot_alerts": [dict(worst, number=i) for i in range(cli.MAX_VULN_ROWS + 5)]}, now)
-    envelope = {"workflow": "nightly-estate", "run_id": "12345678901", "repo": "o" * 39 + "/" + "r" * 100, "commit": "f" * 40}
+    envelope = {"workflow": "repo-nightly", "run_id": "12345678901", "repo": "o" * 39 + "/" + "r" * 100, "commit": "f" * 40}
     body = [notify.azure_row({"TimeGenerated": "2027-01-01T00:00:00Z", **envelope, **r}) for r in rows]
     size = len(json.dumps(body).encode()) + 150_000  # check, versions, delivery and alert rows of a large run
     assert size < 900_000, size

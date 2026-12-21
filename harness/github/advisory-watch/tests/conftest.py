@@ -43,7 +43,8 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(socket, "socket", guard)
     monkeypatch.setattr(socket, "create_connection", guard)
-    for var in ("TEAMS_WEBHOOK_URL", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_RUN_ID", "GITHUB_REPOSITORY", "GITHUB_SERVER_URL"):
+    for var in ("TEAMS_WEBHOOK_URL", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_RUN_ID", "GITHUB_REPOSITORY", "GITHUB_SERVER_URL",
+                "GITHUB_STEP_SUMMARY"):
         monkeypatch.delenv(var, raising=False)
 
 

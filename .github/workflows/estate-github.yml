@@ -1,0 +1,233 @@
+# estate-github (3.4.0, job 3a): the nightly checks of what the whole estate shares that need no
+# Azure login, run ONCE, here in the harness repo (harness/README.md#what-runs-when). 00:53 UTC, half
+# an hour after the repo nightlies (00:23), off the hour. It never blocks a pull request.
+#
+#   EST-01-ESTATE KEV full sweep of the estate components (scope: estate in .harness/stack-manifest.yml);
+#                 the repo nightlies' EST-01 sweeps only their own components
+#   GH-ORG        the GitHub organisation: members and owners, base permission, two-factor requirement,
+#                 organisation-wide apps, new since the last run (NOT_CONFIGURED on a personal account)
+#   HX-RELEASE    every v* tag of this repo points at a reviewed main commit and an attested image
+#   EST-09        stack manifest coverage: an estate component a product repo lists (estate.yml repos:)
+#                 that this repo's manifest does not, so it would fall between the two watches
+#   AW-HEARTBEAT-ESTATE  the estate advisory watch (estate-watch.yml) succeeded in the last 10 hours
+#
+# Only in the harness repo: no workflow_call, so a product repo cannot call it, and it runs this
+# repo's own harness/ folder (no image pin).
+#
+# Tokens. ESTATE_GITHUB_TOKEN (repo secret): a read-only fine-grained token or GitHub App on the
+# organisation (Members: read, Administration: read) and Contents: read on this repo and the repos in
+# estate.yml repos:. Only the GH-ORG and EST-09 steps get it, as ESTATE_READER_TOKEN (the name the
+# harness readers take first, surrounding whitespace removed); this repo's own ESTATE_READER_TOKEN and
+# BASELINE_TOKEN (the repo nightly's, this repo only) are not used here. Without it the job token is
+# used, which cannot read the organisation or other repos: those rows are ERROR naming the permission,
+# never PASS. The job token reads this repo's tags, release runs and pull requests (HX-RELEASE) and
+# the estate watch's runs (AW-HEARTBEAT-ESTATE). Azure: the row login only (AZURE_CLIENT_ID, write-only on
+# the DCR), after the checks ran.
+name: Estate nightly check (GitHub, harness repo)
+# The run title in the Actions list: the event that started the run.
+run-name: "Estate nightly check, GitHub (${{ github.event_name }})"
+
+on:
+  schedule:
+    - cron: "53 0 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # This repo's own settings folder (estate.yml, stack-manifest.yml, alert-routes.yml, ...).
+  HARNESS_SETTINGS: .harness
+  # Python never imports from the working folder nor from the user site:
+  # harness/README.md#trust-boundaries. The harness scripts also pass -P.
+  PYTHONSAFEPATH: "1"
+  PYTHONNOUSERSITE: "1"
+
+concurrency:
+  group: estate-github
+  cancel-in-progress: false
+
+jobs:
+  estate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: harness-main  # the row login's federated credential is bound to this environment
+    permissions:
+      contents: read           # this repo's tags and history (HX-RELEASE)
+      actions: read            # release runs and their artifact (HX-RELEASE), estate watch runs (AW-HEARTBEAT-ESTATE)
+      pull-requests: read      # HX-RELEASE: the pull request that merged each release commit
+      checks: read             # HX-RELEASE: its "Final verdict" (as release.yml's publish job)
+      attestations: read       # HX-RELEASE: build provenance and SBOM attestations of the release image
+      packages: read           # HX-RELEASE: the release image when its package is private
+      id-token: write          # azure/login with OIDC to send the rows, only when the Azure variables are set
+    env:
+      CI: "true"
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      HEARTBEAT_URL: ${{ secrets.ESTATE_GITHUB_HEARTBEAT_URL }}
+      AZURE_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' && vars.AZURE_SUBSCRIPTION_ID != '' }}
+      MONITOR_ON: ${{ vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0       # HX-RELEASE reads every v* tag, its parent and main's history
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - # Only the harness repo has a harness/ folder: anywhere else this stops here.
+        name: Harness (this repo's harness/ folder)
+        run: |
+          set -euo pipefail
+          home="$GITHUB_WORKSPACE/harness"
+          test -f "$home/VERSION" || { echo "::error title=harness::estate-github runs only in the harness repo (no harness/VERSION here)"; exit 3; }
+          { echo "HARNESS_HOME=$home"; echo "HARNESS_SETTINGS_DIR=$HARNESS_SETTINGS"; echo "HARNESS_CENTRAL=1"; } >> "$GITHUB_ENV"
+          HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$HARNESS_SETTINGS" HARNESS_CENTRAL=1 bash "$home/bin/setup-job.sh" --no-app
+      - name: Restore the estate watch state (read only, for EST-01)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/estate-watch
+          key: estate-watch-state-estate-github-${{ github.run_id }}
+          restore-keys: estate-watch-state-
+      - name: Restore notify state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-notify-estate-github-
+      - name: Restore history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-github.json
+          key: harness-history-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-history-estate-github-
+
+      - name: EST-01-ESTATE KEV full sweep (estate components)
+        if: always()
+        run: python -m harnesslib estate EST-01-ESTATE --aw-state harness-state/estate-watch/state.json
+      # GH-ORG keeps its inventory (hashes only) in the actions cache, like GH-ACCESS: only this
+      # workflow's runs on the default branch write this scope. A missing or malformed state records a
+      # new baseline, never a pass.
+      - name: Restore GH-ORG state
+        if: always()
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/orgaccess
+          key: harness-orgaccess-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-orgaccess-estate-github-
+      - name: GH-ORG organisation members, owners, settings and apps
+        if: always()
+        env:
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib.orgaccess --state harness-state/orgaccess/GH-ORG.json --archive-out harness-out/archive/orgaccess.json
+      - name: Save GH-ORG state
+        if: always() && hashFiles('harness-state/orgaccess/GH-ORG.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/orgaccess
+          key: harness-orgaccess-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: HX-RELEASE every release tag is reviewed, pinned and attested
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}   # gh attestation verify
+        run: python -m harnesslib estate HX-RELEASE
+      - name: EST-09 every estate component a product repo lists is in this repo's manifest
+        if: always()
+        env:
+          ESTATE_READER_TOKEN: ${{ secrets.ESTATE_GITHUB_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate EST-09
+      - name: AW-HEARTBEAT-ESTATE estate watch ran in the last 10 hours
+        if: always()
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python -m harnesslib estate AW-HEARTBEAT-ESTATE
+
+      - name: Aggregate
+        if: always()
+        run: |
+          set +e
+          python -m harnesslib aggregate --workflow estate-github --event "${GITHUB_EVENT_NAME}" --out-dir harness-out/archive \
+            --dashboard-note "Dashboard: download the run artefact named in the next section (dashboard.html, self-contained)."
+          echo "VERDICT_EXIT=$?" >> "$GITHUB_ENV"
+      - # The row login only, after every check ran: the identity may write rows to the DCR and
+        # read nothing (3.4.0, D20).
+        name: Azure login (OIDC, rows only)
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Logs Ingestion token
+        if: always() && env.MONITOR_ON == 'true' && env.AZURE_ON == 'true'
+        run: |
+          t=$(az account get-access-token --resource https://monitor.azure.com --query accessToken -o tsv)
+          echo "::add-mask::$t"
+          echo "AZURE_MONITOR_TOKEN=$t" >> "$GITHUB_ENV"
+      - id: notify
+        if: always()
+        env:
+          AZURE_MONITOR_DCR_ENDPOINT: ${{ vars.AZURE_MONITOR_DCR_ENDPOINT }}
+          AZURE_MONITOR_DCR_ID: ${{ vars.AZURE_MONITOR_DCR_ID }}
+          HARNESS_AZURE_SCHEMA: ${{ vars.HARNESS_AZURE_SCHEMA }}
+        run: bash "$HARNESS_HOME/bin/notify.sh" estate-github "harness-out/archive/verdict.json" ""
+      - # The heartbeat pings only when the checks were aggregated and notify ran, whatever the
+        # verdict (same script as repo-nightly.yml).
+        name: Alive
+        id: gate
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          alive=false
+          case "${VERDICT_EXIT:-}" in
+            0|2|5) verdict=ran ;;
+            1) if [ -f harness-out/archive/verdict.json ]; then verdict=ran; else verdict=crashed; fi ;;
+            *) verdict=not-run ;;
+          esac
+          case "$verdict:${NOTIFY:-}" in ran:0|ran:2) alive=true ;; esac
+          echo "alive=$alive" >> "$GITHUB_OUTPUT"
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}: heartbeat $alive"
+      - name: Heartbeat (only when the checks and notify ran, whatever the verdict)
+        if: ${{ !cancelled() && steps.gate.outputs.alive == 'true' && env.HEARTBEAT_URL != '' }}
+        run: python -m harnesslib heartbeat --url-env HEARTBEAT_URL --archive harness-out/archive --state harness-state/notify/state.json --workflow estate-github
+      - name: Save notify state
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/notify
+          key: harness-notify-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save history
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harness-state/history/estate-github.json
+          key: harness-history-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Run archive
+        id: archive
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-run-estate-github-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            harness-out/results/
+            harness-out/archive/
+            harness-out/dashboard/
+          retention-days: 90
+      - name: Link the dashboard in the job summary
+        if: always()
+        env:
+          URL: ${{ steps.archive.outputs.artifact-url }}
+        run: |
+          echo "**Dashboard and run archive:** [harness-run-estate-github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}](${URL}) (open dashboard/dashboard.html inside it)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Result
+        if: always()
+        env:
+          NOTIFY: ${{ steps.notify.outputs.code }}
+        run: |
+          echo "verdict=${VERDICT_EXIT:-unset} notify=${NOTIFY:-unset}"
+          # 5: a first run recorded a baseline (GH-ORG) and nothing else is wrong: green, BASELINE.
+          if [ "${VERDICT_EXIT:-3}" != "0" ] && [ "${VERDICT_EXIT:-3}" != "5" ]; then exit "${VERDICT_EXIT:-3}"; fi
+          if [ "${NOTIFY:-2}" != "0" ]; then exit 2; fi

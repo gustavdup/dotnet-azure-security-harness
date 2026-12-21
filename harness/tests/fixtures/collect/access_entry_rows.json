@@ -1,10 +1,10 @@
 [
-  {"RecordType": "check", "check_id": "GH-ACCESS", "outcome": "FAIL", "reason": "new_access", "repo": "o/app", "run_id": "501", "workflow": "nightly-estate"},
+  {"RecordType": "check", "check_id": "GH-ACCESS", "outcome": "FAIL", "reason": "new_access", "repo": "o/app", "run_id": "501", "workflow": "repo-nightly"},
   {"RecordType": "access_entry", "check_id": "GH-ACCESS", "dedup_key": "GH-ACCESS:collaborator:1111111111111111", "state": "New",
    "severity": "high", "alert_title": "Collaborator someone (admin)", "summary": "Remove the access or accept it in access.yml",
    "component_type": "collaborator", "finding": "admin", "owner": "[Security owner]", "expires": "", "repo": "o/app", "run_id": "501",
-   "workflow": "nightly-estate"},
+   "workflow": "repo-nightly"},
   {"RecordType": "access_entry", "check_id": "GH-ACCESS", "dedup_key": "GH-ACCESS:deploy_key:2222222222222222", "state": "Accepted",
    "severity": "medium", "alert_title": "Deploy key ci (read)", "summary": "Accepted until 2027-01-31", "component_type": "deploy_key",
-   "finding": "read", "owner": "[Dev lead]", "expires": "2027-01-31", "repo": "o/app", "run_id": "501", "workflow": "nightly-estate"}
+   "finding": "read", "owner": "[Dev lead]", "expires": "2027-01-31", "repo": "o/app", "run_id": "501", "workflow": "repo-nightly"}
 ]
