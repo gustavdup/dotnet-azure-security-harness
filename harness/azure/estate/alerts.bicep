@@ -6,9 +6,9 @@
 //
 // Deploys, into the resource group that holds the Log Analytics workspace:
 //   - scheduled query rules (every evaluationFrequencyMinutes) on AuditLogs (W-1, W-2, N-4, N-8) and
-//     AzureActivity (W-3, role assignments, N-6), each to the page or the notify action group;
+//     AzureActivity (W-3, role assignments, N-6), each to the action group of its alert-routes.yml level (call, text or notify);
 //   - W-4c, an Activity Log alert (free) on a write or delete of the subscription export to this
-//     workspace (activityExportName), to the page group;
+//     workspace (activityExportName), at W-4c's level;
 //   - on request only (onlyRules): W-4b and W-4c silent, the 48-hour source-silent rules;
 //   - optional: App Insights standard tests for production up (W-5) and exposure URLs (N-3).
 // It creates no action group: the three groups (part core, harness/azure/notify/notify.bicep, step
@@ -105,8 +105,12 @@ param activityExportName string = ''
 @description('Stem of this install (the resource group name without rg-, with harness in it), e.g. harness-app. Used in the rule names: alert-<installStem>-<suffix>.')
 param installStem string = 'harness'
 
-@description('The page action group (part core, step notify; setup.sh: AG_PAGE_NAME). Must exist.')
+@description('The page action group (part core, step notify; setup.sh: AG_PAGE_NAME): call-level items. Must exist.')
 param pageActionGroupName string
+@description('Paging level of each alert-routes.yml wake_up item, call or text (setup.sh: python3 harness/azure/lib/paging_levels.py --json). A rule whose item is not in it goes to the notify group. harness/config/alert-routes.yml is the one place a level is set.')
+param pageLevels object
+@description('The page-text action group (step notify: SMS and e-mail, no call) for text-level items. setup.sh passes the page group when the install has no text SMS number (the text group is not created then, text pages as call).')
+param pageTextActionGroupName string
 @description('The notify action group (part core, step notify; setup.sh: AG_NOTIFY_NAME). Must exist.')
 param notifyActionGroupName string
 
@@ -129,6 +133,18 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
 
 resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: notifyActionGroupName
+}
+
+resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: pageTextActionGroupName
+}
+
+// The action group of each level (3.4.0): a rule names its alert-routes.yml item, pageLevels says call
+// or text, and every other item is notify. No rule says on its own whether it pages.
+var levelGroup = {
+  call: agPage.id
+  text: agPageText.id
+  notify: agNotify.id
 }
 
 // ============================================================================ alert rules
@@ -160,7 +176,6 @@ var rules = [
     entra: true
     display: 'Security harness: privileged directory role added (W-1, page)'
     severity: 0
-    page: true
     query: replace(replace(replace('''
 AuditLogs
 | where __FRESH__
@@ -200,7 +215,6 @@ AuditLogs
     entra: true
     display: 'Security harness: credential added to an app or service principal (W-2, page)'
     severity: 0
-    page: true
     query: replace('''
 AuditLogs
 | where __FRESH__
@@ -225,7 +239,6 @@ AuditLogs
     entra: false
     display: 'Security harness: app deployed or changed outside the pipeline (W-3, page)'
     severity: 0
-    page: true
     query: replace(replace('''
 AzureActivity
 | where __FRESH__
@@ -253,7 +266,6 @@ AzureActivity
     entra: true
     display: 'Security harness: new user or guest invited (N-4)'
     severity: 2
-    page: false
     query: replace('''
 AuditLogs
 | where __FRESH__
@@ -268,7 +280,6 @@ AuditLogs
     entra: true
     display: 'Security harness: new app registration or consent grant (N-8)'
     severity: 2
-    page: false
     query: replace('''
 AuditLogs
 | where __FRESH__
@@ -284,7 +295,6 @@ AuditLogs
     entra: false
     display: 'Security harness: role assigned at subscription or resource group (N-5)'
     severity: 2
-    page: false
     query: replace('''
 AzureActivity
 | where __FRESH__
@@ -302,7 +312,6 @@ AzureActivity
     entra: false
     display: 'Security harness: Key Vault access changed (N-6)'
     severity: 1
-    page: false
     query: replace('''
 AzureActivity
 | where __FRESH__
@@ -343,7 +352,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
     }
     autoMitigate: false
     actions: {
-      actionGroups: [ r.page ? agPage.id : agNotify.id ]
+      actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]
     }
   }
 }]
@@ -371,7 +380,7 @@ var silentRules = [
   }
   {
     suffix: 'w4c-activity-log-silent'
-    item: 'W-4c'
+    item: 'W-4c-silent'
     entra: false
     display: 'Security harness: no Activity Log for ${activityLogSilentHours} hours, the subscription export may be gone (W-4c)'
     query: 'union isfuzzy=true (AzureActivity | where TimeGenerated > ago(${activityLogSilentHours}h) | count) | summarize rows = sum(Count) | where rows == 0'
@@ -407,7 +416,7 @@ resource silentAlertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pre
     }
     autoMitigate: true
     actions: {
-      actionGroups: [ agNotify.id ]
+      actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]
     }
   }
 }]
@@ -461,7 +470,7 @@ resource exportChangedAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = 
     actions: {
       actionGroups: [
         {
-          actionGroupId: agPage.id
+          actionGroupId: levelGroup[pageLevels[?exportAlert.item] ?? 'notify']
         }
       ]
     }
@@ -472,8 +481,8 @@ resource exportChangedAlert 'Microsoft.Insights/activityLogAlerts@2020-10-01' = 
 // From the parameters file only (estate/alerts.parameters.json: appInsightsId, productionUrls,
 // exposureUrls); part of the starter kit, not of a --rule run.
 
-var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true }]
-var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false }]
+var prodTests = [for u in productionUrls: { name: u.name, url: u.url, status: 200, forbiddenText: '', page: true, item: 'W-5' }]
+var exposureTests = [for u in exposureUrls: { name: u.name, url: u.url, status: u.expectedStatus, forbiddenText: u.forbiddenText, page: false, item: 'N-3' }]
 var tests = concat(prodTests, exposureTests)
 
 resource webTests 'Microsoft.Insights/webtests@2022-06-15' = [for t in tests: if (!empty(appInsightsId) && empty(onlyRules)) {
@@ -535,7 +544,7 @@ resource webTestAlerts 'Microsoft.Insights/metricAlerts@2018-03-01' = [for (t, i
     autoMitigate: true
     actions: [
       {
-        actionGroupId: t.page ? agPage.id : agNotify.id
+        actionGroupId: levelGroup[pageLevels[?t.item] ?? 'notify']
       }
     ]
   }

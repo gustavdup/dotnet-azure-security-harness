@@ -45,7 +45,7 @@ cmd_upgrade() {
   if [ -n "$pages" ]; then
     say ""
     say "PAGES: this upgrade writes resources W-4 (monitoring changed) watches, so W-4 pages the on-call owner once"
-    say "   (SMS, voice and e-mail of $(get AG_PAGE_NAME)). Writes that page:$(for s in $pages; do printf ' %s (%s)' "$s" "$(upgrade_pages_what "$s")"; done)."
+    say "   (at W-4's level in alert-routes.yml: $(paging_rule_level W-4)). Writes that page:$(for s in $pages; do printf ' %s (%s)' "$s" "$(upgrade_pages_what "$s")"; done)."
     say "   Tell the on-call person before you apply."
   fi
   [ "$REPLACE" = 0 ] || say "--replace: no effect on upgrade (the team's dashboard is never touched; use estate-dashboard --replace)."

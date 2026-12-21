@@ -84,7 +84,9 @@ are parameters of `vpn.bicep`; change them there or on the rule in the portal.
 
 ## The rules
 
-E-mail goes to the notify group, page to the page group (with escalation, if it is on).
+E-mail goes to the notify group. V-3b and V-6b page at their level in
+`harness/config/alert-routes.yml` (3.4.0: V-3b text, SMS and e-mail; V-6b call, voice too), with
+escalation if it is on.
 
 | Id | Rule (`alert-<stem>-...`) | Default | When it fires | What to do |
 |---|---|---|---|---|
@@ -92,11 +94,11 @@ E-mail goes to the notify group, page to the page group (with escalation, if it 
 | V-1 | `v1-vpn-country-not-allowed` | on when `VPN_ALLOWED_COUNTRIES` is set, e-mail | a successful sign-in from another country | ask the person. A travel day is fine; otherwise reset the password, revoke sessions |
 | V-2 | `v2-vpn-impossible-travel` | on, e-mail | one user signed in successfully from two countries within 4 hours | one of the two is probably not the person: treat as V-1 |
 | V-3 | `v3-vpn-repeated-failures` | on, e-mail | 10 failures for one user in 15 minutes, or 8 users failing from one address in 30 minutes (password spray) | block the address on the FortiGate if it is not yours; check the user's account is locked or protected |
-| V-3b | `v3b-vpn-success-after-failures` | on, page | a success for a user, or from an address, within the hour after such a burst | likely compromise: disable the account or end its VPN session, reset the password, look at what it did |
+| V-3b | `v3b-vpn-success-after-failures` | on, page (text) | a success for a user, or from an address, within the hour after such a burst | likely compromise: disable the account or end its VPN session, reset the password, look at what it did |
 | V-4 | `v4-vpn-outside-work-hours` | off | a success outside `VPN_WORK_HOURS` (and at weekends) | noisy for a team that works late: turn on only if out-of-hours access is rare |
 | V-5 | `v5-vpn-unmanaged-device` | off, Entra only | a success from a device Entra does not see as managed or compliant | with Entra ID P2, a Conditional Access sign-in risk policy does this better |
 | V-6 | `v6-vpn-admin-user-signin` | on when `VPN_ADMIN_USERS` is set, e-mail | any VPN sign-in by a listed user | confirm it was them |
-| V-6b | `v6b-firewall-admin-login-outside-countries` | on for the forwarder with allowed countries, page | a FortiGate administrator login from outside the allowed countries | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
+| V-6b | `v6b-firewall-admin-login-outside-countries` | on for the forwarder with allowed countries, page (call) | a FortiGate administrator login from outside the allowed countries | treat as an attack on the firewall: check the admin account, restrict admin access to trusted hosts |
 
 "New country for this user" and "new device for this user" need weeks of history, which a log
 alert cannot read (2 days at most): that is why V-1 uses an allowed list.

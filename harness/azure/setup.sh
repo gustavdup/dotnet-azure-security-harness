@@ -117,7 +117,7 @@ only_for --confirm-group "${CONFIRM_GROUP:-}" teardown
 only_for --keep-github "${KEEP_GITHUB:-0}" teardown
 only_for --snapshot "$SNAPSHOT" status
 
-for f in common names exports github drift; do
+for f in common names exports github drift paging; do
   # shellcheck source=/dev/null
   . "$HERE/lib/$f.sh"
 done

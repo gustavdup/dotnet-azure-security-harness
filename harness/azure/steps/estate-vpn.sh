@@ -23,6 +23,7 @@
 #   VPN_FORWARDER_ASSOCIATED (recorded) the machine this step associated with the forwarder rule
 
 VPN_DEPLOYMENT=harness-estate-vpn
+vpn_paging_lib() { declare -F paging_py >/dev/null || { : "${HERE:=$ROOT/harness/azure}"; . "$HERE/lib/paging.sh"; }; }   # lib/paging.sh (setup.sh sources it)
 VPN_ASSOCIATION=harness-vpn-forwarder
 VPN_SUFFIXES="v0-vpn-source-silent v1-vpn-country-not-allowed v2-vpn-impossible-travel v3-vpn-repeated-failures v3b-vpn-success-after-failures v4-vpn-outside-work-hours v5-vpn-unmanaged-device v6-vpn-admin-user-signin v6b-firewall-admin-login-outside-countries"
 
@@ -130,7 +131,10 @@ step_estate_vpn_plan() {
   [ -n "$old" ] && [ "$old" != "$src" ] && say " SWITCH          $old -> $src: the function body is replaced; rules are turned on or off; the panels follow."
   on="$(vpn_rules_on "$src")"; n=$(printf '%s' "$on" | wc -w | tr -d ' ')
   say " rules           9 deployed (alert-$STEM-v*), $n on: ${on:-none}"
-  say " routing         V-3b and V-6b page; the others e-mail (notify group)"
+  vpn_paging_lib
+  if paging_text_missing estate-vpn; then vpn_refuse "$PAGING_TEXT_WHY"; fi
+  if ! paging_py --check >/dev/null 2>&1; then vpn_refuse "harness/config/alert-routes.yml: paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check)."; fi
+  say " routing         by alert-routes.yml level: V-3b $(paging_rule_level V-3b), V-6b $(paging_rule_level V-6b); the others e-mail (notify group)"
   if [ "$src" = entra-signin ] && [ "$(get ENTRA_SIGNIN_LOGS)" != yes ]; then
     vpn_refuse "entra-signin needs SigninLogs in the workspace: set ENTRA_SIGNIN_LOGS='yes' and run 'setup.sh estate-logs' first (needs Entra ID P1; VPN.md 'Do we have Entra ID P1?')."
   fi
@@ -167,6 +171,8 @@ step_estate_vpn_apply() {
   local src tsrc tbl hours start end machine assoc dcr tags
   VPN_QUIET=1 vpn_validate
   [ "$VPN_BAD" = 0 ] || die "estate-vpn: a VPN setting is not valid; run 'setup.sh plan estate-vpn' to see which"
+  vpn_paging_lib
+  local levels; levels="$(paging_levels_json)" || die "estate-vpn: harness/config/alert-routes.yml paging levels are not valid (python3 harness/azure/lib/paging_levels.py --check); nothing deployed"
   src="$(vpn_get VPN_LOG_SOURCE none)"; tsrc="$(vpn_template_source "$src")"; tbl="$(vpn_table "$src")"
   hours="$(vpn_get VPN_WORK_HOURS 07-19)"; start="$((10#${hours%-*}))"; end="$((10#${hours#*-}))"
   machine="$(get VPN_FORWARDER_MACHINE)"; assoc="$(get VPN_FORWARDER_ASSOCIATED)"
@@ -187,7 +193,8 @@ step_estate_vpn_apply() {
     -p workStartHour="$start" workEndHour="$end" utcOffsetMinutes="$(vpn_offset_minutes)" \
     -p enableOutOfHours="$(vpn_has_opt out-of-hours && echo true || echo false)" \
     -p enableUnmanagedDevice="$(vpn_has_opt unmanaged-device && echo true || echo false)" \
-    -p notifyActionGroupName="$(get AG_NOTIFY_NAME)" pageActionGroupName="$(get AG_PAGE_NAME)" \
+    -p notifyActionGroupName="$(get AG_NOTIFY_NAME)" pageActionGroupName="$(get AG_PAGE_NAME)" pageTextActionGroupName="$(paging_text_ag)" \
+    -p "pageLevels=$levels" \
     -p "tags=$tags" \
     --query properties.provisioningState -o tsv
 

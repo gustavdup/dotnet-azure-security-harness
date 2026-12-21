@@ -79,7 +79,7 @@
       "kind": "step",
       "optional": false,
       "title": "Who gets alerts",
-      "what": "Three action groups (page, backup, notify), the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
+      "what": "The action groups of the paging levels (call: page; text: page-text, SMS only; notify) and the backup, the optional Teams and escalation Logic Apps and the alerts that watch the paging path itself.",
       "needs": [
         "core"
       ],
@@ -93,8 +93,8 @@
         "harness/azure/notify/modules/dcr-role.bicep",
         "harness/azure/notify/modules/subscription-role.bicep"
       ],
-      "revision": 1,
-      "template_hash": "c03b6937d94288c4",
+      "revision": 2,
+      "template_hash": "52c24939a43baeed",
       "commands": {
         "plan": "harness/azure/setup.sh plan notify",
         "apply": "harness/azure/setup.sh notify",
@@ -114,7 +114,7 @@
       "tools": [
         "az"
       ],
-      "why": "Alerts need someone to reach: the page group (on-call SMS and voice), the notify group (e-mail or Teams) and an optional escalation to a backup."
+      "why": "Alerts need someone to reach: the call level (page group: voice, SMS, e-mail), the text level (page-text group: SMS, e-mail), the notify group (e-mail or Teams) and an optional escalation to a backup. The level of each alert is set in harness/config/alert-routes.yml."
     },
     {
       "id": "estate-logs",
@@ -185,8 +185,8 @@
       "template_files": [
         "harness/azure/github/alerts.bicep"
       ],
-      "revision": 1,
-      "template_hash": "c3a1e6757540b795",
+      "revision": 2,
+      "template_hash": "c47e17d27ac9dc36",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-alerts",
         "apply": "harness/azure/setup.sh github-alerts",
@@ -231,8 +231,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 2,
-      "template_hash": "deae2ccc8fea78c3",
+      "revision": 3,
+      "template_hash": "37385fab6a7b9274",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -271,8 +271,8 @@
       "template_files": [
         "harness/azure/estate/alerts.bicep"
       ],
-      "revision": 1,
-      "template_hash": "55165d708902ea29",
+      "revision": 2,
+      "template_hash": "a85dd0962cc3db39",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-alerts",
         "apply": "harness/azure/setup.sh estate-alerts",
@@ -312,8 +312,8 @@
         "harness/azure/estate/dashboard.bicep",
         "harness/azure/dashboards/azure-entra.json"
       ],
-      "revision": 1,
-      "template_hash": "d6a4ab168c922004",
+      "revision": 2,
+      "template_hash": "5d57a8d72455202f",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-dashboard",
         "apply": "harness/azure/setup.sh estate-dashboard",
@@ -353,8 +353,8 @@
         "harness/azure/estate/vpn-function.bicep",
         "harness/azure/estate/vpn-forwarder.bicep"
       ],
-      "revision": 1,
-      "template_hash": "1496039d1c0743da",
+      "revision": 2,
+      "template_hash": "dbdbc40cfe3b28eb",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-vpn",
         "apply": "harness/azure/setup.sh estate-vpn",
@@ -952,10 +952,12 @@
       ],
       "example": "security-owner@example.invalid",
       "comment": [
-        "# Alert receivers. setup.sh refuses an install that would alert nobody (3.3.1): PAGE_SMS or PAGE_VOICE",
-        "# needs at least one on-call number (the page group: e-mail alone wakes nobody), and EMAILS needs an",
-        "# address unless USE_TEAMS='yes' (the notify group). The address below is a placeholder, which",
-        "# setup.sh also refuses: replace it."
+        "# Alert receivers. Paging levels (harness/config/alert-routes.yml, level call or text per wake-up item):",
+        "# call rings CALL_VOICE and texts CALL_SMS (action group ag-<stem>-page), text texts TEXT_SMS (ag-<stem>-page-text),",
+        "# notify reaches EMAILS and Teams. Each of CALL_VOICE, CALL_SMS and TEXT_SMS is optional: empty, it uses PAGE_VOICE",
+        "# or PAGE_SMS, so a small team answers PAGE_SMS (and PAGE_VOICE) once. setup.sh refuses an install that would",
+        "# alert nobody (3.3.1): the page group needs a number, and EMAILS needs an address unless USE_TEAMS='yes'.",
+        "# The address below is a placeholder, which setup.sh also refuses: replace it."
       ],
       "targets": [
         {
@@ -969,8 +971,8 @@
       "id": "PAGE_SMS",
       "step": "notify",
       "ask": "always",
-      "question": "On-call SMS numbers, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
-      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number.",
+      "question": "On-call SMS numbers for every paging level, countrycode:number, comma separated (e.g. 1:XXXXXXXXXX, with your own country code)",
+      "help": "Number without the leading 0. Azure sends an SMS at most once every 5 minutes per number. The default for CALL_SMS and TEXT_SMS (who each level texts).",
       "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
       "check_on_load": false,
       "default": "",
@@ -997,8 +999,8 @@
       "id": "PAGE_VOICE",
       "step": "notify",
       "ask": "advanced",
-      "question": "On-call voice numbers (same format)",
-      "help": "",
+      "question": "On-call voice numbers for call-level alerts (same format)",
+      "help": "Asked when an alert-routes.yml wake-up item has level call (otherwise optional). The default for CALL_VOICE.",
       "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
       "check_on_load": false,
       "default": "=PAGE_SMS",
@@ -1010,6 +1012,93 @@
       "invalid": [
         "x"
       ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": "",
+      "note": "asked when any alert-routes.yml wake_up item has level call"
+    },
+    {
+      "id": "CALL_VOICE",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the call level rings (voice numbers, same format; empty: PAGE_VOICE)",
+      "help": "Optional. Only for a team whose call-level receivers differ from PAGE_VOICE.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_VOICE",
+      "example": "",
+      "comment": [
+        "# Recipients per paging level (optional; empty uses PAGE_VOICE or PAGE_SMS)."
+      ],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "CALL_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the call level texts (SMS numbers, same format; empty: PAGE_SMS)",
+      "help": "Optional. Only for a team whose call-level receivers differ from PAGE_SMS.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_SMS",
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "TEXT_SMS",
+      "step": "notify",
+      "ask": "advanced",
+      "question": "Who the text level texts (SMS numbers, same format; empty: PAGE_SMS)",
+      "help": "Optional. Empty here and in PAGE_SMS: the page-text group is not created and text-level alerts page as call.",
+      "pattern": "^$|^[0-9]{1,3}:[0-9]{6,14}(,[0-9]{1,3}:[0-9]{6,14})*$",
+      "check_on_load": false,
+      "default": "",
+      "sensitive": "contact",
+      "saved": true,
+      "valid": [
+        ""
+      ],
+      "invalid": [
+        "x"
+      ],
+      "note": "empty: PAGE_SMS",
       "example": "",
       "comment": [],
       "targets": [
@@ -1292,6 +1381,33 @@
       "saved": true,
       "valid": [
         "ag-harness-330-page"
+      ],
+      "invalid": [
+        "a b"
+      ],
+      "example": "",
+      "comment": [],
+      "targets": [
+        {
+          "target": "setup.env"
+        }
+      ],
+      "when": "",
+      "default_from": ""
+    },
+    {
+      "id": "AG_PAGE_TEXT_NAME",
+      "step": "notify",
+      "ask": "recorded",
+      "question": "",
+      "help": "",
+      "pattern": "^[A-Za-z0-9][-A-Za-z0-9_.]{0,119}$",
+      "check_on_load": true,
+      "default": "",
+      "sensitive": "no",
+      "saved": true,
+      "valid": [
+        "ag-harness-330-page-text"
       ],
       "invalid": [
         "a b"

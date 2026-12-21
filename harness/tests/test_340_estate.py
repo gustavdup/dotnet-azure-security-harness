@@ -293,7 +293,7 @@ def test_first_install_deploys_the_starter_kit_with_the_estate_tags(tmp_path):
         assert r in p.stdout
     for r in QUESTIONS["rules"]["estate_on_request"]:
         assert f"      {r}" not in p.stdout                              # left the kit (D7)
-    assert "w4c-activity-export-changed (Activity Log alert, free, page: watches subscription setting diag-harness-activity-log)" in p.stdout
+    assert "w4c-activity-export-changed (Activity Log alert, free, call (ag-harness-page): watches subscription setting diag-harness-activity-log)" in p.stdout
 
 
 def test_w4c_watches_another_teams_export_when_that_is_the_source(tmp_path):
@@ -469,7 +469,8 @@ def test_w4c_is_an_activity_log_alert_on_the_named_subscription_export():
     for op in ("Microsoft.Insights/diagnosticSettings/write", "Microsoft.Insights/diagnosticSettings/delete"):
         assert f"field: 'operationName'\n              equals: '{op}'" in body
     assert "field: 'resourceId'\n          equals: subscriptionResourceId('Microsoft.Insights/diagnosticSettings', activityExportName)" in body
-    assert "actionGroupId: agPage.id" in body and "agNotify" not in body
+    # 3.4.0 (G12): at W-4c's level in alert-routes.yml (call by default)
+    assert "actionGroupId: levelGroup[pageLevels[?exportAlert.item] ?? 'notify']" in body and "agNotify" not in body
     assert "suffix: 'w4c-activity-export-changed'" in ALERTS and "name: '${rulePrefix}-${exportAlert.suffix}'" in body
 
 

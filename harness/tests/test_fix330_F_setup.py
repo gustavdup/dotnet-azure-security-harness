@@ -274,14 +274,19 @@ echo "repo:o/app:environment:harness-main"
 
 
 def copy_setup(src: Path, dst: Path) -> None:
-    """setup.sh and what it sources (3.4.0): lib/, steps/, setup-questions.json, and dashboards/ (the
-    JSONs step github-dashboards fills in)."""
+    """setup.sh and what it sources (3.4.0): lib/, steps/, setup-questions.json, dashboards/ (the
+    JSONs step github-dashboards fills in) and harness/config/alert-routes.yml (the paging levels)."""
     shutil.copy(src / "setup.sh", dst / "setup.sh")
     for d in ("lib", "steps", "dashboards"):
         if (src / d).is_dir():
             shutil.copytree(src / d, dst / d, dirs_exist_ok=True)
     if (src / "setup-questions.json").exists():
         shutil.copy(src / "setup-questions.json", dst / "setup-questions.json")
+    # 3.4.0 (G12): the paging levels come from harness/config/alert-routes.yml (ROOT is setup.sh/../..).
+    routes = src.parent.parent / "harness" / "config" / "alert-routes.yml"
+    if routes.exists():
+        (dst.parent / "config").mkdir(parents=True, exist_ok=True)
+        shutil.copy(routes, dst.parent / "config" / "alert-routes.yml")
 
 
 def setup_text(azure: Path = SETUP.parent) -> str:

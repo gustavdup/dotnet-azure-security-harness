@@ -110,7 +110,8 @@ def test_collector_missed_rule_per_repo_and_source():
     src = GITHUB.read_text()
     assert "legacy:" not in src                                 # D5: one naming style
     r = _rule(src, "collector-missed")
-    for want in ("page: false", "window: 'P2D'",
+    assert "page:" not in r                                     # 3.4.0: its item "missed run" is not wake-up: notify
+    for want in ("item: 'missed run'", "window: 'P2D'",
                  "frequency: 'PT1H'", "stateful: true", "dimension: 'repo'", "enabled: missedRunRulesEnabled", "deploy: true"):
         assert want in r, want
     q = _query(src, "collector-missed")
@@ -123,8 +124,9 @@ def test_collector_missed_rule_per_repo_and_source():
     assert "by repo = tolower(repo), source) on repo, source" in q
     assert q.endswith("| extend TimeGenerated = now()")
     assert not re.search(r"\blast\s*=", q)
-    # It is in the rules loop, which splits by its dimension; page: false sends it to the notify group.
-    assert "dimensions: empty(r.dimension) ? [] : [" in src and "r.page ? agPage.id : agNotify.id" in src
+    # It is in the rules loop, which splits by its dimension; its item is not a wake-up item, so the
+    # level map (3.4.0, alert-routes.yml) sends it to the notify group.
+    assert "dimensions: empty(r.dimension) ? [] : [" in src and "levelGroup[pageLevels[?(routeItemOf[?r.suffix] ?? r.item)] ?? 'notify']" in src
 
 
 def test_collector_marker_sources_are_the_collectors():

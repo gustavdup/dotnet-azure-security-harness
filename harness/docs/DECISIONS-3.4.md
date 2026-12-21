@@ -153,6 +153,18 @@ wires three places, each on its side of the placement rule:
 The first two are files changed by pull request: the guide prints the lines, and the skill opens
 the pull request only after a yes. `setup.sh` reads only `setup.env`.
 
+## 6b. Paging levels (owner, 21 Dec)
+
+- Three levels per alert, set in `harness/config/alert-routes.yml` (README "Paging levels"): call
+  (voice, SMS, e-mail; W-1, W-2, W-4c, V-6b), text (SMS, e-mail; W-3, W-4, W-5, W-6, V-3b), notify
+  (everything not on the wake-up list). The team changes a level by a reviewed pull request.
+- Recipients per level, simplest form: `CALL_VOICE`, `CALL_SMS`, `TEXT_SMS`, each optional and
+  defaulting to `PAGE_VOICE` / `PAGE_SMS`, so a small team answers once. Backup numbers unchanged.
+- Builder defaults: the overdue KEV rule follows W-6's level; `teams-run-failed` stays on the call
+  group (paging-path health, not an alert-routes item); GitHub-side pages have W-6's level (they reach
+  a phone only through the W-6 rule); no text SMS number means no text group and text pages as call;
+  the text group carries the escalation Logic App, so escalation covers call and text.
+
 ## 7. Open for the owner
 
 - A maintenance-window option for setup runs that page W-4 (documented, not built).

@@ -14,7 +14,7 @@ and across groups. Rows were renumbered in 3.3.1: "(was row N)" is the number in
 3.3.1 documents before this change, "(was roadmap 3.4 item N)" and "(was roadmap 3.5 item N)" the
 former roadmap rows. Rows 4, 6 and 10 of the old list are closed (see "Done" at the end).
 Rows 41 to 47 were added after that renumbering (the 3.3.1 recheck and final review, now planned for 3.4.1); they sit
-in their group by importance, so the numbers there are not in order. Existing numbers stay. Rows 48 to 57 were added in 3.4.0 ("Deferred from 3.4.0").
+in their group by importance, so the numbers there are not in order. Existing numbers stay. Rows 48 to 58 were added in 3.4.0 ("Deferred from 3.4.0").
 
 **3.4.0 (this release).** A setup and structure release, not new gate checks. Why each part is
 the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
@@ -133,6 +133,7 @@ the way it is: [DECISIONS-3.4.md](DECISIONS-3.4.md).
 | 55 | **Live drills per new workflow** (plan 8.7, S5): `estate-github`, `estate-azure`, `estate-watch` in `drills.sh` | The estate jobs are tested by unit tests and reproducers only | Open | Nothing | M |
 | 56 | **Visual drift on the dashboards** | Drift compares the deployed definition; a panel moved in the portal and saved shows as drift with no picture of what changed | Open | Nothing | S |
 | 57 | **Secrets check: match known findings by fingerprint, not line** | PR-04 compares known findings by line, so a known false positive that moves (a line added above it) comes back as a new finding and blocks; compare by fingerprint or content (rule, file, secret hash) instead | Open | Nothing | S |
+| 58 | **Redeploy the W-5 web tests at a new paging level** (`estate-alerts --rule` for the web tests) | The web tests take their level only when the starter kit is first deployed; after a level change in `alert-routes.yml` they need the portal or a by-hand deployment | Open | Nothing | S |
 
 ### Deferred from 3.3 (revisit if the need shows up)
 

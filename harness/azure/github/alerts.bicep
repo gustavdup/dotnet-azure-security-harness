@@ -8,7 +8,8 @@
 // the action groups of the notify step, referenced here by name). harness/azure/setup.sh github-alerts
 // does it for you; by hand:
 //   az deployment group create -g <rg> -n harness-github-alerts -f harness/azure/github/alerts.bicep \
-//     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=ag-<stem>-page notifyActionGroupName=ag-<stem>-notify
+//     -p workspaceName=<workspace> installStem=<stem> pageActionGroupName=ag-<stem>-page pageTextActionGroupName=ag-<stem>-page-text \
+//        notifyActionGroupName=ag-<stem>-notify pageLevels="$(python3 harness/azure/lib/paging_levels.py --json)"
 // Every deploy writes alert rules, which W-4 reports: it pages the on-call owner once.
 
 targetScope = 'resourceGroup'
@@ -22,8 +23,14 @@ param location string = resourceGroup().location
 @description('Stem of this install, e.g. harness-app: rule names are alert-<stem>-<suffix>.')
 param installStem string
 
-@description('Name of the page action group (notify step): W-4, W-6 and the overdue exploited-vulnerability rule.')
+@description('Name of the page action group (notify step): call-level items (voice, SMS and e-mail).')
 param pageActionGroupName string
+
+@description('Paging level of each alert-routes.yml wake_up item, call or text (setup.sh: python3 harness/azure/lib/paging_levels.py --json). A rule whose item is not in it goes to the notify group. harness/config/alert-routes.yml is the one place a level is set.')
+param pageLevels object
+
+@description('Name of the page-text action group (notify step: SMS and e-mail, no call) for text-level items. setup.sh passes the page group when the install has no text SMS number (the text group is not created then, text pages as call).')
+param pageTextActionGroupName string
 
 @description('Name of the notify action group (notify step): every other rule. Never a page.')
 param notifyActionGroupName string
@@ -65,6 +72,22 @@ resource agPage 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
 
 resource agNotify 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
   name: notifyActionGroupName
+}
+
+resource agPageText 'Microsoft.Insights/actionGroups@2023-01-01' existing = {
+  name: pageTextActionGroupName
+}
+
+// The action group of each level (3.4.0): a rule names its alert-routes.yml item, pageLevels says call
+// or text, and every other item is notify. No rule says on its own whether it pages.
+// The overdue KEV item pages at W-6's level: the same exploited vulnerability, now past due.
+var routeItemOf = {
+  'exploited-vulnerability-overdue': 'W-6'
+}
+var levelGroup = {
+  call: agPage.id
+  text: agPageText.id
+  notify: agNotify.id
 }
 
 // ---- how the rules read the rows ------------------------------------------------------------
@@ -109,7 +132,6 @@ var rules = [
     item: 'W-6'
     display: 'Security harness: actively exploited vulnerability in something we run (W-6, page)'
     severity: 0
-    page: true
     query: '${tableName} | where ${fresh} | where RecordType == "alert" and route == "page" and status == "FAIL" and state == "Open"'
     window: 'PT2H'
     frequency: freq
@@ -125,7 +147,6 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: repo advisories watch has not completed a run (PASS, FAIL or BASELINE) for 10 hours'
     severity: 2
-    page: false
     query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "repo-watch" and isnotempty(repo) | summarize newest = maxif(TimeGenerated, overall in ${completed}) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = iff(repo in~ (dynamic(${dailyList})), 30, 10) | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
@@ -139,7 +160,6 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: repo nightly check has not completed a run (PASS, FAIL or BASELINE) for 26 hours'
     severity: 2
-    page: false
     query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "repo-nightly" and isnotempty(repo) | summarize newest = maxif(TimeGenerated, overall in ${completed}) by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo), newest = datetime(null)) | summarize newest = max(newest) by repo | extend max_hours = 26 | where isnull(newest) or newest < now() - max_hours * 1h | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
@@ -156,7 +176,6 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: a nightly collector has sent no PASS or WARN marker for 26 hours (dashboards stale)'
     severity: 2
-    page: false
     query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and workflow == "repo-nightly" and isnotempty(repo) | summarize by repo = tolower(repo)), (print repo = dynamic(${expectedList}) | mv-expand repo to typeof(string) | where isnotempty(repo) | extend repo = tolower(repo)) | summarize by repo | extend source = dynamic(["security_pr", "workflow_run"]) | mv-expand source to typeof(string) | join kind=leftouter (${tableName} | where TimeGenerated > ago(2d) and RecordType == "inbox_snapshot" and outcome in ("PASS", "WARN") and isnotempty(repo) | summarize newest = max(TimeGenerated) by repo = tolower(repo), source) on repo, source | where isnull(newest) or newest < now() - 26h | project repo, source, newest | extend TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
@@ -173,7 +192,6 @@ var rules = [
     item: 'missed run'
     display: 'Security harness: a push to main has no gate result (verdict job did not report)'
     severity: 2
-    page: false
     query: '${tableName} | where TimeGenerated > ago(2d) | where RecordType == "workflow_run" and workflow == "pr-gate" and event == "push" and started_at > ago(47h) | summarize first_seen = min(ingestion_time()), arg_max(TimeGenerated, started_at, conclusion, run_url) by repo, run_id | join kind=leftanti (${tableName} | where TimeGenerated > ago(2d) | where RecordType == "check" and workflow == "pr-gate" | distinct repo, run_id) on repo, run_id | where first_seen > ago(${60 + overlapMinutes}m)'
     window: 'P2D'
     frequency: 'PT1H'
@@ -188,7 +206,6 @@ var rules = [
     item: 'verdict'
     display: 'Security harness: main branch verdict failed (deploys held)'
     severity: 2
-    page: false
     query: '${tableName} | where ${fresh} | where RecordType == "check" and workflow == "pr-gate" and (isempty(event) or event == "push") and overall in ("FAIL", "ERROR", "CONFIG_ERROR") | summarize arg_max(TimeGenerated, *) by run_id'
     window: 'PT2H'
     frequency: freq
@@ -205,7 +222,6 @@ var rules = [
     item: 'finding'
     display: 'Security harness: critical or high finding opened, or a scheduled check in ERROR (notify)'
     severity: 1
-    page: false
     query: '${tableName} | where ${fresh} | where RecordType == "alert" and ((severity in ("critical", "high") and status == "FAIL") or status == "ERROR") and state == "Open" and route == "teams" and workflow != "pr-gate" | project TimeGenerated, repo, workflow, check_id, status, severity, advisory_id, component_id, alert_title, run_url'
     window: 'PT2H'
     frequency: freq
@@ -219,7 +235,6 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: security item past its due date (notify)'
     severity: 2
-    page: false
     query: '${overdueBase} | where isnull(kev) or kev == false'
     window: 'P2D'
     frequency: 'PT1H'
@@ -233,7 +248,6 @@ var rules = [
     item: 'overdue'
     display: 'Security harness: actively exploited vulnerability past its due date (page)'
     severity: 0
-    page: true
     query: '${overdueBase} | where kev == true'
     window: 'P2D'
     frequency: 'PT1H'
@@ -253,7 +267,6 @@ var rules = [
     item: 'W-4'
     display: 'Security harness: monitoring or diagnostic settings changed (W-4, page)'
     severity: 0
-    page: true
     query: replace('''
 AzureActivity
 | where __FRESH__
@@ -292,7 +305,6 @@ AzureActivity
     item: 'missed run'
     display: 'Security harness: an estate job (estate-github, estate-azure, estate-watch) has not completed a run in time'
     severity: 2
-    page: false
     query: 'union (${tableName} | where TimeGenerated > ago(2d) and RecordType == "check" and tolower(repo) == "${estateRepoLower}" and workflow in (dynamic(${estateJobs})) | summarize newest = maxif(TimeGenerated, overall in ${completed}) by workflow), (print workflow = dynamic(${estateJobs}) | mv-expand workflow to typeof(string) | extend newest = datetime(null)) | summarize newest = max(newest) by workflow | extend max_hours = iff(workflow == "estate-watch", 10, 26) | where isnull(newest) or newest < now() - max_hours * 1h | extend repo = "${estateRepoLower}", TimeGenerated = now()'
     window: 'P2D'
     frequency: 'PT1H'
@@ -338,7 +350,7 @@ resource alertRules 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' 
     }
     autoMitigate: r.stateful
     actions: {
-      actionGroups: [ r.page ? agPage.id : agNotify.id ]
+      actionGroups: [ levelGroup[pageLevels[?(routeItemOf[?r.suffix] ?? r.item)] ?? 'notify'] ]
     }
   }
 }]

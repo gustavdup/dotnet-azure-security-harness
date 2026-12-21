@@ -17,7 +17,7 @@ The deep reference for each topic is the operator guide, [harness/README.md](../
 says what you need to know and do, and links there for the detail. Role names in square brackets
 stand for people: `[Dev lead]`, `[Security owner]` and `[Network owner]` are named per repo by
 `repo-baseline init` in `.harness/owners.yml`; `[On call]` is whoever holds the numbers in `PAGE_SMS`
-(Azure setup); `[Entra admin]` is not recorded in any file, so name that person at the hand-over.
+(or `CALL_SMS`, `CALL_VOICE`, `TEXT_SMS` when each paging level reaches other people; Azure setup); `[Entra admin]` is not recorded in any file, so name that person at the hand-over.
 
 ## 1. Overview: architecture and data flow
 
@@ -362,13 +362,15 @@ housekeeping](../README.md#ghcr-housekeeping)).
 
 | Route | How | When |
 | --- | --- | --- |
-| **Page** (wake-up list) | SMS and voice to the on-call numbers (`ag-<stem>-page`), any hour. Without Azure: a Teams post marked `[PAGE]` | W-1 to W-6, V-3b, V-6b, and the harness rules `exploited-vulnerability-overdue` and `teams-run-failed` |
+| **Page: call** (wake-up list, `level: call`) | Voice call, SMS and e-mail (`ag-<stem>-page`), any hour. Without Azure: a Teams post marked `[PAGE]` | By default W-1, W-2, W-4c, V-6b, and the harness rule `teams-run-failed` |
+| **Page: text** (wake-up list, `level: text`) | SMS and e-mail, no call (`ag-<stem>-page-text`), any hour. Without a text SMS number: as call | By default W-3, W-4, W-5, W-6 (with every GitHub-side page and `exploited-vulnerability-overdue`), V-3b |
 | **Page the backup** | `ag-<stem>-page-backup` (only with escalation) | `page-not-acknowledged` (the escalation itself) and `escalation-run-failed` |
 | **Notify** (not wake-up) | Teams and e-mail (`ag-<stem>-notify`), working hours | N-1 to N-10, V-0 to V-6, EST-08 and the other harness rules |
 | **Summary** | Job summary, run archive and a row in Azure only | Pull request failures (the author sees the red check) |
 
 The single list is `.harness/alert-routes.yml` (`harness/config/alert-routes.yml` in the harness
-repo). A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
+repo). Each wake-up item's level (call or text) is set there and changed by a reviewed pull request,
+then a rerun of the rule's step (README "Paging levels"; SETUP-GUIDE 6.4b); escalation covers both. A KEV match on a component the team runs (`kev-any-component`) pages; a critical advisory on an
 internet-facing component that is not in KEV (`critical-internet-facing`) goes to Teams and is escalated
 after 24 hours if nobody records a decision.
 
@@ -400,19 +402,19 @@ the Logic App's run history and its roles).
 
 ### Alert routes reference
 
-Wake-up (page, any hour):
+Wake-up (page, any hour; level as shipped, the file wins):
 
-| Id | What | Owner | First step |
-| --- | --- | --- | --- |
-| W-1 | Privileged directory role added | [Entra admin] | Ask the actor to confirm now; unconfirmed: remove the role, revoke sessions |
-| W-2 | Credential, secret or certificate added to an app or service principal | [Entra admin] | Confirm with the app owner; unconfirmed: delete the credential |
-| W-3 | App Service or Function changed by an identity that is not the pipeline | [Dev lead] | Record the deployment details, redeploy the approved package, rotate the app's credentials |
-| W-4 | Monitoring changed or deleted (diagnostic settings, rules, action groups) | [Security owner] | If nobody ran setup: restore with `setup.sh`, find who changed it |
-| W-4c | The subscription's Activity Log export written or deleted | [Security owner] | `setup.sh estate-logs` restores it; find who changed it |
-| W-5 | Production down for 5 minutes or more (the team's UptimeRobot monitor, or the optional App Insights web test rule `w5-site-down-<name>`) | [On call] | Check the last deployment, roll back if recent |
-| W-6 | KEV match on a component we run or ship | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by its due date |
-| V-3b | VPN: a successful sign-in right after a burst of failures | [Network owner] | Treat the account as compromised until the user confirms |
-| V-6b | FortiGate administrator login from outside the allowed countries | [Network owner] | Treat the account as compromised until confirmed |
+| Id | Level | What | Owner | First step |
+| --- | --- | --- | --- | --- |
+| W-1 | call | Privileged directory role added | [Entra admin] | Ask the actor to confirm now; unconfirmed: remove the role, revoke sessions |
+| W-2 | call | Credential, secret or certificate added to an app or service principal | [Entra admin] | Confirm with the app owner; unconfirmed: delete the credential |
+| W-3 | text | App Service or Function changed by an identity that is not the pipeline | [Dev lead] | Record the deployment details, redeploy the approved package, rotate the app's credentials |
+| W-4 | text | Monitoring changed or deleted (diagnostic settings, rules, action groups) | [Security owner] | If nobody ran setup: restore with `setup.sh`, find who changed it |
+| W-4c | call | The subscription's Activity Log export written or deleted | [Security owner] | `setup.sh estate-logs` restores it; find who changed it |
+| W-5 | text | Production down for 5 minutes or more (the team's UptimeRobot monitor, or the optional App Insights web test rule `w5-site-down-<name>`) | [On call] | Check the last deployment, roll back if recent |
+| W-6 | text | KEV match on a component we run or ship | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by its due date |
+| V-3b | text | VPN: a successful sign-in right after a burst of failures | [Network owner] | Treat the account as compromised until the user confirms |
+| V-6b | call | FortiGate administrator login from outside the allowed countries | [Network owner] | Treat the account as compromised until confirmed |
 
 Not wake-up (Teams and e-mail):
 
@@ -635,8 +637,11 @@ itself so a later run finds the same resources: never change them by hand.
 | `HARNESS_ACTIVITY_RETENTION_DAYS` | AzureActivity retention | workspace default | Longer Activity Log history |
 | `FREQUENCY_MINUTES` | How often harness and starter rules run: 5, 10 or 15 | 15 | 5 for faster pages (costs more) |
 | `EMAILS` | Alert e-mail addresses for all three action groups | none | Always set; new ones must confirm within 30 minutes |
-| `PAGE_SMS` | On-call SMS numbers, `countrycode:number` | none | Always set; when the on-call person changes |
-| `PAGE_VOICE` | On-call voice numbers | same as `PAGE_SMS` | Different numbers for calls |
+| `PAGE_SMS` | On-call SMS numbers, `countrycode:number`, for every paging level | none | Always set; when the on-call person changes |
+| `PAGE_VOICE` | On-call voice numbers (asked only when an `alert-routes.yml` item is at level call) | same as `PAGE_SMS` | Different numbers for calls |
+| `CALL_VOICE` | Who the call level rings | empty: `PAGE_VOICE` | Calls should reach other people than `PAGE_VOICE` |
+| `CALL_SMS` | Who the call level texts | empty: `PAGE_SMS` | Call-level texts should reach other people |
+| `TEXT_SMS` | Who the text level texts (`ag-<stem>-page-text`) | empty: `PAGE_SMS` | Text-level alerts should reach other people |
 | `BACKUP_SMS` | Backup SMS numbers (escalation only) | empty | With escalation |
 | `BACKUP_VOICE` | Backup voice numbers | same as `BACKUP_SMS` | With escalation |
 | `USE_TEAMS` | Post Azure alerts to Teams through a Logic App | no | When the team lives in Teams (needs `TEAMS_WEBHOOK_URL` in your shell) |
@@ -648,7 +653,8 @@ itself so a later run finds the same resources: never change them by hand.
 | `GITHUB_ENVIRONMENT` | The GitHub environment of the harness jobs | `harness-main` | Rarely |
 | `IDENTITY_NAME` | `id-<stem>-github` (recorded) | recorded | Never |
 | `DCR_NAME` | `dcr-<stem>-results` (recorded) | recorded | Never |
-| `AG_PAGE_NAME` | `ag-<stem>-page` (recorded) | recorded | Never |
+| `AG_PAGE_NAME` | `ag-<stem>-page` (recorded), level call | recorded | Never |
+| `AG_PAGE_TEXT_NAME` | `ag-<stem>-page-text` (recorded), level text | recorded | Never |
 | `AG_BACKUP_NAME` | `ag-<stem>-page-backup` (recorded) | recorded | Never |
 | `AG_NOTIFY_NAME` | `ag-<stem>-notify` (recorded) | recorded | Never |
 | `LOGIC_TEAMS_NAME` | `logic-<stem>-teams` (recorded) | recorded | Never |

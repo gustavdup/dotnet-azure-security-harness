@@ -126,6 +126,42 @@ def _route_value(value, where: str) -> str:
     return value
 
 
+# Paging levels (3.4.0): each wake_up item pages by call (voice, SMS, e-mail) or text (SMS, e-mail);
+# every not_wake_up item is notify. The Azure rules read them at deploy (harness/azure/lib/paging_levels.py,
+# the strict checks); a GitHub page (route page) reaches a phone through the W-6 rule, so it has W-6's
+# level and this module keeps no copy. A wrong level value is refused here too, so a product repo's copy
+# cannot carry one.
+PAGE_LEVELS = ("call", "text")
+
+
+def _check_page_levels(data: dict) -> None:
+    wake, rest = data.get("wake_up"), data.get("not_wake_up")
+    if wake is None:
+        return  # a product repo's minimal copy may hold only the github and advisory_watch sections
+    if not isinstance(wake, list) or not isinstance(rest or [], list):
+        raise P.PolicyError("alert-routes.yml: wake_up and not_wake_up must be lists")
+    seen: set = set()
+    for e in wake:
+        i = (e or {}).get("id") if isinstance(e, dict) else None
+        if not i:
+            raise P.PolicyError("alert-routes.yml wake_up: an entry without an id")
+        lvl = e.get("level")
+        # A missing level is accepted here: a product repo's copy never sets an Azure rule's level, and the
+        # one file Azure reads (harness/config/alert-routes.yml) is held to "every wake_up item has a level"
+        # by the setup plan (harness/azure/lib/paging_levels.py). A wrong value is refused everywhere.
+        if lvl not in (None, "") and lvl not in PAGE_LEVELS:
+            raise P.PolicyError(f"alert-routes.yml wake_up {i}: level {lvl!r} is not call or text")
+        seen.add(i)
+    for e in rest or []:
+        if not isinstance(e, dict):
+            continue
+        if e.get("id") in seen:
+            raise P.PolicyError(f"alert-routes.yml: {e.get('id')} is in both wake_up and not_wake_up")
+        if e.get("level") not in (None, "", "notify"):
+            raise P.PolicyError(f"alert-routes.yml not_wake_up {e.get('id')}: level {e.get('level')!r}; a not_wake_up item is notify. "
+                                "To page, move it to wake_up with level call or text")
+
+
 def load_routes(path: Path) -> Routes:
     """Every route value and retry.max_attempts is checked (3.3.0 final review R3-12): a misspelt
     route used to send every ERROR or main verdict nowhere, with no error."""
@@ -140,6 +176,7 @@ def load_routes(path: Path) -> Routes:
     if "infra_route" in g:
         raise P.PolicyError("alert-routes.yml: github.infra_route was renamed to github.error_route in 3.3.0 (could not run is "
                             "called ERROR everywhere). Rename it (see harness/templates/settings/alert-routes.yml)")
+    _check_page_levels(data)
     sev = g.get("severity_route") or {}
     if not isinstance(sev, dict):
         raise P.PolicyError("alert-routes.yml: github.severity_route must be a mapping")

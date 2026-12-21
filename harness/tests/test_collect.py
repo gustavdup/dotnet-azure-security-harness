@@ -333,7 +333,8 @@ def test_no_alert_rule_can_fire_on_collector_rows():
     assert len(rules) == 10 and "main-verdict-failed" in rules and "w4-monitoring-changed" not in rules
     health = rules[COLLECTOR_HEALTH]
     assert set(re.findall(r'RecordType == "(\w+)"', health)) & set(C.COLLECTOR_TYPES) == {"inbox_snapshot"}
-    assert "page: false" in _blocks()[COLLECTOR_HEALTH]
+    # 3.4.0 (G12): no page flag; item "missed run" is not a wake-up item, so it goes to notify
+    assert "page:" not in _blocks()[COLLECTOR_HEALTH] and "item: 'missed run'" in _blocks()[COLLECTOR_HEALTH]
     for name, q in rules.items():
         if name in (FIRED_BY_COLLECTOR, COLLECTOR_HEALTH):
             continue
@@ -568,4 +569,4 @@ def test_the_rule_a_collector_row_fires_can_never_be_kept_quiet_by_one_and_never
     assert re.findall(r'RecordType == "(\w+)"', quiet) == ["check"]          # no collector type keeps it quiet
     assert 'event == "push"' in fire and 'workflow == "pr-gate"' in fire and "first_seen > ago(${60 + overlapMinutes}m)" in q
     block = _blocks()[FIRED_BY_COLLECTOR]
-    assert "page: false" in block and "severity: 2" in block
+    assert "page:" not in block and "item: 'missed run'" in block and "severity: 2" in block   # notify (3.4.0 levels)

@@ -1638,7 +1638,7 @@ GLOSSARY = """\
 | **NOT_CONFIGURED** | The check is switched off for this repo. A skipped check never counts as a pass. |
 | **Open / Acknowledged / Resolved** | A harness alert: still active / someone took it / the cause is gone. Azure alerts say **New** (nobody acknowledged it yet), **Acknowledged** and **Closed**. |
 | **Sev0 to Sev4** | Azure alert severity: Sev0 is the most urgent (wakes someone up), Sev4 the least. |
-| **page / notify** | page: SMS and voice call to the on-duty person, any hour. notify: Teams or e-mail, working hours. |
+| **call / text / notify** | The paging level of each alert (alert-routes.yml). call: voice call, SMS and e-mail to the on-duty person, any hour. text: SMS and e-mail, any hour. notify: Teams or e-mail, working hours. |
 | **New findings / Backlog** | Findings introduced by this change / findings that were already there (a backlog can be in warn mode until its date). |
 | **W-, N-, V-** | Azure alert rules: W pages or warns on Entra and the Activity Log, N notifies, V watches VPN sign-ins. W-4c watches the Activity Log export itself. |
 | **KEV** | CISA's list of vulnerabilities attackers are known to exploit. A KEV match on something we run pages. |

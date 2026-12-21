@@ -61,6 +61,8 @@ if s.startswith("deployment group show") and name in missing and not os.path.exi
     done(rc=3, err="ERROR: Deployment '%s' could not be found." % name)
 if s.startswith("deployment group show") and "provisioningState" in q:
     done("Succeeded")
+if s.startswith("monitor action-group show") and os.environ.get("STUB_NO_TEXT_AG") and name.endswith("-page-text"):
+    done(rc=3, err="ERROR: (ResourceNotFound) The Resource was not found.")
 if s.startswith("monitor action-group show") and "emailReceivers" in q:
     if os.environ.get("STUB_NO_AG"):
         done(rc=3, err="ERROR: (ResourceNotFound) The Resource was not found.")
@@ -603,7 +605,8 @@ def test_notify_template_holds_the_paging_path_and_rules_core():
     for r in ("Microsoft.Insights/actionGroups", "Microsoft.Logic/workflows", "modules/subscription-role.bicep",
               "modules/dcr-role.bicep"):
         assert r in text, r
-    assert len(re.findall(r"^resource ag\w+ 'Microsoft.Insights/actionGroups", text, re.M)) == 3
+    # 3.4.0 (G12): page (call), page-text (text, only with SMS numbers), backup, notify
+    assert len(re.findall(r"^resource ag\w+ 'Microsoft.Insights/actionGroups", text, re.M)) == 4
     names = set(re.findall(r"name: '\$\{rulePrefix\}-([a-z0-9-]+)'", text))
     assert names == set(QUESTIONS["rules"]["core"]), names
     assert "legacy" not in text.lower() and "harness-escalate-to-backup" not in text           # D5
@@ -611,7 +614,7 @@ def test_notify_template_holds_the_paging_path_and_rules_core():
     for out in ("pageActionGroupId", "backupActionGroupId", "notifyActionGroupId", "escalationPrincipalId", "stepRevision"):
         assert re.search(rf"^output {out} ", text, re.M), out
     # Every resource carries the tags; the action groups may add the drift stamp.
-    assert text.count("tags: agTags") == 3 and "'harness-hash': actionGroupHash" in text
+    assert text.count("tags: agTags") == 4 and "'harness-hash': actionGroupHash" in text
     for d in re.findall(r"displayName: '([^']+)'", text) + re.findall(r"description: '(Security harness[^']+)'", text):
         assert d.startswith("Security harness: "), d
     for short in re.findall(r"param \w+ShortName string = '([^']+)'", text):

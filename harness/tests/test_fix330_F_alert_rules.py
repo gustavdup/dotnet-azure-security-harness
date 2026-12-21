@@ -80,7 +80,8 @@ def test_w4_watches_every_way_to_blind_the_alerts():
     ops = set(re.findall(r'"(MICROSOFT\.[A-Z0-9/.]+)"', w4))
     assert set(BLINDING) <= ops, set(BLINDING) - ops
     assert "OperationNameValue in~" in w4                      # the Activity Log writes some names in lower case
-    assert "page: true" in w4 and "severity: 0" in w4
+    # 3.4.0 (G12): it pages at W-4's level in alert-routes.yml (lib/paging_levels.py), no page flag
+    assert "item: 'W-4'" in w4 and "page:" not in w4 and "severity: 0" in w4
     # 3.4.0 (group V): a Tags API write is not a blinding change (its own row and the resource's write)
     assert '| where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"' in w4
     assert "deploy: activityRulesEnabled" in w4
@@ -95,12 +96,14 @@ def test_source_silent_rules():
     b, c = _block(silent, "w4b-entra-audit-log-silent"), _block(silent, "w4c-activity-log-silent")
     # 3.3.0 final (R3-20): the silence is a parameter (hours, 48 by default), the window the 2-day maximum.
     assert "item: 'W-4b'" in b and "entra: true" in b and "AuditLogs" in b and "ago(${auditLogsSilentHours}h)" in b and "window: 'P2D'" in b
-    assert "item: 'W-4c'" in c and "entra: false" in c and "AzureActivity" in c and "ago(${activityLogSilentHours}h)" in c and "window: 'P2D'" in c
+    assert "item: 'W-4c-silent'" in c and "entra: false" in c and "AzureActivity" in c and "ago(${activityLogSilentHours}h)" in c and "window: 'P2D'" in c
     for q in re.findall(r"query: '([^']*)'", silent):
         # A table that is missing altogether (the export never existed or was removed) also fires.
         assert q.startswith("union isfuzzy=true (") and q.endswith("| where rows == 0")
     assert "r.entra ? enableEntraRules : enableActivityRules" in res
-    assert "autoMitigate: true" in res and "evaluationFrequency: 'PT1H'" in res and "agNotify.id" in res
+    assert "autoMitigate: true" in res and "evaluationFrequency: 'PT1H'" in res
+    # 3.4.0 (G12): W-4b and W-4c-silent are not_wake_up items, so the level map sends them to notify
+    assert "actionGroups: [ levelGroup[pageLevels[?r.item] ?? 'notify'] ]" in res
 
 
 def test_the_silent_rules_are_on_request_and_counted_as_hourly():

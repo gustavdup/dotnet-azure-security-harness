@@ -46,7 +46,9 @@ class Sandbox:
         start = len(calls_file.read_text().splitlines()) if calls_file.exists() else 0
         e = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp), "STUB_DIR": str(self.stub), "STUB_SUB": S.SUB,
              "STUB_TENANT": S.TENANT, "STUB_REPO": S.REPO, "LANG": "C", "STUB_INSTALLED": INSTALLED,
-             "STUB_RULES_GITHUB": json.dumps(RULES_GITHUB), "STUB_REV_harness_core": "1", "STUB_REV_harness_notify": "1"}
+             "STUB_RULES_GITHUB": json.dumps(RULES_GITHUB), "STUB_REV_harness_core": "1",
+             # notify is deployed at the shipped revision (3.4.0 G12 raised it for the page-text group)
+             "STUB_REV_harness_notify": str(next(s["revision"] for s in QUESTIONS["steps"] if s["id"] == "notify"))}
         e.update(env or {})
         cmd = ["bash", str(self.script), "--config", str(self.cfg)] + (["--yes"] if yes else []) + args
         p = subprocess.run(cmd, env=e, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
@@ -286,7 +288,8 @@ def test_w4_has_the_tags_write_filter():
     text = (AZURE / "github" / "alerts.bicep").read_text()
     w4 = text[text.index("suffix: 'w4-monitoring-changed'"):text.index("suffix: 'estate-jobs-missed'")]
     assert '| where tostring(parse_json(Authorization).action) !~ "Microsoft.Resources/tags/write"' in w4
-    assert "deploy: activityRulesEnabled" in w4 and "page: true" in w4
+    # 3.4.0 (G12): pages at W-4's level in alert-routes.yml (text by default), not a page flag
+    assert "deploy: activityRulesEnabled" in w4 and "item: 'W-4'" in w4 and "page:" not in w4
 
 
 def test_rules_use_the_340_workflow_keys():
@@ -297,7 +300,7 @@ def test_rules_use_the_340_workflow_keys():
     for key in ("estate-github", "estate-azure", "estate-watch"):
         assert key in est
     assert 'iff(workflow == "estate-watch", 10, 26)' in est and "deploy: !empty(estateRepo)" in est
-    assert "dimension: 'workflow'" in est and "stateful: true" in est and "page: false" in est
+    assert "dimension: 'workflow'" in est and "stateful: true" in est and "item: 'missed run'" in est and "page:" not in est
 
 
 def test_dashboard_markers_are_the_340_names_and_none_is_a_prefix_of_another():
