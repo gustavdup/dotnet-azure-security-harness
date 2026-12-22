@@ -70,7 +70,7 @@ repos:
 
 hx_release:                           # HX-RELEASE (estate-github.yml)
   # Tags before this version are not checked. 3.4.1 is the first release built under this repo's
-  # current name; v3.4.0 pins the image under the old name (ghcr.io/OWNER/dotnet-security-harness)
+  # current name; v3.4.0 pins the image under the repo's old name
   # and can never match the new one. See USING "Renaming the harness repo", step 5.
   min_version: "3.4.1"
 
