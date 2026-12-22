@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "harness" / "lib"))
 sys.path.insert(0, str(AZURE / "lib"))
 
 import selfimprove_setup as SIS  # noqa: E402
+from harnesslib import versions as V  # noqa: E402
 import test_fix330_F_setup as S  # noqa: E402
 from harnesslib.selfimprove import config, model, names  # noqa: E402
 
@@ -362,7 +363,7 @@ def test_status_shows_the_channel_and_the_command_to_change_it(tmp_path):
     box = Box(tmp_path, {"HARNESS_CHANNEL": "beta"}, {REPO: {"files": {".harness/updates.yml": "version: 1\nharness_channel: stable\n"}}})
     p = box.run(["self-improve", "status"])
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "harness channel: stable" in p.stdout and "python -P -m harnesslib.channel set --channel beta" in p.stdout
+    assert "harness channel: stable" in p.stdout and V.CHANNEL_SET_COMMAND + " beta" in p.stdout
 
 
 def test_setup_status_shows_the_switch_without_azure(tmp_path):

@@ -221,6 +221,17 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
+def plan_environments(cfg: dict) -> dict:
+    """The environments plan and apply manage: the config's, plus harness-self-improve with the
+    default-branch-only settings when the config does not list it (4.0.0, SETUP-3). A baseline.toml
+    written before 4.0.0 has no such block; without this, the owner would make the environment by hand
+    (no branch limit) or the first job naming it would create it open. An explicit block wins."""
+    envs = dict(cfg["environments"])
+    if SI_ENV not in envs:
+        envs[SI_ENV] = copy.deepcopy(ENV_DEFAULTS)
+    return envs
+
+
 def parse_config(raw: dict, dependabot_text: str | None = None) -> dict:
     """Merge defaults into a raw config dict and validate it. Pure function.
 

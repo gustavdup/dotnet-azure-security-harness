@@ -428,7 +428,9 @@ RB=../dotnet-security-harness/harness/github/repo-baseline/repo-baseline
    Since 4.0.0 the plan also creates the self-improvement labels (`harness-si`, `si:<category>`,
    `harness-waiting`, `harness-go-ahead`, `harness-working`, `harness-needs-human`, the raise,
    `si-reject:*`, `si-rollback`, `si:snooze`, `si:wontfix` and `harness-improve` labels, and
-   `harness-finding`), the environment `harness-self-improve` (default branch only, no secrets), and the
+   `harness-finding`), the environment `harness-self-improve` (default branch only, no secrets; planned
+   even when `baseline.toml` has no `[environments.harness-self-improve]` block, as one written before
+   4.0.0 does, and an explicit block wins), and the
    variables in `[harness_variables] self_improve` that have a value. It never sets
    `HARNESS_SELF_IMPROVE`: self-improvement stays off (1.15). An environment can deploy from more
    branches with `deploy_branch_patterns` (never `harness-main` or `harness-self-improve`).
@@ -875,15 +877,17 @@ steps in this order; each is safe on its own. Not yet proven end to end on a liv
      Microsoft Foundry account and model deployment (4.0.0 never deploys it; approve the cost and
      deploy it yourself), then the variables `HARNESS_SI_AZURE_CLIENT_ID`, `HARNESS_SI_AZURE_TENANT_ID`,
      `HARNESS_SI_AZURE_SUBSCRIPTION_ID`, `HARNESS_SI_FOUNDRY_RESOURCE`.
-5. **Put every secret in the environment** `harness-self-improve` only (Settings > Environments >
-   harness-self-improve > Environment secrets), never as a repo or organisation secret:
+5. **Variables and the environment through repo-baseline**, before any secret. Put the non-secret
+   values in `.harness/baseline.toml` (`[harness_variables] self_improve = { HARNESS_AGENT_LOGINS = "...",
+   HARNESS_SI_APP_ID = "...", HARNESS_SI_WRITER_LOGINS = "..." }`), then
+   `plan --apply` (1.3): the labels, the environment `harness-self-improve` (default branch only, made
+   even when an older `baseline.toml` does not list it) and the variables. Give
+   `BASELINE_TOKEN` Secrets: Read so the nightly can check no secret sits at repo level. Do not make the
+   environment in Settings yourself: a new environment there has no branch limit.
+6. **Put every secret in the environment** `harness-self-improve` only (made in step 5; Settings >
+   Environments > harness-self-improve > Environment secrets), never as a repo or organisation secret:
    `gh secret set HARNESS_SI_APP_PRIVATE_KEY --env harness-self-improve -R OWNER/APP` (it reads the
    value from your terminal). A repo-level one fails repo-baseline's `secrets.self_improve` row.
-6. **Variables and the environment through repo-baseline.** Put the non-secret values in
-   `.harness/baseline.toml` (`[harness_variables] self_improve = { HARNESS_AGENT_LOGINS = "...",
-   HARNESS_SI_APP_ID = "...", HARNESS_SI_WRITER_LOGINS = "..." }`), then
-   `plan --apply` (1.3): the labels, the environment (default branch only) and the variables. Give
-   `BASELINE_TOKEN` Secrets: Read so the nightly can check no secret sits at repo level.
 7. **Agent instructions**: `python3 -m harnesslib agents-md --write` (1.13 step 2) and merge.
 8. **Switch on**: `harness/azure/setup.sh self-improve on --repo OWNER/APP`. It shows the plan and asks;
    it is refused unless the default-branch `self-improve.yml` is valid, enabled and data-approved.
@@ -907,8 +911,11 @@ AI and does not need self-improvement. The `repo-nightly.yml` caller must grant 
 **Beta releases** (stable by default): to let this repo try harness betas, from the harness clone:
 ```sh
 cd dotnet-security-harness/harness/lib
-python3 -P -m harnesslib.channel set --channel beta --repo-dir ../../../APP
+PYTHONPATH=. python3 -P -m harnesslib.channel set --repo-dir ../../../APP --channel beta
 ```
+`-P` keeps the current folder off Python's import path, so `PYTHONPATH=.` is what finds `harnesslib`.
+The harness repo (`--source OWNER/REPO`) is read from the clone's `origin` remote; pass `--source` when
+the clone has no github.com `origin`.
 It writes `harness_channel: beta` in `.harness/updates.yml` and pins the callers at the newest release;
 commit the change in a pull request. Betas never reach a repo on the stable channel.
 `set --channel stable` goes back (USING, "Beta releases").

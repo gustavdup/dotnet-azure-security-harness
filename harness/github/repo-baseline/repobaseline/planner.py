@@ -10,6 +10,7 @@ import json
 import shlex
 from dataclasses import dataclass, field
 
+from . import config as C
 from . import payloads as P
 from . import selfimprove as SI
 from .payloads import Context
@@ -311,7 +312,8 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
     # 4. Environments ---------------------------------------------------------
     cap = caps["environments"]
     rev_cap = caps["environment_reviewers"]
-    for env_name, env_cfg in cfg["environments"].items():
+    # harness-self-improve is planned even when baseline.toml does not list it (C.plan_environments).
+    for env_name, env_cfg in C.plan_environments(cfg).items():
         if not cap.available:
             steps.append(Step("skip", f"Environment '{env_name}'", note=cap.reason))
             continue

@@ -292,8 +292,10 @@ def report(d: Path, repo: str, wanted_channel: str = "", live: bool = False) -> 
             channel = f"not valid ({str(exc)[:120]})"
     line = f"  harness channel: {channel}"
     if wanted_channel and wanted_channel != channel:
-        line += (f" (HARNESS_CHANNEL in setup.env is {wanted_channel}: in a clone of {repo}, run "
-                 f"python -P -m harnesslib.channel set --channel {wanted_channel}, then open a pull request)")
+        sys.path.insert(0, str(ROOT / "harness" / "lib"))
+        from harnesslib import versions
+        line += (f" (HARNESS_CHANNEL in setup.env is {wanted_channel}: with a clone of {repo} at /path/to/APP, run "
+                 f"{versions.CHANNEL_SET_COMMAND} {wanted_channel}, then open a pull request)")
     text.append(line)
     if live:
         # doctor --live: one tiny call per role, with the credentials in this shell (the repo's own secrets
