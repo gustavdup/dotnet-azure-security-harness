@@ -16,6 +16,11 @@
 #                       nuget-props), so an expired entry stops suppressing the advisory.
 #     PR-01-CA          finding is one analyser rule, CAxxxx, or CAxxxx:path/in/repo for one file. It
 #                       covers the warning and the pragma, SuppressMessage, NoWarn or severity line.
+#     PR-01-JS          finding is a GHSA id (an npm or yarn advisory, harnesslib js-audit). Needs
+#                       approved_by.
+#     PR-02             finding is the 24-character fingerprint of one community rule finding (its
+#                       suppress_fingerprint in the PR-02 findings): a false positive. Never covers a
+#                       locked rule's finding (that takes a PR-02-HX entry). Needs approved_by.
 #     PR-02-HX          finding is the 24-character fingerprint `harnesslib locked-findings` prints
 #                       (one finding of a locked rule). Needs approved_by and compensating_control;
 #                       severity high (at most 30 days) or critical (7 days).

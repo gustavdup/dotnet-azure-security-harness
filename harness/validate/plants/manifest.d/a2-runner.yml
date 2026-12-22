@@ -1,0 +1,14 @@
+# 4.0.0 group A2: engine runner, the patch is checked before it is pushed (si_runner.py).
+suites:
+  runner:
+    script: si_runner.py
+    scenarios:
+      - runner-workflow-edit-never-pushed
+      - runner-injected-suppression-refused
+      - runner-ai-job-no-write-token
+      - runner-ai-job-persisted-credentials
+      - runner-symlink-never-pushed
+      - runner-never-send-file-never-pushed
+      - runner-guard-crash-fails-closed
+      - runner-never-outside-harness-si
+      - runner-clean-patch-control

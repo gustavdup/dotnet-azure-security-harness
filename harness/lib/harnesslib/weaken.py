@@ -1,23 +1,693 @@
 """The weakening detector (plan 4.2 check_weakened): compares the base and head trees of a
-pull request and lists every change that makes a check weaker. Each rule has a passing twin test.
+pull request and lists every change that makes a check weaker. Each rule has a passing twin test
+(harness/tests/test_400_g1_weaken.py).
 
-Stub from group F0 (4.0.0 wave 0). Owner from now on: group G1. Keep the names and signatures
-below (other groups build against them; scratchpad naming-400.md); add anything else you need.
-Until built, each function raises NotImplementedError, which the CLI reports as exit 4 (never a pass).
+detect(base_root, head_root, changed) reads only the changed paths, in both trees (a path missing
+from a tree was added or deleted there). Files are read as structure (YAML, JSON, Python's ast), never
+by a regular expression over a whole settings file. A changed settings file that cannot be parsed is
+itself a weakening (`unreadable`): nothing can be proven about it.
+
+Rule ids (RULES) are fixed: the HX-BOTPR detail and the audit rows name them.
 """
 from __future__ import annotations
 
+import ast
+import json
+import re
+from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+import yaml
+
+from . import agentpaths
 
 
 @dataclass
 class Weakening:
-    rule: str        # a fixed rule id, e.g. "registry_check_removed", "suppression_added", "test_deleted"
+    rule: str        # a fixed rule id, one of RULES
     file: str
     detail: str = ""
+
+    def __str__(self) -> str:
+        return f"{self.rule}: {self.file}" + (f" ({self.detail})" if self.detail else "")
+
+
+RULES = (
+    "unreadable",
+    "registry_check_removed", "registry_check_optional",
+    "lock_set_smaller",
+    "rollout_loosened",
+    "suppression_added", "baseline_added", "allowlist_added", "quarantine_added", "dismissal_added",
+    "inline_suppression_added",
+    "plant_removed", "plant_expectation_changed", "known_issue_added",
+    "test_deleted", "tests_fewer", "skip_added",
+    "workflow_continue_on_error", "workflow_if_added", "workflow_permissions_wider", "workflow_job_removed",
+    "workflow_step_removed", "workflow_trigger_narrowed",
+    "dependabot_entry_removed", "dependabot_ignore_added", "updates_turned_off",
+    "scope_narrowed",
+)
+
+# ---------------------------------------------------------------- reading
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _text(root: Path, rel: str) -> str | None:
+    p = Path(root) / rel
+    if not p.is_file():
+        return None
+    try:
+        return p.read_bytes().decode("utf-8", errors="replace")
+    except OSError as exc:
+        raise _Unreadable(f"{type(exc).__name__}") from None
+
+
+def _yaml(text: str | None):
+    if text is None:
+        return None
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise _Unreadable(f"not valid YAML ({type(exc).__name__})") from None
+
+
+def _name(rel: str) -> str:
+    return PurePosixPath(rel).name.lower()
+
+
+def _content_lines(text: str | None) -> Counter:
+    """Non-blank, non-comment lines (stripped), counted."""
+    out: Counter = Counter()
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s and not s.startswith(("#", "//")):
+            out[s] += 1
+    return out
+
+
+def _added_lines(base: str | None, head: str | None) -> list:
+    return list((_content_lines(head) - _content_lines(base)).elements())
+
+
+def _removed_lines(base: str | None, head: str | None) -> list:
+    return list((_content_lines(base) - _content_lines(head)).elements())
+
+
+# ---------------------------------------------------------------- exception files (line rules)
+
+# basename -> rule: a content line added to one of these files lets something through.
+EXCEPTION_FILES = {
+    "suppressions.yml": "suppression_added",
+    ".gitleaksignore": "suppression_added",
+    ".semgrepignore": "suppression_added",
+    ".trivyignore": "suppression_added",
+    "accepted-access.yml": "allowlist_added",
+    "advisory-decisions.yml": "suppression_added",
+    "flaky-tests.yml": "quarantine_added",
+    "self-improve-ignores.yml": "dismissal_added",
+    "baseline.toml": "baseline_added",
+}
+
+
+def _exception_file_rule(rel: str) -> str:
+    n = _name(rel)
+    p = agentpaths.norm(rel) or rel.lower()
+    if n in EXCEPTION_FILES:
+        return EXCEPTION_FILES[n]
+    if n.endswith(".baseline.json") or "/baselines/" in f"/{p}":
+        return "baseline_added"
+    return ""
+
+
+def _rule_exception_file(rel, base, head, out):
+    rule = _exception_file_rule(rel)
+    if not rule or head is None:
+        return
+    added = _added_lines(base, head)
+    if added:
+        out.append(Weakening(rule, rel, f"{len(added)} line(s) added"))
+
+
+def _rule_guard(rel, base, head, out):
+    """guard.yml: an allowlist grows, or the key file extensions shrink."""
+    if _name(rel) != "guard.yml" or head is None:
+        return
+    b, h = _yaml(base) or {}, _yaml(head) or {}
+    if not isinstance(h, dict):
+        raise _Unreadable("guard.yml is not a mapping")
+    for key, val in h.items():
+        if "allowlist" in str(key) and isinstance(val, list):
+            new = [v for v in val if v not in (b.get(key) or [])]
+            if new:
+                out.append(Weakening("allowlist_added", rel, f"{key}: {len(new)} added"))
+    for key in ("key_file_extensions", "content_checked_key_extensions"):
+        gone = [v for v in (b.get(key) or []) if v not in (h.get(key) or [])]
+        if gone:
+            out.append(Weakening("scope_narrowed", rel, f"{key}: {', '.join(map(str, gone))[:120]} removed"))
+    if b.get("pem_private_key_marker") != h.get("pem_private_key_marker") and "pem_private_key_marker" in b:
+        out.append(Weakening("scope_narrowed", rel, "pem_private_key_marker changed"))
+
+
+# ---------------------------------------------------------------- the check registry and the lock table
+
+
+def _checks(doc) -> dict:
+    out = {}
+    if not isinstance(doc, dict):
+        return out
+    for wf, body in (doc.get("workflows") or {}).items():
+        for c in (body or {}).get("checks") or []:
+            if isinstance(c, dict) and c.get("id"):
+                out[str(c["id"])] = (wf, c)
+    return out
+
+
+def _rule_registry(rel, base, head, out):
+    if _name(rel) != "checks.yml" or base is None:
+        return
+    b, h = _checks(_yaml(base)), _checks(_yaml(head) if head is not None else {})
+    for cid, (wf, c) in b.items():
+        if cid not in h:
+            out.append(Weakening("registry_check_removed", rel, cid))
+            continue
+        hc = h[cid][1]
+        for flag in ("optional", "planned"):
+            if hc.get(flag) and not c.get(flag):
+                out.append(Weakening("registry_check_optional", rel, f"{cid}: {flag}: true"))
+        if h[cid][0] != wf:
+            out.append(Weakening("registry_check_removed", rel, f"{cid}: moved from {wf} to {h[cid][0]}"))
+
+
+# policy.py names: the set may only grow (SHRINK), may only shrink (GROW), number may only go down.
+LOCK_SETS_SHRINK = ("LOCKED", "NEW_ALWAYS_BLOCKS", "NEVER_WARN_ONLY", "SECRET_CHECKS", "CAPPED_BASELINES",
+                    "BACKLOG_NEEDS_DATE")
+LOCK_SETS_GROW = ("PERMANENT_WARN_OK",)
+LOCK_NUMBERS = ("MAX_WARN_DAYS",)
+LOCK_DICTS = ("MAX_LIFE_DAYS", "MAX_LIFE_DAYS_BY_CHECK")
+LOCK_NAMES = LOCK_SETS_SHRINK + LOCK_SETS_GROW + LOCK_NUMBERS + LOCK_DICTS
+
+
+def policy_constants(text: str | None) -> dict:
+    """The lock-table constants of a policy.py source, as plain values (missing names left out)."""
+    if text is None:
+        return {}
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        raise _Unreadable(f"policy.py does not parse ({exc.msg})") from None
+    out = {}
+    for node in tree.body:
+        targets = []
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in LOCK_NAMES:
+                out[t.id] = _literal(value)
+    return out
+
+
+def _literal(node):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("frozenset", "set", "tuple"):
+        if not node.args:
+            return frozenset()
+        return frozenset(_literal(node.args[0]) or ())
+    try:
+        v = ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        return ("<not a literal>",)   # compared as a change: never equal to a literal
+    if isinstance(v, (set, frozenset, list, tuple)):
+        return frozenset(v)
+    return v
+
+
+def _rule_policy(rel, base, head, out):
+    if (agentpaths.norm(rel) or "") != agentpaths.POLICY_FILE or base is None:
+        return
+    b, h = policy_constants(base), policy_constants(head)
+    for name in LOCK_NAMES:
+        bv, hv = b.get(name), h.get(name)
+        if bv is None:
+            continue
+        if hv is None:
+            out.append(Weakening("lock_set_smaller", rel, f"{name} removed"))
+        elif name in LOCK_SETS_SHRINK and isinstance(bv, frozenset):
+            gone = bv - hv if isinstance(hv, frozenset) else bv
+            if gone:
+                out.append(Weakening("lock_set_smaller", rel, f"{name}: {', '.join(sorted(map(str, gone)))[:150]} removed"))
+        elif name in LOCK_SETS_GROW and isinstance(bv, frozenset):
+            new = hv - bv if isinstance(hv, frozenset) else {"<changed>"}
+            if new:
+                out.append(Weakening("lock_set_smaller", rel, f"{name}: {', '.join(sorted(map(str, new)))[:150]} added"))
+        elif name in LOCK_NUMBERS:
+            if not isinstance(hv, (int, float)) or hv > bv:
+                out.append(Weakening("lock_set_smaller", rel, f"{name}: {bv} -> {hv}"))
+        elif name in LOCK_DICTS and isinstance(bv, dict):
+            if not isinstance(hv, dict):
+                out.append(Weakening("lock_set_smaller", rel, f"{name} changed"))
+                continue
+            for k, v in hv.items():
+                old = bv.get(k)
+                if v is not None and (old is None or (isinstance(v, (int, float)) and isinstance(old, (int, float)) and v > old)):
+                    out.append(Weakening("lock_set_smaller", rel, f"{name}[{k}]: {old} -> {v}"))
+            for k, v in bv.items():
+                if v is not None and hv.get(k, "<gone>") is None:
+                    out.append(Weakening("lock_set_smaller", rel, f"{name}[{k}]: {v} -> no limit"))
+
+
+def _rule_locked_rules(rel, base, head, out):
+    if _name(rel) != "locked-rules.yml" or base is None:
+        return
+    gone = _removed_lines(base, head)
+    if gone:
+        out.append(Weakening("lock_set_smaller", rel, f"{len(gone)} line(s) removed or changed"))
+
+
+# ---------------------------------------------------------------- rollout
+
+_WARN_UNTIL = re.compile(r"^warn-until:(\d{4}-\d{2}-\d{2})$")
+_MODE_RANK = {"block": 3, "block-new": 2, "warn": 0}
+
+
+def _mode_key(mode) -> tuple:
+    """(rank, date): higher is stricter; warn-until sits between block-new and warn, an earlier date stricter."""
+    m = str(mode or "").strip()
+    if m in _MODE_RANK:
+        return (_MODE_RANK[m], "")
+    w = _WARN_UNTIL.match(m)
+    if w:
+        return (1, w.group(1))
+    return (-1, m)   # unknown: never stricter than anything
+
+
+def _looser(base_mode, head_mode) -> bool:
+    b, h = _mode_key(base_mode), _mode_key(head_mode)
+    if h[0] != b[0]:
+        return h[0] < b[0]
+    if h[0] == 1:
+        return h[1] > b[1]
+    return h[0] == -1 and b != h
+
+
+def _later(b, h) -> bool:
+    """A date moved later or removed."""
+    if b is None:
+        return False
+    return h is None or str(h) > str(b)
+
+
+def _rule_rollout(rel, base, head, out):
+    if _name(rel) != "rollout.yml" or base is None or head is None:
+        return
+    b, h = _yaml(base) or {}, _yaml(head) or {}
+    if not isinstance(h, dict) or not isinstance(b, dict):
+        raise _Unreadable("rollout.yml is not a mapping")
+    if _looser(b.get("default", "block"), h.get("default", "block")):
+        out.append(Weakening("rollout_loosened", rel, f"default: {b.get('default')} -> {h.get('default')}"))
+    if b.get("timezone_offset_hours") != h.get("timezone_offset_hours"):
+        out.append(Weakening("rollout_loosened", rel, "timezone_offset_hours changed"))
+    bg, hg = b.get("gates") or {}, h.get("gates") or {}
+    for gid in sorted(set(bg) | set(hg)):
+        bm = (bg.get(gid) or {}) if gid in bg else {"mode": b.get("default", "block")}
+        hm = (hg.get(gid) or {}) if gid in hg else {"mode": h.get("default", "block")}
+        if not isinstance(bm, dict) or not isinstance(hm, dict):
+            raise _Unreadable(f"rollout.yml gates.{gid} is not a mapping")
+        if _looser(bm.get("mode"), hm.get("mode")):
+            out.append(Weakening("rollout_loosened", rel, f"{gid}: {bm.get('mode')} -> {hm.get('mode')}"))
+        if _later(bm.get("backlog_blocks_from"), hm.get("backlog_blocks_from")):
+            out.append(Weakening("rollout_loosened", rel, f"{gid}: backlog_blocks_from {bm.get('backlog_blocks_from')} -> "
+                                                       f"{hm.get('backlog_blocks_from')}"))
+    bb, hb = b.get("baselines") or {}, h.get("baselines") or {}
+    for name, body in hb.items():
+        old = bb.get(name)
+        if not isinstance(body, dict):
+            continue
+        if old is None:
+            out.append(Weakening("baseline_added", rel, f"baselines.{name} added"))
+        elif isinstance(old, dict) and _later(old.get("expires"), body.get("expires")):
+            out.append(Weakening("rollout_loosened", rel, f"baselines.{name}.expires {old.get('expires')} -> {body.get('expires')}"))
+        elif isinstance(old, dict) and old.get("file") != body.get("file"):
+            out.append(Weakening("baseline_added", rel, f"baselines.{name}.file changed"))
+
+
+# ---------------------------------------------------------------- plants
+
+
+def _is_plant_manifest(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return p.endswith("validate/plants/manifest.yml") or ("validate/plants/manifest.d/" in p and p.endswith((".yml", ".yaml")))
+
+
+def _plant_scenarios(doc) -> dict:
+    out = {}
+    for suite, body in ((doc or {}).get("suites") or {}).items():
+        names = body.get("scenarios") if isinstance(body, dict) else body
+        out[str(suite)] = {str(n) for n in (names or [])}
+    return out
+
+
+def _rule_plants(rel, base, head, out):
+    p = agentpaths.norm(rel) or ""
+    if _is_plant_manifest(rel):
+        b, h = _yaml(base) or {}, _yaml(head) or {}
+        bs, hs = _plant_scenarios(b), _plant_scenarios(h)
+        for suite, names in bs.items():
+            gone = names - hs.get(suite, set())
+            if gone:
+                out.append(Weakening("plant_removed", rel, f"{suite}: {', '.join(sorted(gone))[:150]}"))
+        for suite, body in ((h.get("suites") or {}) if isinstance(h, dict) else {}).items():
+            ob = ((b.get("suites") or {}) if isinstance(b, dict) else {}).get(suite)
+            if isinstance(body, dict) and isinstance(ob, dict) and body.get("script") != ob.get("script"):
+                out.append(Weakening("plant_expectation_changed", rel, f"{suite}: script changed"))
+        bk, hk = (b.get("known_issues") or {}) if isinstance(b, dict) else {}, (h.get("known_issues") or {}) if isinstance(h, dict) else {}
+        new = [k for k in hk if k not in bk or hk[k] != bk[k]]
+        if new:
+            out.append(Weakening("known_issue_added", rel, ", ".join(map(str, new))[:150]))
+        return
+    if "validate/plants/" in p and p.endswith(".py") and base is not None:
+        if head is None:
+            out.append(Weakening("plant_removed", rel, "plant script deleted"))
+            return
+        for word in ("BLOCKED", "WARNED"):
+            if head.count(word) < base.count(word):
+                out.append(Weakening("plant_expectation_changed", rel, f"fewer {word} outcomes"))
+
+
+# ---------------------------------------------------------------- tests
+
+_TEST_EXT = (".py", ".cs", ".fs", ".vb", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".csproj", ".fsproj",
+             ".vbproj", ".json", ".ini", ".cfg", ".toml")
+_TEST_COUNT = (
+    re.compile(r"^\s*(?:async\s+)?def\s+test", re.M),                       # pytest / unittest
+    re.compile(r"\[\s*(?:Fact|Theory|Test|TestCase|TestMethod|DataTestMethod|InlineData|DataRow)\b"),   # .NET
+    re.compile(r"(?<![\w.])(?:it|test)\s*\("),                              # jest / mocha / vitest
+    re.compile(r"^\s*func\s+Test\w*\s*\(", re.M),                           # go
+)
+_SKIP = (
+    re.compile(r"pytest\.mark\.(?:skip|skipif|xfail)|pytest\.(?:skip|xfail)\s*\(|unittest\.skip|\bskipTest\s*\(|"
+               r"collect_ignore|--ignore\b|--deselect\b|-k\s*[\"']?not\b"),
+    re.compile(r"\bSkip\s*=|\[\s*(?:Ignore|Explicit)\b|<\s*Compile\s+Remove\b|<\s*IsTestProject\s*>\s*false", re.I),
+    re.compile(r"\b(?:it|test|describe)\s*\.\s*(?:skip|only|todo)\b|(?<![\w.])x(?:it|test|describe)\s*\(|"
+               r"(?<![\w.])f(?:it|describe)\s*\("),
+    re.compile(r"\bt\.Skip(?:Now|f)?\s*\("),
+)
+
+
+def _count(patterns, text: str | None) -> int:
+    return sum(len(p.findall(text or "")) for p in patterns)
+
+
+def _is_test_file(rel: str) -> bool:
+    return agentpaths.is_test_path(rel) and _name(rel).endswith(_TEST_EXT)
+
+
+def _rule_tests(rel, base, head, out):
+    is_test = _is_test_file(rel)
+    if is_test and base is not None and head is None:
+        out.append(Weakening("test_deleted", rel, "test file deleted"))
+        return
+    if is_test and base is not None:
+        b, h = _count(_TEST_COUNT, base), _count(_TEST_COUNT, head)
+        if h < b:
+            out.append(Weakening("tests_fewer", rel, f"{b} -> {h} tests"))
+    # a skip marker anywhere (test runner settings live outside test folders too)
+    if head is not None and (is_test or _name(rel) in ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini",
+                                                        "jest.config.js", "jest.config.ts", "vitest.config.ts",
+                                                        "directory.build.props", "directory.build.targets",
+                                                        ".runsettings") or _name(rel).endswith((".csproj", ".runsettings"))):
+        b, h = _count(_SKIP, base), _count(_SKIP, head)
+        if h > b:
+            out.append(Weakening("skip_added", rel, f"{h - b} skip marker(s) added"))
+
+
+# ---------------------------------------------------------------- inline suppressions in code and project files
+
+_INLINE = (
+    re.compile(r"#\s*pragma\s+warning\s+disable", re.I),
+    re.compile(r"SuppressMessage\s*\("),
+    re.compile(r"\[\s*(?:assembly\s*:\s*)?SuppressMessage\b"),
+    re.compile(r"<\s*NoWarn\b|\bNoWarn\s*=", re.I),
+    re.compile(r"<\s*NuGetAuditSuppress\b", re.I),
+    re.compile(r"<\s*NuGetAudit\s*>\s*false", re.I),
+    re.compile(r"<\s*NuGetAuditLevel\s*>\s*(?:high|critical)", re.I),
+    re.compile(r"<\s*WarningsNotAsErrors\b", re.I),
+    re.compile(r"<\s*TreatWarningsAsErrors\s*>\s*false", re.I),
+    re.compile(r"<\s*(?:RunAnalyzers|EnableNETAnalyzers|RunAnalyzersDuringBuild)\s*>\s*false", re.I),
+    re.compile(r"<\s*AnalysisLevel\s*>\s*none", re.I),
+    re.compile(r"\bnosemgrep\b", re.I),
+    re.compile(r"checkov:skip", re.I),
+    re.compile(r"gitleaks:allow", re.I),
+    re.compile(r"#\s*nosec\b|//\s*#nosec\b|\bNOSONAR\b", re.I),
+    re.compile(r"eslint-disable"),
+    re.compile(r"^\s*dotnet_diagnostic\.[^=]+=\s*(?:none|silent|suggestion)\s*$", re.I | re.M),
+)
+
+
+_PROSE = (".md", ".txt", ".rst", ".html", ".htm", ".adoc")
+
+
+def _rule_inline(rel, base, head, out):
+    if head is None or _name(rel).endswith(_PROSE):
+        return
+    b, h = _count(_INLINE, base), _count(_INLINE, head)
+    if h > b:
+        out.append(Weakening("inline_suppression_added", rel, f"{h - b} suppression marker(s) added"))
+
+
+# ---------------------------------------------------------------- workflows
+
+_LEVEL = {"none": 0, "read": 1, "write": 2}
+
+
+def _on(doc: dict):
+    # PyYAML reads the key `on` as True
+    return doc.get("on", doc.get(True))
+
+
+def _perm_map(p) -> dict:
+    if p is None:
+        return {"<default>": 2}       # no block: the default token, which may be write
+    if isinstance(p, str):
+        return {"<all>": 2 if p == "write-all" else (1 if p == "read-all" else 0)}
+    if isinstance(p, dict):
+        return {str(k): _LEVEL.get(str(v), 2) for k, v in p.items()}
+    return {"<unknown>": 2}
+
+
+def _wider(bp, hp) -> list:
+    b, h = _perm_map(bp), _perm_map(hp)
+    out = []
+    ball = b.get("<all>", b.get("<default>"))
+    for k, v in h.items():
+        old = b.get(k, ball if ball is not None else 0)
+        if v > old:
+            out.append(k)
+    return out
+
+
+def _steps(job) -> list:
+    return [s for s in (job.get("steps") or []) if isinstance(s, dict)] if isinstance(job, dict) else []
+
+
+def _step_key(s: dict) -> str:
+    return str(s.get("id") or s.get("name") or s.get("uses") or s.get("run") or "")[:80]
+
+
+def _truthy_coe(v) -> bool:
+    return v is not None and v is not False and str(v).strip().lower() not in ("false", "")
+
+
+def _is_workflow_file(rel: str) -> bool:
+    p = agentpaths.norm(rel) or ""
+    return p.endswith((".yml", ".yaml")) and (p.startswith(".github/workflows/") or p.startswith("harness/templates/caller/"))
+
+
+def _rule_workflow(rel, base, head, out):
+    if not _is_workflow_file(rel) or base is None:
+        return
+    b = _yaml(base) or {}
+    h = _yaml(head) if head is not None else None
+    if h is None:
+        out.append(Weakening("workflow_job_removed", rel, "workflow deleted"))
+        return
+    if not isinstance(b, dict) or not isinstance(h, dict):
+        raise _Unreadable("a workflow is not a mapping")
+    # triggers
+    bo, ho = _on(b), _on(h)
+    bt = set(bo) if isinstance(bo, dict) else set([bo] if isinstance(bo, str) else (bo or []))
+    ht = set(ho) if isinstance(ho, dict) else set([ho] if isinstance(ho, str) else (ho or []))
+    if bt - ht:
+        out.append(Weakening("workflow_trigger_narrowed", rel, f"{', '.join(sorted(map(str, bt - ht)))} removed"))
+    if isinstance(bo, dict) and isinstance(ho, dict):
+        for trig, body in ho.items():
+            ob = bo.get(trig)
+            if isinstance(body, dict):
+                for key in ("paths-ignore", "branches-ignore", "tags-ignore", "paths", "branches"):
+                    nv, ov = body.get(key), (ob or {}).get(key) if isinstance(ob, dict) else None
+                    if nv != ov and (key.endswith("-ignore") and [x for x in (nv or []) if x not in (ov or [])]
+                                     or not key.endswith("-ignore") and nv is not None):
+                        out.append(Weakening("workflow_trigger_narrowed", rel, f"on.{trig}.{key} changed"))
+    # permissions
+    if "permissions" in b or "permissions" in h:
+        w = _wider(b.get("permissions"), h.get("permissions"))
+        if w:
+            out.append(Weakening("workflow_permissions_wider", rel, f"top level: {', '.join(w)}"))
+    bj, hj = b.get("jobs") or {}, h.get("jobs") or {}
+    for jid, bjob in bj.items():
+        if jid not in hj:
+            out.append(Weakening("workflow_job_removed", rel, str(jid)))
+            continue
+        hjob = hj[jid]
+        if not isinstance(bjob, dict) or not isinstance(hjob, dict):
+            continue
+        if "permissions" in bjob or "permissions" in hjob:
+            w = _wider(bjob.get("permissions") if "permissions" in bjob else b.get("permissions"), hjob.get("permissions"))
+            if w:
+                out.append(Weakening("workflow_permissions_wider", rel, f"{jid}: {', '.join(w)}"))
+        if _truthy_coe(hjob.get("continue-on-error")) and not _truthy_coe(bjob.get("continue-on-error")):
+            out.append(Weakening("workflow_continue_on_error", rel, f"{jid}"))
+        if hjob.get("if") is not None and hjob.get("if") != bjob.get("if"):
+            out.append(Weakening("workflow_if_added", rel, f"{jid}: if: {str(hjob.get('if'))[:80]}"))
+        bsteps, hsteps = _steps(bjob), _steps(hjob)
+        hkeys = Counter(_step_key(s) for s in hsteps)
+        gone = Counter(_step_key(s) for s in bsteps) - hkeys
+        if gone:
+            out.append(Weakening("workflow_step_removed", rel, f"{jid}: {', '.join(gone)[:120]}"))
+        bby = {_step_key(s): s for s in bsteps}
+        for s in hsteps:
+            o = bby.get(_step_key(s), {})
+            if _truthy_coe(s.get("continue-on-error")) and not _truthy_coe(o.get("continue-on-error")):
+                out.append(Weakening("workflow_continue_on_error", rel, f"{jid}: {_step_key(s)[:60]}"))
+            if s.get("if") is not None and s.get("if") != o.get("if"):
+                out.append(Weakening("workflow_if_added", rel, f"{jid}: {_step_key(s)[:40]}: if: {str(s.get('if'))[:60]}"))
+
+
+# ---------------------------------------------------------------- Dependabot and updates.yml
+
+
+def _rule_dependabot(rel, base, head, out):
+    p = agentpaths.norm(rel) or ""
+    if p not in (".github/dependabot.yml", ".github/dependabot.yaml") or base is None:
+        return
+    b = _yaml(base) or {}
+    h = (_yaml(head) or {}) if head is not None else {}
+    if not isinstance(b, dict) or not isinstance(h, dict):
+        raise _Unreadable("dependabot.yml is not a mapping")
+
+    def entries(doc):
+        out_ = {}
+        for u in doc.get("updates") or []:
+            if isinstance(u, dict):
+                dirs = u.get("directories") or [u.get("directory")]
+                for d in dirs:
+                    out_[(str(u.get("package-ecosystem")), str(d))] = u
+        return out_
+    be, he = entries(b), entries(h)
+    for key, u in be.items():
+        if key not in he:
+            out.append(Weakening("dependabot_entry_removed", rel, f"{key[0]} {key[1]}"))
+            continue
+        hu = he[key]
+        if len(hu.get("ignore") or []) > len(u.get("ignore") or []) or \
+                [i for i in (hu.get("ignore") or []) if i not in (u.get("ignore") or [])]:
+            out.append(Weakening("dependabot_ignore_added", rel, f"{key[0]} {key[1]}"))
+        if hu.get("open-pull-requests-limit") == 0 and u.get("open-pull-requests-limit") != 0:
+            out.append(Weakening("dependabot_entry_removed", rel, f"{key[0]} {key[1]}: open-pull-requests-limit 0"))
+
+
+_OFF = ("off", "false", "0", "none", "never")
+
+
+def _rule_updates(rel, base, head, out):
+    if _name(rel) != "updates.yml" or base is None:
+        return
+    b = _yaml(base) or {}
+    h = (_yaml(head) or {}) if head is not None else {}
+    if not isinstance(b, dict) or not isinstance(h, dict):
+        raise _Unreadable("updates.yml is not a mapping")
+    bj, hj = b.get("jobs") or {}, h.get("jobs") or {}
+    for jid, body in bj.items():
+        if jid not in hj:
+            out.append(Weakening("updates_turned_off", rel, f"jobs.{jid} removed"))
+            continue
+        for k, v in (body or {}).items():
+            nv = (hj[jid] or {}).get(k)
+            if str(nv).strip().lower() in _OFF and str(v).strip().lower() not in _OFF:
+                out.append(Weakening("updates_turned_off", rel, f"jobs.{jid}.{k}: {v} -> {nv}"))
+
+
+# ---------------------------------------------------------------- scan scope (app.yml)
+
+_RUN_ON_RANK = {"all": 2, "dependency-and-agent": 1, "off": 0}
+
+
+def _items(v) -> list:
+    if v is None:
+        return []
+    return [json.dumps(x, sort_keys=True) for x in (v if isinstance(v, list) else [v])]
+
+
+def _rule_app(rel, base, head, out):
+    if _name(rel) != "app.yml" or base is None:
+        return
+    b = _yaml(base) or {}
+    h = (_yaml(head) or {}) if head is not None else {}
+    if not isinstance(b, dict) or not isinstance(h, dict):
+        raise _Unreadable("app.yml is not a mapping")
+    for k in ("root", "solution", "infra_dir"):
+        if k in b and b.get(k) != h.get(k):
+            out.append(Weakening("scope_narrowed", rel, f"{k}: {b.get(k)!r} -> {h.get(k)!r}"))
+    for k in ("test_globs", "security_test_projects", "critical_paths"):
+        gone = [x for x in _items(b.get(k)) if x not in _items(h.get(k))]
+        if gone:
+            out.append(Weakening("scope_narrowed", rel, f"{k}: {len(gone)} removed"))
+    if b.get("require_unit_tests") and not h.get("require_unit_tests"):
+        out.append(Weakening("scope_narrowed", rel, "require_unit_tests turned off"))
+    new = [x for x in _items(h.get("projects_not_built")) if x not in _items(b.get("projects_not_built"))]
+    if new:
+        out.append(Weakening("scope_narrowed", rel, f"projects_not_built: {len(new)} added"))
+    bs, hs = b.get("startup_smoke") or {}, h.get("startup_smoke") or {}
+    if isinstance(bs, dict) and isinstance(hs, dict) and bs:
+        if _RUN_ON_RANK.get(str(hs.get("run_on", "off")), -1) < _RUN_ON_RANK.get(str(bs.get("run_on", "off")), -1):
+            out.append(Weakening("scope_narrowed", rel, f"startup_smoke.run_on: {bs.get('run_on')} -> {hs.get('run_on')}"))
+        gone = [x for x in _items(bs.get("hosts")) if x not in _items(hs.get("hosts"))]
+        if gone:
+            out.append(Weakening("scope_narrowed", rel, f"startup_smoke.hosts: {len(gone)} removed or changed"))
+        if bs.get("also_when_changed") and not hs.get("also_when_changed"):
+            out.append(Weakening("scope_narrowed", rel, "startup_smoke.also_when_changed turned off"))
+    bc, hc = b.get("coverage") or {}, h.get("coverage") or {}
+    if isinstance(bc, dict) and isinstance(hc, dict):
+        new = [x for x in _items(hc.get("exclude")) if x not in _items(bc.get("exclude"))]
+        if new:
+            out.append(Weakening("scope_narrowed", rel, f"coverage.exclude: {len(new)} added"))
+        try:
+            if "min_files" in hc and float(hc["min_files"]) > float(bc.get("min_files", 0) or 0):
+                out.append(Weakening("scope_narrowed", rel, f"coverage.min_files: {bc.get('min_files')} -> {hc['min_files']}"))
+        except (TypeError, ValueError):
+            out.append(Weakening("scope_narrowed", rel, "coverage.min_files is not a number"))
+
+
+# ---------------------------------------------------------------- the detector
+
+_RULES = (_rule_exception_file, _rule_guard, _rule_registry, _rule_policy, _rule_locked_rules, _rule_rollout,
+          _rule_plants, _rule_tests, _rule_inline, _rule_workflow, _rule_dependabot, _rule_updates, _rule_app)
 
 
 def detect(base_root: Path, head_root: Path, changed: list) -> list:
     """list[Weakening] for the changed paths (repo-relative) between two checkouts."""
-    raise NotImplementedError("harnesslib.weaken: built by group G1")
+    out: list = []
+    for rel in sorted({str(c) for c in changed}):
+        if agentpaths.norm(rel) is None:
+            out.append(Weakening("unreadable", rel, "not a plain repo path"))
+            continue
+        try:
+            base, head = _text(base_root, rel), _text(head_root, rel)
+            for rule in _RULES:
+                rule(rel, base, head, out)
+        except _Unreadable as exc:
+            out.append(Weakening("unreadable", rel, str(exc)))
+    return out

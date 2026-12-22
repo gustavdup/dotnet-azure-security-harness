@@ -1,0 +1,39 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "synth-parser": {
+      "name": "synth-parser", "severity": "high", "isDirect": true,
+      "via": [
+        {"source": 1100001, "name": "synth-parser", "dependency": "synth-parser",
+         "title": "Prototype pollution in synth-parser", "url": "https://github.com/advisories/GHSA-2c7q-9m4v-hx3p",
+         "severity": "high", "range": "<2.0.1"}
+      ],
+      "effects": [], "range": "<2.0.1", "nodes": ["node_modules/synth-parser"], "fixAvailable": true
+    },
+    "synth-format": {
+      "name": "synth-format", "severity": "moderate", "isDirect": true,
+      "via": [
+        {"source": 1100003, "name": "synth-format", "dependency": "synth-format",
+         "title": "Regular expression denial of service in synth-format", "url": "https://github.com/advisories/GHSA-8vjr-w5c3-q2fm",
+         "severity": "moderate", "range": "<1.4.0"}
+      ],
+      "effects": [], "range": "<1.4.0", "nodes": ["node_modules/synth-format"], "fixAvailable": true
+    },
+    "synth-bundler": {
+      "name": "synth-bundler", "severity": "critical", "isDirect": true,
+      "via": ["synth-minimatch"],
+      "effects": [], "range": "*", "nodes": ["node_modules/synth-bundler"], "fixAvailable": false
+    },
+    "synth-minimatch": {
+      "name": "synth-minimatch", "severity": "critical", "isDirect": false,
+      "via": [
+        {"source": 1100002, "name": "synth-minimatch", "dependency": "synth-minimatch",
+         "title": "Command injection in synth-minimatch", "url": "https://github.com/advisories/GHSA-6f8w-r2x9-cqjm",
+         "severity": "critical", "range": "<3.0.5"}
+      ],
+      "effects": ["synth-bundler"], "range": "<3.0.5", "nodes": ["node_modules/synth-minimatch"], "fixAvailable": false
+    }
+  },
+  "metadata": {"vulnerabilities": {"info": 0, "low": 0, "moderate": 1, "high": 1, "critical": 2, "total": 4},
+               "dependencies": {"prod": 3, "dev": 4, "optional": 0, "peer": 0, "peerOptional": 0, "total": 7}}
+}

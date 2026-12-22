@@ -38,6 +38,7 @@ from pathlib import Path
 from .policy import PolicyError, load_yaml
 
 AUTO_MERGE = ("off", "patch", "patch-and-minor")
+HARNESS_CHANNELS = ("stable", "beta")
 SEMGREP_RULES = ("live", "vendored")
 NEVER_AUTO_MERGE_ECOSYSTEMS = {"docker"}
 DEPENDABOT_LOGIN = "dependabot[bot]"
@@ -149,6 +150,10 @@ class Schedule:
 @dataclass
 class UpdatesConfig:
     semgrep_rules: str = "live"
+    # 4.0.0: which harness releases this repo takes. stable (default): final releases only; beta:
+    # pre-releases (X.Y.Z-beta.N) as well. A beta pin on the stable channel is refused (WF-02 at
+    # pull request time, HX-VERSIONS at night).
+    harness_channel: str = "stable"
     jobs: list[UpdateJob] = field(default_factory=list)
     schedule: Schedule = field(default_factory=Schedule)
 
@@ -215,6 +220,9 @@ def load_updates(path: Path) -> UpdatesConfig:
     rules = str(data.get("semgrep_rules", "live")).strip().lower()
     if rules not in SEMGREP_RULES:
         raise PolicyError(f"{path}: semgrep_rules must be live or vendored, not {data.get('semgrep_rules')!r}")
+    channel = str(data.get("harness_channel", "stable") or "stable").strip().lower()
+    if channel not in HARNESS_CHANNELS:
+        raise PolicyError(f"{path}: harness_channel must be stable or beta, not {data.get('harness_channel')!r}")
     jobs = []
     raw_jobs = data.get("jobs") or {}
     if not isinstance(raw_jobs, dict):
@@ -252,7 +260,7 @@ def load_updates(path: Path) -> UpdatesConfig:
             raise PolicyError(f"{path}: job {jid}: the {job.ecosystem} ecosystem (scanner images) is never auto-merged; "
                               "auto_merge must be off")
         jobs.append(job)
-    return UpdatesConfig(semgrep_rules=rules, jobs=jobs, schedule=schedule)
+    return UpdatesConfig(semgrep_rules=rules, jobs=jobs, schedule=schedule, harness_channel=channel)
 
 
 def dependabot_entries(path: Path) -> list[tuple[str, list[str]]]:
@@ -416,12 +424,46 @@ def _group_problems(where: str, job: UpdateJob, groups: dict) -> list[str]:
     return problems
 
 
-def sync_problems(updates_yml: Path, dependabot_yml: Path) -> list[str]:
-    """Everything that keeps the two files out of step: jobs, schedule and groups."""
+_HARNESS_USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?(?P<ref>[^@\s'\"]+)@(?P<sha>[^\s'\"#]+)['\"]?\s*(?:#\s*(?P<comment>\S+))?", re.M)
+
+
+def channel_problems(cfg: UpdatesConfig, workflows_dir: Path, source: str) -> list[str]:
+    """4.0.0: a caller that pins the harness (`source`/.github/workflows/...) at a beta release
+    (# vX.Y.Z-beta.N) while updates.yml harness_channel is stable. Dependabot does not propose a
+    pre-release to a repo pinned at a stable release (dependabot-core git_commit_checker), so this
+    is a person's pin, or a changed Dependabot: either way the stable channel refuses it."""
+    from .versions import pin_channel_problem   # versions imports this module
+    if not source or not Path(workflows_dir).is_dir():
+        return []
+    prefix = f"{source.lower()}/.github/workflows/"
+    out = []
+    for f in sorted(list(Path(workflows_dir).glob("*.yml")) + list(Path(workflows_dir).glob("*.yaml"))):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _HARNESS_USES.finditer(text):
+            comment = (m.group("comment") or "").strip()
+            if not m.group("ref").lower().startswith(prefix) or not comment:
+                continue
+            why = pin_channel_problem(comment.removeprefix("v"), cfg.harness_channel)
+            if why and "beta" in comment:
+                out.append(f".github/workflows/{f.name}: {m.group('ref').split('/')[-1]} {why}")
+    return out
+
+
+def sync_problems(updates_yml: Path, dependabot_yml: Path, source: str | None = None) -> list[str]:
+    """Everything that keeps the two files out of step: jobs, schedule and groups; and (4.0.0) a
+    harness pin the repo's harness_channel does not take. source: the approved harness owner/repo
+    (default: the SOURCE the release image carries; none in the harness repo itself)."""
     try:
         cfg = load_updates(updates_yml)
         entries = dependabot_entries(dependabot_yml)
-        return config_drift(cfg, entries) + schedule_drift(cfg, dependabot_yml)
+        if source is None:
+            from . import paths
+            source = paths.source()
+        return (config_drift(cfg, entries) + schedule_drift(cfg, dependabot_yml)
+                + channel_problems(cfg, Path(dependabot_yml).parent / "workflows", source))
     except PolicyError as exc:
         return [str(exc)]
 
