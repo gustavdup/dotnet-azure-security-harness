@@ -263,8 +263,8 @@ def touched(calls, names):
 def test_a_repos_own_azure_login_variables_are_never_read_written_or_deleted(tmp_path):
     """4.0.0 (row 40, D9): the harness's variables are HARNESS_AZURE_*, so a repo's own AZURE_CLIENT_ID,
     AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID (its deploys) no longer stop setup: they are left alone."""
-    own = {f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT, f"{REPO} AZURE_TENANT_ID": "12121212-0000-0000-0000-000000000000",
-           f"{REPO} AZURE_SUBSCRIPTION_ID": "34343434-0000-0000-0000-000000000000"}
+    own = {f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT, f"{REPO} AZURE_TENANT_ID": "tenant-of-its-own",
+           f"{REPO} AZURE_SUBSCRIPTION_ID": "subscription-of-its-own"}
     p, calls, after, _ = run(tmp_path, ["core"], repo_vars=own)
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
     assert "REFUSED" not in p.stdout and FOREIGN_CLIENT not in p.stdout + p.stderr

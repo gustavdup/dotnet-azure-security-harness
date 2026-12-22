@@ -159,7 +159,9 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 3. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
    **`github-dashboards`** (the "Self-improvement" row; the check id `repo-watch`):
    `harness/azure/setup.sh core`, then `setup.sh github-alerts` and `setup.sh github-dashboards` (or
-   `setup.sh upgrade`, which includes `core` when its revision rose).
+   `setup.sh upgrade`, which includes `core` when its revision rose). The "Azure and Entra" dashboard
+   (step `estate-dashboard`, the team's once installed) also names the check `repo-watch` now; it
+   is redeployed only with `setup.sh estate-dashboard --replace`, which overwrites portal changes.
 4. **Write the renamed variables before any pin moves:** `setup.sh core` sets `HARNESS_AZURE_*` on
    `GITHUB_REPO`; run `setup.sh add-repo OWNER/REPO` for every other connected repo, and
    `setup.sh core-reader` for the `harness-estate` environment. A 3.4.0 caller ignores the new names,
