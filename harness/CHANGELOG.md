@@ -10,6 +10,26 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
+## 3.4.3 (22 Dec 2026)
+
+**3.4.2 with one release-build fix. 3.4.2 itself was never published:** ghcr.io answered 404 when the
+build read the new `:3.4.2` tag back a moment after pushing it, so the build run failed at its last
+step and `releasecheck verify` refuses a version whose build run did not succeed. The image tag
+exists, so the version is used (a version is pushed once). Upgrade from 3.4.1 straight to 3.4.3:
+everything under 3.4.2 below is in this release.
+
+### What changed
+
+- **The release build waits for the registry.** `releasecheck tag-image` reads the new version tag
+  back, and when it is not visible yet it asks again after 2, 4, 8, 15 and 30 seconds before it
+  fails. Another digest under the tag still fails at once. Test:
+  `test_tag_image_waits_for_the_registry_to_show_the_new_tag`.
+
+### Upgrading from 3.4.1
+
+As for 3.4.2 below: let Dependabot's pull request (or a hand pin to v3.4.3) move the callers. A repo
+whose shared schedule is daily puts `day:` back on its weekly app entries in the same pull request.
+
 ## 3.4.2 (22 Dec 2026)
 
 **A patch release: a daily update schedule no longer clashes with weekly app updates, and two
@@ -36,7 +56,7 @@ estate checks are fixed after the rename.** Not breaking: Dependabot proposes it
 
 ### Upgrading from 3.4.1
 
-Let Dependabot's pull request (or a hand pin to v3.4.2) move the callers. Nothing else to do. A repo
+Not published: upgrade to 3.4.3. Let Dependabot's pull request (or a hand pin) move the callers. Nothing else to do. A repo
 that removed the `day` line from a weekly app entry because its shared schedule is daily puts
 `day:` back (the value of `schedule.day`) in the same pull request: WF-02 says so if it is missing.
 
