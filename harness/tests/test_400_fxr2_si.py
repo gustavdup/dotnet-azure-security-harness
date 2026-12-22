@@ -614,3 +614,26 @@ def test_si15_push_hands_over_when_asked(monkeypatch):
     a = argparse.Namespace(issue=4, patch="/nonexistent/change.patch", workdir="/tmp", task="", meta="", rows="",
                            branch="", dependabot_pr=0, handover="patch_refused")
     assert runner.cmd_push(a) == 1 and seen["meta"]["refused"] == "patch_refused"
+
+
+# ---------------------------------------------------------------- SI-14: a crash is exit 2, never "no"
+
+def test_si14_a_crash_in_a_command_is_exit_2(monkeypatch):
+    from harnesslib.selfimprove import cli
+    import types
+    mod = types.ModuleType("harnesslib_si14_boom")
+    mod.main = lambda a: (_ for _ in ()).throw(AttributeError("'list' object has no attribute 'get'"))
+    monkeypatch.setitem(sys.modules, "harnesslib_si14_boom", mod)
+    assert cli._lazy("harnesslib_si14_boom", "main", "push", False)(None) == cli.EXIT_ERROR
+
+
+@pytest.mark.parametrize("meta", ['{"honoured": []}', '{"issue": "x"}', '[1]', '{"usage": {"usd": "lots"}}', "not json"])
+def test_si14_push_refuses_a_facts_file_of_the_wrong_shape(tmp_path, monkeypatch, meta):
+    import argparse
+    monkeypatch.setattr(runner, "_settings", lambda: _settings())
+    monkeypatch.setattr(runner, "run_push", lambda *a, **k: pytest.fail("pushed"))
+    (tmp_path / "change.patch").write_text("diff\n")
+    (tmp_path / "change.patch.json").write_text(meta)
+    a = argparse.Namespace(issue=4, patch=str(tmp_path / "change.patch"), workdir=str(tmp_path), task="", meta="",
+                           rows="", branch="", dependabot_pr=0, handover="")
+    assert runner.cmd_push(a) == 2

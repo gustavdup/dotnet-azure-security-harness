@@ -133,6 +133,9 @@ def _lazy(module: str, func: str, command: str, switch_checked: bool):
         except PolicyError as exc:
             print(f"harness configuration error: {exc}", file=sys.stderr)
             return EXIT_CONFIG
+        except Exception as exc:  # noqa: BLE001 - a crash is "could not run" (2), never 1 ("the answer is no": SI-14)
+            print(f"{command}: could not run: {type(exc).__name__}: {str(exc)[:300]}", file=sys.stderr)
+            return EXIT_ERROR
     return run
 
 

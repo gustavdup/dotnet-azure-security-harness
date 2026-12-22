@@ -864,6 +864,25 @@ def _handover(client, settings, repo: str, issue_number: int, meta: dict, rows: 
     return EXIT_NO
 
 
+_META_TYPES = {"issue": int, "attempt": int, "honoured": dict, "usage": dict, "base_sha": str, "provider": str,
+               "model": str, "effort": str, "failed": str, "refused": str, "files": list, "patch_sha256": str,
+               "error": str}
+
+
+def _check_meta(meta) -> None:
+    """The facts file comes from the AI job's artifact: its shape is checked before any use (SI-14)."""
+    if not isinstance(meta, dict):
+        raise ValueError("not an object")
+    for key, typ in _META_TYPES.items():
+        if key in meta and meta[key] is not None and not isinstance(meta[key], typ):
+            raise ValueError(f"{key} is not a {typ.__name__}")
+        if typ is int and isinstance(meta.get(key), bool):
+            raise ValueError(f"{key} is not a number")
+    for k, v in (meta.get("usage") or {}).items():
+        if not isinstance(v, (int, float, bool)):
+            raise ValueError(f"usage.{k} is not a number")
+
+
 def cmd_push(a) -> int:
     """self-improve push (the no-AI job): guard the patch, push, open or update the draft pull request."""
     from ... import paths
@@ -873,7 +892,12 @@ def cmd_push(a) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     task = _task_file(getattr(a, "task", ""))
     meta_path = getattr(a, "meta", "") or (str(a.patch) + ".json")
-    meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
+    try:
+        meta = json.loads(Path(meta_path).read_text()) if Path(meta_path).exists() else {}
+        _check_meta(meta)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"push: the facts file is not usable ({str(exc)[:200]})", file=sys.stderr)
+        return EXIT_ERROR
     if meta and int(meta.get("issue") or a.issue) != int(a.issue):
         print(f"push: the patch is for #{meta.get('issue')}, not #{a.issue}", file=sys.stderr)
         return EXIT_ERROR
