@@ -464,3 +464,22 @@ def test_si6_the_detect_job_restores_the_histories_the_gate_and_nightly_save():
     assert any("gh run download" in str(s.get("run", "")) for s in steps)
     for s in steps:                       # read only: nothing is saved from this job
         assert not str(s.get("uses", "")).startswith("actions/cache/save@")
+
+
+# ---------------------------------------------------------------- SIGATE2-2: the request text is not cut at line ends
+
+def test_sigate2_2_quoted_lines_fit_after_sanitising_and_a_long_text_says_it_was_cut():
+    from harnesslib.selfimprove import detect_manual as DM
+    from harnesslib.selfimprove import sanitize
+    words = [f"Change List<string> to IReadOnlyList<string> in Export<T>() step{i} for @dev, fixes #12." for i in range(60)]
+    text = " ".join(words)
+    ev = DM._quoted(text, "Issue body: ", 8, "issue #40")
+    shown = [sanitize.evidence_line(e) for e in ev]
+    assert len(ev) == 8 and not any(s.endswith("...") for s in shown[:-1])
+    kept = " ".join(e.message[len("Issue body: "):] for e in ev[:-1])
+    assert text.startswith(kept + " ")                               # cut at a space, nothing lost in between
+    assert ev[-1].message.startswith("(the text is cut here:") and "issue #40" in ev[-1].message
+    left = int(ev[-1].message.split(": ")[1].split()[0])
+    assert left == len(text) - len(kept)
+    short = DM._quoted("add a retry", "Issue body: ", 8, "issue #40")
+    assert [e.message for e in short] == ["Issue body: add a retry"]
