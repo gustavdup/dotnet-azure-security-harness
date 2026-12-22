@@ -1,0 +1,420 @@
+# General facts for HX-COVERAGE (harnesslib/coverage.py, plan 3.4): how to recognise a kind of file,
+# and which file types a tool covers for a given setting. Nothing here is about a particular repo:
+# every language, ecosystem or framework a tool supports is listed the same way, whether or not
+# any repo uses it. The detector reads what a repo holds from its files and what is covered from
+# its own workflows and settings; this table only translates between the two.
+#
+# Keep it uniform. Every entry of a section has the same keys (tests/test_400_d1_capabilities.py).
+# Add a language, ecosystem or framework by its general facts, never because one repo needs it.
+version: 1
+
+# ----------------------------------------------------------------------------------------------
+# What a repo holds.
+#
+# languages: <name>: kind (programming | markup | data; only programming counts as source code a
+# code scan should see), extensions (lower case, with the dot), filenames (exact base names) and
+# interpreters (a `#!` first line naming one of these marks a file without an extension).
+languages:
+  apex:        { kind: programming, extensions: [.cls, .trigger], filenames: [], interpreters: [] }
+  c:           { kind: programming, extensions: [.c, .h], filenames: [], interpreters: [] }
+  clojure:     { kind: programming, extensions: [.clj, .cljs, .cljc, .edn], filenames: [], interpreters: [] }
+  cpp:         { kind: programming, extensions: [.cc, .cpp, .cxx, .c++, .hh, .hpp, .hxx, .ipp], filenames: [], interpreters: [] }
+  csharp:      { kind: programming, extensions: [.cs, .csx], filenames: [], interpreters: [] }
+  dart:        { kind: programming, extensions: [.dart], filenames: [], interpreters: [] }
+  elixir:      { kind: programming, extensions: [.ex, .exs], filenames: [], interpreters: [elixir] }
+  erlang:      { kind: programming, extensions: [.erl, .hrl], filenames: [], interpreters: [escript] }
+  fsharp:      { kind: programming, extensions: [.fs, .fsi, .fsx], filenames: [], interpreters: [] }
+  go:          { kind: programming, extensions: [.go], filenames: [], interpreters: [] }
+  groovy:      { kind: programming, extensions: [.groovy, .gvy], filenames: [], interpreters: [groovy] }
+  haskell:     { kind: programming, extensions: [.hs, .lhs], filenames: [], interpreters: [runhaskell] }
+  java:        { kind: programming, extensions: [.java], filenames: [], interpreters: [] }
+  javascript:  { kind: programming, extensions: [.js, .mjs, .cjs, .jsx], filenames: [], interpreters: [node, nodejs] }
+  julia:       { kind: programming, extensions: [.jl], filenames: [], interpreters: [julia] }
+  kotlin:      { kind: programming, extensions: [.kt, .kts], filenames: [], interpreters: [] }
+  lua:         { kind: programming, extensions: [.lua], filenames: [], interpreters: [lua] }
+  objective-c: { kind: programming, extensions: [.m, .mm], filenames: [], interpreters: [] }
+  ocaml:       { kind: programming, extensions: [.ml, .mli], filenames: [], interpreters: [ocaml] }
+  perl:        { kind: programming, extensions: [.pl, .pm], filenames: [], interpreters: [perl] }
+  php:         { kind: programming, extensions: [.php, .phtml], filenames: [], interpreters: [php] }
+  powershell:  { kind: programming, extensions: [.ps1, .psm1, .psd1], filenames: [], interpreters: [pwsh, powershell] }
+  python:      { kind: programming, extensions: [.py, .pyw, .pyi], filenames: [], interpreters: [python, python2, python3] }
+  r:           { kind: programming, extensions: [.r], filenames: [], interpreters: [rscript] }
+  razor:       { kind: programming, extensions: [.cshtml, .razor], filenames: [], interpreters: [] }
+  ruby:        { kind: programming, extensions: [.rb, .rake, .gemspec], filenames: [Rakefile, Gemfile], interpreters: [ruby] }
+  rust:        { kind: programming, extensions: [.rs], filenames: [], interpreters: [] }
+  scala:       { kind: programming, extensions: [.scala, .sc], filenames: [], interpreters: [scala] }
+  shell:       { kind: programming, extensions: [.sh, .bash, .zsh, .ksh], filenames: [], interpreters: [sh, bash, zsh, ksh, dash] }
+  solidity:    { kind: programming, extensions: [.sol], filenames: [], interpreters: [] }
+  sql:         { kind: programming, extensions: [.sql], filenames: [], interpreters: [] }
+  svelte:      { kind: programming, extensions: [.svelte], filenames: [], interpreters: [] }
+  swift:       { kind: programming, extensions: [.swift], filenames: [], interpreters: [] }
+  typescript:  { kind: programming, extensions: [.ts, .tsx, .mts, .cts], filenames: [], interpreters: [deno, ts-node] }
+  vb:          { kind: programming, extensions: [.vb, .vbs], filenames: [], interpreters: [] }
+  vue:         { kind: programming, extensions: [.vue], filenames: [], interpreters: [] }
+  zig:         { kind: programming, extensions: [.zig], filenames: [], interpreters: [] }
+  css:         { kind: markup, extensions: [.css, .scss, .sass, .less], filenames: [], interpreters: [] }
+  html:        { kind: markup, extensions: [.html, .htm], filenames: [], interpreters: [] }
+  markdown:    { kind: markup, extensions: [.md, .markdown], filenames: [], interpreters: [] }
+  json:        { kind: data, extensions: [.json], filenames: [], interpreters: [] }
+  toml:        { kind: data, extensions: [.toml], filenames: [], interpreters: [] }
+  xml:         { kind: data, extensions: [.xml, .xsd, .xslt], filenames: [], interpreters: [] }
+  yaml:        { kind: data, extensions: [.yml, .yaml], filenames: [], interpreters: [] }
+
+# ecosystems: <Dependabot package-ecosystem id>: manifests (base names or shell globs on the base
+# name), paths (globs on the repo path, for manifests a base name cannot tell apart), recursive
+# (true when one Dependabot entry for a folder also covers the folders below it; false: an entry
+# covers exactly its directory, or the folders its `directories` globs match) and advisories
+# (true when a public advisory database, the GitHub Advisory Database or OSV, lists known
+# vulnerabilities for its packages, so a dependency gate can check them).
+ecosystems:
+  bun:            { manifests: [bun.lockb, bun.lock], recursive: false, advisories: true, paths: [] }
+  bundler:        { manifests: [Gemfile, Gemfile.lock, "*.gemspec"], recursive: false, advisories: true, paths: [] }
+  cargo:          { manifests: [Cargo.toml, Cargo.lock], recursive: false, advisories: true, paths: [] }
+  composer:       { manifests: [composer.json, composer.lock], recursive: false, advisories: true, paths: [] }
+  devcontainers:  { manifests: [devcontainer.json, .devcontainer.json], recursive: true, advisories: false, paths: [] }
+  docker:         { manifests: [Dockerfile, "*.Dockerfile", "Dockerfile.*", Containerfile], recursive: false, advisories: false, paths: [] }
+  docker-compose: { manifests: [docker-compose.yml, docker-compose.yaml, compose.yml, compose.yaml], recursive: false, advisories: false, paths: [] }
+  dotnet-sdk:     { manifests: [global.json], recursive: false, advisories: false, paths: [] }
+  elm:            { manifests: [elm.json], recursive: false, advisories: false, paths: [] }
+  github-actions: { manifests: [action.yml, action.yaml], recursive: true, advisories: true, paths: [".github/workflows/*.yml", ".github/workflows/*.yaml"] }
+  gitsubmodule:   { manifests: [.gitmodules], recursive: false, advisories: false, paths: [] }
+  gomod:          { manifests: [go.mod, go.sum], recursive: false, advisories: true, paths: [] }
+  gradle:         { manifests: [build.gradle, build.gradle.kts, settings.gradle, settings.gradle.kts], recursive: false, advisories: true, paths: [] }
+  helm:           { manifests: [Chart.yaml, Chart.lock], recursive: false, advisories: false, paths: [] }
+  maven:          { manifests: [pom.xml], recursive: false, advisories: true, paths: [] }
+  mix:            { manifests: [mix.exs, mix.lock], recursive: false, advisories: true, paths: [] }
+  npm:            { manifests: [package.json, package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml], recursive: false, advisories: true, paths: [] }
+  nuget:          { manifests: ["*.csproj", "*.vbproj", "*.fsproj", packages.config, Directory.Packages.props, Directory.Build.props], recursive: true, advisories: true, paths: [] }
+  pip:            { manifests: [requirements.txt, "requirements*.txt", Pipfile, Pipfile.lock, setup.py, setup.cfg, pyproject.toml, poetry.lock], recursive: false, advisories: true, paths: [] }
+  pub:            { manifests: [pubspec.yaml, pubspec.lock], recursive: false, advisories: true, paths: [] }
+  swift:          { manifests: [Package.swift, Package.resolved], recursive: false, advisories: true, paths: [] }
+  terraform:      { manifests: [.terraform.lock.hcl, "*.tf"], recursive: false, advisories: false, paths: [] }
+  uv:             { manifests: [uv.lock], recursive: false, advisories: true, paths: [] }
+
+# infrastructure: <file type>: extensions, filenames (base names or globs) and contains (regular
+# expressions on the first 4 KB of the file; a file of a listed extension or name is that type only
+# when every expression matches; an empty list means the name alone decides).
+infrastructure:
+  arm:            { extensions: [.json], filenames: [], contains: ['schema\.management\.azure\.com/schemas/[^"]*deploymentTemplate'] }
+  bicep:          { extensions: [.bicep, .bicepparam], filenames: [], contains: [] }
+  cloudformation: { extensions: [.json, .yml, .yaml], filenames: [], contains: ['AWSTemplateFormatVersion'] }
+  docker-compose: { extensions: [], filenames: [docker-compose.yml, docker-compose.yaml, compose.yml, compose.yaml], contains: [] }
+  dockerfile:     { extensions: [], filenames: [Dockerfile, "*.Dockerfile", "Dockerfile.*", Containerfile], contains: [] }
+  helm:           { extensions: [], filenames: [Chart.yaml], contains: [] }
+  kubernetes:     { extensions: [.yml, .yaml], filenames: [], contains: ['(?m)^apiVersion:\s*\S', '(?m)^kind:\s*(Deployment|Service|Pod|StatefulSet|DaemonSet|Ingress|ConfigMap|Secret|Job|CronJob|Role|RoleBinding|ClusterRole|ClusterRoleBinding|NetworkPolicy|ServiceAccount)\b'] }
+  terraform:      { extensions: [.tf, .tfvars, .tofu], filenames: [], contains: [] }
+
+# pipelines: <file type>: paths (globs on the repo path) and contains (as above). A workflow that
+# reads a secret other than the job token, or uses one of the cloud_logins actions, and does not
+# call a harness workflow is a pipeline to cover.
+pipelines:
+  azure-pipelines:     { paths: [azure-pipelines.yml, azure-pipelines.yaml, "**/azure-pipelines*.yml", "**/azure-pipelines*.yaml"], contains: [] }
+  bitbucket-pipelines: { paths: [bitbucket-pipelines.yml], contains: [] }
+  circleci:            { paths: [.circleci/config.yml, .circleci/config.yaml], contains: [] }
+  composite-action:    { paths: [action.yml, action.yaml, "**/action.yml", "**/action.yaml"], contains: ['(?m)^\s*using:\s*["'']?composite'] }
+  github-workflow:     { paths: [".github/workflows/*.yml", ".github/workflows/*.yaml"], contains: [] }
+  gitlab-ci:           { paths: [.gitlab-ci.yml], contains: [] }
+  jenkins:             { paths: [Jenkinsfile, "**/Jenkinsfile"], contains: [] }
+
+# Programs that run a tool from a container image (`<runner> run [options] <image> [args]`): the
+# image is read as the tool's name.
+container_runners: [docker, podman]
+
+cloud_logins:
+  - azure/login
+  - aws-actions/configure-aws-credentials
+  - google-github-actions/auth
+  - hashicorp/vault-action
+
+# Paths no inventory counts: vendored or generated code (globs on the repo path; a repo adds its own
+# in app.yml coverage.exclude, and .gitattributes linguist-vendored / linguist-generated is honoured
+# too). build_output: folders a build writes, left out only when the checkout has no git index (with
+# one, only tracked files count, and a tracked file in such a folder is there on purpose).
+skip_paths:
+  - "**/node_modules/**"
+  - "**/vendor/**"
+  - "**/third_party/**"
+  - "**/wwwroot/lib/**"
+  - "**/*.min.js"
+  - "**/*.min.css"
+  - "**/*.generated.*"
+  - "**/*.g.cs"
+  - "**/*.designer.cs"
+  - "**/Migrations/*.Designer.cs"
+build_output:
+  - "**/bin/**"
+  - "**/obj/**"
+  - "**/dist/**"
+  - "**/build/**"
+  - "**/out/**"
+  - "**/target/**"
+  - "**/.venv/**"
+  - "**/venv/**"
+  - "**/__pycache__/**"
+
+# ----------------------------------------------------------------------------------------------
+# What a tool covers.
+#
+# tools: <name>:
+#   kind: code-scanning | infrastructure | dependency-gate | secrets | pipeline
+#   match: how a workflow runs it: `uses` (prefix of an action reference) or `run` (a regular
+#     expression matched at the start of a command: a line, the part after `&&`, `||`, `;`, `|` or
+#     `sh -c`, or a `docker run` whose image is named after the tool, read as the tool's name).
+#   setting: where its scope is set: `input` (a `with:` key of the action) or `flag` (a command-line
+#     option, repeatable). `scope_flags`: options that point it at a folder or a file.
+#   default: what it covers when the setting is absent: `all` (everything in `values`) or `none`.
+#   rule_files: true when a setting value that is a folder or file of rules is read for the
+#     `languages:` of each rule (`language_ids` maps the tool's language ids to the names above).
+#   values: <setting value>: the languages, ecosystems, infrastructure and pipelines it covers.
+tools:
+  codeql:
+    kind: code-scanning
+    match: { uses: github/codeql-action/init }
+    setting: { input: languages }
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      actions:               { languages: [], ecosystems: [], infrastructure: [], pipelines: [github-workflow, composite-action] }
+      c:                     { languages: [c, cpp], ecosystems: [], infrastructure: [], pipelines: [] }
+      c-cpp:                 { languages: [c, cpp], ecosystems: [], infrastructure: [], pipelines: [] }
+      cpp:                   { languages: [c, cpp], ecosystems: [], infrastructure: [], pipelines: [] }
+      csharp:                { languages: [csharp, razor], ecosystems: [], infrastructure: [], pipelines: [] }
+      go:                    { languages: [go], ecosystems: [], infrastructure: [], pipelines: [] }
+      java:                  { languages: [java, kotlin], ecosystems: [], infrastructure: [], pipelines: [] }
+      java-kotlin:           { languages: [java, kotlin], ecosystems: [], infrastructure: [], pipelines: [] }
+      javascript:            { languages: [javascript, typescript, vue], ecosystems: [], infrastructure: [], pipelines: [] }
+      javascript-typescript: { languages: [javascript, typescript, vue], ecosystems: [], infrastructure: [], pipelines: [] }
+      kotlin:                { languages: [java, kotlin], ecosystems: [], infrastructure: [], pipelines: [] }
+      python:                { languages: [python], ecosystems: [], infrastructure: [], pipelines: [] }
+      ruby:                  { languages: [ruby], ecosystems: [], infrastructure: [], pipelines: [] }
+      rust:                  { languages: [rust], ecosystems: [], infrastructure: [], pipelines: [] }
+      swift:                 { languages: [swift], ecosystems: [], infrastructure: [], pipelines: [] }
+      typescript:            { languages: [javascript, typescript, vue], ecosystems: [], infrastructure: [], pipelines: [] }
+
+  semgrep:
+    kind: code-scanning
+    match: { run: '(?:\S*/)?semgrep\s+(?:scan|ci)\b' }
+    setting: { flag: --config }
+    scope_flags: []
+    default: none
+    rule_files: true
+    language_ids:
+      apex: apex
+      bash: shell
+      sh: shell
+      c: c
+      cpp: cpp
+      "c++": cpp
+      csharp: csharp
+      "c#": csharp
+      clojure: clojure
+      dart: dart
+      dockerfile: dockerfile
+      docker: dockerfile
+      elixir: elixir
+      ex: elixir
+      go: go
+      golang: go
+      hcl: terraform
+      terraform: terraform
+      tf: terraform
+      java: java
+      javascript: javascript
+      js: javascript
+      julia: julia
+      kotlin: kotlin
+      kt: kotlin
+      lua: lua
+      ocaml: ocaml
+      php: php
+      python: python
+      python3: python
+      py: python
+      r: r
+      ruby: ruby
+      rb: ruby
+      rust: rust
+      scala: scala
+      solidity: solidity
+      sol: solidity
+      swift: swift
+      typescript: typescript
+      ts: typescript
+      vue: vue
+    values:
+      auto:               { languages: [apex, c, clojure, cpp, csharp, dart, elixir, go, java, javascript, julia, kotlin, lua, ocaml, php, python, r, ruby, rust, scala, shell, solidity, swift, typescript], ecosystems: [], infrastructure: [dockerfile, terraform], pipelines: [] }
+      p/default:          { languages: [apex, c, clojure, cpp, csharp, dart, elixir, go, java, javascript, julia, kotlin, lua, ocaml, php, python, r, ruby, rust, scala, shell, solidity, swift, typescript], ecosystems: [], infrastructure: [dockerfile, terraform], pipelines: [] }
+      p/security-audit:   { languages: [apex, c, clojure, cpp, csharp, dart, elixir, go, java, javascript, julia, kotlin, lua, ocaml, php, python, r, ruby, rust, scala, shell, solidity, swift, typescript], ecosystems: [], infrastructure: [dockerfile, terraform], pipelines: [] }
+      p/owasp-top-ten:    { languages: [apex, c, clojure, cpp, csharp, dart, elixir, go, java, javascript, julia, kotlin, lua, ocaml, php, python, r, ruby, rust, scala, shell, solidity, swift, typescript], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/bash:             { languages: [shell], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/c:                { languages: [c, cpp], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/csharp:           { languages: [csharp], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/django:           { languages: [python], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/docker:           { languages: [], ecosystems: [], infrastructure: [dockerfile], pipelines: [] }
+      p/dockerfile:       { languages: [], ecosystems: [], infrastructure: [dockerfile], pipelines: [] }
+      p/docker-compose:   { languages: [], ecosystems: [], infrastructure: [docker-compose], pipelines: [] }
+      p/elixir:           { languages: [elixir], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/flask:            { languages: [python], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/github-actions:   { languages: [], ecosystems: [], infrastructure: [], pipelines: [github-workflow, composite-action] }
+      p/golang:           { languages: [go], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/java:             { languages: [java], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/javascript:       { languages: [javascript], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/kotlin:           { languages: [kotlin], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/kubernetes:       { languages: [], ecosystems: [], infrastructure: [kubernetes], pipelines: [] }
+      p/nodejs:           { languages: [javascript, typescript], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/php:              { languages: [php], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/python:           { languages: [python], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/react:            { languages: [javascript, typescript], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/ruby:             { languages: [ruby], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/rust:             { languages: [rust], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/scala:            { languages: [scala], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/secrets:          { languages: [], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/swift:            { languages: [swift], ecosystems: [], infrastructure: [], pipelines: [] }
+      p/terraform:        { languages: [], ecosystems: [], infrastructure: [terraform], pipelines: [] }
+      p/typescript:       { languages: [typescript], ecosystems: [], infrastructure: [], pipelines: [] }
+
+  checkov:
+    kind: infrastructure
+    match: { run: '(?:\S*/)?checkov(?:\s|$)' }
+    setting: { flag: --framework }
+    scope_flags: [-d, --directory, -f, --file]
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      arm:                 { languages: [], ecosystems: [], infrastructure: [arm], pipelines: [] }
+      azure_pipelines:     { languages: [], ecosystems: [], infrastructure: [], pipelines: [azure-pipelines] }
+      bicep:               { languages: [], ecosystems: [], infrastructure: [bicep], pipelines: [] }
+      bitbucket_pipelines: { languages: [], ecosystems: [], infrastructure: [], pipelines: [bitbucket-pipelines] }
+      circleci_pipelines:  { languages: [], ecosystems: [], infrastructure: [], pipelines: [circleci] }
+      cloudformation:      { languages: [], ecosystems: [], infrastructure: [cloudformation], pipelines: [] }
+      dockerfile:          { languages: [], ecosystems: [], infrastructure: [dockerfile], pipelines: [] }
+      github_actions:      { languages: [], ecosystems: [], infrastructure: [], pipelines: [github-workflow, composite-action] }
+      gitlab_ci:           { languages: [], ecosystems: [], infrastructure: [], pipelines: [gitlab-ci] }
+      helm:                { languages: [], ecosystems: [], infrastructure: [helm], pipelines: [] }
+      kubernetes:          { languages: [], ecosystems: [], infrastructure: [kubernetes], pipelines: [] }
+      terraform:           { languages: [], ecosystems: [], infrastructure: [terraform], pipelines: [] }
+
+  trivy-config:
+    kind: infrastructure
+    match: { run: '(?:\S*/)?trivy\s+(?:config|fs|repo)\b' }
+    setting: { flag: --scanners }
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      misconfig:           { languages: [], ecosystems: [], infrastructure: [arm, cloudformation, dockerfile, helm, kubernetes, terraform], pipelines: [] }
+      vuln:                { languages: [], ecosystems: [bundler, cargo, composer, gomod, gradle, maven, npm, nuget, pip, pub, swift, uv], infrastructure: [], pipelines: [] }
+
+  dependency-review:
+    kind: dependency-gate
+    match: { uses: actions/dependency-review-action }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [bundler, cargo, composer, github-actions, gomod, gradle, maven, npm, nuget, pip, pub, swift, uv], infrastructure: [], pipelines: [] }
+
+  dotnet-restore:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?dotnet\s+(?:restore|build)\b' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [nuget], infrastructure: [], pipelines: [] }
+
+  package-audit:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?(?:npm|yarn|pnpm|bun)\s+audit\b|(?:\S*/)?python3?\s+(?:-\S+\s+)*-m\s+harnesslib\s+js-audit\b' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [npm, bun], infrastructure: [], pipelines: [] }
+
+  pip-audit:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?pip-audit\b|(?:\S*/)?python3?\s+(?:-\S+\s+)*-m\s+pip_audit\b' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [pip, uv], infrastructure: [], pipelines: [] }
+
+  govulncheck:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?govulncheck(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [gomod], infrastructure: [], pipelines: [] }
+
+  cargo-audit:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?cargo\s+(?:audit|deny)\b' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [cargo], infrastructure: [], pipelines: [] }
+
+  bundler-audit:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?bundle(?:r-audit\b|\s+audit\b)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [bundler], infrastructure: [], pipelines: [] }
+
+  osv-scanner:
+    kind: dependency-gate
+    match: { run: '(?:\S*/)?osv-scanner(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [bundler, cargo, composer, gomod, gradle, maven, mix, npm, nuget, pip, pub, swift, uv], infrastructure: [], pipelines: [] }
+
+  gitleaks:
+    kind: secrets
+    match: { run: '(?:\S*/)?gitleaks(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [], infrastructure: [], pipelines: [] }
+
+  zizmor:
+    kind: pipeline
+    match: { run: '(?:\S*/)?zizmor(?:\s|$)' }
+    setting: {}
+    scope_flags: []
+    default: all
+    rule_files: false
+    language_ids: {}
+    values:
+      all:                 { languages: [], ecosystems: [], infrastructure: [], pipelines: [github-workflow, composite-action] }

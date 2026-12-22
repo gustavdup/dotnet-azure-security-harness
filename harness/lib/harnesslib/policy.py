@@ -25,6 +25,13 @@ The lock table (harness/README.md#rollout-dates) limits what rollout.yml may ask
   use it on purpose, and a dated baseline ends the backlog of PR-02, PR-07 and WF-02.
 - `default` must be `block`.
 
+Per-check on and off (4.0.0, TODO row 8): `gates: {<id>: {enabled: false, owner, note}}` switches one
+check off for this repo. Its row stays on every run ("Not running in this repo", never a pass) with
+the owner and the note. Never (never_off_why()) for the secrets, workflow hardening and build checks, every
+LOCKED and NEW_ALWAYS_BLOCKS check, and the harness's own HX-* checks. An unknown or planned id is
+refused too, and so is any check that may neither warn for ever (PERMANENT_WARN_OK) nor is
+optional: off is never weaker than the lock table allows (switched_off_problems()).
+
 From 3.3.0 a value the table does not allow is a configuration error (exit 3, the verdict is
 CONFIG_ERROR and blocks), with the line to write instead. 3.2.x ran such values as a "forced" mode
 with a note; that transition is over. Rollout.validate() checks the whole file in one go.
@@ -85,6 +92,28 @@ PERMANENT_WARN_OK = frozenset({"PR-09", "PR-01-MED", "PR-01-CA", "PR-06", "EST-0
                                # 4.0.0 (F0): reports for people, never a reason to stop a merge (plan 5).
                                "HX-COVERAGE", "HX-FLAKY"})
 MAX_WARN_DAYS = 90
+# 4.0.0 (N4, TODO row 8): the checks `enabled: false` may never switch off. The three locked classes
+# (secrets, workflow hardening, the build), plus every check that must always block or whose new
+# findings always block, and the harness's own HX-* checks (their health is the gate's health).
+OFF_LOCKED_CLASSES = {
+    "secrets": frozenset({"PR-04", "PR-04-KEYS"}),
+    "workflow hardening": frozenset({"WF-01", "WF-02", "HX-SUPPRESS", "HX-BOTPR"}),
+    "the build": frozenset({"PR-01", "PR-01-CA"}),
+}
+
+
+def never_off_why(check_id: str) -> str:
+    """'' when `enabled: false` may switch this check off, else why not."""
+    for cls, ids in OFF_LOCKED_CLASSES.items():
+        if check_id in ids:
+            return f"it is one of the {cls} checks, which are never switched off"
+    if check_id in LOCKED:
+        return "it always blocks (lock table)"
+    if check_id in NEW_ALWAYS_BLOCKS:
+        return "its new findings always block (lock table)"
+    if check_id.startswith("HX-"):
+        return "it is one of the harness's own checks"
+    return ""
 # Baselines whose expiry may be at most MAX_WARN_DAYS ahead: every baseline the harness reads (3.3.1, G7;
 # 3.2.0 capped only `workflows`).
 CAPPED_BASELINES = frozenset({"workflows", "checkov", "semgrep"})
@@ -107,16 +136,26 @@ APPLIED = {
     "PR-06-SEC": "security tests or security test projects allowed to disappear since the base commit "
                  "(finding: Class.Method, or the project name)",
     "PR-06": "unit test projects allowed to disappear since the base commit (finding: the project name)",
+    # 4.0.0 (N4, TODO row 59): a false positive from a community Semgrep rule (PR-02) had no route. One
+    # finding by fingerprint, as PR-02-HX, approved by someone else; a locked rule's finding is never
+    # covered by a PR-02 entry (only by a PR-02-HX one).
+    "PR-02": "Semgrep community rule findings by fingerprint (finding: the 24-character fingerprint of one finding, "
+             "suppress_fingerprint in the PR-02 findings); never a locked rule's finding",
+    # 4.0.0 (N1's request): npm and yarn advisories, by GHSA id; harnesslib js-audit applies them.
+    "PR-01-JS": "npm and yarn audit advisories (finding: the GHSA id, harnesslib js-audit)",
 }
 # Checks whose exceptions need approved_by, someone other than the owner (as PR-02-HX, which checks it
 # with its fingerprint rules). A removed security test or test project (3.3.1, G6, F-NEW-5, owner
 # decision 3) blocks unless someone else approved its removal.
-NEEDS_APPROVER = {"PR-04-KEYS", "PR-06-SEC", "PR-06"}
+NEEDS_APPROVER = {"PR-04-KEYS", "PR-06-SEC", "PR-06", "PR-02", "PR-01-JS"}
 # PR-02-HX is locked: an exception names one finding (rule, file and the code on its line, so an
 # edit to the line ends it), says what reduces the risk, is approved by someone else and lasts at
 # most 30 days (high) or 7 days (critical).
 FINGERPRINT_CHECKS = {"PR-02-HX"}
 _FINGERPRINT = re.compile(r"^[0-9a-f]{24}$")
+# The key prefix fingerprint_suppressions() gives PR-02 entries in its combined map, so the Semgrep
+# parser applies each entry to its own check only (a PR-02 entry never covers a PR-02-HX finding).
+PR02_KEY = "PR-02:"
 NEEDS_ADVISORY_URL = {"PR-01", "PR-01-MED"}
 
 
@@ -179,6 +218,8 @@ class Gate:
 
     @property
     def mode_text(self) -> str:
+        if self.kind == "off":
+            return "off (enabled: false)"
         if self.kind == "warn-until":
             return f"warn-until:{self.until.isoformat()}"
         if self.kind == "warn":
@@ -204,6 +245,8 @@ class Gate:
         """For a FAIL result: 'block' or 'warn'."""
         if status != "FAIL":
             raise ValueError("decide() is for FAIL results only")
+        if self.kind == "off":
+            raise ValueError("a check switched off (enabled: false) is never decided")
         if self.kind == "block":
             return "block"
         if self.kind == "warn":
@@ -233,6 +276,10 @@ class Rollout:
     offset_hours: float
     gates: dict[str, Gate]
     default: Gate
+
+    def switched_off(self) -> dict[str, Gate]:
+        """check id -> its gate, for every check rollout.yml switches off (enabled: false)."""
+        return {cid: g for cid, g in self.gates.items() if g.kind == "off"}
 
     def gate(self, check_id: str) -> Gate:
         """The mode the gate runs with. load_rollout() has already refused anything the lock table
@@ -271,6 +318,12 @@ class Rollout:
 def gate_problem(g: Gate, today: date) -> str:
     """'' when the lock table allows this gate's mode, else what is wrong and the line to write."""
     cid = g.check_id
+    if g.kind == "off":
+        why = never_off_why(cid) if cid != "default" else "a check not listed always runs"
+        if why:
+            return (f"{cid}: asks enabled: false; {cid} can never be switched off: {why}. Remove `enabled: false` "
+                    f"(a warn window, where the lock table allows one, is the way to wait)")
+        return ""
     cap = today + timedelta(days=MAX_WARN_DAYS)
     asked = _asked(g) + (f" with backlog_blocks_from {g.backlog_blocks_from.isoformat()}" if g.backlog_blocks_from else "")
     if cid in LOCKED:
@@ -324,6 +377,19 @@ def parse_mode(check_id: str, raw) -> Gate:
         raw = {"mode": raw}
     mode = str(raw.get("mode", "")).strip()
     g = Gate(check_id=check_id, kind="", owner=str(raw.get("owner", "")), note=str(raw.get("note", "")), asked=mode)
+    if "enabled" in raw:
+        enabled = raw["enabled"]
+        if not isinstance(enabled, bool):
+            raise PolicyError(f"rollout {check_id}: enabled is true or false, not {enabled!r}")
+        if enabled is False:
+            # 4.0.0 (TODO row 8): switched off for this repo, visibly. Who decided and why are required.
+            if mode or raw.get("backlog_blocks_from") is not None:
+                raise PolicyError(f"rollout {check_id}: enabled: false takes no mode or backlog_blocks_from (the check does not run)")
+            if not g.owner.strip() or not g.note.strip():
+                raise PolicyError(f"rollout {check_id}: enabled: false needs an owner and a note saying why this check "
+                                  "does not fit this repo")
+            g.kind, g.asked = "off", "enabled: false"
+            return g
     if mode in ("block", "block-new"):
         g.kind = mode
     elif mode == "warn":
@@ -342,6 +408,26 @@ def parse_mode(check_id: str, raw) -> Gate:
             raise PolicyError(f"rollout {check_id}: backlog_blocks_from only applies to block-new")
         g.backlog_blocks_from = to_date(raw["backlog_blocks_from"], f"rollout {check_id} backlog_blocks_from")
     return g
+
+
+def switched_off_problems(rollout: Rollout, registry: "Registry") -> list[str]:
+    """A check rollout.yml switches off that checks.yml does not run (an unknown id, or one that is
+    planned and runs nowhere yet): refused, so a typo never looks like a switch that works."""
+    out = []
+    for cid in sorted(rollout.switched_off()):
+        c = registry.find(cid)
+        if c is None:
+            out.append(f"{cid}: asks enabled: false; no check has this id (checks.yml). Fix the id or remove the entry")
+        elif c.planned:
+            out.append(f"{cid}: asks enabled: false; {cid} does not run yet (planned in checks.yml). Remove the entry")
+        elif not never_off_why(cid) and cid not in PERMANENT_WARN_OK and not c.optional:
+            # Off is weaker than a permanent warn: only a check that may warn for ever, or one that is
+            # optional anyway, may be switched off. Any other waits with a dated warn window.
+            out.append(f"{cid}: asks enabled: false; only a check that may warn for ever "
+                       f"({', '.join(sorted(PERMANENT_WARN_OK))}) or an optional check may be switched off. Write "
+                       f"`{cid}: {{ mode: \"warn-until:YYYY-MM-DD\" }}` (at most {MAX_WARN_DAYS} days ahead) where the lock "
+                       "table allows it, or fix the findings")
+    return out
 
 
 def load_rollout(path: Path, now: datetime | None = None) -> Rollout:
@@ -437,8 +523,7 @@ def load_suppressions(path: Path, today: date, soon_days: int = 14) -> PolicyFin
             continue
         if s.check not in APPLIED:
             out.errors.append(
-                f"{where}: the harness does not apply suppressions for {s.check}; fix the finding, or for PR-02 "
-                f"backlog use a dated baseline (rollout.yml baselines). Suppressions apply to "
+                f"{where}: the harness does not apply suppressions for {s.check}; fix the finding. Suppressions apply to "
                 f"{', '.join(sorted(APPLIED))} only")
             continue
         if s.severity not in SEVERITIES:
@@ -520,8 +605,24 @@ def key_path_finding_problem(finding: str) -> str:
     return ""
 
 
+def community_fingerprint_problem(finding: str) -> str:
+    """'' when a PR-02 suppression's finding is one finding's 24-character fingerprint."""
+    if not _FINGERPRINT.match(finding.strip()):
+        return (f"a PR-02 suppression names one finding by its fingerprint (24 hex characters, the finding's "
+                f"suppress_fingerprint), not {finding[:40]!r}; nosemgrep comments and rule-wide exclusions are not applied")
+    return ""
+
+
+def ghsa_finding_problem(finding: str) -> str:
+    """'' when a PR-01-JS suppression's finding is one GHSA id (jsaudit.finding_problem, the rule
+    harnesslib js-audit applies; imported here, not at the top, as jsaudit imports this module)."""
+    from . import jsaudit
+    return jsaudit.finding_problem(finding)
+
+
 # check -> finding validator ('' when the finding is well formed).
-FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem, "PR-04-KEYS": key_path_finding_problem}
+FINDING_SHAPE = {"PR-01-CA": ca_finding_problem, "PR-05": method_finding_problem, "PR-04-KEYS": key_path_finding_problem,
+                 "PR-02": community_fingerprint_problem, "PR-01-JS": ghsa_finding_problem}
 
 
 def key_files_allowed(active) -> dict[str, str]:
@@ -545,9 +646,15 @@ def fingerprint_suppression_problem(s: Suppression) -> str:
     return ""
 
 
-def fingerprint_suppressions(active: list[Suppression], check: str = "PR-02-HX") -> dict[str, str]:
-    """fingerprint -> suppression id, for the active entries of a fingerprint check."""
-    return {s.finding.strip(): s.id for s in active if s.check == check}
+def fingerprint_suppressions(active: list[Suppression], check: str | None = None) -> dict[str, str]:
+    """fingerprint -> suppression id. With `check`: that check's active entries, keyed by the bare
+    fingerprint. Without (what the Semgrep parser takes): PR-02-HX entries by the bare fingerprint and
+    PR-02 entries as PR02_KEY + fingerprint, so each applies to its own check only."""
+    if check is not None:
+        return {s.finding.strip(): s.id for s in active if s.check == check}
+    out = {s.finding.strip(): s.id for s in active if s.check == "PR-02-HX"}
+    out.update({PR02_KEY + s.finding.strip(): s.id for s in active if s.check == "PR-02"})
+    return out
 
 
 def check_baselines(data: dict, today: date, root: Path) -> list[str]:

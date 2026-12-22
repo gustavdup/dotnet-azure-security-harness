@@ -1,0 +1,15 @@
+# 4.0.0 group D1: the coverage detector on synthetic repos (d1_coverage.py). Each plant is a repo
+# that gains something its gate does not cover; each control is the same repo with the coverage on.
+suites:
+  coverage:
+    script: d1_coverage.py
+    scenarios:
+      - cov-go-no-code-scanning
+      - cov-go-own-scan-repo-config
+      - cov-go-control
+      - cov-terraform-outside-scan
+      - cov-terraform-outside-folder
+      - cov-terraform-control
+      - cov-ecosystem-no-dependabot
+      - cov-ecosystem-no-gate
+      - cov-ecosystem-control

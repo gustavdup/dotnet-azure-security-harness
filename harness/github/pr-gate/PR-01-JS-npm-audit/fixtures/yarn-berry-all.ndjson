@@ -1,0 +1,2 @@
+{"value":"synth-parser","children":{"ID":1100001,"Issue":"Prototype pollution in synth-parser","URL":"https://github.com/advisories/GHSA-2c7q-9m4v-hx3p","Severity":"high","Vulnerable Versions":"<2.0.1","Tree Versions":["2.0.0"],"Dependents":["app@workspace:."]}}
+{"value":"synth-minimatch","children":{"ID":1100002,"Issue":"Command injection in synth-minimatch","URL":"https://github.com/advisories/GHSA-6f8w-r2x9-cqjm","Severity":"critical","Vulnerable Versions":"<3.0.5","Tree Versions":["3.0.1"],"Dependents":["synth-bundler@npm:1.0.0"]}}
