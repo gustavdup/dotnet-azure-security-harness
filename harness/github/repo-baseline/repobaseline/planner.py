@@ -11,6 +11,7 @@ import shlex
 from dataclasses import dataclass, field
 
 from . import payloads as P
+from . import selfimprove as SI
 from .payloads import Context
 
 
@@ -214,6 +215,29 @@ def build_plan(cfg: dict, ctx: Context, existing: Existing | None = None) -> lis
             else:
                 steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
                                   note=f"Was {have!r}: updated."))
+        else:
+            steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
+                              note="Idempotent: --apply reads the variable first and uses POST "
+                                   f"{base}/actions/variables if it is not set."))
+
+    # 0c. Self-improvement variables (4.0.0, B1) ---------------------------------
+    # The master switch is never written here: `setup.sh self-improve on|off` owns it, so an apply can
+    # neither switch self-improvement on nor undo a person's choice. Off is the default.
+    steps.append(Step("note", f"Repo variable {SI.VAR_SWITCH} (self-improvement master switch)",
+                      note="Not managed by repo-baseline: `setup.sh self-improve on|off` sets it; unset or anything "
+                           "but \"on\" is off. Its secrets go in environment "
+                           f"'{SI.ENVIRONMENT}' only, never at repo level (verify: secrets.self_improve)."))
+    for name, value in SI.managed_values(cfg).items():
+        why = f"Repo variable {name}={value} (self-improvement, [harness_variables] self_improve)"
+        body = {"name": name, "value": value}
+        have = existing.variables.get(name, "?") if existing is not None else "?"
+        if have == value:
+            steps.append(Step("note", why, note="Already set."))
+        elif have is None:
+            steps.append(Step("write", why, "POST", f"{base}/actions/variables", body, note="Not set: created."))
+        elif have != "?":
+            steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
+                              note=f"Was {have!r}: updated."))
         else:
             steps.append(Step("write", why, "PATCH", f"{base}/actions/variables/{name}", body,
                               note="Idempotent: --apply reads the variable first and uses POST "

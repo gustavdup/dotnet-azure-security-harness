@@ -1,0 +1,19 @@
+# Quarantined flaky tests (4.0.0, HX-FLAKY). Copy to .harness/flaky-tests.yml.
+# A test that passed and failed on the same commit (or keeps flipping on the default branch) is flaky.
+# HX-FLAKY reports it nightly and the harness opens one issue for it. A person then fixes the test or
+# quarantines it here with a reviewed pull request. The gate keeps running a quarantined test; its
+# failures only stop counting as a reason to start a dependency fix. Rules:
+#   - an owner (a person, never a bot), a reason, and an expiry at most 30 days after added;
+#     an expired entry is reported again by HX-FLAKY;
+#   - never a test in a security test project (app.yml security_test_projects): such an entry is refused;
+#   - read from the default branch only; an agent pull request may never edit this file.
+#
+#   - test: OrderTests.Creates_an_order     # class and method, as the gate report names it (all theory cases)
+#     project: App.Tests                    # the test project
+#     owner: some-login
+#     reason: "Times out on shared runners; issue #123"
+#     issue: 123                            # optional: the issue that tracks the fix
+#     added: 2026-12-22
+#     expires: 2027-01-21                   # at most 30 days after added
+version: 1
+quarantined: []

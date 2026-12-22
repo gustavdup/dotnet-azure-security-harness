@@ -1,0 +1,17 @@
+# 4.0.0 group C2: the issue engine, snooze and dismiss (Addendum A1), finding issues (c2_issues.py).
+suites:
+  c2-issues:
+    script: c2_issues.py
+    scenarios:
+      - c2-duplicate-signal
+      - c2-forged-issue-marker
+      - c2-evidence-breakout
+      - c2-ai-text-injection
+      - c2-bot-snooze
+      - c2-reader-dismiss
+      - c2-locked-dismiss
+      - c2-locked-long-snooze
+      - c2-forged-snooze-date
+      - c2-finding-closed-not-run
+      - c2-snooze-control
+      - c2-dismiss-control

@@ -1,0 +1,16 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "synth-minimatch": {
+      "name": "synth-minimatch", "severity": "critical", "isDirect": true,
+      "via": [
+        {"source": 1100002, "name": "synth-minimatch", "dependency": "synth-minimatch",
+         "title": "Command injection in synth-minimatch", "url": "https://github.com/advisories/GHSA-6f8w-r2x9-cqjm",
+         "severity": "critical", "range": "<3.0.5"}
+      ],
+      "effects": [], "range": "<3.0.5", "nodes": ["node_modules/synth-minimatch"], "fixAvailable": false
+    }
+  },
+  "metadata": {"vulnerabilities": {"info": 0, "low": 0, "moderate": 0, "high": 0, "critical": 1, "total": 1},
+               "dependencies": {"prod": 1, "dev": 1, "optional": 0, "peer": 0, "peerOptional": 0, "total": 2}}
+}

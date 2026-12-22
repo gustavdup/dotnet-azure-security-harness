@@ -18,7 +18,7 @@ from datetime import date
 
 import yaml
 
-from .policy import PolicyError, Suppression, to_date
+from .policy import PR02_KEY, PolicyError, Suppression, to_date
 from .result import redact
 
 
@@ -501,8 +501,39 @@ def parse_dependency_review(outcome: str, vulnerable: str = "", licenses: str = 
 # --------------------------------------------------------------------------- gitleaks
 
 
+GITLEAKS_REDACTED = "REDACTED"  # what gitleaks --redact writes in place of the secret
+
+
+def gitleaks_fingerprints(findings: list[dict]) -> list[str]:
+    """One identity per Gitleaks finding (4.0.0, TODO row 57): fingerprint(rule, file, the matched text
+    with the secret blanked out, plus #n for the n-th identical match in that file). The line number
+    is not part of it, so a secret that moves (a line added above it) stays the same finding, and the
+    same secret seen by the git and the dir scan at different lines counts once. The secret itself is
+    never part of it, nor any hash of it: the gate's reports are redacted, and a value that is not
+    (a local run) is blanked here first. Same order as `findings`."""
+    keyed = []
+    for f in findings:
+        rule = str(f.get("RuleID") or "")
+        file = str(f.get("File", "")).removeprefix("/repo/")
+        match, secret = str(f.get("Match") or ""), str(f.get("Secret") or "")
+        if secret and secret != GITLEAKS_REDACTED:
+            match = match.replace(secret, GITLEAKS_REDACTED)
+        line = f.get("StartLine") if isinstance(f.get("StartLine"), int) else 0
+        keyed.append((rule, file, _norm_code(match), line))
+    nth: dict[tuple, list[int]] = {}
+    for i, (rule, file, match, line) in enumerate(keyed):
+        nth.setdefault((rule, file, match), []).append(i)
+    out = [""] * len(keyed)
+    for (rule, file, match), idx in nth.items():
+        for n, i in enumerate(sorted(idx, key=lambda j: (keyed[j][3], j))):
+            out[i] = fingerprint(rule, file, match + (f"#{n}" if n else ""))
+    return out
+
+
 def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
-    """PR-04. reports: mode name -> JSON report path. A missing or unreadable report is ERROR."""
+    """PR-04. reports: mode name -> JSON report path. A missing or unreadable report is ERROR.
+    Findings are counted once per gitleaks_fingerprints() identity, never per line; every one blocks
+    (PR-04 is locked and never excepted)."""
     seen: dict[str, dict] = {}
     clean_modes = 0
     for mode, path in reports.items():
@@ -518,13 +549,21 @@ def parse_gitleaks(reports: dict[str, Path]) -> Outcome:
             return Outcome("ERROR", f"gitleaks_report_format_{mode}")
         if not data:
             clean_modes += 1
-        for f in data:
+        if not all(isinstance(f, dict) for f in data):
+            return Outcome("ERROR", f"gitleaks_report_format_{mode}")
+        for f, fp in zip(data, gitleaks_fingerprints(data)):
             file = str(f.get("File", "")).removeprefix("/repo/")
-            key = f"{f.get('RuleID')}|{file}|{f.get('StartLine')}"
-            seen.setdefault(key, {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12]})
+            entry = {"rule": f.get("RuleID"), "file": file, "line": f.get("StartLine"), "commit": (f.get("Commit") or "")[:12],
+                     "fingerprint": fp}
+            if fp not in seen:
+                seen[fp] = entry
+            elif mode == "dir":
+                # The same secret from both scans: show the line in the current tree (the dir scan),
+                # keep the commit the git scan found it in. The identity never depends on either.
+                seen[fp]["line"] = entry["line"]
     if seen:
         items = [f"{v['rule']} {v['file']}:{v['line']}" for v in seen.values()]
-        found = [{"file": v["file"] or None, "line": v["line"], "rule": v["rule"],
+        found = [{"file": v["file"] or None, "line": v["line"], "rule": v["rule"], "fingerprint": v["fingerprint"],
                   "message": f"secret ({v['rule']}): treat as leaked and rotate" + (f"; commit {v['commit']}" if v["commit"] else "")}
                  for v in seen.values()]
         return Outcome("FAIL", "secrets_found", clean_modes, len(reports), new_findings=len(seen),
@@ -829,8 +868,10 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
     Otherwise findings whose fingerprint is in the dated baseline are backlog, except PR-02-HX
     findings (the harness's own rules and a locked community rule once enforced): the baseline
     never covers those (3.3.0; an exception is a PR-02-HX fingerprint suppression only).
-    suppressed: active PR-02-HX suppressions (finding_fingerprint -> suppression id). They apply to
-    PR-02-HX findings and to a locked rule's findings before its date (in PR-02).
+    suppressed: active fingerprint suppressions (policy.fingerprint_suppressions()): PR-02-HX entries by
+    the bare finding_fingerprint apply to PR-02-HX findings and to a locked rule's findings before its
+    date (in PR-02); PR-02 entries (key policy.PR02_KEY + fingerprint, 4.0.0, TODO row 59) apply to the
+    findings of a community rule that is not locked, and to nothing else. nosemgrep stays ignored.
     """
     today = today or date.today()
     suppressed = suppressed or {}
@@ -870,6 +911,12 @@ def parse_semgrep(report: Path, diff_aware: bool, baseline: set[str], allow: set
             sfp = finding_fingerprint(r, read_source)
             if sfp in suppressed:
                 excepted[check].append(f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')} ({suppressed[sfp]})")
+                continue
+        elif check == "PR-02":
+            # A community rule that is not locked: its own per-finding exception (a PR-02 entry only).
+            sfp = finding_fingerprint(r, read_source)
+            if PR02_KEY + sfp in suppressed:
+                excepted[check].append(f"{rule} {r.get('path')}:{(r.get('start') or {}).get('line')} ({suppressed[PR02_KEY + sfp]})")
                 continue
         mv = (r.get("extra") or {}).get("metavars") or {}
         cls = (mv.get("$CLASS") or {}).get("abstract_content", "")
