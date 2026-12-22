@@ -66,6 +66,13 @@ RULE_ITEMS = {
     "v4-vpn-outside-work-hours": "V-4",
     "v5-vpn-unmanaged-device": "V-5",
     "v6-vpn-admin-user-signin": "V-6",
+    # 4.0.0 self-improvement (github/alerts.bicep)
+    "si1-guard-violation": "SI-1",
+    "si2-misuse": "SI-2",
+    "si3-cap-reached": "SI-3",
+    "si3-stops-this-week": "SI-3",
+    "si4-weekly-run-missed": "SI-4",
+    "si5-drill-not-blocked": "SI-5",
 }
 # The items some rule follows: only these can be moved to wake_up (any other id there would print as
 # paging and change nothing).

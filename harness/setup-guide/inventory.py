@@ -73,6 +73,19 @@ EXCLUDE: dict[tuple[str, str], str] = {
     # and removes these two lines.
     ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
     ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
+    # 4.0.0 Z1 (Azure rules SI-1 to SI-5 and their alert-routes.yml items): pending, like PENDING_GUIDE;
+    # Q1 writes the guide entries in wave 2 and removes these lines.
+    ("alert-rule", "si1-guard-violation"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si2-misuse"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si3-cap-reached"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si3-stops-this-week"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si4-weekly-run-missed"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("alert-rule", "si5-drill-not-blocked"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-1"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-2"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-3"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-4"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
+    ("route", "SI-5"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }

@@ -63,9 +63,9 @@ INGEST_API_VERSION = "2023-01-01"
 # reserved"). The payload contract and the run archive keep their own names; only the rows sent
 # to HarnessResults_CL use these. harness/azure/core/results.bicep declares the same names.
 # 'group' and 'scope' (schema 2 rows) are renamed too: not known to be reserved, not worth a failed
-# deploy to find out.
+# deploy to find out. 4.0.0: the self-improvement status row's 'switch' is stored as switch_state (same reason).
 AZURE_COLUMN_RENAMES = {"title": "alert_title", "latest": "latest_version", "group": "update_group",
-                        "scope": "dependency_scope"}
+                        "scope": "dependency_scope", "switch": "switch_state"}
 
 
 def schema_level(env: dict | None = None) -> int:

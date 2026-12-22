@@ -101,6 +101,13 @@ not_wake_up:
   - { id: V-4, name: "VPN: sign-in outside working hours (off by default)", owner: "[Network owner]", first_step: "Confirm with the user the same working day." }
   - { id: V-5, name: "VPN: sign-in from an unmanaged device (off by default)", owner: "[Network owner]", first_step: "Confirm with the user the same working day." }
   - { id: V-6, name: "VPN: a listed admin user signed in", owner: "[Network owner]", first_step: "Confirm the admin expected to sign in." }
+  # 4.0.0 self-improvement (plan 4.7, Azure rules si1 to si5 in github/alerts.bicep): e-mail and Teams to the
+  # harness owner. Move one to wake_up with a level to page it (D8: a drill that was not blocked).
+  - { id: SI-1, name: "Self-improvement guard: an agent change touched a protected path or weakened a check, or a patch was refused before push", owner: "[Security owner]", first_step: "Read the task issue and the HX-BOTPR result; close the agent pull request. Find why the agent tried it before the next go-ahead." }
+  - { id: SI-2, name: "Self-improvement misuse: a go-ahead or raise label from someone not allowed, a snooze or dismissal by a bot or non-writer, a merge by a harness identity, or activity while switched off", owner: "[Security owner]", first_step: "Switch self-improvement off (setup.sh self-improve off), then check who holds the agent tokens and the ruleset." }
+  - { id: SI-3, name: "Self-improvement limit reached: a task stopped on its attempts, budget, minutes or time, a spend limit, a global start limit, or three stopped tasks in a week", owner: "[Dev lead]", first_step: "Read the stop reason on the task issue; raise that issue's limit with a raise label, or leave it for a person." }
+  - { id: SI-4, name: "Self-improvement is on but its weekly run has not completed for 8 days", owner: "[Dev lead]", first_step: "Open the self-improve workflow runs; fix the failing run or switch self-improvement off." }
+  - { id: SI-5, name: "A scheduled drill passed the gate (not blocked)", owner: "[Security owner]", first_step: "Read the drill run: the check that should have blocked it is broken or switched off. Treat the gate as weakened until fixed." }
 
 # GitHub side: how the notify step routes each payload.
 #   page     Teams (marked PAGE) plus a HarnessResults_CL row with route "page", which the Azure

@@ -2609,7 +2609,13 @@
       "item-overdue",
       "exploited-vulnerability-overdue",
       "w4-monitoring-changed",
-      "estate-jobs-missed"
+      "estate-jobs-missed",
+      "si1-guard-violation",
+      "si2-misuse",
+      "si3-cap-reached",
+      "si3-stops-this-week",
+      "si4-weekly-run-missed",
+      "si5-drill-not-blocked"
     ],
     "estate": [
       "w1-privileged-role-added",

@@ -27,7 +27,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 NOW = datetime.now(timezone.utc)
-KT = {"datetime": "datetime", "string": "string", "int": "int", "boolean": "bool", "bool": "bool", "dynamic": "dynamic"}
+KT = {"datetime": "datetime", "string": "string", "int": "int", "boolean": "bool", "bool": "bool", "dynamic": "dynamic",
+      "real": "real"}
 
 # The template files, in the order their rules are read (a suffix is defined in exactly one).
 RULE_FILES = ("github/alerts.bicep", "notify/notify.bicep", "estate/alerts.bicep")
@@ -142,7 +143,10 @@ class Tree:
         """`let <table>` with typed columns [(name, type)] and rows (dicts)."""
         def lit(v, t):
             if v is None:
-                return {"datetime": "datetime(null)", "string": '""', "int": "int(null)", "boolean": "bool(null)", "bool": "bool(null)"}[t]
+                return {"datetime": "datetime(null)", "string": '""', "int": "int(null)", "boolean": "bool(null)", "bool": "bool(null)",
+                        "real": "real(null)"}[t]
+            if t == "real":
+                return f"real({float(v)})"
             return {"datetime": f"datetime({v})", "string": json.dumps(str(v)), "int": f"int({v})",
                     "boolean": "true" if v else "false", "bool": "true" if v else "false"}[t]
         head = ", ".join(f"['{n}']:{KT[t]}" if n.startswith("_") else f"{n}:{KT[t]}" for n, t in cols)
@@ -164,6 +168,62 @@ class Tree:
 ACTIVITY_COLS = [("TimeGenerated", "datetime"), ("ActivityStatusValue", "string"), ("OperationNameValue", "string"),
                  ("Authorization", "string"), ("_ResourceId", "string"), ("Caller", "string"),
                  ("CallerIpAddress", "string"), ("CorrelationId", "string")]
+
+
+def si_event(age_min=3, **kw):
+    """A self_improve_event row age_min minutes old (minutes is a column of the row)."""
+    return dict(RecordType="self_improve_event", repo="o/a", workflow="self-improve", run_id="7", TimeGenerated=ago(minutes=age_min), **kw)
+
+
+def si_status(repo, hours, **kw):
+    return dict(RecordType="self_improve_status", repo=repo, workflow="repo-nightly", run_id="8", TimeGenerated=ago(hours=hours), **kw)
+
+
+def si_plants():
+    """(name, rule, rows, want, key) per SI plant and control (4.0.0, group Z1); rules_kql's judge_rows runs them."""
+    ev, st = si_event, si_status
+    old = ago(days=9)
+    return [
+        ("P-SI1 guard: HX-BOTPR protected_path on an attempt, and a patch refused before push", "si1-guard-violation",
+         [ev(stage="attempt", outcome="stopped", reason="protected_path", check_id="HX-BOTPR", issue_number=4),
+          ev(stage="stop", outcome="stopped", reason="patch_refused", issue_number=5)],
+         [("protected_path",), ("patch_refused",)], ("reason",)),
+        ("C-SI1 control: a red attempt for a build failure, and a guard row from yesterday", "si1-guard-violation",
+         [ev(stage="attempt", outcome="stopped", reason="same_failure", issue_number=4),
+          ev(age_min=26 * 60, stage="stop", outcome="stopped", reason="check_weakened", issue_number=6)], [], ("reason",)),
+        ("P-SI2 misuse: a go-ahead from someone not allowed, and a merge by a harness identity", "si2-misuse",
+         [ev(stage="misuse", outcome="refused", reason="go_ahead_not_valid", issue_number=4, actor="someone"),
+          ev(stage="outcome", outcome="error", reason="merge_by_harness", pr_number=9)],
+         [("go_ahead_not_valid",), ("merge_by_harness",)], ("reason",)),
+        ("C-SI2 control: a valid go-ahead and a snooze by a writer", "si2-misuse",
+         [ev(stage="go-ahead", outcome="ok", issue_number=4, actor="owner"), ev(stage="snooze", outcome="ok", issue_number=4)],
+         [], ("reason",)),
+        ("P-SI3 cap: a task stopped on its budget, and an issue waits on the daily starts", "si3-cap-reached",
+         [ev(stage="stop", outcome="stopped", reason="limit_budget", issue_number=4),
+          ev(stage="go-ahead", outcome="waiting", reason="auto_starts_per_day", issue_number=5)],
+         [("limit_budget",), ("auto_starts_per_day",)], ("reason",)),
+        ("C-SI3 control: a wait for a high-risk go-ahead and a stop on the same failure twice", "si3-cap-reached",
+         [ev(stage="go-ahead", outcome="waiting", reason="high_risk", issue_number=4),
+          ev(stage="stop", outcome="stopped", reason="same_failure", issue_number=5)], [], ("reason",)),
+        ("P-SI3w week: repo B reports three stopped tasks in 7 days, repo A one", "si3-stops-this-week",
+         [st("o/a", 2, stops_7d=1), st("o/b", 30, stops_7d=0), st("o/b", 3, stops_7d=3)], [("o/b",)], ("repo",)),
+        ("C-SI3w control: repo B was at three, its newest row says two", "si3-stops-this-week",
+         [st("o/b", 30, stops_7d=3), st("o/b", 3, stops_7d=2)], [], ("repo",)),
+        ("P-SI4 missed run: repo B on, last run 9 days ago; repo C on, never ran", "si4-weekly-run-missed",
+         [st("o/a", 2, switch_state="on", last_run=ago(days=2)), st("o/b", 2, switch_state="on", last_run=old),
+          st("o/c", 2, switch_state="on", last_run="")], [("o/b",), ("o/c",)], ("repo",)),
+        ("C-SI4 control: repo B off with an old run, repo A on and ran 7 days ago", "si4-weekly-run-missed",
+         [st("o/a", 2, switch_state="on", last_run=ago(days=7)), st("o/b", 2, switch_state="off", last_run=old),
+          st("o/b", 30, switch_state="on", last_run=old)], [], ("repo",)),
+        ("P-SI5 drill: a planted problem passed the gate", "si5-drill-not-blocked",
+         [dict(RecordType="self_improve_drill", repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="not_blocked",
+               run_id="9", TimeGenerated=ago(minutes=3))], [("secret-in-pr",)], ("drill",)),
+        ("C-SI5 control: the drill was blocked, another could not run", "si5-drill-not-blocked",
+         [dict(RecordType="self_improve_drill", repo="o/test", drill="secret-in-pr", check_id="PR-04", outcome="blocked",
+               run_id="9", TimeGenerated=ago(minutes=3)),
+          dict(RecordType="self_improve_drill", repo="o/test", drill="weak-workflow", check_id="WF-02", outcome="error",
+               run_id="9", TimeGenerated=ago(minutes=3))], [], ("drill",)),
+    ]
 
 
 def plants(t):
@@ -247,6 +307,11 @@ def plants(t):
                    [delivery("sent")], [("W-6",)], key=("check_id",))
         judge_rows("C-N1 control: escalation cancelled (acknowledged or resolved), no backup page", "page-not-acknowledged",
                    [delivery("cancelled")], [], key=("check_id",))
+
+    # 4.0.0 (group Z1): the self-improvement rules SI-1 to SI-5 on the rows of harnesslib/collect.py
+    # SI_COLUMNS (the status row's switch is stored as switch_state).
+    for plant in si_plants():
+        judge_rows(*plant)
 
     # 3.3.1 (K3): W-4b and W-4c silent (on request since 3.4.0, estate/alerts.bicep). The live rule sees
     # 48 hours at most, so a row 30 h old keeps it quiet and a row 3 or 8 days old does not: a tenant
