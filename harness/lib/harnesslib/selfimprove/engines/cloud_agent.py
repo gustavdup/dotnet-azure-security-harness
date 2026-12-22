@@ -234,7 +234,7 @@ def _clients(env, repo: str, settings):
         except ghmod.GitHubError:
             config.require_on(env, settings, live_error=True)
             return
-        config.require_on(env, settings, live_value=live)
+        config.require_on(env, settings, live_value="" if live is None else live)   # a deleted variable is off
     return reader, ghmod.GuardedGitHub(raw, check)
 
 
