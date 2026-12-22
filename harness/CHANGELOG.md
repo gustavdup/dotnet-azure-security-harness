@@ -10,7 +10,7 @@ history record and dashboard shows it. Add an entry here with every change, newe
 Until the first hand-over to a product team these rules are relaxed: a release may carry breaking
 changes in any position (3.4.0 does), and each one is listed under its "Breaking changes" heading.
 
-## 4.0.0-beta.2 (unreleased)
+## 4.0.0-beta.2 (23 Dec 2026)
 
 **The second beta of 4.0.0**: fixes from three release review rounds of beta.1. Like beta.1, only a
 product repo with `harness_channel: beta` in `.harness/updates.yml` takes it. A repo still on 3.4.x
