@@ -1511,12 +1511,12 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
   instead, into a new empty private repo:
 
   ```bash
-  git clone --no-tags --single-branch --branch vX.Y.Z https://github.com/ORIGINAL/dotnet-azure-security-harness harness
+  git clone --no-tags --single-branch --branch vX.Y.Z https://github.com/OWNER/dotnet-azure-security-harness harness   # OWNER: the original
   cd harness
   git tag -d vX.Y.Z                      # the clone keeps that one tag locally: drop it
   git checkout -b main
   git remote remove origin
-  git remote add origin https://github.com/YOURORG/dotnet-azure-security-harness
+  git remote add origin https://github.com/example/dotnet-azure-security-harness   # example: your organisation
   git push origin main
   ```
 
@@ -1534,7 +1534,7 @@ product repos only in `.harness/estate.yml`, for its read-only estate jobs.
   one release tag into a ref of its own, merge it on a branch and open a pull request:
 
   ```bash
-  git remote add --no-tags upstream https://github.com/ORIGINAL/dotnet-azure-security-harness
+  git remote add --no-tags upstream https://github.com/OWNER/dotnet-azure-security-harness
   git fetch --no-tags upstream refs/tags/vX.Y.Z:refs/upstream/vX.Y.Z
   git checkout -b update-vX.Y.Z main
   git merge refs/upstream/vX.Y.Z
