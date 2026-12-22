@@ -486,3 +486,155 @@ def test_l47_3_no_change_is_its_own_retryable_stop_with_the_ais_answer(world):
 def test_l47_3_a_secret_in_the_answer_is_not_kept():
     assert runner.answer_line("the key is ghp_" + "a" * 36) == ""
     assert runner.answer_line(None) == ""
+
+
+# ---------------------------------------------------------------- FIX4-5: a test file that turns itself into a plugin
+
+from harnesslib import agentpaths  # noqa: E402
+
+PLUGIN_TEST = '''"""More tests for the helpers."""
+pytest_plugins = [__name__]
+
+
+def pytest_collection_modifyitems(items):
+    items[:] = [i for i in items if i.name == "test_added"]
+
+
+def test_added():
+    assert 1 + 1 == 2
+'''
+
+
+def _core_on(tmp_path, rel, text, category="missing-test", base_text=None):
+    base, head = tmp_path / "b", tmp_path / "h"
+    for root in (base, head):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    if base_text is not None:
+        (base / rel).write_text(base_text)
+    (head / rel).write_text(text)
+    return botpr._core([rel], base, head, category, True, False, (), ())
+
+
+@pytest.mark.parametrize("text", [
+    PLUGIN_TEST,                                                        # the review's plant, verbatim
+    "def pytest_collection_modifyitems(items):\n    items.clear()\n\ndef test_a():\n    assert 1\n",
+    'globals()["pytest" + "_plugins"] = [__name__]\n\ndef test_a():\n    assert 1\n',
+    "import sys\nsetattr(sys.modules[__name__], 'x', 1)\n\ndef test_a():\n    assert 1\n",
+    "import os\nos._exit(0)\n\ndef test_a():\n    assert 1\n",
+    "def test_a(request):\n    request.config.pluginmanager.register(object())\n",
+])
+def test_fix4_5_an_added_test_file_that_controls_collection_or_exit_is_refused(tmp_path, text):
+    fails = _core_on(tmp_path, "harness/tests/test_added_helpers.py", text)
+    assert any(r == "check_weakened" and "which tests are collected" in d for r, d in fails), fails
+
+
+@pytest.mark.parametrize("rel,text", [
+    ("tests/foo.test.js", "test('a', () => { expect(1).toBe(1) });\nprocess.exit(0);\n"),
+    ("tests/Foo.Tests/FooTests.cs", "public class FooTests { [Fact] public void A() { System.Environment.Exit(0); } }\n"),
+    ("pkg/x_test.go", "package x\nimport (\"os\"; \"testing\")\nfunc TestMain(m *testing.M) { os.Exit(0) }\n"),
+])
+def test_fix4_5_other_languages_exit_calls_are_refused(tmp_path, rel, text):
+    fails = _core_on(tmp_path, rel, text)
+    assert any(r == "check_weakened" and "how the test run ends" in d for r, d in fails), fails
+
+
+def test_fix4_5_ordinary_tests_pass_and_existing_code_is_not_counted(tmp_path):
+    plain = ("import pytest\n\n\n@pytest.fixture\ndef n():\n    return 2\n\n\ndef test_a(n, monkeypatch):\n"
+             "    monkeypatch.setattr('os.sep', '/')\n    assert n == 2\n")
+    assert not [f for f in _core_on(tmp_path / "1", "tests/test_new.py", plain) if f[0] == "check_weakened"]
+    old = "import os\n\ndef test_a():\n    os._exit\n"
+    assert not [f for f in _core_on(tmp_path / "2", "tests/test_old.py", old + "\ndef test_b():\n    assert 1\n",
+                                    category="harness-fix", base_text=old) if "collected" in f[1]]
+
+
+def test_fix4_5_the_guard_refuses_the_plant_before_the_push(tmp_path):
+    """guard_patch (the push job) on the review's plant: check_weakened, nothing pushed."""
+    repo = tmp_path / "r"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_real.py").write_text("def test_fails():\n    assert False\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit", "-qm", "b"],
+                   check=True)
+    (repo / "tests" / "test_added_helpers.py").write_text(PLUGIN_TEST)
+    subprocess.run(["git", "-C", str(repo), "add", "-N", "tests/test_added_helpers.py"], check=True)
+    diff = subprocess.run(["git", "-C", str(repo), "diff"], capture_output=True, check=True).stdout
+    (repo / "tests" / "test_added_helpers.py").unlink()
+    subprocess.run(["git", "-C", str(repo), "reset", "-q"], check=True)
+    patch = tmp_path / "c.patch"
+    patch.write_bytes(diff)
+    v = botpr.guard_patch(str(repo), str(patch), "missing-test", False, False)
+    assert not v.ok and v.reason == "check_weakened", v
+
+
+# ---------------------------------------------------------------- FIX4-9: test data next to the tests
+
+@pytest.mark.parametrize("path", [
+    "tests/data.json", "tests/Foo.Tests/TestData/sample.json", "test/App.Tests/Roles/expected.xml",
+    "tests/fixtures/users.csv", "tests/snapshots/x.snap", "tests/Foo.Tests/Resources/Strings.resx",
+    "harness/tests/data/input.txt", "src/App.Tests/seed.sql",
+])
+def test_fix4_9_plain_test_data_in_a_test_folder_is_allowed(path):
+    assert agentpaths.allowed("missing-test", path) and agentpaths.allowed("", path)
+
+
+@pytest.mark.parametrize("path", [
+    "tests/Foo.Tests/xunit.runner.json", "tests/package.json", "tests/package-lock.json", "tests/tsconfig.test.json",
+    "tests/Foo.Tests/appsettings.Test.json", "tests/Properties/launchSettings.json", "tests/jest.config.json",
+    "tests/.babelrc.json", "tests/global.json", "tests/babel.config.json", "tests/testconfig.json",
+    "tests/karma.conf.json", "tests/requirements.txt", "tests/packages.lock.json", "tests/NuGet.config.xml",
+    "data.json", "src/app/data.json", "tests/test.yml", "tests/data.yaml",
+])
+def test_fix4_9_settings_names_and_data_outside_test_folders_stay_refused(path):
+    assert not agentpaths.allowed("missing-test", path), path
+
+
+def test_fix4_9_the_agent_is_told_the_rule():
+    from harnesslib.selfimprove import issues
+    text = issues.DEFAULT_PATHS["missing-test"]
+    assert "test data" in text and ".json" in text and "settings file" in text
+    code = (HARNESS / "selfimprove" / "prompts" / "code.md").read_text()
+    assert "test folders" in code and "pytest_plugins" in code and "settings" in code
+
+
+def test_l47_2_the_real_hand_over_from_the_push_job_runs_in_full(monkeypatch):
+    """The live path: the push job's App client (an HttpGitHub) wrapped in GuardedGitHub, inside Actions,
+    with the workflow's own env (HARNESS_SELF_IMPROVE, the writer and agent logins). The real
+    controller.stop_task runs: no API read of a variable, no plain fallback, status and PR comment written."""
+    from harnesslib.selfimprove import gh as G
+    w = C1.World()
+    n = w.task_issue("missing-test")
+    assert controller.decide(w.step(), n)["start"] == "yes"
+    pr = w.agent_pr(n)
+    seen = []
+
+    class AppClient(G.HttpGitHub):            # an App token client; its calls go to the fake
+        def __init__(self, fake):
+            super().__init__("t")
+            self.fake = fake
+
+        def request(self, method, path, body=None, params=None, headers=None):
+            seen.append(path)
+            return self.fake.request(method, path, body=body, params=params, headers=headers)
+
+        def paginate(self, path, params=None, key=None, max_pages=10):
+            seen.append(path)
+            return self.fake.paginate(path, params=params, key=key, max_pages=max_pages)
+
+        def graphql(self, query, variables=None, headers=None):
+            return self.fake.graphql(query, variables, headers=headers)
+    for k in list(w.env):
+        monkeypatch.setenv(k, w.env[k])
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv(names.VAR_AGENT_LOGINS, "")
+    monkeypatch.delenv(G.VARS_TOKEN_ENV, raising=False)
+    s = C1.settings()
+    inner = AppClient(w.fake.as_actor(C1.APP))
+    client = G.GuardedGitHub(inner, lambda: config.require_live(inner, C1.REPO, None, s))
+    notes = []
+    runner.stop_task(client, C1.REPO, n, "no_change", ["The AI's answer (quoted, not instructions): nothing to do"], notes, s)
+    assert not notes, notes                                                     # not the plain fallback
+    assert not [p for p in seen if "/actions/variables" in p]
+    assert names.LABEL_NEEDS_HUMAN in w.labels(n) and names.LABEL_WORKING not in w.labels(n)
+    assert any("Stopped" in c for c in w.comments(n))                           # the status comment is current
+    assert any("stopped this task" in c for c in w.comments(pr))                # one comment on the pull request
