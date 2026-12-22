@@ -28,7 +28,7 @@ CALLER = ROOT / "harness" / "templates" / "caller" / "self-improve.yml"
 BIN = ROOT / "harness" / "bin"
 BASH = shutil.which("bash")
 JQ = shutil.which("jq")
-SRC = "acme/dotnet-security-harness"
+SRC = "acme/dotnet-azure-security-harness"
 SHA = "a" * 40
 OTHER = "b" * 40
 AI_JOBS = ("si-roles", "si-code", "si-review")
@@ -490,14 +490,14 @@ def test_parent_commit_refuses_what_is_not_a_commit(tmp_path):
 
 
 def _caller(sha: str = SHA, comment: str = "v4.0.0", extra_job: str = "") -> str:
-    text = CALLER.read_text().replace("OWNER/dotnet-security-harness", SRC)
+    text = CALLER.read_text().replace("OWNER/HARNESS", SRC)
     text = text.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # {comment}")
     return text + extra_job
 
 
 def _gate_caller(sha: str = SHA, comment: str = "v4.0.0") -> str:
     text = (ROOT / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
-    return text.replace("OWNER/dotnet-security-harness", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # {comment}")
+    return text.replace("OWNER/HARNESS", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{sha} # {comment}")
 
 
 def _product(files: dict, **kw):
@@ -528,7 +528,7 @@ def test_a_caller_of_another_workflow_on_pull_request_target_is_refused():
 
 
 def test_a_caller_of_another_repos_self_improve_is_refused():
-    text = _caller().replace(SRC, "evil/dotnet-security-harness")
+    text = _caller().replace(SRC, "evil/dotnet-azure-security-harness")
     o = _product({"self-improve.yml": text})
     assert {"wf-pull-request-target", "wf-harness-source"} <= _rules(o)
 

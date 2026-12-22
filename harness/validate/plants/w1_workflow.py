@@ -22,7 +22,7 @@ import yaml  # noqa: E402
 
 from harnesslib import guards as G  # noqa: E402
 
-SRC = "acme/dotnet-security-harness"
+SRC = "acme/dotnet-azure-security-harness"
 SHA, OTHER = "a" * 40, "b" * 40
 WF = TREE / ".github" / "workflows" / "self-improve.yml"
 TPL = TREE / "harness" / "templates" / "caller"
@@ -35,13 +35,13 @@ def rec(name, status, why):
 
 def caller(comment="v4.0.0", extra=""):
     text = (TPL / "self-improve.yml").read_text()
-    return text.replace("OWNER/dotnet-security-harness", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z",
+    return text.replace("OWNER/HARNESS", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z",
                                                                        f"{SHA} # {comment}") + extra
 
 
 def gate_caller():
     text = (TPL / "pr-gate.yml").read_text()
-    return text.replace("OWNER/dotnet-security-harness", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{SHA} # v4.0.0")
+    return text.replace("OWNER/HARNESS", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{SHA} # v4.0.0")
 
 
 def product(files, **kw):

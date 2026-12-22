@@ -407,7 +407,9 @@ def test_harness_repo_estate_settings_hold_the_estate_sections():
     product = _yml(TPL / "settings" / "estate.yml")
     for k, v in product.items():   # the repo nightly part is the template's, unchanged
         assert data[k] == v, k
-    assert data["repos"] == []
+    # the harness repo's own list: product repos it compares (EST-09) and reads (EST-05), each owner/repo
+    assert isinstance(data["repos"], list)
+    assert all(isinstance(r, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", r) for r in data["repos"]), data["repos"]
     assert data["estate_watch_heartbeat"] == {"workflow_file": "estate-watch.yml", "max_hours_since_success": 10}
     assert (WF / data["estate_watch_heartbeat"]["workflow_file"]).is_file()
     # the workspace is this install's (empty until one exists): a full workspace resource id

@@ -17,7 +17,7 @@ from harnesslib import versions as V
 
 ROOT = Path(__file__).resolve().parents[2]
 PIN = ROOT / "harness" / "bin" / "pin-image.sh"
-REPO = "Owner/dotnet-security-harness"
+REPO = "Owner/dotnet-azure-security-harness"
 SRC = "acme/harness"
 DIGEST = "sha256:" + "b" * 64
 HEAD = "c" * 40

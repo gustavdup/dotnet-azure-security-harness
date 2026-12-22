@@ -434,7 +434,7 @@ def build(repo_root, app, packages_dirs: list[str] | None = None, now: datetime 
         "version": 1,
         "metadata": {
             "timestamp": _timestamp(now),
-            "tools": {"components": [{"type": "application", "name": "dotnet-security-harness", "version": _version()}]},
+            "tools": {"components": [{"type": "application", "name": "security-harness", "version": _version()}]},
             "component": {"type": "application", "bom-ref": "app", "name": name},
             "properties": [{"name": "harness:nuget-not-restored", "value": str(missing)},
                            {"name": "harness:nuget-packages", "value": str(len(nuget))}],

@@ -18,7 +18,7 @@ def product(tmp_path, monkeypatch):
     home = tmp_path / "runner-temp" / "harness"
     shutil.copytree(HARNESS / "config", home / "config")
     (home / "SOURCE").parent.mkdir(parents=True, exist_ok=True)
-    (home / "SOURCE").write_text("example-owner/dotnet-security-harness\n")
+    (home / "SOURCE").write_text("example-owner/dotnet-azure-security-harness\n")
     repo = tmp_path / "product"
     (repo / ".harness").mkdir(parents=True)
     monkeypatch.setenv("HARNESS_HOME", str(home))
@@ -67,7 +67,7 @@ def test_a_product_repo_cannot_bring_its_own_checks_or_fix_hints(product):
 def test_source_and_mode(product, tmp_path, monkeypatch):
     home, repo = product
     assert not paths.is_workspace()
-    assert paths.source_label("3.0.0") == "example-owner/dotnet-security-harness@3.0.0"
+    assert paths.source_label("3.0.0") == "example-owner/dotnet-azure-security-harness@3.0.0"
     monkeypatch.setenv("HARNESS_HOME", str(repo / "harness"))
     assert paths.is_workspace() and paths.source_label("3.0.0") == "workspace@3.0.0"
 
@@ -115,7 +115,7 @@ def test_central_mode_is_never_decided_by_files_in_the_checkout(product, monkeyp
     monkeypatch.delenv("HARNESS_CENTRAL", raising=False)
     monkeypatch.setenv("GITHUB_REPOSITORY", "someone/product")
     assert not paths.is_central()
-    monkeypatch.setenv("GITHUB_REPOSITORY", "example-owner/dotnet-security-harness")   # the image's SOURCE
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example-owner/dotnet-azure-security-harness")   # the image's SOURCE
     assert paths.is_central()
     monkeypatch.setenv("HARNESS_CENTRAL", "0")
     assert not paths.is_central()

@@ -16,7 +16,7 @@ tag ruleset):
 
 `verify` is also how a product repo's owner checks a release (harness/README.md#verifying-a-harness-release):
 
-  python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/dotnet-security-harness --git .
+  python -P -m harnesslib.releasecheck verify v3.3.0 --repo OWNER/HARNESS --git .
 
 Beta releases (4.0.0): version X.Y.Z-beta.N, tag vX.Y.Z-beta.N, image :X.Y.Z-beta.N (pushed once,
 like every version tag), a GitHub pre-release. Same build, SBOM, attestation and verify steps. A

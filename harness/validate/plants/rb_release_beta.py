@@ -28,7 +28,7 @@ from harnesslib import releasecheck as R  # noqa: E402
 from harnesslib import updates as U  # noqa: E402
 from harnesslib import versions as V  # noqa: E402
 
-REPO = "Owner/dotnet-security-harness"
+REPO = "Owner/dotnet-azure-security-harness"
 SRC = "acme/harness"
 DIGEST = "sha256:" + "b" * 64
 HEAD = "c" * 40

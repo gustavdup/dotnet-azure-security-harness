@@ -10,7 +10,7 @@ from harnesslib import versions as V
 
 ROOT = Path(__file__).resolve().parents[2]
 TPL = ROOT / "harness" / "templates"
-SRC = "example-owner/dotnet-security-harness"
+SRC = "example-owner/dotnet-azure-security-harness"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 REUSABLE = ("pr-gate", "repo-nightly", "repo-watch", "codeql", "dependabot-auto-merge")
 
@@ -18,7 +18,7 @@ REUSABLE = ("pr-gate", "repo-nightly", "repo-watch", "codeql", "dependabot-auto-
 def _callers(sha=SHA, owner="example-owner"):
     out = {}
     for f in sorted((TPL / "caller").glob("*.yml")):
-        text = f.read_text().replace("OWNER/", f"{owner}/").replace("CHANGE-ME-40-char-commit-sha", sha)
+        text = f.read_text().replace("OWNER/HARNESS", f"{owner}/dotnet-azure-security-harness").replace("CHANGE-ME-40-char-commit-sha", sha)
         out[f".github/workflows/{f.name}"] = text
     return out
 
@@ -33,7 +33,7 @@ def test_every_reusable_workflow_is_callable_and_inputs_match_the_callers():
         call = _on(doc)["workflow_call"] or {}
         caller = yaml.safe_load((TPL / "caller" / f"{name}.yml").read_text())
         job = caller["jobs"]["harness"]
-        assert job["uses"].startswith(f"OWNER/dotnet-security-harness/.github/workflows/{name}.yml@")
+        assert job["uses"].startswith(f"OWNER/HARNESS/.github/workflows/{name}.yml@")
         assert set(job.get("with") or {}) <= set(call.get("inputs") or {}), name
         assert set(job.get("secrets") or {}) <= set(call.get("secrets") or {}), name
 
@@ -144,7 +144,7 @@ def test_wf01_lets_a_product_call_its_own_reusable_workflows():
     files[".github/workflows/ci.yml"] += "  gate2:\n    uses: ./.github/workflows/lib.yml\n    with:\n      settings-dir: .harness\n"
     assert "with harness inputs" in _wf01(files).detail
     files = _callers()
-    files[".github/workflows/x.yml"] = f"on: push\npermissions: {{}}\njobs:\n  g:\n    uses: fork-owner/dotnet-security-harness/.github/workflows/pr-gate.yml@{SHA}\n"
+    files[".github/workflows/x.yml"] = f"on: push\npermissions: {{}}\njobs:\n  g:\n    uses: fork-owner/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@{SHA}\n"
     assert "not the approved harness source" in _wf01(files).detail
 
 
@@ -269,7 +269,7 @@ def test_pin_image_sets_the_marked_line_in_each_reusable_workflow(tmp_path):
     import shutil
     import subprocess
     shutil.copytree(ROOT / ".github" / "workflows", tmp_path / ".github" / "workflows")
-    ref = "ghcr.io/o/dotnet-security-harness:3.0.0@sha256:" + "a" * 64
+    ref = "ghcr.io/o/dotnet-azure-security-harness:3.0.0@sha256:" + "a" * 64
     pin = ROOT / "harness" / "bin" / "pin-image.sh"
     bad = subprocess.run(["bash", str(pin), "ghcr.io/o/x:3.0.0"], cwd=tmp_path, capture_output=True, text=True)
     assert bad.returncode != 0                      # a tag without a digest is refused
@@ -306,7 +306,7 @@ def test_hx_versions_warns_when_the_callers_miss_the_default_branch(tmp_path):
 def test_hx_versions_fails_when_the_harness_pin_is_not_a_release_commit(tmp_path):
     """3.2.0: WF-01 accepts any 40-hex commit of the approved source; the nightly fails when the
     pinned commit is not the commit of the release named in its version comment."""
-    src, rel, other = "o/dotnet-security-harness", "a" * 40, "b" * 40
+    src, rel, other = "o/dotnet-azure-security-harness", "a" * 40, "b" * 40
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
     call = "jobs:\n  harness:\n    uses: {src}/.github/workflows/{f}.yml@{sha} # {c}\n"

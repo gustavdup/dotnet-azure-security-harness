@@ -12,7 +12,7 @@ from harnesslib import guards as G
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows" / "self-improve.yml"
 CALLER = ROOT / "harness" / "templates" / "caller" / "self-improve.yml"
-SRC = "acme/dotnet-security-harness"
+SRC = "acme/dotnet-azure-security-harness"
 SHA = "a" * 40
 
 
@@ -43,10 +43,10 @@ def test_the_caller_never_inherits_secrets():
 
 
 def test_the_caller_with_its_secrets_still_passes_wf01():
-    text = CALLER.read_text().replace("OWNER/dotnet-security-harness", SRC)
+    text = CALLER.read_text().replace("OWNER/HARNESS", SRC)
     text = text.replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{SHA} # v4.0.0")
     gate = (ROOT / "harness" / "templates" / "caller" / "pr-gate.yml").read_text()
-    gate = gate.replace("OWNER/dotnet-security-harness", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{SHA} # v4.0.0")
+    gate = gate.replace("OWNER/HARNESS", SRC).replace("CHANGE-ME-40-char-commit-sha # vX.Y.Z", f"{SHA} # v4.0.0")
     tpl = yaml.safe_load((ROOT / "harness" / "templates" / "caller" / "pr-gate.yml").read_text())["jobs"]["verdict"]
     o = G.workflow_hardening({"pr-gate.yml": gate, "self-improve.yml": text}, harness_source=SRC,
                              verdict_template=tpl, channel="stable")

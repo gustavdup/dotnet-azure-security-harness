@@ -272,6 +272,95 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 12. **Change PR-01-JS and PR-11 to `block-new`** in each `rollout.yml`. Left on `warn-until`, from
    that date they block on everything, build-only packages and unknown licences included. PR-10 is
    meant to block after the date.
+## 3.4.1 (22 Dec 2026)
+
+**A patch release for the harness repo's new name: `OWNER/dotnet-azure-security-harness`.** The
+repo was renamed from `OWNER/dotnet-security-harness` after 3.4.0 was published. 3.4.1 is 3.4.0
+built under the new name, with the name taken out of the code and templates: no check, setting or
+result changes. It is listed as breaking because
+every product repo must edit its callers by hand: Dependabot cannot do this upgrade alone.
+
+Why a release is needed: GitHub does not redirect a reusable workflow call after a repo rename, so a
+caller that still names `OWNER/dotnet-security-harness` fails to start ("workflow was not found").
+A caller that names the new repo at v3.4.0 fails WF-01 instead: the 3.4.0 image only accepts its old
+name as the approved harness source.
+
+### What changed
+
+- **The harness repo's name is a property of the release, not of the code.** The release build
+  records the repo it was built from in the image (`harness/SOURCE`); WF-01 and the caller checks
+  accept only callers of that repo, the image is `ghcr.io/<owner>/<repo>` and the scanner copies are
+  under `ghcr.io/<owner>/<repo>/scanners/<tool>`. This was already so in 3.4.0; 3.4.1 removes the
+  name from everything else that a person copies, so a renamed harness or another organisation's
+  copy needs no code edit. Built from the renamed repo, the 3.4.1 image accepts
+  `OWNER/dotnet-azure-security-harness` and its image is
+  `ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1`. Images of 3.4.0 and earlier stay at
+  `ghcr.io/OWNER/dotnet-security-harness` (3.4.0 still pulls from there); they are not moved.
+- **The caller templates use the placeholder `OWNER/HARNESS`** (`harness/templates/caller/*.yml`).
+  The copy loop in [SETUP-GUIDE 1.1](docs/SETUP-GUIDE.md#11-copy-the-callers-and-settings-in) and the
+  guide fill it from the harness clone's `origin` remote. `ESTATE_REPO` (setup) and the
+  repo-baseline actions allowlist (`repo-baseline init`) already came from the clone.
+- **A test keeps it so:** `harness/tests/test_341_harness_name.py` fails when code, a workflow or a
+  template names the harness repo (docs, the CHANGELOG and test data may, as examples).
+- **Docs:** the examples use the new name and v3.4.1. USING has "Renaming the harness repo" and a
+  private harness checklist (section 10) that links the existing steps.
+- The harness repo's own `.harness/estate.yml` lists the test app under `repos:` (EST-05, EST-09).
+
+### Breaking changes
+
+1. **Every caller `uses:` line must name the new repo.** A caller that keeps
+   `OWNER/dotnet-security-harness/.github/workflows/...` does not start. A caller on the new name
+   must be pinned to v3.4.1 or later: v3.4.0 fails WF-01 on it.
+2. **The repo-baseline actions allowlist names the harness repo.** A product repo whose
+   `[actions] patterns_allowed` still lists `OWNER/dotnet-security-harness/.github/workflows/*@*`
+   blocks the new callers when the allowlist is enforced.
+3. **Azure federated credentials name the repo.** The OIDC subject GitHub sends carries the new
+   name, so a credential made for the old name no longer matches: the harness repo's Azure jobs
+   (`estate-azure`, Azure rows) fail to sign in until the credentials are made again.
+
+### Upgrading from 3.4.0
+
+Dependabot cannot do this upgrade by itself: it only moves the SHA of a `uses:` line, never the repo
+name in it. Do it by hand in one pull request per product repo. "OWNER/HARNESS" below is
+`OWNER/dotnet-azure-security-harness`.
+
+**Once, in the harness repo (owner)**
+
+1. After this release merges, check that "Mirror scanner images to ghcr.io" ran green on `main`
+   (run it by hand if it did not): the scanner copies under the new name do not exist until it does,
+   and a release build stops at "Scanner mirror" without them.
+2. After the first 3.4.1 build, make sure the new packages can be read by every caller:
+   `ghcr.io/OWNER/dotnet-azure-security-harness` and its five `scanners/<tool>` packages. Check with
+   `docker logout ghcr.io; docker pull ghcr.io/OWNER/dotnet-azure-security-harness:3.4.1` (an
+   anonymous pull works only when the package is public), or on github.com: Packages, the package,
+   Package settings, "Danger Zone" shows its visibility. Set each to public while the harness repo is
+   public; for a private harness repo, give each product repo read access ("Manage Actions access").
+   See `harness/docs/TO-CONFIGURE.md`.
+
+**Each product repo (one pull request)**
+
+1. In every caller under `.github/workflows/` (`pr-gate.yml`, `repo-nightly.yml`, `repo-watch.yml`,
+   `codeql.yml`, `dependabot-auto-merge.yml`, `full-scan.yml`), change
+   `OWNER/dotnet-security-harness/` to `OWNER/dotnet-azure-security-harness/` and pin the v3.4.1
+   commit SHA with the comment `# v3.4.1` (clone the tag and take `git rev-parse HEAD`, as in the
+   [README](README.md#central-harness)).
+2. In `.harness/baseline.toml`, `[actions] patterns_allowed`, replace
+   `OWNER/dotnet-security-harness/.github/workflows/*@*` with
+   `OWNER/dotnet-azure-security-harness/.github/workflows/*@*`. Merge, then re-apply it:
+   `repo-baseline --config .harness/baseline.toml plan --repo OWNER/REPO --apply`.
+
+**Azure (each Azure install)**
+
+1. In `setup.env`, set `ESTATE_REPO` (and `GITHUB_REPO`, if it named the harness repo) to
+   `OWNER/dotnet-azure-security-harness`.
+2. Run `harness/azure/setup.sh add-repo OWNER/dotnet-azure-security-harness`: a credential for the
+   new name on the main identity, its environment and variables, and the missed-run rules again.
+3. The estate reader trusts one credential only (`core-reader` refuses a second one): delete its
+   old-name credential first (`az identity federated-credential list` then `delete` on the estate
+   identity), then run `harness/azure/setup.sh core-reader`.
+4. Delete the old-name credentials on the main identity the same way (subject
+   `repo:OWNER/dotnet-security-harness:...`). Each credential write and delete pages W-4 once: tell
+   the on-call person first.
 
 ## 3.4.0 (22 Dec 2026)
 
