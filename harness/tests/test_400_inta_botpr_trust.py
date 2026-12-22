@@ -121,3 +121,12 @@ def test_a_planned_guard_reports_but_does_not_block(tmp_path):
     planned = W2._registry().find("HX-BOTPR").planned
     assert out.get("status") == "FAIL" and out.get("wired") == ("false" if planned else "true"), res + p.stderr[-500:]
     assert out.get("blocks") == ("false" if planned else "true")
+
+
+def test_the_base_step_installs_the_base_commits_pinned_packages_first():
+    # Before setup-job.sh nothing has installed the harness's packages (pyyaml): the base commit's
+    # hash-pinned list, never the head's.
+    run = STEPS[_index(lambda s: s.get("id") == "botpr-base")]["run"]
+    pip = run.index('pip install')
+    assert '--require-hashes -r "$home/requirements.txt"' in run
+    assert run.index("git worktree add") < pip < run.index("-m harnesslib botpr")

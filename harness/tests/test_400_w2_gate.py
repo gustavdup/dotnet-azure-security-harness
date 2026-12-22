@@ -310,6 +310,8 @@ def _harness_repo(tmp, head_edit):
     for rel in ("lib", "config", "selfimprove", "validate/plants/fakegh", "github/advisory-watch"):
         shutil.copytree(HARNESS / rel, repo / "harness" / rel, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy(HARNESS / "VERSION", repo / "harness" / "VERSION")
+    # The base step installs the base commit's pinned packages; offline here, the test's Python has them.
+    (repo / "harness" / "requirements.txt").write_text("")
     G.git(repo, "init", "-q", "-b", "main")
     G.git(repo, "add", "-A")
     G.git(repo, "commit", "-q", "-m", "base")

@@ -955,6 +955,9 @@ jobs:
           mkdir -p "$out/results" "$out/findings"
           git worktree add --detach "$base" "$BASE_SHA" >/dev/null
           home="$base/harness"
+          # The harness's Python packages, from the base commit's hash-pinned list (setup-job.sh does
+          # the same later, from the tree under test).
+          "$PY" -P -m pip install -q --disable-pip-version-check --no-deps --require-hashes -r "$home/requirements.txt"
           export PYTHONPATH="$home/lib" HARNESS_HOME="$home" HARNESS_SETTINGS_DIR="$SETTINGS" HARNESS_CENTRAL=1 \
             HARNESS_REPO_ROOT="$GITHUB_WORKSPACE" HARNESS_RESULTS_DIR="$out/results" \
             HARNESS_FINDINGS_DIR="$out/findings" PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 HARNESS_BASE_REF="$BASE_SHA"
