@@ -53,13 +53,13 @@ def test_the_scan_catches_an_undeclared_key(tmp_path):
 
 # --- advisory_item rows: what they send, and a KEV item reaching overdue-kev -------------------
 
-KEY = "advisory-watch:cisa_kev:CVE-2026-0001:fw"
+KEY = "repo-watch:cisa_kev:CVE-2026-0001:fw"
 T0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 
 
 def _doc(kev, state="Open"):
     return {"schema": 1, "items": [{
-        "dedup_key": KEY, "check_id": "advisory-watch", "state": state, "due": "2026-12-15T12:00:00Z",
+        "dedup_key": KEY, "check_id": "repo-watch", "state": state, "due": "2026-12-15T12:00:00Z",
         "severity": "critical", "advisory_id": "CVE-2026-0001", "component_id": "fw", "feed": "cisa_kev",
         "title": "Firewall RCE", "summary": "s", "url": "https://example.org/a", "kev": kev}]}
 

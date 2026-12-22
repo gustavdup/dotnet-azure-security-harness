@@ -152,7 +152,7 @@ terminal before each step that changes GitHub or Azure or posts anything).
 | `guards.py` | guards | WF-01 top-level permissions, the harness pin of a caller, `run-local.sh` app values and stale reports, analyser silencing the audit cannot read, slot basic auth | nothing (command stubs) |
 | `release.py` | release | the release flow: verify and preflight, pins in the release commit, image tag order, verify before the tag push | nothing (a fake GitHub API) |
 | `notify.py` | notify | notify delivery per channel and its retries, routes, the advisory watch to Azure chain, estate checks EST-01 and EST-04, the heartbeat, package read rights | nothing (fake posters) |
-| `azsetup.py` | azsetup | `azure/setup.sh` and its teardown keep a repo's own `AZURE_*` variables; the 3.4.0 split: an upgrade with the Azure and Entra part installed writes nothing of it (P-U1), `teardown github` keeps its rules (P-T1) | nothing (the stub `az` and `gh` of the unit tests) |
+| `azsetup.py` | azsetup | `azure/setup.sh` and its teardown never touch a repo's own `AZURE_*` variables (4.0.0: the harness writes `HARNESS_AZURE_*`); the 3.4.0 split: an upgrade with the Azure and Entra part installed writes nothing of it (P-U1), `teardown github` keeps its rules (P-T1) | nothing (the stub `az` and `gh` of the unit tests) |
 | `collect.py` | collect | a forged pr-gate run archive read by the collector: unsafe members, rows that could raise alerts, a forged PASS | nothing |
 | `run.py`, `manifest.yml`, `manifest.d/*.yml` | all | runs the suites, compares with the manifest, prints the summary. `run.py` merges every `manifest.d/*.yml` (one file per build group, 4.0.0) into `manifest.yml`; a suite or scenario named twice is refused | |
 

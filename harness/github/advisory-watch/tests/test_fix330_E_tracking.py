@@ -22,7 +22,7 @@ def test_undecided_match_is_open_with_a_fixed_due(tmp_path, components, rules):
     go(tmp_path, components, rules, open_items_file=tmp_path / "items.json")
     first = _items(tmp_path)[GHSA[0]]
     assert first["state"] == "Open" and first["due"] == "2026-12-15T12:00:00Z"
-    assert first["dedup_key"] == f"advisory-watch:github_advisories:{GHSA[0]}:{GHSA[1]}"
+    assert first["dedup_key"] == f"repo-watch:github_advisories:{GHSA[0]}:{GHSA[1]}"
     # An hour later: same key, same due (a due that slides with each run never becomes overdue).
     go(tmp_path, components, rules, now=NOW + timedelta(hours=1), open_items_file=tmp_path / "items.json")
     assert _items(tmp_path)[GHSA[0]]["due"] == first["due"]
@@ -76,7 +76,7 @@ def test_card_says_how_to_close(tmp_path, components, rules):
 
 
 def test_rows_carry_due_and_state():
-    rows = open_item_rows({"schema": 1, "items": [{"dedup_key": "advisory-watch:msrc:A:c", "check_id": "advisory-watch", "state": "Open", "due": "2026-12-15T12:00:00Z",
+    rows = open_item_rows({"schema": 1, "items": [{"dedup_key": "repo-watch:msrc:A:c", "check_id": "repo-watch", "state": "Open", "due": "2026-12-15T12:00:00Z",
                                                    "severity": "critical", "advisory_id": "A", "component_id": "c"}]})
     assert rows[0]["RecordType"] == "advisory_item" and rows[0]["due"] and rows[0]["state"] == "Open"
     with pytest.raises(ValueError):

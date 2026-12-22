@@ -201,7 +201,7 @@ def test_result_file_written(tmp_path, components, rules):
     rf = tmp_path / "result.env"
     go(tmp_path, components, rules, http=FakeHttp({KEV_URL: FeedError("down")}), result_file=rf)
     text = rf.read_text()
-    assert "STATUS=ERROR" in text and "REASON=feed_error" in text and "CHECK_ID=advisory-watch" in text
+    assert "STATUS=ERROR" in text and "REASON=feed_error" in text and "CHECK_ID=repo-watch" in text
 
 
 def test_file_sink_output_validates(tmp_path, components, rules):

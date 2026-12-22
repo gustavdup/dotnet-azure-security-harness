@@ -1842,7 +1842,7 @@ jobs:
     needs: [si-switch, si-detect, si-triage, si-roles, si-publish, si-decide, si-code, si-push, si-assign, si-judge, si-review, si-ignore, si-report]
     if: >-
       always() && needs.si-switch.outputs.enabled == 'on' && github.event_name != 'pull_request_target'
-      && vars.AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != ''
+      && vars.HARNESS_AZURE_CLIENT_ID != '' && vars.AZURE_MONITOR_DCR_ENDPOINT != '' && vars.AZURE_MONITOR_DCR_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: harness-main  # the federated credential of the collectors is bound to this environment
@@ -1904,9 +1904,9 @@ jobs:
         if: steps.rows.outcome == 'success' && hashFiles('harness-out/si-send/**/*.jsonl') != ''
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.HARNESS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.HARNESS_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.HARNESS_AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
       - name: Send the audit rows to Azure Monitor (schema 4)
         if: steps.rows.outcome == 'success' && hashFiles('harness-out/si-send/**/*.jsonl') != ''

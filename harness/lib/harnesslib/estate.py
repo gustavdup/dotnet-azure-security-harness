@@ -60,7 +60,9 @@ KEV_SCOPES = {"EST-01": "repo", "EST-01-ESTATE": "estate"}
 # The watch whose state each sweep reads, for the messages.
 KEV_WATCH = {"repo": "advisory watch", "estate": "estate advisory watch"}
 # Dedup key prefixes a watch records an alert under: the repo watch's check id, and the estate watch's.
-WATCH_KEY_PREFIXES = ("advisory-watch", "estate-watch")
+# 4.0.0: the repo watch's is repo-watch (was advisory-watch; its state schema rose to 3, so an older
+# state reads as an older schema here until the watch re-seeds it).
+WATCH_KEY_PREFIXES = ("repo-watch", "estate-watch")
 
 
 def kev_sweep(kev_json: dict, manifest_path: Path, aw_state: dict | None, now: datetime, cfg: dict,
@@ -1349,7 +1351,7 @@ def log_exports(cfg: dict, az, subscription: str, creds_present: bool) -> Outcom
     if not creds_present or not _GUID.match(subscription or ""):
         return Outcome("ERROR", "credentials_missing",
                        detail="no Azure login: the estate-azure workflow logs in as the estate reader (AZURE_ESTATE_CLIENT_ID, "
-                              "AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
+                              "HARNESS_AZURE_TENANT_ID and HARNESS_AZURE_SUBSCRIPTION_ID in the harness-estate environment; setup.sh core-reader)")
     try:
         entra_days = int(cfg.get("entra_max_silent_days", 7))
         act_days = int(cfg.get("activity_max_silent_days", 3))

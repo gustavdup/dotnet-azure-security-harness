@@ -139,7 +139,7 @@ def test_only_the_estate_azure_checks_job_holds_the_read_identity():
     assert "AZURE_ESTATE_CLIENT_ID" not in report and "ESTATE_DEPLOYMENTS_TOKEN" not in report
     checks = yaml.safe_dump(jobs["estate"])
     # The checks job sends nothing: no row login, no DCR, no notify, no Teams, no heartbeat.
-    for word in ("vars.AZURE_CLIENT_ID", "AZURE_MONITOR", "notify.sh", "TEAMS_WEBHOOK_URL", "HEARTBEAT_URL", "aggregate"):
+    for word in ("vars.HARNESS_AZURE_CLIENT_ID", "AZURE_MONITOR", "notify.sh", "TEAMS_WEBHOOK_URL", "HEARTBEAT_URL", "aggregate"):
         assert word not in checks, word
     logins = [s for s in jobs["estate"]["steps"] if str(s.get("uses", "")).startswith("azure/login@")]
     assert [s["with"]["client-id"] for s in logins] == ["${{ vars.AZURE_ESTATE_CLIENT_ID }}"]

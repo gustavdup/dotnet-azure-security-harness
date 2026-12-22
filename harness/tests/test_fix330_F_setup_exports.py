@@ -57,7 +57,7 @@ def _any_delete(calls):
 def install_vars(repo):
     """The five variables as this install wrote them (the stub's identity, tenant, subscription, DCR)."""
     from test_fix330_F_setup import TENANT
-    v = {"AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001", "AZURE_TENANT_ID": TENANT, "AZURE_SUBSCRIPTION_ID": SUB,
+    v = {"HARNESS_AZURE_CLIENT_ID": "aaaaaaaa-0000-0000-0000-000000000001", "HARNESS_AZURE_TENANT_ID": TENANT, "HARNESS_AZURE_SUBSCRIPTION_ID": SUB,
          "AZURE_MONITOR_DCR_ENDPOINT": "value-dcrEndpoint",
          "AZURE_MONITOR_DCR_ID": "/subscriptions/x/resourceGroups/rg-harness/providers/Microsoft.Insights/x", "HARNESS_AZURE_SCHEMA": "3"}
     return {f"{repo} {k}": x for k, x in v.items()}

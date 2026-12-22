@@ -48,6 +48,7 @@ def parse_args(argv=None):
 
 SCOPE_CHOICES = ("repo", "estate", "all")
 ESTATE_CHECK_ID = "estate-watch"
+REPO_CHECK_ID = "repo-watch"   # 4.0.0 (TODO row 54): was advisory-watch, a clean break with no alias
 
 
 def check_id_for(args, cfg: dict | None = None) -> str:
@@ -57,7 +58,7 @@ def check_id_for(args, cfg: dict | None = None) -> str:
         return str(args.check_id)
     if args.scope == "estate":
         return ESTATE_CHECK_ID
-    return str((cfg or {}).get("check_id", "advisory-watch"))
+    return str((cfg or {}).get("check_id", REPO_CHECK_ID))
 
 
 def main(argv=None) -> int:

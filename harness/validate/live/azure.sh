@@ -197,7 +197,7 @@ else
   # The drill runs setup.sh only in execute mode (even a plan reads the drill config and may save answers):
   # --read-only never runs setup.sh.
   if [ "$MODE" = execute ]; then "$SETUP" plan all --config "$DRILL"; else log "WOULD RUN (plan, read-only): $SETUP plan all --config $DRILL"; fi
-  # setup.sh also writes the GitHub environment and AZURE_* variables on GITHUB_REPO of the drill
+  # setup.sh also writes the GitHub environment and HARNESS_AZURE_* variables on GITHUB_REPO of the drill
   # config: that must be a throwaway repo, never one whose install is in use.
   rw "create the throwaway install in $DRG (about USD 0.25 a day), point the GitHub variables of $DREPO at it; pages the drill contact once through W-4" \
      "$SETUP" all --config "$DRILL" --yes

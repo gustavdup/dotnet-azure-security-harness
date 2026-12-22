@@ -116,7 +116,7 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
         f"{b}/codeowners/errors?ref=main": Response(200, {"errors": []}),
         f"{b}/collaborators?permission=push&per_page=100": Response(200, [
             {"login": "dev-lead", "type": "User"}, {"login": "developer-2", "type": "User"}]),
-        f"{b}/actions/variables/AZURE_CLIENT_ID": Response(200, {"name": "AZURE_CLIENT_ID", "value": "<set>"}),
+        f"{b}/actions/variables/HARNESS_AZURE_CLIENT_ID": Response(200, {"name": "HARNESS_AZURE_CLIENT_ID", "value": "<set>"}),
         # 4.0.0: secret names only (never values); HARNESS_SELF_IMPROVE not set (off).
         f"{b}/actions/secrets?per_page=100": Response(200, {"total_count": 1, "secrets": [{"name": "SOME_DEPLOY_KEY"}]}),
         f"{b}/actions/organization-secrets?per_page=100": Response(200, {"total_count": 0, "secrets": []}),

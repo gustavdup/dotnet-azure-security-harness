@@ -15,8 +15,8 @@
 #   Entra      the Entra diagnostic settings read needs an Azure role at /providers/Microsoft.aadiam that only a Global
 #              Administrator with elevated access can grant: printed, never assigned, unless the signed-in user can
 #              assign at that scope AND answers a separate yes at a terminal (never under --yes).
-#   GitHub     AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID as variables of environment
-#              ESTATE_ENVIRONMENT on ESTATE_REPO (never repo variables; AZURE_CLIENT_ID is never touched).
+#   GitHub     AZURE_ESTATE_CLIENT_ID, HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID as variables of environment
+#              ESTATE_ENVIRONMENT on ESTATE_REPO (never repo variables; HARNESS_AZURE_CLIENT_ID is never touched).
 # Locals REPO, ENVN and ID_NAME shadow the globals inside these functions (bash scope is dynamic), so env_check,
 # env_guard, oidc_subject and fic_for_subject act on the estate repo, environment and identity.
 
@@ -95,8 +95,8 @@ core_reader_env_var() {  # core_reader_env_var NAME: value of the environment va
 core_reader_vars_text() {  # ER_VARS_TEXT (plan line) and ER_VARS_PROBLEM; ENV_STATE from env_check first
   local v cur rc want state
   ER_VARS_TEXT=""; ER_VARS_PROBLEM=""
-  for v in AZURE_ESTATE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
-    case "$v" in AZURE_ESTATE_CLIENT_ID) want="$ER_CLIENT" ;; AZURE_TENANT_ID) want="$(get TENANT_ID)" ;; *) want="$SUB" ;; esac
+  for v in AZURE_ESTATE_CLIENT_ID HARNESS_AZURE_TENANT_ID HARNESS_AZURE_SUBSCRIPTION_ID; do
+    case "$v" in AZURE_ESTATE_CLIENT_ID) want="$ER_CLIENT" ;; HARNESS_AZURE_TENANT_ID) want="$(get TENANT_ID)" ;; *) want="$SUB" ;; esac
     if [ "$ENV_STATE" = new ]; then state=new
     else
       rc=0; cur="$(core_reader_env_var "$v")" || rc=$?
@@ -238,14 +238,14 @@ step_core_reader_apply() {
   [ -n "$ER_CLIENT" ] && [ -n "$ER_PRINCIPAL" ] || die "deployment $ER_DEPLOY gave no clientId or principalId"
   say "   identity $ER_ID: client id $ER_CLIENT"
   # Environment variables only: the estate-azure workflow's estate job (environment $ER_ENV) reads them; no
-  # other job or repo sees them. AZURE_CLIENT_ID (the row login) is never touched here.
+  # other job or repo sees them. HARNESS_AZURE_CLIENT_ID (the row login) is never touched here.
   gh variable set AZURE_ESTATE_CLIENT_ID --env "$ER_ENV" --repo "$ER_REPO" --body "$ER_CLIENT" \
     || die "could not set AZURE_ESTATE_CLIENT_ID on environment $ER_ENV of $ER_REPO"
-  gh variable set AZURE_TENANT_ID --env "$ER_ENV" --repo "$ER_REPO" --body "$(get TENANT_ID)" \
-    || die "could not set AZURE_TENANT_ID on environment $ER_ENV of $ER_REPO"
-  gh variable set AZURE_SUBSCRIPTION_ID --env "$ER_ENV" --repo "$ER_REPO" --body "$SUB" \
-    || die "could not set AZURE_SUBSCRIPTION_ID on environment $ER_ENV of $ER_REPO"
-  say "   variables of environment $ER_ENV on $ER_REPO: AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID"
+  gh variable set HARNESS_AZURE_TENANT_ID --env "$ER_ENV" --repo "$ER_REPO" --body "$(get TENANT_ID)" \
+    || die "could not set HARNESS_AZURE_TENANT_ID on environment $ER_ENV of $ER_REPO"
+  gh variable set HARNESS_AZURE_SUBSCRIPTION_ID --env "$ER_ENV" --repo "$ER_REPO" --body "$SUB" \
+    || die "could not set HARNESS_AZURE_SUBSCRIPTION_ID on environment $ER_ENV of $ER_REPO"
+  say "   variables of environment $ER_ENV on $ER_REPO: AZURE_ESTATE_CLIENT_ID, HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID"
   core_reader_entra_apply
 }
 

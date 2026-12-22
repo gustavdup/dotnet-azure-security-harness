@@ -137,7 +137,7 @@ def test_critical_internet_facing_notifies_with_escalation_but_never_pages(compo
     assert should_page(m2, rules) == (False, None)
     rule = notify_rule(m2, rules)
     assert rule["name"] == "critical-internet-facing" and rule["escalate_if_open_hours"] == 24
-    p = _match_payload(m2, "advisory-watch", False, None, None, rule)
+    p = _match_payload(m2, "repo-watch", False, None, None, rule)
     assert p["page"] is False and "Escalates (with Azure) if still open after 24 h" in p["summary"] and "Pages" not in p["summary"]
 
 

@@ -57,7 +57,7 @@ What the checks protect against (details per check: [CHECKS.md](CHECKS.md)):
 | .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
-| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `advisory-watch`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `repo-watch`</sub> |
 | Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
 | New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo (optional) | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
@@ -310,7 +310,7 @@ secret can be read by any workflow on any branch that names it.
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | same | UptimeRobot heartbeat URL for the watch | Watch heartbeat (1.11) |
 | `BASELINE_TOKEN` | Secret | same | Fine-grained token, read-only (below) | GH-BASELINE reads every setting; EST-07 reads the alerts |
 | `ESTATE_READER_TOKEN` | Secret | same | Optional: a separate token for the alerts | EST-07 uses it first when set |
-| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.3). If the repo already holds one of them with another value (for its own deploys), `setup.sh` stops and says so | Azure Monitor sink |
+| `HARNESS_AZURE_CLIENT_ID`, `HARNESS_AZURE_TENANT_ID`, `HARNESS_AZURE_SUBSCRIPTION_ID` | Variables | Variables | Set by part 2 (2.3). The harness's own names (4.0.0): a repo's own `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or `AZURE_SUBSCRIPTION_ID` (its deploys) is never read or changed | Azure Monitor sink |
 | `AZURE_MONITOR_DCR_ENDPOINT`, `AZURE_MONITOR_DCR_ID` | Variables | Variables | Set by part 2 (2.3) | Azure Monitor sink |
 | `HARNESS_AZURE_SCHEMA` | Variable | Variables | Set by part 2 (2.3) after the results template is deployed | Must be 4 since 4.0.0: below 3 nothing is sent to Azure and notify fails (the rules and dashboards of an older template read other words); below 4 the self-improvement rows are refused |
 | `HARNESS_AGENT_LOGINS`, `HARNESS_FULL_DRAFT_AUTHORS` | Variables | Set by repo-baseline from `[harness_variables] self_improve` | Logins, comma separated | Agent pull requests always get the full gate and HX-BOTPR (USING, "Agent pull requests and HX-BOTPR") |
@@ -1176,9 +1176,10 @@ harness/azure/setup.sh core
 ```
 
 The plan refuses, before anything is created, when the `harness-main` environment is not limited to
-the default branch, or when the repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
-`AZURE_SUBSCRIPTION_ID` with another value (the repo's own deploys may use these names). It creates
-the environment, limited to the default branch, when it is missing.
+the default branch, or when a harness variable on the repo cannot be read. It creates the
+environment, limited to the default branch, when it is missing. The harness's variables are
+`HARNESS_AZURE_CLIENT_ID`, `HARNESS_AZURE_TENANT_ID` and `HARNESS_AZURE_SUBSCRIPTION_ID` (4.0.0), so a
+repo's own `AZURE_*` variables for its deploys are never touched.
 
 **By hand** (or open the local guide, which fills in your values):
 
@@ -1204,9 +1205,9 @@ az role assignment create --subscription $SUB --assignee-object-id $PRINCIPAL_ID
 Then set the six variables (Settings > Secrets and variables > Actions > Variables):
 
 ```sh
-gh variable set AZURE_CLIENT_ID --repo $REPO --body "$CLIENT_ID"
-gh variable set AZURE_TENANT_ID --repo $REPO --body "$(az account show --subscription $SUB --query tenantId -o tsv)"
-gh variable set AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUB"
+gh variable set HARNESS_AZURE_CLIENT_ID --repo $REPO --body "$CLIENT_ID"
+gh variable set HARNESS_AZURE_TENANT_ID --repo $REPO --body "$(az account show --subscription $SUB --query tenantId -o tsv)"
+gh variable set HARNESS_AZURE_SUBSCRIPTION_ID --repo $REPO --body "$SUB"
 gh variable set AZURE_MONITOR_DCR_ENDPOINT --repo $REPO --body "$(az deployment group show --subscription $SUB -g $RG -n harness-core --query properties.outputs.dcrEndpoint.value -o tsv)"
 gh variable set AZURE_MONITOR_DCR_ID --repo $REPO --body "$(az deployment group show --subscription $SUB -g $RG -n harness-core --query properties.outputs.dcrImmutableId.value -o tsv)"   # dcr-..., not the resource id
 gh variable set HARNESS_AZURE_SCHEMA --repo $REPO --body 4
@@ -1548,7 +1549,7 @@ identity, `id-<stem>-estate-reader` (`harness/azure/core/estate-reader.bicep`, d
 step creates limited to the default branch. Its roles are all read only: Monitoring Reader on the
 subscription and Log Analytics Reader on the workspace (EST-08), and Storage Blob Data Reader on
 the FortiGate backup container (EST-04, only with `USES_FORTIGATE='yes'` and a backup storage
-account). It sets `AZURE_ESTATE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` as
+account). It sets `AZURE_ESTATE_CLIENT_ID`, `HARNESS_AZURE_TENANT_ID` and `HARNESS_AZURE_SUBSCRIPTION_ID` as
 variables of that environment (never repo variables). Only the checks job of `estate-azure.yml`
 uses it; the GitHub identity stays write-only on the DCR in every repo. **Who:** Owner on the
 subscription (role assignments). **Pages W-4:** yes (its federated credential).
@@ -1667,8 +1668,8 @@ It adds a federated credential for that repo's `harness-main` environment on the
 creates the environment limited to the default branch if it is missing, sets the six variables to
 the same values as the first repo, and then reruns `github-alerts`, so the missed-run rules list the
 new repo at once. It never redeploys core or notify. The credential and the rule writes page W-4
-once. Like `core`, it stops when the repo already holds `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` or
-`AZURE_SUBSCRIPTION_ID` with another value. The harness repo itself runs its repo watch once a day:
+once. Like `core`, it never touches the repo's own `AZURE_*` variables (the harness writes
+`HARNESS_AZURE_*`). The harness repo itself runs its repo watch once a day:
 setup gives it the 30-hour limit by itself (it is `ESTATE_REPO`, or `GITHUB_REPO` holds
 `harness/VERSION`), so `github-alerts` runs once. List any other repo whose watch runs once a day in
 `DAILY_WATCH_REPOS`.
@@ -2342,13 +2343,13 @@ Part 5, Fire drill
 | `HARNESS_CODE_SECURITY` | Variable | Repo | Optional | pr-gate, codeql, nightly | `true` when Code Security is bought |
 | `HARNESS_SECRET_PROTECTION` | Variable | Repo | Optional | pr-gate, nightly | `true` when Secret Protection is bought |
 | `HARNESS_GATE_BRANCHES` | Variable | Repo | Optional | pr-gate (Gate mode job) | Base branches whose pull requests get the full gate, for example `main, feature/**`; the default branch always does; not set means `main` |
-| `AZURE_CLIENT_ID` | Variable | Repo | For Azure | pr-gate notify, watch, nightly, the estate jobs' row login | Client id of `id-<stem>-github` |
-| `AZURE_TENANT_ID` | Variable | Repo | For Azure | same | Tenant id |
-| `AZURE_SUBSCRIPTION_ID` | Variable | Repo | For Azure | same | Subscription id |
+| `HARNESS_AZURE_CLIENT_ID` | Variable | Repo | For Azure | pr-gate notify, watch, nightly, self-improve rows, the estate jobs' row login | Client id of `id-<stem>-github` (named `AZURE_CLIENT_ID` before 4.0.0) |
+| `HARNESS_AZURE_TENANT_ID` | Variable | Repo | For Azure | same | Tenant id (named `AZURE_TENANT_ID` before 4.0.0) |
+| `HARNESS_AZURE_SUBSCRIPTION_ID` | Variable | Repo | For Azure | same | Subscription id (named `AZURE_SUBSCRIPTION_ID` before 4.0.0) |
 | `AZURE_MONITOR_DCR_ENDPOINT` | Variable | Repo | For Azure | same | `dcrEndpoint` output |
 | `AZURE_MONITOR_DCR_ID` | Variable | Repo | For Azure | same | `dcrImmutableId` output |
 | `HARNESS_AZURE_SCHEMA` | Variable | Repo | For Azure | same | `schemaVersion` output (4 since 4.0.0) |
-| `AZURE_ESTATE_CLIENT_ID` (and `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) | Variables | Environment `harness-estate`, harness repo only | For the Azure estate job | `estate-azure` checks job only | Client id of `id-<stem>-estate-reader`; set by `setup.sh core-reader` (2.12) |
+| `AZURE_ESTATE_CLIENT_ID` (and `HARNESS_AZURE_TENANT_ID`, `HARNESS_AZURE_SUBSCRIPTION_ID`) | Variables | Environment `harness-estate`, harness repo only | For the Azure estate job | `estate-azure` checks job only | Client id of `id-<stem>-estate-reader`; set by `setup.sh core-reader` (2.12) |
 | `TEAMS_WEBHOOK_URL` | Secret | Environment `harness-main` | Required when Azure is not set up (Part 1); recommended otherwise | pr-gate notify, watch, nightly | Teams Workflows URL |
 | `HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | nightly | `https://heartbeat.uptimerobot.com/...` |
 | `ADVISORY_WATCH_HEARTBEAT_URL` | Secret | Environment `harness-main` | Optional | repo watch | `https://heartbeat.uptimerobot.com/...` |

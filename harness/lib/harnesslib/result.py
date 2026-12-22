@@ -33,7 +33,7 @@ ERROR_TEXT = "ERROR: could not run, not a pass"
 BASELINE_TEXT = "baseline recorded"
 # 3.4.0: GH-ORG records the organisation inventory on its first run; the estate watch absorbs its
 # first run like the repo watch.
-BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "advisory-watch": ("baseline_absorbed",),
+BASELINE_ALLOWED = {"GH-ACCESS": ("baseline_recorded",), "repo-watch": ("baseline_absorbed",),
                     "GH-ORG": ("baseline_recorded",), "estate-watch": ("baseline_absorbed",)}
 NOT_CONFIGURED = "not_configured"
 # NOT_RUN reasons that mean "not configured" (NOT_CONFIGURED for an optional check). The specific

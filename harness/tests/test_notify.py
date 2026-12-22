@@ -47,18 +47,18 @@ def test_routes(routes, monkeypatch):
     assert N.route_for(pay(status="PASS", severity="info"), routes, "repo-nightly", "schedule") == "summary"
     assert N.route_for(pay(), routes, "pr-gate", "pull_request") == "summary"      # not wake-up, not even Teams
     assert N.route_for(pay(), routes, "pr-gate", "push") == "teams"
-    kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
+    kev = pay(check_id="repo-watch", source="cisa_kev", page=True, severity="critical", dedup_key="repo-watch:cisa_kev:CVE-1:fw")
     assert N.route_for(kev, routes, "repo-watch", "schedule") == "page"
-    msrc = pay(check_id="advisory-watch", source="msrc", page=True, severity="critical", dedup_key="advisory-watch:msrc:CVE-2:fw")
+    msrc = pay(check_id="repo-watch", source="msrc", page=True, severity="critical", dedup_key="repo-watch:msrc:CVE-2:fw")
     assert N.route_for(msrc, routes, "repo-watch", "schedule") == "teams"         # non-KEV never wakes anyone
-    status = pay(check_id="advisory-watch", source="msrc", status="ERROR", dedup_key="advisory-watch:msrc:status:1")
+    status = pay(check_id="repo-watch", source="msrc", status="ERROR", dedup_key="repo-watch:msrc:status:1")
     assert N.route_for(status, routes, "repo-watch", "schedule") == "summary"
 
 
 def test_harness_repo_never_pages(routes, monkeypatch):
     # 3.2.0: the harness repo's own watch reads the same feeds as the product repos; a KEV match
     # there goes to Teams, never a second page.
-    kev = pay(check_id="advisory-watch", source="cisa_kev", page=True, severity="critical", dedup_key="advisory-watch:cisa_kev:CVE-1:fw")
+    kev = pay(check_id="repo-watch", source="cisa_kev", page=True, severity="critical", dedup_key="repo-watch:cisa_kev:CVE-1:fw")
     monkeypatch.setenv("HARNESS_CENTRAL", "1")
     assert N.route_for(kev, routes, "repo-watch", "schedule") == "teams"
     monkeypatch.setenv("HARNESS_CENTRAL", "0")

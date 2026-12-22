@@ -21,7 +21,8 @@
 #                                                  when the workflow step that writes it lands (naming-400 section 9).
 #
 # Plain names (3.3). Every check has these; check ids and job keys never change (3.4.0 renamed two workflow files:
-# repo-nightly.yml and repo-watch.yml; the repo watch's check id stays advisory-watch).
+# repo-nightly.yml and repo-watch.yml; 4.0.0 renamed the repo watch's check id advisory-watch to repo-watch,
+# TODO row 54, with no alias).
 #   title: "..."                                   the plain name people read (PR comment, job summary, alerts, dashboards)
 #   protects: "..."                                what the check protects against, in one plain line
 #   tool: "..."                                    the scanner or source behind it, shown next to the id in small text
@@ -182,7 +183,7 @@ workflows:
     reusable: true
     azure_read: false
     checks:
-      - { id: advisory-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match, optional: true,
+      - { id: repo-watch, name: "Advisory watch (outside-world feeds)", owner: "[Security owner]", card: advisory-match, optional: true,
           title: "New advisories for our stack", group: "Dependencies", tool: "Advisory feeds", internal: false,
           protects: "A new advisory for software we run going unnoticed for days",
           turn_on: "List the repo's own components (scope: repo, the default) in its stack-manifest.yml; a manifest of only shared services (scope: estate) is watched by the harness repo's estate watch" }

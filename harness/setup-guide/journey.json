@@ -457,7 +457,7 @@
  ],
  "azure": {
   "core": {
-   "success": "setup.sh status shows core installed; the repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA.",
+   "success": "setup.sh status shows core installed; the repo has the HARNESS_AZURE_* variables, the two AZURE_MONITOR_DCR_* variables and HARNESS_AZURE_SCHEMA.",
    "if_fails": "REFUSED in the plan: read the line, it names the missing right or the clashing variable. AADSTS700213 later in a GitHub run: [Setup guide, `AADSTS700213` or \"No matching federated identity record found\"](#setup-71-aadsts700213-or-no-matching-federated-identity-record-found). A product repo is connected afterwards with add-repo (step \"Connect your product repos\"), not by running core again. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run). In the harness repo, harness-main or harness-estate exists with no deployment branch limit (a scheduled run created it before setup did): Settings > Environments, Selected branches = the default branch (or repo-baseline plan --apply on the harness repo), then run the step again."
   },
   "notify": {
@@ -652,8 +652,8 @@
      "cmd": "harness/azure/setup.sh status\ngh variable list -R OWNER/APP"
     }
    ],
-   "success": "status lists a federated credential per repo; each product repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA; the github-alerts plan lists it under \"repos expected to report\".",
-   "if_fails": "REFUSED because the repo already holds AZURE_CLIENT_ID, AZURE_TENANT_ID or AZURE_SUBSCRIPTION_ID with another value (its own deploys): see [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). A row later says not_configured: that repo was never connected, run add-repo for it. The credential and the rule writes page W-4 once. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run).",
+   "success": "status lists a federated credential per repo; each product repo has the HARNESS_AZURE_* variables, the two AZURE_MONITOR_DCR_* variables and HARNESS_AZURE_SCHEMA; the github-alerts plan lists it under \"repos expected to report\".",
+   "if_fails": "REFUSED because a harness variable on the repo could not be read (gh signed in as a repo admin?): see [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). A row later says not_configured: that repo was never connected, run add-repo for it. The credential and the rule writes page W-4 once. DRIFT in the plan (REFUSED, a table of what changed, or a missing drift record): [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal); rerun with --overwrite-drift only when nobody needs the portal change (on all or upgrade it covers every step of the run).",
    "see": [
     "#setup-217-connect-one-more-repo",
     "#use-19-onboarding-a-new-product-repo"
@@ -728,8 +728,8 @@
     "Stage 1 merged in that repo",
     "The install's setup.env in this clone"
    ],
-   "success": "status lists the new repo's credential; the repo has the five AZURE_* variables and HARNESS_AZURE_SCHEMA; its next nightly sends rows.",
-   "if_fails": "REFUSED for a variable the repo already uses for its own deploys: [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). DRIFT on the rerun of github-alerts: [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal)."
+   "success": "status lists the new repo's credential; the repo has the HARNESS_AZURE_* variables, the two AZURE_MONITOR_DCR_* variables and HARNESS_AZURE_SCHEMA; its next nightly sends rows.",
+   "if_fails": "REFUSED for a harness variable on the repo that could not be read: [Setup guide, Connect one more repo](#setup-217-connect-one-more-repo). DRIFT on the rerun of github-alerts: [Setup guide, Drift](#setup-216-drift-a-harness-rule-or-dashboard-changed-in-the-portal)."
   },
   "teardown": {
    "why": "Removes one part (github, harness or all) by tags and exact names; what other teams' rules or exports still use is kept.",

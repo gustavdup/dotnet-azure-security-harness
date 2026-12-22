@@ -123,7 +123,9 @@ def load_decisions(path: Path | None, today: date) -> dict[tuple[str, str], dict
     return out
 
 
-TRACKED_SCHEMA = 1
+# 2 (4.0.0): the repo watch's keys start with repo-watch (was advisory-watch). A schema 1 file is moved
+# aside and its items are tracked again from this run (a clean break: no key is rewritten).
+TRACKED_SCHEMA = 2
 
 
 def load_tracked(path: Path) -> tuple[dict, str]:
@@ -178,8 +180,9 @@ def read_open_items(path: Path) -> list[dict]:
     return open_item_rows(doc)
 
 
-# 3.4.0: the repo watch (advisory-watch) and the harness repo's estate watch (estate-watch) write items.
-WATCH_CHECK_IDS = ("advisory-watch", "estate-watch")
+# 3.4.0: the repo watch and the harness repo's estate watch write items. 4.0.0 (TODO row 54): the repo
+# watch's check id is repo-watch (was advisory-watch, no alias).
+WATCH_CHECK_IDS = ("repo-watch", "estate-watch")
 
 
 def open_item_rows(doc: dict) -> list[dict]:
@@ -196,7 +199,7 @@ def open_item_rows(doc: dict) -> list[dict]:
             raise ValueError("advisory open-items file: item without dedup_key, a due time or a state")
         cid = it.get("check_id")
         if cid not in WATCH_CHECK_IDS or not str(it["dedup_key"]).startswith(f"{cid}:"):
-            raise ValueError(f"advisory open-items file: {str(it['dedup_key'])[:80]} is not an advisory-watch or estate-watch item")
+            raise ValueError(f"advisory open-items file: {str(it['dedup_key'])[:80]} is not a repo-watch or estate-watch item")
         rows.append({"RecordType": "advisory_item", "check_id": it.get("check_id"), "dedup_key": it["dedup_key"],
                      "state": it["state"], "due": it["due"], "severity": it.get("severity"),
                      "advisory_id": it.get("advisory_id"), "component_id": it.get("component_id"),

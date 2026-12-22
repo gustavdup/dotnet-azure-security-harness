@@ -950,18 +950,18 @@ def codeowners_floor_row(runner, base: str, default_branch: str, cfg: dict,
 def harness_env_floor_row(env, ctx: Context, runner, base: str, admin: bool) -> Row:
     """env.harness-main.floor, whatever the config lists (I8 addendum). The environment holds the
     harness secrets and is the Azure identity's OIDC subject, so it must deploy from the default
-    branch only. When it does not exist but the Azure identity is set up (AZURE_CLIENT_ID), the
+    branch only. When it does not exist but the Azure identity is set up (HARNESS_AZURE_CLIENT_ID), the
     first workflow that names it would create it with no branch limit: FAIL."""
     rid = f"env.{C.HARNESS_ENV}.floor"
     if env is None:
-        v = runner.get(f"{base}/actions/variables/AZURE_CLIENT_ID")
+        v = runner.get(f"{base}/actions/variables/HARNESS_AZURE_CLIENT_ID")
         if v.ok:
-            return Row(rid, FAIL, f"AZURE_CLIENT_ID is set but environment '{C.HARNESS_ENV}' does not exist: a workflow "
+            return Row(rid, FAIL, f"HARNESS_AZURE_CLIENT_ID is set but environment '{C.HARNESS_ENV}' does not exist: a workflow "
                                   "that names it creates it with no branch limit (add it to baseline.toml and apply)")
         k, w = classify(v, admin)
         if k == "absent":
             return Row(rid, PASS, f"no '{C.HARNESS_ENV}' environment and no Azure identity variable")
-        return Row(rid, ERROR, f"AZURE_CLIENT_ID: {w}")
+        return Row(rid, ERROR, f"HARNESS_AZURE_CLIENT_ID: {w}")
     dbp = env.get("deployment_branch_policy")
     if not dbp or not dbp.get("custom_branch_policies") or dbp.get("protected_branches"):
         return Row(rid, FAIL, f"policy={dbp} (want the default branch only)")

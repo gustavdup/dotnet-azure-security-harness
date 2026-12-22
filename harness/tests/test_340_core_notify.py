@@ -2,8 +2,8 @@
 test_fix330_F_setup.py (plan 2.1, 2.3; decisions D3, D5; Group V).
 
 Ports the 3.3.1 guards that ran in the full flow, each now owned by one step:
-core: the GitHub environment is limited before any credential (M12), a repo variable that holds
-another value is never overwritten (R3-6), retention is never lowered, placement from setup.env only
+core: the GitHub environment is limited before any credential (M12), the harness writes only its own
+variable names (4.0.0: HARNESS_AZURE_*; a repo's own AZURE_* is never touched), retention is never lowered, placement from setup.env only
 (M26), a group that cannot be listed stops before names are saved (AZ-5), stage A retries once (item 18).
 notify: alerts that reach nobody and placeholder addresses are refused (AZ-3), the Teams webhook URL is
 never an argument or in a trace (M11), the escalation is deployed in one pass and never off (AZ-6),
@@ -220,7 +220,7 @@ def test_core_deploys_the_core_template_in_order_with_its_tags(tmp_path):
     role = next(c for c in calls if c["tool"] == "az" and c["argv"][:3] == ["role", "assignment", "create"])
     assert "Monitoring Metrics Publisher" in role["argv"] and "--scope" in role["argv"]
     # Variables after the deploy, HARNESS_AZURE_SCHEMA from its output.
-    assert after["vars"][f"{REPO} AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
+    assert after["vars"][f"{REPO} HARNESS_AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
     assert after["vars"][f"{REPO} HARNESS_AZURE_SCHEMA"] == "4"
     assert index(calls, lambda c: c["tool"] == "gh" and c["argv"][:2] == ["variable", "set"]) > calls.index(dep)
     assert "HARNESS_AZURE_SCHEMA=4 on o/app" in p.stdout
@@ -252,31 +252,48 @@ def test_retention_is_never_lowered_without_the_flag(tmp_path):
     assert "HARNESS_TABLE_RETENTION_DAYS='365'" in cfg.read_text()
 
 
-def test_a_repos_own_client_id_stops_core_before_any_write(tmp_path):
-    p, calls, after, _ = run(tmp_path, ["core"], repo_vars={f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT})
-    assert p.returncode == 1
-    assert "REFUSED:" in p.stdout and "GitHub variables that are not this install's" in p.stdout
-    assert "AZURE_CLIENT_ID on o/app already holds 9999****" in p.stdout and FOREIGN_CLIENT not in p.stdout + p.stderr
-    assert writes(calls) == []
-    assert after["vars"] == {f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT}
+OWN_LOGIN = ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID")   # a repo's own azure/login names
 
 
-def test_another_tenant_or_subscription_value_is_refused_too(tmp_path):
-    for name, value in (("AZURE_TENANT_ID", "12121212-0000-0000-0000-000000000000"),
-                        ("AZURE_SUBSCRIPTION_ID", "34343434-0000-0000-0000-000000000000")):
-        p, calls, _, _ = run(tmp_path / name, ["core"], repo_vars={f"{REPO} {name}": value})
-        assert p.returncode == 1 and f"{name} on o/app already holds" in p.stdout, name
-        assert writes(calls) == [], name
+def touched(calls, names):
+    """gh variable calls (get, set, delete) on any of these exact names."""
+    return [c for c in calls if c["tool"] == "gh" and c["argv"][:1] == ["variable"] and c["argv"][2:3] and c["argv"][2] in names]
+
+
+def test_a_repos_own_azure_login_variables_are_never_read_written_or_deleted(tmp_path):
+    """4.0.0 (row 40, D9): the harness's variables are HARNESS_AZURE_*, so a repo's own AZURE_CLIENT_ID,
+    AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID (its deploys) no longer stop setup: they are left alone."""
+    own = {f"{REPO} AZURE_CLIENT_ID": FOREIGN_CLIENT, f"{REPO} AZURE_TENANT_ID": "tenant-of-its-own",
+           f"{REPO} AZURE_SUBSCRIPTION_ID": "subscription-of-its-own"}
+    p, calls, after, _ = run(tmp_path, ["core"], repo_vars=own)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert "REFUSED" not in p.stdout and FOREIGN_CLIENT not in p.stdout + p.stderr
+    assert touched(calls, OWN_LOGIN) == []
+    assert {k: after["vars"][k] for k in own} == own
+    assert after["vars"][f"{REPO} HARNESS_AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
+    assert after["vars"][f"{REPO} HARNESS_AZURE_TENANT_ID"] == TENANT and after["vars"][f"{REPO} HARNESS_AZURE_SUBSCRIPTION_ID"] == SUB
+
+
+def test_another_value_in_a_harness_variable_is_shown_and_replaced(tmp_path):
+    """The HARNESS_AZURE_* names are the harness's own: another value (an earlier install) is shown as
+    changed in the plan and replaced, like AZURE_MONITOR_DCR_*."""
+    old = {f"{REPO} HARNESS_AZURE_CLIENT_ID": FOREIGN_CLIENT}
+    p, calls, _, _ = run(tmp_path / "plan", ["plan", "core"], repo_vars=old)
+    assert p.returncode == 0 and "HARNESS_AZURE_CLIENT_ID (changed from 9999****)" in p.stdout
+    assert FOREIGN_CLIENT not in p.stdout + p.stderr and writes(calls) == []
+    p, calls, after, _ = run(tmp_path / "apply", ["core"], repo_vars=old)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert after["vars"][f"{REPO} HARNESS_AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
 
 
 def test_the_dry_run_shows_each_variable_state(tmp_path):
     p, calls, _, _ = run(tmp_path, ["plan", "core"],
-                         repo_vars={f"{REPO} AZURE_TENANT_ID": TENANT, f"{REPO} AZURE_SUBSCRIPTION_ID": SUB,
+                         repo_vars={f"{REPO} HARNESS_AZURE_TENANT_ID": TENANT, f"{REPO} HARNESS_AZURE_SUBSCRIPTION_ID": SUB,
                                     f"{REPO} AZURE_MONITOR_DCR_ID": "dcr-from-somewhere-else"})
     assert p.returncode == 0, p.stderr[-2000:]
-    assert ("variables AZURE_CLIENT_ID (unchanged), AZURE_TENANT_ID (unchanged), AZURE_SUBSCRIPTION_ID (unchanged), "
+    assert ("variables HARNESS_AZURE_CLIENT_ID (unchanged), HARNESS_AZURE_TENANT_ID (unchanged), HARNESS_AZURE_SUBSCRIPTION_ID (unchanged), "
             "AZURE_MONITOR_DCR_ENDPOINT (new), AZURE_MONITOR_DCR_ID (changed from dcr-****)") in p.stdout \
-        or ("AZURE_TENANT_ID (unchanged), AZURE_SUBSCRIPTION_ID (unchanged)" in p.stdout
+        or ("HARNESS_AZURE_TENANT_ID (unchanged), HARNESS_AZURE_SUBSCRIPTION_ID (unchanged)" in p.stdout
             and "AZURE_MONITOR_DCR_ID (changed from dcr-****)" in p.stdout)
     assert writes(calls) == []
 
@@ -285,8 +302,8 @@ def test_this_installs_own_values_are_rewritten(tmp_path):
     from test_fix330_F_setup_exports import install_vars
     p, calls, after, _ = run(tmp_path, ["core"], repo_vars=install_vars(REPO))
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
-    assert ("AZURE_CLIENT_ID", REPO) in gh_var(calls, "set")
-    assert after["vars"][f"{REPO} AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
+    assert ("HARNESS_AZURE_CLIENT_ID", REPO) in gh_var(calls, "set")
+    assert after["vars"][f"{REPO} HARNESS_AZURE_CLIENT_ID"] == "aaaaaaaa-0000-0000-0000-000000000001"
 
 
 def test_daily_watch_repos_is_validated(tmp_path):
@@ -546,7 +563,7 @@ def test_add_repo_touches_only_the_credential_and_github(tmp_path):
     deps = [c["argv"][c["argv"].index("-n") + 1] for c in calls if c["tool"] == "az" and c["argv"][:1] == ["deployment"] and "create" in c["argv"]]
     assert set(deps) <= {"harness-github-alerts", "harness-github-alerts-drift"}    # only the missed-run rules (G2 built)
     assert created_credentials(calls) and not [c for c in calls if c["tool"] == "az" and c["argv"][:2] == ["identity", "create"]]
-    for v in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
+    for v in ("HARNESS_AZURE_CLIENT_ID", "HARNESS_AZURE_TENANT_ID", "HARNESS_AZURE_SUBSCRIPTION_ID", "AZURE_MONITOR_DCR_ENDPOINT", "AZURE_MONITOR_DCR_ID"):
         assert (v, "o/app") in gh_var(calls, "set"), v
     assert "Not changed: core" in p.stdout and "W-4" in p.stdout
     assert "GITHUB_REPO='o/app'" in cfg.read_text()
@@ -566,10 +583,12 @@ def test_add_repo_runs_github_alerts_when_it_is_built(tmp_path):
     assert p.returncode == 0 and "PLAN github-alerts" in p.stdout and "APPLY" not in p.stdout and writes(calls) == []
 
 
-def test_add_repo_refuses_a_repo_with_its_own_client_id(tmp_path):
-    p, calls, _, _ = run(tmp_path, ["add-repo", "o/svc"], repo_vars={"o/svc AZURE_CLIENT_ID": FOREIGN_CLIENT})
-    assert p.returncode == 1 and "AZURE_CLIENT_ID on o/svc already holds" in p.stdout
-    assert writes(calls) == []
+def test_add_repo_leaves_a_repos_own_client_id_alone(tmp_path):
+    p, calls, after, _ = run(tmp_path, ["add-repo", "o/app"], repo_vars={"o/app AZURE_CLIENT_ID": FOREIGN_CLIENT},
+                             stub_env={"STUB_FICS": "repo:o/first:environment:harness-main"}, steps=GA_NOOP)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert touched(calls, OWN_LOGIN) == [] and after["vars"]["o/app AZURE_CLIENT_ID"] == FOREIGN_CLIENT
+    assert ("HARNESS_AZURE_CLIENT_ID", "o/app") in gh_var(calls, "set")
 
 
 def test_add_repo_without_core_stops(tmp_path):
@@ -684,3 +703,25 @@ def test_a_deployed_notify_without_its_drift_record_is_refused_until_overwrite_d
     p, calls, _, _ = run(tmp_path / "b", ["--overwrite-drift", "notify"], notify_record=False)
     assert p.returncode == 0, p.stdout[-3000:] + p.stderr[-3000:]
     assert [c for c in calls if c["tool"] == "az" and "harness-notify-drift" in c["argv"] and "create" in c["argv"]]
+
+
+def test_add_repo_on_a_connected_repo_writes_the_renamed_variables(tmp_path):
+    """4.0.0 upgrade (CHANGELOG step 4): add-repo on a repo that is already connected (its credential
+    exists) creates no second credential and writes the three HARNESS_AZURE_* variables, leaving the
+    3.4.0 AZURE_* values for the owner to delete by hand."""
+    from test_fix330_F_setup_exports import install_vars
+    old = {f"o/app {k}": v for k, v in (("AZURE_CLIENT_ID", "aaaaaaaa-0000-0000-0000-000000000001"),
+                                         ("AZURE_TENANT_ID", TENANT), ("AZURE_SUBSCRIPTION_ID", SUB))}
+    p, calls, after, _ = run(tmp_path, ["add-repo", "o/app"], repo_vars=old,
+                             stub_env={"STUB_FICS": "repo:o/app:environment:harness-main,repo:o/first:environment:harness-main",
+                                       "STUB_FIC_ROWS": "github-o-app-existing|repo:o/app:environment:harness-main"},
+                             steps=GA_NOOP)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    assert "REFUSED" not in p.stdout
+    # The existing credential is written again under its own name (an update in place), never a second one.
+    made = [c["argv"] for c in created_credentials(calls)]
+    assert [a[a.index("--name") + 1] for a in made] == ["github-o-app-existing"]
+    for v in ("HARNESS_AZURE_CLIENT_ID", "HARNESS_AZURE_TENANT_ID", "HARNESS_AZURE_SUBSCRIPTION_ID"):
+        assert (v, "o/app") in gh_var(calls, "set"), v
+    assert {k: after["vars"][k] for k in old} == old and touched(calls, OWN_LOGIN) == []
+    assert install_vars   # the helper module loads (the same stub values)

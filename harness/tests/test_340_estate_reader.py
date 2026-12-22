@@ -280,10 +280,10 @@ def test_client_id_is_an_environment_variable_and_azure_client_id_is_untouched(t
     assert p.returncode == 0, p.stderr
     v = gh["vars"]
     assert v["o/app env:harness-estate AZURE_ESTATE_CLIENT_ID"] == CLIENT
-    assert v["o/app env:harness-estate AZURE_TENANT_ID"] == S.TENANT
-    assert v["o/app env:harness-estate AZURE_SUBSCRIPTION_ID"] == S.SUB
+    assert v["o/app env:harness-estate HARNESS_AZURE_TENANT_ID"] == S.TENANT
+    assert v["o/app env:harness-estate HARNESS_AZURE_SUBSCRIPTION_ID"] == S.SUB
     assert not [k for k in v if not k.startswith("o/app env:harness-estate ")], v
-    assert not [c for c in gh_writes(calls) if "AZURE_CLIENT_ID" in c["argv"]]
+    assert not [c for c in gh_writes(calls) if "HARNESS_AZURE_CLIENT_ID" in c["argv"]]
 
 
 def test_estate_repo_other_than_github_repo_gets_the_credential_and_variables(tmp_path):
@@ -292,7 +292,7 @@ def test_estate_repo_other_than_github_repo_gets_the_credential_and_variables(tm
     assert p.returncode == 0, p.stdout + p.stderr
     _, params = deploy(calls)
     assert params["credentialSubject"] == "repo:o/harness:environment:harness-estate"
-    assert set(g["vars"]) == {"o/harness env:harness-estate " + n for n in ("AZURE_ESTATE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID")}
+    assert set(g["vars"]) == {"o/harness env:harness-estate " + n for n in ("AZURE_ESTATE_CLIENT_ID", "HARNESS_AZURE_TENANT_ID", "HARNESS_AZURE_SUBSCRIPTION_ID")}
     # the row-writing github identity is never read or changed by this step
     assert not [c for c in calls if c["tool"] == "az" and "id-harness-github" in c["argv"] and c["argv"][:1] == ["identity"]
                 and c["argv"][1] != "show"]

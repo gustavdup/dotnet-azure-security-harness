@@ -9,12 +9,12 @@ import harnesslib.__main__ as cli
 from harnesslib import notify
 from test_vuln_alert_rows import _overdue_base
 
-KEY = "advisory-watch:msrc:CVE-2026-109490:entra-id"
+KEY = "repo-watch:msrc:CVE-2026-109490:entra-id"
 T0 = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 
 
 def _doc(state="Open", **kw):
-    it = {"dedup_key": KEY, "check_id": "advisory-watch", "state": state, "due": "2026-12-15T12:00:00Z",
+    it = {"dedup_key": KEY, "check_id": "repo-watch", "state": state, "due": "2026-12-15T12:00:00Z",
           "severity": "critical", "advisory_id": "CVE-2026-109490", "component_id": "entra-id", "feed": "msrc",
           "title": "t", "summary": "s", **kw}
     return {"schema": 1, "items": [it]}

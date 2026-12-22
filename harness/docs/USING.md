@@ -155,7 +155,7 @@ checks (PR-04, PR-04-KEYS), the workflow hardening checks (WF-01, WF-02, HX-SUPP
 build (PR-01, PR-01-CA), every check the lock table makes always block or whose new findings always
 block, and every harness check (`HX-*`). Only a check that may warn for ever, or is optional in
 `checks.yml`, can be switched off: today PR-01-MED, PR-06, PR-09, PR-07-BASICAUTH, the advisory
-watches (`advisory-watch`, `estate-watch`), EST-04, EST-05 and the optional 4.0.0 checks (PR-01-JS,
+watches (`repo-watch`, `estate-watch`), EST-04, EST-05 and the optional 4.0.0 checks (PR-01-JS,
 PR-10, PR-11, EST-10).
 
 ### Reading a verdict and the report
@@ -496,7 +496,7 @@ None of these ever blocks a merge. They post to Teams, write rows to Azure, and 
 | `repo-nightly` | Every product repo and the harness repo | KEV sweep of the repo's own components (EST-01), .NET currency (EST-02), dependency rescan of the default branch (EST-06), Dependabot and GitHub security alerts with due dates (EST-07), repo settings drift (GH-BASELINE), who can access the repo (GH-ACCESS), the watch heartbeat (AW-HEARTBEAT), versions and updates (HX-VERSIONS), merges that had no real gate run (GH-GATEPROOF); since 4.0.0 coverage drift (HX-COVERAGE), flaky tests (HX-FLAKY), the app starts on the default branch (EST-10, own job), the self-improvement status row and, when `HARNESS_FINDING_ISSUES` is `on`, one issue per finding and the weekly backlog report |
 | `self-improve` | A repo where self-improvement is switched on (off by default) | Weekly scan for gaps, task issues, agent pull requests until green, outcomes and the monthly lessons ([section 31](#31-self-improvement-the-harness-finds-and-fixes-its-own-gaps)) |
 | `drills` | Harness repo only | Once a month, the live gate drills on the marked test repos and the estate drills; one Azure row per scenario, rule SI-5 when a drill was not blocked |
-| `repo-watch` | Every product repo (every 4 hours) and the harness repo (once a day) | New advisories that match the repo's own components (`scope: repo`) in `.harness/stack-manifest.yml` (`advisory-watch`). In a product repo a KEV match pages (W-6); other matches go to Teams. The harness repo's own repo watch and nightly never page (its estate jobs do). Estate components are skipped here and watched once by `estate-watch` |
+| `repo-watch` | Every product repo (every 4 hours) and the harness repo (once a day) | New advisories that match the repo's own components (`scope: repo`) in `.harness/stack-manifest.yml` (check `repo-watch`, named `advisory-watch` before 4.0.0). In a product repo a KEV match pages (W-6); other matches go to Teams. The harness repo's own repo watch and nightly never page (its estate jobs do). Estate components are skipped here and watched once by `estate-watch` |
 | `estate-github` | Harness repo only | Once for the whole estate: KEV sweep of shared services (EST-01-ESTATE), every estate component a product repo lists is watched (EST-09), the GitHub organisation (GH-ORG, optional), every harness release is genuine (HX-RELEASE), the estate watch heartbeat (AW-HEARTBEAT-ESTATE) |
 | `estate-azure` | Harness repo only | The only job that reads Azure, with the read-only estate identity: log exports in place and rows arriving (EST-08); optional FortiGate configuration diff (EST-04) and deployed runtime (EST-05) |
 | `estate-watch` | Harness repo only | New advisories for shared services (`scope: estate`: Entra ID, Azure services, the FortiGate, GitHub Actions); its KEV matches page (W-6) |
@@ -900,7 +900,7 @@ text is in [README, response cards](../README.md#response-cards).
 | `runtime-behind` | PR-09, EST-02 | Raise `global.json` to the newest SDK of the band, or move off an unsupported channel |
 | `gate-drift` | WF-01, WF-02, GH-BASELINE, HX-RELEASE, HX-SUPPRESS, HX-SELFTEST, HX-ACTIONLINT, GH-GATEPROOF, HX-BOTPR, HX-COVERAGE, HX-SELFIMPROVE | Someone weakened a workflow, a repo setting or a release: undo it; GH-BASELINE: `repo-baseline plan`, then `--apply`. HX-BOTPR: an agent change was refused, close the pull request or make the change yourself ([reasons](#agent-pull-requests-and-hx-botpr)). HX-COVERAGE: cover the named files or exclude them in `app.yml` `coverage`. HX-SELFIMPROVE: a merge by a harness identity or activity while off is an incident (switch it off); stale instructions: `agents-md --write` |
 | `access-change` | GH-ACCESS, GH-ORG | Ask whoever added the access; unexpected: remove it and treat as an incident; expected: accept it in `accepted-access.yml` (GH-ORG: `estate.yml` `github_org`) |
-| `advisory-match` | advisory-watch, EST-01, estate-watch, EST-01-ESTATE | KEV: see W-6 (mitigate now). Otherwise N-7 or N-9: record affected or not in `advisory-decisions.yml`, which stops the 24-hour escalation of a critical match |
+| `advisory-match` | repo-watch, EST-01, estate-watch, EST-01-ESTATE | KEV: see W-6 (mitigate now). Otherwise N-7 or N-9: record affected or not in `advisory-decisions.yml`, which stops the 24-hour escalation of a critical match |
 | `watch-missed` | AW-HEARTBEAT, AW-HEARTBEAT-ESTATE | Check whether the watch was disabled or failed, run it by hand |
 | `fortigate-change` | EST-04 | Confirm with the [Network owner]; revert if not approved |
 | `unknown-deployment` | EST-05 | Treat like W-3 |
@@ -960,9 +960,9 @@ most of them; do not set the tier variables by hand.
 | `HARNESS_CODE_SECURITY` | `true`: CodeQL runs, the ruleset gets the code scanning rule, PR-03 dependency review runs, the nightly reads code scanning alerts | off | repo-baseline from `tier` in `baseline.toml` | When GitHub Code Security is bought, or the repo is public |
 | `HARNESS_SECRET_PROTECTION` | `true`: the nightly reads secret scanning alerts; repo-baseline verifies push protection | off | repo-baseline from `tier` | When GitHub Secret Protection is bought, or the repo is public |
 | `HARNESS_GATE_BRANCHES` | Base branches whose pull requests get the full gate besides the default branch (comma separated names or globs such as `feature/**`) | `main` | `repo-baseline init` asks; `[harness_variables] gate_branches` | When the team merges into long-lived branches that should be fully checked |
-| `AZURE_CLIENT_ID` | Client id of `id-<stem>-github`, the identity that writes result rows | none | `setup.sh core` / `add-repo` | Never by hand |
-| `AZURE_TENANT_ID` | Tenant id | none | `setup.sh core` | Never by hand |
-| `AZURE_SUBSCRIPTION_ID` | Subscription id | none | `setup.sh core` | Never by hand |
+| `HARNESS_AZURE_CLIENT_ID` | Client id of `id-<stem>-github`, the identity that writes result rows (named `AZURE_CLIENT_ID` before 4.0.0) | none | `setup.sh core` / `add-repo` | Never by hand |
+| `HARNESS_AZURE_TENANT_ID` | Tenant id | none | `setup.sh core` | Never by hand |
+| `HARNESS_AZURE_SUBSCRIPTION_ID` | Subscription id | none | `setup.sh core` | Never by hand |
 | `AZURE_MONITOR_DCR_ENDPOINT` | The data collection rule's ingestion endpoint | none | `setup.sh core` | Never by hand |
 | `AZURE_MONITOR_DCR_ID` | The data collection rule's immutable id | none | `setup.sh core` | Never by hand |
 | `HARNESS_AZURE_SCHEMA` | The results table's schema version (4 since 4.0.0; self-improvement rows need 4) | none | `setup.sh core` | Never by hand |
@@ -979,10 +979,10 @@ most of them; do not set the tier variables by hand.
 | `HARNESS_DRILL_REPOS` | Harness repo only: the disposable test repos the scheduled drills run on (`OWNER/REPO`, space separated) | none | By hand | [SETUP-GUIDE 5.9](SETUP-GUIDE.md#59-scheduled-drills-harness-repo-only) |
 
 `HARNESS_GATE_BRANCHES` takes commas or spaces between patterns; a `!` pattern is ignored with a
-warning. A repo variable overrides an organisation variable of the same name. `AZURE_TENANT_ID` and
-`AZURE_SUBSCRIPTION_ID` are also set on the `harness-estate` environment, with `AZURE_ESTATE_CLIENT_ID`.
-Setup never overwrites an `AZURE_*` variable that holds another value (the repo's own deploys may use the
-same names); it stops and names it.
+warning. A repo variable overrides an organisation variable of the same name. `HARNESS_AZURE_TENANT_ID` and
+`HARNESS_AZURE_SUBSCRIPTION_ID` are also set on the `harness-estate` environment, with `AZURE_ESTATE_CLIENT_ID`.
+The harness's variables carry harness names (4.0.0), so a repo's own `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+`AZURE_SUBSCRIPTION_ID` (the repo's own deploys) are never read, changed or deleted by setup or teardown.
 
 ### Secrets (names only)
 
@@ -1743,9 +1743,9 @@ check them for your region.
   3. **Repo admin**: run `setup.sh self-improve off --repo OWNER/REPO` first if it was on; delete the
      `harness-main` and `harness-self-improve` environments (their secrets go with them), uninstall the
      harness GitHub App from the repo, any repository
-     secrets of the same names, the variables `HARNESS_*` and the five `AZURE_*` variables setup wrote
-     (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_MONITOR_DCR_ENDPOINT`,
-     `AZURE_MONITOR_DCR_ID`) and `HARNESS_AZURE_SCHEMA`.
+     secrets of the same names, the variables setup wrote (`HARNESS_AZURE_CLIENT_ID`,
+     `HARNESS_AZURE_TENANT_ID`, `HARNESS_AZURE_SUBSCRIPTION_ID`, `AZURE_MONITOR_DCR_ENDPOINT`,
+     `AZURE_MONITOR_DCR_ID`, `HARNESS_AZURE_SCHEMA`) and the other `HARNESS_*` variables.
   4. **In the harness repo**: remove the repo from `.harness/estate.yml` `repos:` and from
      `DAILY_WATCH_REPOS` in `setup.env`. If it is the install's `GITHUB_REPO`, set `GITHUB_REPO` to
      another connected repo. Delete its federated credential (`setup.sh status` lists them, named

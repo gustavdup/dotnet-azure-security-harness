@@ -2,7 +2,7 @@
 
 Shape:
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "created": "...", "updated": "...",
   "feeds": {
     "<feed_id>": {
@@ -21,7 +21,9 @@ Shape:
 "seen" holds only matches that were alerted. A baseline run (--baseline, a lost state, a feed's
 first run) puts what it absorbs in "seen_baseline" instead, so EST-01 never counts an absorbed
 KEV match as recorded. Schema 2 (3.3.0) added seen_baseline; a schema 1 file is "unavailable" and
-re-seeded, because its "seen" mixes alerted and absorbed matches.
+re-seeded, because its "seen" mixes alerted and absorbed matches. Schema 3 (4.0.0): the repo watch's
+dedup keys start with its new check id repo-watch (was advisory-watch); a schema 2 file is
+"unavailable" and re-seeded the same way, so the renamed keys never read as new matches.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_SCHEMA_VERSION = 2
+STATE_SCHEMA_VERSION = 3
 
 
 def utcnow_iso() -> str:

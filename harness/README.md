@@ -77,7 +77,7 @@ One row per check in `harness/config/checks.yml`, grouped. Details per check: [d
 | .NET runtime and SDK version | Running or building on a .NET version that no longer gets security fixes | Nightly | <sub>.NET release feed, `EST-02`</sub> |
 | Vulnerable packages on main | New advisories for packages already merged to main | Nightly | <sub>NuGet Audit, `EST-06`</sub> |
 | Open GitHub security alerts | Dependabot, secret scanning and code scanning alerts left open past their due date | Nightly | <sub>GitHub security alerts, `EST-07`</sub> |
-| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `advisory-watch`</sub> |
+| New advisories for our stack | A new advisory for software we run going unnoticed for days | Every 4 hours (optional) | <sub>Advisory feeds, `repo-watch`</sub> |
 | Known exploited vulnerabilities (shared services) | A shared cloud or network service (Entra ID, FortiGate, App Service) with a vulnerability attackers are exploiting now | Nightly, harness repo | <sub>CISA KEV, `EST-01-ESTATE`</sub> |
 | New advisories for our shared services | A new advisory for a shared cloud or network service going unnoticed for days | Every 4 hours, harness repo (optional) | <sub>Advisory feeds, `estate-watch`</sub> |
 | **Code** | | | |
@@ -753,7 +753,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 | W-4 | text | Diagnostic settings or monitoring changed or deleted (harness-owned; a setup run pages it once, by design: the plan says so) | `alert-<stem>-w4-monitoring-changed` | [Security owner] | If nobody ran setup: restore with `setup.sh`, then find who changed it. Treat as an incident until explained. |
 | W-4c | call | The subscription's Activity Log export written or deleted | `alert-<stem>-w4c-activity-export-changed` (an Activity Log alert) | [Security owner] | Check the export still sends to the workspace (`setup.sh estate-logs` restores it); find who changed it in the Activity Log. Treat as an incident until explained. |
 | W-5 | text | Production down for 5 minutes or more | UptimeRobot SMS, or the App Insights availability test | [On call] | Check the last deployment. Roll back if it is recent. |
-| W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | advisory-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
+| W-6 | text | KEV match on a component we run or ship (only KEV pages; rule `alert-<stem>-w6-exploited-vulnerability`) | repo-watch and EST-01 in a product repo, estate-watch and EST-01-ESTATE in the harness repo (shared services such as the FortiGate), and app Dependabot alerts joined with KEV (source `dependabot-kev`), through the notify step (route `page`) | [Network owner] for Fortinet, else [Security owner] | Read the KEV entry, record affected or not, mitigate by the KEV due date; for FortiOS apply the vendor workaround now. |
 | V-3b, V-6b | text, call | VPN: a successful sign-in right after a failure burst; a FortiGate administrator login from outside the allowed countries (optional VPN kit, `setup.sh estate-vpn`) | `alert-<stem>-v3b-vpn-success-after-failures`, `alert-<stem>-v6b-firewall-admin-login-outside-countries` | [Network owner] | Treat the account as compromised until the user confirms: disable it, revoke sessions, check what it reached. `harness/azure/estate/VPN.md` |
 
 ### Not wake-up (level notify: Teams and e-mail, working hours)
@@ -776,7 +776,7 @@ and no escalation:** a page is a Teams post marked `[PAGE]`, and someone must be
 
 The notify step (`harnesslib notify`) sends each alert to one route:
 
-- `page`: only for `advisory-watch`, `EST-01`, `EST-07`, `estate-watch` and `EST-01-ESTATE`, only for
+- `page`: only for `repo-watch`, `EST-01`, `EST-07`, `estate-watch` and `EST-01-ESTATE`, only for
   KEV sources (`cisa_kev`, `EST-01`, `EST-01-ESTATE`, `dependabot-kev`), only with `page=true`. In the
   harness repo only the estate workflows page (`estate-watch`, `EST-01-ESTATE`: the one place a KEV
   match on a shared service such as the FortiGate is reported); its repo workflows go to `teams`. EST-07 sends `dependabot-kev` the first night
@@ -977,7 +977,7 @@ organisation's apps from every repo.
 
 <a id="card-advisory-match"></a>
 
-**advisory-match** (advisory-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
+**advisory-match** (repo-watch, EST-01, estate-watch, EST-01-ESTATE). See W-6 or N-7 above.
 
 <a id="card-watch-missed"></a>
 

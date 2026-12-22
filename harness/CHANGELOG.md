@@ -121,6 +121,24 @@ with what the owner still has to confirm: `harness/docs/DECISIONS-4.0.md`.
   `secrets.self_improve`.
 - **Azure schema 4:** setup sets `HARNESS_AZURE_SCHEMA` only once the core deployment is at schema 4
   (redeploy step core).
+- **The harness's Azure repo variables are renamed** (TODO row 40, decision D9): `AZURE_CLIENT_ID`,
+  `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` are now `HARNESS_AZURE_CLIENT_ID`,
+  `HARNESS_AZURE_TENANT_ID` and `HARNESS_AZURE_SUBSCRIPTION_ID`, on every connected repo and on the
+  harness repo's `harness-estate` environment (with `AZURE_ESTATE_CLIENT_ID`, unchanged). Every
+  workflow reads only the new names: a repo without them sends no Azure rows. `AZURE_MONITOR_DCR_*`,
+  `AZURE_ESTATE_CLIENT_ID` and `HARNESS_AZURE_SCHEMA` keep their names. A clean break, no alias.
+  Because the names are the harness's own, setup no longer stops when a repo holds its own
+  `AZURE_*` variables (3.3.0's guard): it never reads, writes or deletes them. A harness variable
+  with another value is shown as changed in the plan and replaced, like `AZURE_MONITOR_DCR_*`;
+  teardown still deletes a variable only when it holds this install's value.
+- **The repo watch's check id is `repo-watch`** (was `advisory-watch`; TODO row 54, decision D9),
+  in the result file, dedup keys, Azure rows, dashboards, alert routes and rollout. A clean break,
+  no alias: old rows keep `advisory-watch` and age out of the workspace. The tool and its folder
+  keep their name (`harness/github/advisory-watch/`, package `advisory_watch`). Its state file rose
+  to schema 3 and its tracked-items file to schema 2, so the first 4.0.0 run of each watch
+  re-seeds them (see the upgrading steps). `github.page_allowed_checks` in `alert-routes.yml` must
+  name check ids that exist: `advisory-watch` there is now a configuration error, never a silent
+  loss of KEV paging, and a `rollout.yml` entry for it is refused as an unknown id.
 
 ### Upgrading from 3.4.0
 
@@ -139,26 +157,53 @@ Self-improvement stays off throughout: switching it on is a separate step (TO-CO
 **Azure** (tell the on-call person first: each step pages W-4 once)
 
 3. **Redeploy `core`** (results table schema 4), then **`github-alerts`** (SI-1 to SI-5) and
-   **`github-dashboards`** (the "Self-improvement" row): `harness/azure/setup.sh core`, then
-   `setup.sh github-alerts` and `setup.sh github-dashboards` (or `setup.sh upgrade`, which includes
-   `core` when its revision rose).
+   **`github-dashboards`** (the "Self-improvement" row; the check id `repo-watch`):
+   `harness/azure/setup.sh core`, then `setup.sh github-alerts` and `setup.sh github-dashboards` (or
+   `setup.sh upgrade`, which includes `core` when its revision rose). The "Azure and Entra" dashboard
+   (step `estate-dashboard`, the team's once installed) also names the check `repo-watch` now; it
+   is redeployed only with `setup.sh estate-dashboard --replace`, which overwrites portal changes.
+4. **Write the renamed variables before any pin moves:** `setup.sh core` sets `HARNESS_AZURE_*` on
+   `GITHUB_REPO`; run `setup.sh add-repo OWNER/REPO` for every other connected repo, and
+   `setup.sh core-reader` for the `harness-estate` environment. A 3.4.0 caller ignores the new names,
+   so this is safe while the pins still point at 3.4.0. Check with `gh variable list -R OWNER/REPO`
+   (and `--env harness-estate` on the harness repo).
 
 **In each product repo** (one reviewed pull request)
 
-4. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
+5. **Copy the callers again** from `harness/templates/caller/`: at least `pr-gate.yml`
    (`issues: read`) and `repo-nightly.yml` (`issues: write`); move every caller's pin to the
    release. Copy `self-improve.yml` only when the repo will use self-improvement.
-5. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
+6. **Add the new `rollout.yml` entries** from `harness/templates/settings/rollout.yml` (PR-01-JS,
    PR-10 and PR-11 with `warn-until:2027-01-21`, HX-COVERAGE and HX-FLAKY `warn`), and copy
    `.harness/flaky-tests.yml` if wanted. Add `startup_smoke` to `.harness/app.yml` for PR-10.
-6. **Add the agent-locked lines to CODEOWNERS** (Breaking changes above), then
+7. **Add the agent-locked lines to CODEOWNERS** (Breaking changes above), then
    `repo-baseline plan --apply` for the labels and the environment.
-7. **Regenerate the agent instructions** if the repo has `AGENTS.md`, `CLAUDE.md` or
+8. **Regenerate the agent instructions** if the repo has `AGENTS.md`, `CLAUDE.md` or
    `.github/copilot-instructions.md`: `python -m harnesslib agents-md --write`.
+9. **Rename `advisory-watch` to `repo-watch`** in the repo's settings: `alert-routes.yml`
+   (`github.page_allowed_checks`; left as it was, the notify step and the run's settings check stop
+   with a configuration error), `rollout.yml` (an entry under the old id is refused as unknown), and
+   any saved query, workbook or alert rule of the team's own that filters `check_id` on it.
+
+**After the first 4.0.0 run of each watch**
+
+10. **Expect one re-seed per watch** (the repo watch in each repo, the estate watch in the harness
+   repo): the state and tracked-items files from 3.4.0 are re-seeded, so that run is ERROR
+   (`state_reset`) with one Teams post naming what it absorbed, and **a KEV match pages once more**
+   (a re-seed never absorbs KEV). EST-01 and EST-01-ESTATE record ERROR (an older watch state) until
+   their watch has run once on 4.0.0. Open advisory items are tracked again under `repo-watch` with a
+   new due time; the old `advisory-watch` items get no Resolved row and simply stop (the overdue rule
+   only fires in the hour an item first becomes overdue and reads two days back). Tell the on-call
+   person before the first run.
+11. **Delete the old variables by hand** once every repo's pins are on 4.0.0: `AZURE_CLIENT_ID`,
+   `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` on each connected repo (`gh variable delete NAME -R
+   OWNER/REPO`) and `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` on the harness repo's `harness-estate`
+   environment (`--env harness-estate`). Keep any the repo's own deploy workflows use. Setup and
+   teardown never touch these names any more.
 
 **Before 21 January 2027**
 
-8. **Change PR-01-JS and PR-11 to `block-new`** in each `rollout.yml`. Left on `warn-until`, from
+12. **Change PR-01-JS and PR-11 to `block-new`** in each `rollout.yml`. Left on `warn-until`, from
    that date they block on everything, build-only packages and unknown licences included. PR-10 is
    meant to block after the date.
 

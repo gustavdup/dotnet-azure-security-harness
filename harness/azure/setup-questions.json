@@ -58,8 +58,8 @@
           "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core -f harness/azure/core/results.bicep -p @harness/azure/core/results.parameters.json"
         },
         {
-          "text": "Set the repo variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
-          "az": "gh variable set AZURE_CLIENT_ID -R <GITHUB_REPO> -b <client id>"
+          "text": "Set the repo variables HARNESS_AZURE_CLIENT_ID, HARNESS_AZURE_TENANT_ID, HARNESS_AZURE_SUBSCRIPTION_ID, AZURE_MONITOR_DCR_ENDPOINT, AZURE_MONITOR_DCR_ID, HARNESS_AZURE_SCHEMA (GitHub: Settings > Secrets and variables > Actions > Variables).",
+          "az": "gh variable set HARNESS_AZURE_CLIENT_ID -R <GITHUB_REPO> -b <client id>"
         }
       ],
       "side_effects": [
@@ -232,8 +232,8 @@
         "harness/azure/dashboards/prs-actions.json",
         "harness/azure/lib/dashboard_definition.py"
       ],
-      "revision": 6,
-      "template_hash": "70207b13b2426f22",
+      "revision": 7,
+      "template_hash": "33d1a830e84bba2e",
       "commands": {
         "plan": "harness/azure/setup.sh plan github-dashboards",
         "apply": "harness/azure/setup.sh github-dashboards",
@@ -313,8 +313,8 @@
         "harness/azure/estate/dashboard.bicep",
         "harness/azure/dashboards/azure-entra.json"
       ],
-      "revision": 4,
-      "template_hash": "fcef002dd2d3d716",
+      "revision": 5,
+      "template_hash": "db934affcfa957f9",
       "commands": {
         "plan": "harness/azure/setup.sh plan estate-dashboard",
         "apply": "harness/azure/setup.sh estate-dashboard",
@@ -406,7 +406,7 @@
       },
       "by_hand": [
         {
-          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID on that environment.",
+          "text": "Create the read-only identity, its federated credential for ESTATE_REPO's estate environment and its reader roles (deployment harness-core-reader); set AZURE_ESTATE_CLIENT_ID, HARNESS_AZURE_TENANT_ID and HARNESS_AZURE_SUBSCRIPTION_ID on that environment.",
           "az": "az deployment group create -g <RESOURCE_GROUP> -n harness-core-reader -f harness/azure/core/estate-reader.bicep"
         },
         {

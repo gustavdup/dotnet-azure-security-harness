@@ -1,4 +1,4 @@
-"""3.3.1 group W: an advisory-watch alert that had nowhere to go (W1, T2; owner decision 11) and
+"""3.3.1 group W: an repo-watch alert that had nowhere to go (W1, T2; owner decision 11) and
 routes a setting may not send to page (AZ-1)."""
 import pytest
 
@@ -10,9 +10,9 @@ from test_final_D_notify import AZ, TEAMS, Poster, go, kev
 
 def teams_fail(**kw):
     """A critical internet-facing advisory that does not page (N-9): routed teams."""
-    base = dict(check_id="advisory-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
+    base = dict(check_id="repo-watch", source="msrc", severity="critical", status="FAIL", confidence="high",
                 title="dotnet-runtime: CVE-2026-9", summary="critical internet-facing", component_id="dotnet-runtime",
-                advisory_id="CVE-2026-9", url=None, run_url=None, dedup_key="advisory-watch:msrc:CVE-2026-9:dotnet-runtime",
+                advisory_id="CVE-2026-9", url=None, run_url=None, dedup_key="repo-watch:msrc:CVE-2026-9:dotnet-runtime",
                 page=False, timestamp="2026-12-14T00:00:00Z")
     return N.AWP.make(**{**base, **kw})
 
@@ -27,7 +27,7 @@ def routes(config_dir, monkeypatch):
 
 
 def test_watch_teams_alert_with_no_channel_is_a_final_failure(tmp_path, routes):
-    assert N.route_for(teams_fail(), routes, "advisory-watch", "schedule") == "teams"
+    assert N.route_for(teams_fail(), routes, "repo-watch", "schedule") == "teams"
     r = go(tmp_path, routes, [teams_fail()], 1, env={})
     assert r.exit_code == 2 and r.unsent_alerts == 1 and r.unsent_pages == 0
     assert any(d.channel == "teams" and d.outcome == "failed" and "nowhere to go" in d.error for d in r.deliveries)
@@ -77,8 +77,8 @@ def test_watch_teams_post_waiting_for_retry_is_not_counted(tmp_path, routes):
 
 
 def test_watch_notices_and_status_rows_are_not_counted(tmp_path, routes):
-    notice = teams_fail(status="ERROR", severity="high", dedup_key="advisory-watch:cisa_kev:notice:error-streak-x:1")
-    status = teams_fail(status="PASS", severity="info", dedup_key="advisory-watch:cisa_kev:status:1")
+    notice = teams_fail(status="ERROR", severity="high", dedup_key="repo-watch:cisa_kev:notice:error-streak-x:1")
+    status = teams_fail(status="PASS", severity="info", dedup_key="repo-watch:cisa_kev:status:1")
     assert go(tmp_path, routes, [notice, status], 1, env={}).exit_code == 0
 
 

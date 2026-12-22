@@ -14,8 +14,8 @@ HARNESS = Path(__file__).resolve().parents[1]
 ROOT = HARNESS.parent
 WF = ROOT / ".github" / "workflows"
 SCHEDULED = {"repo-nightly", "repo-watch", "estate-github", "estate-azure", "estate-watch"}
-# Old workflow keys and files. The check id advisory-watch (and its dedup keys, result file, tool
-# folder harness/github/advisory-watch) is not a workflow name and stays.
+# Old workflow keys and files. The tool folder harness/github/advisory-watch is not a workflow name and
+# stays; the check id is repo-watch since 4.0.0 (test_400_k1_renames.py).
 OLD = re.compile(r"nightly-estate|advisory-watch\.yml|harness-run-advisory-watch|advisory-watch-(state|tracked)-"
                  r"|harness-(notify|history)-advisory-watch|harness-state/advisory-watch")
 
@@ -30,9 +30,9 @@ def test_every_workflow_key_is_its_file_name_and_exists():
     assert set(checktable.WORKFLOW_WHEN) == set(wfs)
 
 
-def test_the_repo_watch_writes_the_advisory_watch_check_id():
+def test_the_repo_watch_writes_the_repo_watch_check_id():
     reg = P.load_registry(HARNESS / "config" / "checks.yml")
-    assert reg.workflow_of("advisory-watch") == "repo-watch"
+    assert reg.workflow_of("repo-watch") == "repo-watch"
     assert reg.workflow_of("estate-watch") == "estate-watch"
     assert notify.WATCH_WORKFLOWS == {"repo-watch", "estate-watch"}
 

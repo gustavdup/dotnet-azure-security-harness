@@ -16,6 +16,7 @@ from advisory_watch.manifest import ConfigError, load_manifest
 from advisory_watch.matching import match_all
 from advisory_watch.models import Advisory, Affected
 from advisory_watch.runner import EXIT_OK, RunOptions, run
+from advisory_watch.tracking import TRACKED_SCHEMA
 
 from .conftest import FIX, NOW, ROOT, FakeHttp
 from .test_runner import Collect
@@ -165,10 +166,10 @@ def test_team_managed_component_is_unchanged(tmp_path, components, rules, fake):
 
 
 def _tracked(tmp_path, *items):
-    doc = {"schema": 1, "items": {}}
+    doc = {"schema": TRACKED_SCHEMA, "items": {}}
     for adv, comp, kev in items:
-        doc["items"][f"advisory-watch:fake:{adv}:{comp}"] = {
-            "check_id": "advisory-watch", "feed": "fake", "advisory_id": adv, "component_id": comp, "severity": "critical",
+        doc["items"][f"repo-watch:fake:{adv}:{comp}"] = {
+            "check_id": "repo-watch", "feed": "fake", "advisory_id": adv, "component_id": comp, "severity": "critical",
             "title": adv, "kev": kev, "url": None, "rule": "critical-internet-facing",
             "first_seen": "2026-12-10T12:00:00Z", "due": "2026-12-11T12:00:00Z"}
     (tmp_path / "tracked.json").write_text(json.dumps(doc))
