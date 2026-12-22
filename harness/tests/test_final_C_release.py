@@ -305,11 +305,17 @@ def test_publish_attaches_ref_and_sbom_and_says_not_attested(tmp_path, mode, rea
     build = tmp_path / "rt" / "build" / "77"
     build.mkdir(parents=True)
     (build / "sbom.cdx.json").write_text('{"components":[1]}')
+    # 3.4.0 round 4 S5: the release tools' python writes the CHANGELOG part of the notes (releasecheck notes)
+    py = tmp_path / "rt" / "rvenv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text('#!/bin/bash\necho "rvenv python $*" >> "$SHIM_LOG"\necho "### Upgrading from (notes)"\n')
+    py.chmod(0o755)
     r, log = _bash(run, tmp_path, {"VERSION": V, "REF": REF, "ATTESTATION": mode, "REASON": reason})
     assert r.returncode == 0, r.stderr + log
     create = next(ln for ln in log.splitlines() if ln.startswith("gh release create"))
     assert f"harness-{V}.sbom.cdx.json" in create and f"harness-{V}.ref.txt" in create and "--verify-tag" in create
     assert (tmp_path / "rt" / f"harness-{V}.ref.txt").read_text().strip() == REF
+    assert f"-m harnesslib.releasecheck notes --version {V} --repo {REPO}" in log
     notes = (tmp_path / "notes.md").read_text()
     if mode == "unavailable":
         assert f"Not attested: {reason}" in notes

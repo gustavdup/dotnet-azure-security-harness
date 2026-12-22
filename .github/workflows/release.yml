@@ -304,6 +304,10 @@ jobs:
           else
             att="Not attested: $REASON"
           fi
-          { echo "Image: \`$REF\`"; echo; echo "$att"; } > "$RUNNER_TEMP/notes.md"
+          { echo "Image: \`$REF\`"; echo; echo "$att"; echo; } > "$RUNNER_TEMP/notes.md"
+          # The version's lead, "Breaking changes" and "Upgrading from" (CHANGELOG at the tag): a product
+          # repo's Dependabot bump pull request shows these notes (3.4.0 round 4 S5).
+          PYTHONPATH=harness/lib "$RUNNER_TEMP/rvenv/bin/python" -P -m harnesslib.releasecheck notes \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" >> "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --verify-tag --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
             -R "$GITHUB_REPOSITORY" "$RUNNER_TEMP/harness-$VERSION.sbom.cdx.json" "$RUNNER_TEMP/harness-$VERSION.ref.txt"

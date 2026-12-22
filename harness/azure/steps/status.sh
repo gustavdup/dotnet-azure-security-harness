@@ -229,6 +229,22 @@ doctor_github() {  # informational only, never a problem: where the full gate ru
   say "   this clone              core.hooksPath ${hp:-not set}$( [ "$hp" = .githooks ] && echo ' (the hook is on)')"
 }
 
+# 3.4.0 round 4 B1: the az extensions setup uses (not core CLI). setup.sh sets
+# AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt, so a missing one is installed on first use
+# (needs the network to the extension index); not a problem, but named so nobody meets it as a surprise.
+doctor_extension() {  # doctor_extension NAME WHAT: one row; a missing extension is not a problem (installed on first use)
+  local v
+  if v="$(az extension show -n "$1" --query version -o tsv 2>/dev/null </dev/null)" && [ -n "$v" ]; then
+    printf '   %-28s %s (%s)\n' "extension $1" "$v" "$2"
+  else
+    printf '   %-28s not installed: setup installs it on first use (%s), or now: az extension add -n %s\n' "extension $1" "$2" "$1"
+  fi
+}
+doctor_extensions() {
+  doctor_extension scheduled-query "alert rules, drift, status"
+  doctor_extension monitor-control-service "data collection rules: estate-vpn, teardown"
+}
+
 cmd_doctor() {
   [ -z "${1:-}" ] || die "doctor takes no argument"
   local problems=0 sub rg me roles p st
@@ -238,6 +254,7 @@ cmd_doctor() {
   status_tool python3 || problems=$((problems + 1))
   if command -v az >/dev/null 2>&1; then
     if az bicep version >/dev/null 2>&1; then say "   bicep    ok"; else say "   bicep    MISSING: az bicep install"; problems=$((problems + 1)); fi
+    doctor_extensions
   fi
   if command -v gh >/dev/null 2>&1; then
     if gh auth status >/dev/null 2>&1; then say "   gh       signed in"; else say "   gh       NOT signed in: gh auth login (as a repo admin)"; problems=$((problems + 1)); fi

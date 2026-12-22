@@ -1476,8 +1476,11 @@ semgrep excluding `harness/`) is decided the same way, never by files in the che
 the code comes as an image. For private use: in this repo, Settings, Actions, General, Access,
 allow access from repositories in the organisation (so callers can use the reusable workflows);
 in the harness package settings on GitHub Packages, Manage Actions access, add each product repo
-with Read (the callers grant `packages: read`). While this repo is public the package can be
-public and neither step is needed.
+with Read (the callers grant `packages: read`); and in the organisation settings, Code security,
+Dependabot, "Grant Dependabot access to private repositories": add this repo. The product repos'
+harness-bump pull requests come from their `github-actions` Dependabot job, which must read this
+repo's tags; Actions access and package access do not cover it, and without it no bump pull request
+arrives. While this repo is public the package can be public and none of these steps is needed.
 
 <a id="ghcr-housekeeping"></a>
 **Package roles and housekeeping.** In the harness package settings, Manage Actions access, give

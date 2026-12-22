@@ -549,7 +549,7 @@ its code.
 | `teams-run-failed` | core (`notify`) | The Teams Logic App failed to post; pages |
 | `escalation-run-failed` | core (`notify`) | The escalation Logic App failed; pages the backup group |
 | `w6-exploited-vulnerability` | github | A KEV row from GitHub (W-6): pages |
-| `repo-watch-missed` | github | A repo's `repo-watch` has no completed run in 10 hours (30 for a repo in `DAILY_WATCH_REPOS`) |
+| `repo-watch-missed` | github | A repo's `repo-watch` has no completed run in 10 hours (30 for the harness repo and a repo in `DAILY_WATCH_REPOS`) |
 | `repo-nightly-missed` | github | A repo's `repo-nightly` has no completed run in 26 hours |
 | `collector-missed` | github | A nightly collector (Dependabot pull requests, Actions runs) sent no marker for 26 hours |
 | `main-verdict-missing` | github | A gate run on a push to the default branch sent no result |
@@ -744,7 +744,7 @@ itself so a later run finds the same resources: never change them by hand.
 | `ESCALATION_WAIT_MINUTES` | Minutes before escalating | 15 | Team policy |
 | `PIPELINE_CALLER_IDS` | Deploy pipeline identities W-3 ignores | empty (every deploy pages) | Set before going live |
 | `GITHUB_REPO` | The repo the GitHub identity trusts | the repo `gh` sees | Always set |
-| `DAILY_WATCH_REPOS` | Repos whose watch runs once a day (longer missed-run window) | empty | For repos that run the watch daily |
+| `DAILY_WATCH_REPOS` | Other repos whose watch runs once a day (longer missed-run window); the harness repo is added by itself | empty | For product repos that run the watch daily |
 | `GITHUB_ENVIRONMENT` | The GitHub environment of the harness jobs | `harness-main` | Rarely |
 | `IDENTITY_NAME` | `id-<stem>-github` (recorded) | recorded | Never |
 | `DCR_NAME` | `dcr-<stem>-results` (recorded) | recorded | Never |
@@ -1420,7 +1420,9 @@ by people.
 Before the harness is handed to the team ([TO-CONFIGURE.md](TO-CONFIGURE.md) has each item):
 
 - [ ] Harness repo and product repos private; callers' access to the private harness repo and the
-  harness image and scanner packages granted
+  harness image and scanner packages granted; Dependabot access to the private harness repo granted
+  (organisation settings, "Grant Dependabot access to private repositories"), or no harness-bump pull
+  request arrives
 - [ ] `harness/config/release.yml` set to `attestation: unavailable` (with the reason) in the same pull
       request as the visibility change, if the plan has no GitHub Enterprise Cloud
 - [ ] Real owners in `.github/CODEOWNERS`, `owners.yml` and `rollout.yml`; two different people as code

@@ -43,6 +43,8 @@ import json, os, stat, sys
 a = sys.argv[1:]
 d = os.environ["STUB_DIR"]
 rec = {"tool": "az", "argv": a}
+# 3.4.0 round 4 B1: every az call must run with dynamic extension install and no question.
+rec["ext_install"] = os.environ.get("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "")
 for i, x in enumerate(a):
     if x == "-p" and i + 1 < len(a) and a[i + 1].startswith("@"):
         f = a[i + 1][1:]
@@ -178,6 +180,10 @@ if s.startswith("deployment group show") and q == "properties.provisioningState"
     if _name in os.environ["STUB_INSTALLED"].split(","):
         out("Succeeded")
     print("ERROR: (DeploymentNotFound) Deployment '%s' could not be found." % _name, file=sys.stderr); sys.exit(3)
+# 3.4.0 round 4 B1: STUB_EXT_PROMPT makes the full rule listing print az's install question first, as
+# az does on stdout when stdout is not a terminal and the extension is missing.
+if s.startswith("monitor scheduled-query list") and os.environ.get("STUB_EXT_PROMPT") and "[].name" not in q:
+    print("The command requires the extension scheduled-query. Do you want to install it now? The command will continue to run after the extension is installed. (Y/n): ")
 if s.startswith("monitor scheduled-query list") and (os.path.exists(_rules) or "STUB_RULES_GITHUB" in os.environ):
     rules = json.load(open(_rules)) if os.path.exists(_rules) else []
     out("\n".join(r["name"] for r in rules) if "[].name" in q else json.dumps(rules))
@@ -245,6 +251,11 @@ if a[:1] == ["api"]:
         for p in st["policies"]:
             print(p)
         sys.exit(0)
+    # 3.4.0 round 4 S1: a harness repo holds harness/VERSION (STUB_HARNESS_REPOS, comma separated)
+    if path.startswith("repos/") and path.endswith("/contents/harness/VERSION"):
+        if path[len("repos/"):-len("/contents/harness/VERSION")] in os.environ.get("STUB_HARNESS_REPOS", "").split(","):
+            print("{}"); sys.exit(0)
+        print("gh: Not Found (HTTP 404)", file=sys.stderr); sys.exit(1)
     print("gh: unexpected %s" % s, file=sys.stderr); sys.exit(1)
 sys.exit(0)
 '''

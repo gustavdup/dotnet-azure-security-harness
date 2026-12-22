@@ -17,6 +17,15 @@ out of it. A convenience, not a security control (W-4 is the control).
 KIND: rule (az monitor scheduled-query list -o json), dashboard ({name: az resource show of its
 dashboardDefinitions/default}), actiongroup (az monitor action-group list -o json). An action group's
 receivers are hashed and never printed. Standard library only; reads no setup.env.
+
+Input that is not JSON (az printed a question or a warning into the file) ends in one line on stderr and
+exit 2, never a traceback; drift.sh then refuses or warns with the cause (3.4.0 round 4 B1).
+
+Changing a canonical form (3.4.0 round 4 N3): the baseline in a record is the form made by the release
+that deployed it (the record keeps "version"). A release that changes a canon_* function must compare a
+record written by an older version in the old form (keep the old function and pick it by the record's
+version), or ship with "run once with --overwrite-drift" under "Upgrading from" in the CHANGELOG;
+otherwise every install reports drift at its first plan of upgrade.
 """
 from __future__ import annotations
 
@@ -236,6 +245,15 @@ to set them back. Action group receivers are never shown (setup.env holds them).
 
 
 def main(argv: list[str]) -> int:
+    try:
+        return _main(argv)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        print(f"drift.py: not JSON ({exc.msg if isinstance(exc, json.JSONDecodeError) else exc.reason}): "
+              "az printed something else (a question or a warning?) into the file", file=sys.stderr)
+        return 2
+
+
+def _main(argv: list[str]) -> int:
     mode = argv[1] if len(argv) > 1 else ""
     if mode == "canon":
         raw_text = open(argv[3], encoding="utf-8").read().strip()
