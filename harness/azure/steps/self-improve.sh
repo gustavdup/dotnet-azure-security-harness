@@ -18,6 +18,8 @@
 #   self-improve status    per repo: switch, provider, engine, start policy, roles (model, effort, honoured),
 #                          credentials present (names only), limits, startup smoke, harness channel.
 #   self-improve doctor    the same, plus the problems; exit 1 when a repo that is on (or enabled) has one.
+#                          --live: also one tiny call per role, with the credentials in the person's own shell.
+# The repos: --repo OWNER/REPO (repeatable), --all-repos (SI_REPOS and GITHUB_REPO), else SI_REPOS, else GITHUB_REPO.
 # A bare `self-improve` changes nothing and lists these.
 
 SI_TARGETS="settings on off status doctor"
@@ -26,9 +28,17 @@ si_load() {  # the answers, without the Azure placement (no subscription is need
   load_config "$CONFIG"
 }
 
+si_repo_list() {  # the repos as written (comma list): --repo, --all-repos, else SI_REPOS, else GITHUB_REPO
+  local r
+  if [ -n "${SI_REPO_ARG:-}" ]; then r="$SI_REPO_ARG"
+  elif [ "${SI_ALL_REPOS:-0}" = 1 ]; then r="$(get SI_REPOS)"; r="${r:+$r,}$(get GITHUB_REPO)"
+  else r="$(get SI_REPOS)"; r="${r:-$(get GITHUB_REPO)}"; fi
+  printf '%s' "$r" | sed 's/^,*//; s/,*$//'
+}
+
 si_repos() {  # the repos this command acts on, one per line
-  local r; r="$(get SI_REPOS)"; r="${r:-$(get GITHUB_REPO)}"
-  [ -n "$r" ] || die "no repo: set SI_REPOS (or GITHUB_REPO) in $CONFIG, or run harness/azure/setup.sh self-improve settings"
+  local r; r="$(si_repo_list)"
+  [ -n "$r" ] || die "no repo: set SI_REPOS (or GITHUB_REPO) in $CONFIG, give --repo OWNER/REPO, or run harness/azure/setup.sh self-improve settings"
   printf '%s\n' "$r" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | awk 'NF && !seen[tolower($0)]++'
 }
 
@@ -78,7 +88,7 @@ si_settings() {
 si_switch() {  # si_switch on|off
   local want="$1" r rc cur why plan="" d n=0 repos
   si_load
-  [ -f "$CONFIG" ] || [ -n "$(get SI_REPOS)$(get GITHUB_REPO)" ] || die "no answers: $CONFIG not found (run harness/azure/setup.sh self-improve settings first)"
+  [ -f "$CONFIG" ] || [ -n "$(si_repo_list)" ] || die "no answers: $CONFIG not found (run harness/azure/setup.sh self-improve settings first)"
   if [ "$want" = on ]; then si_lib_ok || die "python3 cannot load the harness library: pip install -r harness/requirements.txt (pyyaml)"; fi
   repos="$(si_repos)" || exit 1
   REFUSED=""
@@ -135,7 +145,7 @@ si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 w
     n=$((n + 1)); d="$RUNTMP/si-report-$n"
     si_collect "$r" "$d"
     say ""
-    rc=0; si_py report --dir "$d" --repo "$r" --wanted-channel "$(get HARNESS_CHANNEL)" || rc=$?
+    rc=0; si_py report --dir "$d" --repo "$r" --wanted-channel "$(get HARNESS_CHANNEL)" $( [ "${SI_LIVE:-0}" = 1 ] && echo --live) || rc=$?
     case "$rc" in 0) ;; 1) fail=1 ;; *) say "   (the report for $r could not be made)"; fail=1 ;; esac
   done
   [ "$mode" = doctor ] || return 0
@@ -146,7 +156,7 @@ si_report() {  # si_report status|doctor: one block per repo; doctor returns 1 w
 
 si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the variable only (never dies)
   local r rc v repos
-  repos="$(get SI_REPOS)"; repos="${repos:-$(get GITHUB_REPO)}"
+  repos="$(si_repo_list)"
   if [ -z "$repos" ] || ! command -v gh >/dev/null 2>&1; then
     say "   (no repo in setup.env, or gh missing: harness/azure/setup.sh self-improve status)"; return 0
   fi
@@ -162,6 +172,7 @@ si_switch_lines() {  # for setup.sh status and doctor: one line per repo, the va
 }
 
 cmd_self_improve() {  # cmd_self_improve settings|on|off|status|doctor
+  if [ "${SI_LIVE:-0}" = 1 ] && [ "${1:-}" != doctor ]; then echo "--live applies only to: self-improve doctor" >&2; exit 2; fi
   case "${1:-}" in
     settings) si_settings ;;
     on|off) si_switch "$1" ;;

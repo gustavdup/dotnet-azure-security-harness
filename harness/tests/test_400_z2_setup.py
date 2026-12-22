@@ -415,3 +415,60 @@ def test_no_repo_known_stops_before_anything(tmp_path):
         p = box.run(["self-improve", target])
         assert p.returncode != 0 and "no repo" in p.stderr, target
     assert [c for c in box.calls() if c["argv"][:2] == ["variable", "set"]] == []
+
+
+# ------------------------------------------------------------------------------------------- flags (INT-B)
+
+def test_repo_flag_acts_on_that_repo_only(tmp_path):
+    box = Box(tmp_path, {"SI_REPOS": f"{REPO},{REPO2}"}, {REPO: {"vars": {names.VAR_SWITCH: "on"}}, REPO2: {"vars": {names.VAR_SWITCH: "on"}}})
+    p = box.run(["self-improve", "off", "--repo", REPO2])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {r: v["vars"][names.VAR_SWITCH] for r, v in box.gh()["repos"].items()} == {REPO: "on", REPO2: "off"}
+    p = box.run(["self-improve", "status", "--repo", REPO, "--repo", REPO2])
+    assert p.returncode == 0 and REPO in p.stdout and REPO2 in p.stdout
+
+
+def test_all_repos_takes_si_repos_and_github_repo(tmp_path):
+    box = Box(tmp_path, {"SI_REPOS": REPO2}, {REPO: {}, REPO2: {}})
+    p = box.run(["self-improve", "off"])                       # default: SI_REPOS only
+    assert p.returncode == 0 and set(box.gh()["repos"][REPO]["vars"]) == set()
+    p = box.run(["self-improve", "off", "--all-repos"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert {r: v["vars"].get(names.VAR_SWITCH) for r, v in box.gh()["repos"].items()} == {REPO: "off", REPO2: "off"}
+
+
+@pytest.mark.parametrize("args,why", [
+    (["self-improve", "off", "--repo", "not a repo"], "--repo takes OWNER/REPO"),
+    (["self-improve", "off", "--repo", REPO, "--all-repos"], "give one of them"),
+    (["status", "--repo", REPO], "--repo applies only to: self-improve"),
+    (["status", "--live"], "--live applies only to: self-improve"),
+    (["self-improve", "status", "--live"], "--live applies only to: self-improve doctor"),
+])
+def test_flags_are_refused_where_they_do_not_apply(tmp_path, args, why):
+    box = Box(tmp_path, {}, {REPO: {}})
+    p = box.run(args)
+    assert p.returncode == 2 and why in p.stderr, p.stdout + p.stderr
+    assert [c for c in box.calls() if c["argv"][:2] == ["variable", "set"]] == []
+
+
+def test_doctor_live_runs_the_live_check_with_this_shells_credentials(tmp_path):
+    # No Copilot CLI and no token in this shell: the live check reports it and makes no call.
+    box = Box(tmp_path, {}, {REPO: {**GOOD, "vars": {names.VAR_SWITCH: "on"}}})
+    p = box.run(["self-improve", "doctor", "--live"])
+    assert "live check: one call per role" in p.stdout and "no credential" in p.stdout, p.stdout + p.stderr
+    no_azure(box)
+
+
+def test_self_improve_needs_no_azure_sign_in(tmp_path):
+    box = Box(tmp_path, {}, {REPO: {"vars": {names.VAR_SWITCH: "on"}}})
+    p = box.run(["self-improve", "off"], env={"STUB_AZ_SIGNED_IN": "0"})
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert box.gh()["repos"][REPO]["vars"][names.VAR_SWITCH] == "off"
+    p = box.run(["plan", "self-improve-foundry"], env={"STUB_AZ_SIGNED_IN": "0"})
+    assert p.returncode != 0 and "az login" in (p.stdout + p.stderr)    # its what-if needs Azure
+
+
+def test_usage_lists_the_self_improve_commands_and_flags():
+    head = (AZURE / "setup.sh").read_text().split("set -euo pipefail")[0]
+    for s in ("self-improve settings|on|off|status|doctor", "self-improve-foundry", "--repo OWNER/REPO", "--all-repos", "--live"):
+        assert s in head, s
