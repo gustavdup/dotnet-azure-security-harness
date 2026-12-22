@@ -386,14 +386,14 @@ def test_nightly_flaky_history_is_read_only():
 
 def test_est10_runs_in_its_own_job_and_is_taken_by_digest():
     jobs = _nightly()
-    smoke = jobs["smoke"]
-    assert "smoke" in jobs["estate"]["needs"]
+    smoke = jobs["startup-smoke"]
+    assert "startup-smoke" in jobs["estate"]["needs"]
     assert smoke["permissions"] == {"contents": "read", "packages": "read"}
     assert "environment" not in smoke and "secrets" not in str(smoke)
     run = next(s for s in smoke["steps"] if "--check EST-10" in str(s.get("run", "")))
     assert run["shell"] == SEALED_SHELL
-    take = next(s for s in jobs["estate"]["steps"] if "taken only when it matches the smoke job" in s.get("name", ""))
-    assert take["env"]["DIGEST"] == "${{ needs.smoke.outputs.results-digest }}"
+    take = next(s for s in jobs["estate"]["steps"] if "taken only when it matches the startup-smoke job" in s.get("name", ""))
+    assert take["env"]["DIGEST"] == "${{ needs.startup-smoke.outputs.results-digest }}"
     assert 'elif [ "$WIRED" = "true" ]' in take["run"]    # a missing planned result is not reported
 
 
