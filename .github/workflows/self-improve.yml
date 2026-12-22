@@ -1059,7 +1059,14 @@ jobs:
         run: |
           p="$RUNNER_TEMP/patch"
           if [ -f "$p/change.patch" ] && [ -s "$p/parent" ]; then
-            echo "sha=$(head -c 40 "$p/parent")" >> "$GITHUB_OUTPUT"
+            # Written by the AI job, so checked here (SI-15): exactly one commit id, nothing else.
+            sha=$(head -c 100 "$p/parent")
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error title=self-improve::the parent commit in the patch artifact is not a commit id: the task is handed over"
+              { echo "handover=yes"; echo "handover_reason=patch_refused"; } >> "$GITHUB_OUTPUT"
+            fi
           elif [ -s "$p/change.patch.json" ]; then
             echo "handover=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -1164,10 +1171,11 @@ jobs:
         env:
           GH_API_TOKEN: ${{ steps.app.outputs.token || steps.app-central.outputs.token }}
           N: ${{ matrix.issue }}
+          WHY: ${{ steps.has.outputs.handover_reason }}
         run: |
           set +e
           python -m harnesslib self-improve push --issue "$N" --patch "$RUNNER_TEMP/patch/change.patch" \
-            --workdir "$RUNNER_TEMP" --rows "$HARNESS_SI_ROWS"
+            --workdir "$RUNNER_TEMP" --rows "$HARNESS_SI_ROWS" ${WHY:+--handover "$WHY"}
           rc=$?
           # 1 = handed over (the task stopped with the reason): the decision, not a failure.
           case "$rc" in 0|1) exit 0 ;; *) exit "$rc" ;; esac

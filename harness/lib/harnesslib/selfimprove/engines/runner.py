@@ -705,6 +705,9 @@ def add_args(command: str, parser) -> None:
         parser.add_argument("--meta", default="", help="the patch's facts file (default: PATCH.json)")
         parser.add_argument("--branch", default="", help="the task branch (default: from the issue)")
         parser.add_argument("--dependabot-pr", type=int, default=0, help="dependency fix: the Dependabot pull request")
+        parser.add_argument("--handover", default="", choices=["", "patch_refused"],
+                            help="hand the task over with this stop reason and push nothing (the workflow found "
+                                 "the AI job's artifact unusable, e.g. a parent that is not a commit id)")
         parser.add_argument("--rows", default=os.environ.get("HARNESS_SI_ROWS", ""), help="append audit rows (JSON lines)")
 
 
@@ -881,6 +884,8 @@ def cmd_push(a) -> int:
         def check():
             config.require_live(inner, repo, os.environ, settings)   # unreadable: exit 2 (FX-R1a, SI-2)
         client = ghmod.GuardedGitHub(inner, check)
+        if getattr(a, "handover", ""):
+            meta = dict(meta, refused=a.handover, failed="")
         if any(meta.get(k) for k in HANDOVER_KEYS):
             return _handover(client, settings, repo, int(a.issue), meta, rows)
         out = run_push(client, settings, repo, int(a.issue), a.patch, a.workdir, harness_repo=paths.is_central(),

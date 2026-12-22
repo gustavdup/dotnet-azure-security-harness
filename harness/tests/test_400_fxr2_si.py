@@ -577,3 +577,40 @@ def test_si20_approve_runs_refuses_when_not_every_changed_file_was_read(tmp_path
     monkeypatch.setattr(botpr, "judge", lambda *a, **k: botpr.Verdict(True))
     with pytest.raises(EngineError, match="changed files could be read"):
         CA.approve(g, g, REPO, pr["number"], "e" * 40, tmp_path, s, False)
+
+
+# ---------------------------------------------------------------- SI-15: the parent commit from the AI job's artifact
+
+@pytest.mark.parametrize("parent,want", [
+    ("a" * 40, ["sha=" + "a" * 40]),
+    ("a" * 40 + "\nhandover=no", ["handover=yes", "handover_reason=patch_refused"]),
+    ("main", ["handover=yes", "handover_reason=patch_refused"]),
+])
+def test_si15_the_push_job_takes_only_a_commit_id_as_parent(tmp_path, parent, want):
+    import subprocess
+    wf = yaml.safe_load((ROOT / ".github/workflows/self-improve.yml").read_text())
+    step = next(s for j in wf["jobs"].values() for s in j.get("steps") or [] if s.get("id") == "has")
+    (tmp_path / "patch").mkdir()
+    (tmp_path / "patch" / "change.patch").write_text("diff\n")
+    (tmp_path / "patch" / "parent").write_text(parent)
+    out = tmp_path / "out"
+    p = subprocess.run(["bash", "-c", step["run"]], env={"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(out),
+                                                       "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert out.read_text().splitlines() == want
+    handover = next(s for j in wf["jobs"].values() for s in j.get("steps") or []
+                    if s.get("if") == "steps.has.outputs.handover == 'yes'")
+    assert '--handover "$WHY"' in handover["run"] and handover["env"]["WHY"] == "${{ steps.has.outputs.handover_reason }}"
+
+
+def test_si15_push_hands_over_when_asked(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(runner, "_handover", lambda client, settings, repo, n, meta, rows: seen.update(meta=meta) or 1)
+    monkeypatch.setattr(runner, "_settings", lambda: _settings())
+    monkeypatch.setattr(runner, "run_push", lambda *a, **k: pytest.fail("pushed"))
+    import argparse
+    from harnesslib.selfimprove import gh as G
+    monkeypatch.setattr(G, "client", lambda *a, **k: object())
+    a = argparse.Namespace(issue=4, patch="/nonexistent/change.patch", workdir="/tmp", task="", meta="", rows="",
+                           branch="", dependabot_pr=0, handover="patch_refused")
+    assert runner.cmd_push(a) == 1 and seen["meta"]["refused"] == "patch_refused"
