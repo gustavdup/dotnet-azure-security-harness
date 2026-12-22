@@ -1,0 +1,20 @@
+# 4.0.0 FX1: HX-SELFIMPROVE in the nightly while self-improvement is off (fx1_si_off.py), and
+# HX-COVERAGE reading the harness workflows from the image (fx1_coverage_image.py).
+suites:
+  si-off-watch:
+    script: fx1_si_off.py
+    scenarios:
+      - si-off-agent-pr-opened
+      - si-off-agent-push
+      - si-off-label-by-harness
+      - si-off-task-issue-opened
+      - si-off-task-worked
+      - si-off-quiet-control
+      - si-off-person-label-control
+      - si-off-work-before-switch-off-control
+  coverage-image:
+    script: fx1_coverage_image.py
+    scenarios:
+      - cov-image-go-found
+      - cov-image-harness-unreadable
+      - cov-image-control
