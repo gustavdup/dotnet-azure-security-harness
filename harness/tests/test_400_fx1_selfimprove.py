@@ -209,3 +209,70 @@ def test_the_nightly_runs_it_every_night_with_issues_read():
     assert s["env"]["GH_API_TOKEN"] == "${{ github.token }}"
     names_ = [x.get("name", "") for x in est["steps"]]
     assert names_.index(s["name"]) < names_.index("Aggregate")
+
+
+# ------------------------------------------------------------------ a repo that never set anything up
+
+
+def test_a_repo_with_no_settings_and_no_switch_is_off_not_an_error(monkeypatch, tmp_path):
+    w = W.World()
+    del w.r["variables"][names.VAR_SWITCH]          # never set: GitHub answers 404
+    w.fake.path = tmp_path / "state.json"
+    monkeypatch.chdir(tmp_path)                       # no .harness/ at all: no settings, no ignores file
+    for k, v in {"HARNESS_SI_FAKEGH": str(w.fake.path), "GITHUB_REPOSITORY": W.REPO,
+                 "HARNESS_RESULTS_DIR": str(tmp_path / "results"), "HARNESS_FINDINGS_DIR": str(tmp_path / "findings")}.items():
+        monkeypatch.setenv(k, v)
+    for k in ("GITHUB_ACTIONS", names.VAR_SWITCH, "HARNESS_SETTINGS_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    w.tmp = tmp_path
+    rc, r, found = run(w)
+    assert rc == 0 and r.status == "NOT_RUN" and r.reason == health.OFF_REASON and not found
+
+
+# ------------------------------------------------------------------ a team's own agent work is not the harness's
+
+
+def _team_copilot_pr(w, body: str) -> int:
+    pr = w.as_("Copilot").request("POST", f"/repos/{W.REPO}/pulls", {
+        "title": "Add a feature", "head": "copilot/add-a-feature", "base": "main", "draft": True, "body": body})
+    return int(pr["number"])
+
+
+def test_a_teams_own_copilot_pull_request_is_not_activity_while_off(world):
+    switch_off(world, hours_ago=5)
+    world.r["variables"][names.VAR_AGENT_LOGINS] = "Copilot"
+    i = world.as_("lead").request("POST", f"/repos/{W.REPO}/issues", {"title": "A feature", "body": "please"})
+    _team_copilot_pr(world, f"Fixes #{i['number']}")
+    rc, r, _ = run(world)
+    assert rc == 0 and r.reason == health.OFF_REASON
+
+
+def test_a_copilot_pull_request_for_a_harness_task_is_activity_while_off(world):
+    n = world.task_issue()
+    later(world, 30)
+    switch_off(world, hours_ago=5)
+    pr = _team_copilot_pr(world, f"Working on #{n}")    # a session assigned before the switch went off
+    rc, r, _ = run(world)
+    assert rc == 1 and r.reason == "activity_while_off" and f"agent pull request #{pr} opened" in r.detail
+
+
+def test_a_teams_copilot_pull_request_merged_by_a_bot_is_not_a_merge_by_the_harness(world):
+    i = world.as_("lead").request("POST", f"/repos/{W.REPO}/issues", {"title": "A feature", "body": "please"})
+    pr = _team_copilot_pr(world, f"Fixes #{i['number']}")
+    world.r["pulls"][str(pr)].update(merged=True, merged_by={"login": "merge-queue[bot]", "type": "Bot"})
+    world.r["issues"][str(pr)]["state"] = "closed"
+    later(world, 72)
+    switch_off(world, hours_ago=48)
+    rc, r, _ = run(world)
+    assert rc == 0 and r.reason == health.OFF_REASON
+
+
+def test_an_unreadable_switch_variable_watches_the_full_window():
+    from datetime import datetime, timedelta, timezone
+    from harnesslib.selfimprove import gh as ghmod
+
+    class Refuses:
+        def request(self, *a, **k):
+            raise ghmod.GitHubError(403, "Resource not accessible by integration", "/x")
+    now = datetime(2026, 12, 22, 1, 0, tzinfo=timezone.utc)
+    assert health.watch_since(Refuses(), W.REPO, now) == now - timedelta(hours=health.ACTIVITY_WINDOW_HOURS + 2)

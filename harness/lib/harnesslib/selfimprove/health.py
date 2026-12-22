@@ -324,18 +324,33 @@ def watch_since(client, repo: str, now):
     since = now - timedelta(hours=ACTIVITY_WINDOW_HOURS + 2)
     try:
         v = client.request("GET", f"/repos/{repo}/actions/variables/{names.VAR_SWITCH}") or {}
-    except ghmod.GitHubError as exc:
-        if exc.status == 404:
-            return since          # never set: off all along
-        raise
+    except ghmod.GitHubError:
+        return since              # never set (off all along), or unreadable: the full window
     changed = ghfacts.parse_time(v.get("updated_at") or v.get("created_at"))
     return max(since, changed) if changed and changed <= now else since
 
 
-def _agent_pr(pr: dict, item: dict, writers, agents) -> bool:
+_ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
+
+
+def harness_pr(client, repo: str, pr: dict, item: dict, writers) -> bool:
+    """A pull request tied to the harness's self-improvement work: the agent pull request mark
+    (ghfacts.pr_issue_number), a harness-si/ branch, the harness-si label, a harness writer as author,
+    or a body that names a harness task issue (a cloud agent session started before the switch went
+    off, before its body carries the mark). A team's own Copilot or bot pull request is not one."""
     login = str((item.get("user") or pr.get("user") or {}).get("login", ""))
-    return (str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES)
-            or ghfacts.pr_issue_number(pr) is not None or login in writers or login.lower() in agents)
+    if (ghfacts.pr_issue_number(pr) is not None or login in writers
+            or str((pr.get("head") or {}).get("ref", "")).startswith(names.BRANCH_PREFIX)
+            or names.LABEL_TASK in ghfacts.labels_of(item) or names.LABEL_TASK in ghfacts.labels_of(pr)):
+        return True
+    for ref in list(dict.fromkeys(_ISSUE_REF.findall(str(pr.get("body") or item.get("body") or ""))))[:5]:
+        try:
+            issue = client.request("GET", f"/repos/{repo}/issues/{ref}") or {}
+        except ghmod.GitHubError:
+            continue
+        if ghfacts.is_task_issue(issue, writers):
+            return True
+    return False
 
 
 def activity_while_off(client, repo: str, env: dict, since, agents: set | None = None) -> list:
@@ -351,7 +366,7 @@ def activity_while_off(client, repo: str, env: dict, since, agents: set | None =
         created = ghfacts.parse_time(item.get("created_at"))
         if "pull_request" in item:
             pr = client.request("GET", f"/repos/{repo}/pulls/{n}") or {}
-            if _agent_pr(pr, item, writers, agents):
+            if harness_pr(client, repo, pr, item, writers):
                 if created and created >= since:
                     out.append((f"pull request #{n}", f"agent pull request #{n} opened at {ghfacts.iso(created)}"))
                 else:
@@ -384,6 +399,8 @@ def misuse(client, repo: str, env: dict, now, switch_on: bool) -> list:
     for pr in client.paginate(f"/repos/{repo}/pulls", {"state": "closed"}, max_pages=2):
         if not str((pr.get("head") or {}).get("ref", "")).startswith(names.RESERVED_BRANCH_PREFIXES):
             continue
+        if not harness_pr(client, repo, pr, pr, writers):
+            continue                 # a team's own Copilot pull request, not the harness's
         full = client.request("GET", f"/repos/{repo}/pulls/{pr['number']}")
         by = full.get("merged_by") or {}
         login = str(by.get("login", "")) if isinstance(by, dict) else str(by)

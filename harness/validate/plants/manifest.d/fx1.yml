@@ -12,6 +12,9 @@ suites:
       - si-off-quiet-control
       - si-off-person-label-control
       - si-off-work-before-switch-off-control
+      - si-off-copilot-pr-for-a-task
+      - si-off-team-copilot-control
+      - si-off-never-set-up-control
   coverage-image:
     script: fx1_coverage_image.py
     scenarios:

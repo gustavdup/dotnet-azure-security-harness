@@ -29,12 +29,14 @@ def row(name, status, why):
     print(f"{name}\t{status}\t{why[:200]}")
 
 
-def world(name):
+def world(name, settings=True):
     w = W.World()
     d = BASE / name
-    (d / ".harness").mkdir(parents=True)
-    (d / ".harness" / "self-improve.yml").write_text(
-        "enabled: true\nprovider: fake\ndata: {approved_by: lead, approved_on: '2026-12-01'}\n")
+    d.mkdir(parents=True)
+    if settings:
+        (d / ".harness").mkdir()
+        (d / ".harness" / "self-improve.yml").write_text(
+            "enabled: true\nprovider: fake\ndata: {approved_by: lead, approved_on: '2026-12-01'}\n")
     w.fake.path, w.dir = d / "state.json", d
     return w
 
@@ -125,3 +127,26 @@ w.agent_pr(n)
 w.fake.tick(3600)
 off(w, 0.5)
 control("si-off-work-before-switch-off-control", w, "work finished before the switch went off")
+
+# A Copilot session for a harness task, assigned before the switch went off, opens its PR while off.
+w = world("copilot-task")
+n = w.task_issue()
+w.fake.tick(30 * 3600)
+off(w, 5)
+w.as_("Copilot").request("POST", f"/repos/{W.REPO}/pulls", {"title": "Fix", "head": "copilot/fix", "base": "main",
+                                                           "body": f"Working on #{n}"})
+plant("si-off-copilot-pr-for-a-task", w, "Copilot pull request for a harness task issue while off")
+
+# Control: the team's own Copilot pull request for an ordinary issue is not the harness's work.
+w = world("copilot-team")
+off(w, 5)
+w.r["variables"][names.VAR_AGENT_LOGINS] = "Copilot"
+i = w.as_("lead").request("POST", f"/repos/{W.REPO}/issues", {"title": "A feature", "body": "please"})
+w.as_("Copilot").request("POST", f"/repos/{W.REPO}/pulls", {"title": "Feature", "head": "copilot/feature", "base": "main",
+                                                           "body": f"Fixes #{i['number']}"})
+control("si-off-team-copilot-control", w, "a team's own Copilot pull request")
+
+# Control: a repo that never set self-improvement up (no settings file, no switch variable).
+w = world("never", settings=False)
+del w.r["variables"][names.VAR_SWITCH]
+control("si-off-never-set-up-control", w, "no settings, no switch variable")
