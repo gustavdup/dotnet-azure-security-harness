@@ -190,7 +190,7 @@ them with yours.
    release's `SOURCE` file, or the clone's `origin` remote, or `--source OWNER/REPO` (so a renamed
    harness or another organisation's copy needs no edit). `--self-improve` also copies
    `self-improve.yml`. For a beta release it also writes `harness_channel: beta` to
-   `.harness/updates.yml`. It commits nothing: review and commit the files. It ends with the
+   `.harness/updates.yml` when that file exists (on a first install it does not yet: see step 3). It commits nothing: review and commit the files. It ends with the
    `repo-baseline init` command of 1.3 (allowed actions).
    Each `uses:` line now reads `<owner>/<harness repo>/.github/workflows/<name>.yml@<40-char sha> # v4.0.0-beta.1`,
    for example `OWNER/dotnet-azure-security-harness/.github/workflows/pr-gate.yml@<sha> # v4.0.0-beta.1`.
@@ -215,7 +215,9 @@ them with yours.
    cp "$T/dependabot/dependabot.yml" APP/.github/dependabot.yml
    ```
    Do not copy `harness/config/checks.yml` or `fix-hints.yml`: they come with the release, and a
-   copy in `.harness/` is ignored.
+   copy in `.harness/` is ignored. Installing a beta (a release `vX.Y.Z-beta.N`, such as the one in
+   these examples): set `harness_channel: beta` in `.harness/updates.yml` now, or WF-01, WF-02 and
+   HX-VERSIONS refuse the beta pin. A final release keeps the template's `stable`.
 4. Edit `.harness/app.yml`. (On a pull request the gate reads these scope keys from the base commit,
    so a first install reads the pull request's own file, but a later change applies from the next
    pull request; see `harness/README.md`, "What the gate scans comes from the base commit".) If the solution, `global.json` and `infra/` are at the repo root, the

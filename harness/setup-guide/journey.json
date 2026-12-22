@@ -121,6 +121,9 @@
      "cmd": "cp -R \"$T/settings\" APP/.harness\ncp \"$T/dependabot/dependabot.yml\" APP/.github/dependabot.yml"
     },
     {
+     "text": "Installing a beta (vX.Y.Z-beta.N, as in these examples): set `harness_channel: beta` in `.harness/updates.yml` now, or WF-01, WF-02 and HX-VERSIONS refuse the beta pin. A final release keeps `stable`."
+    },
+    {
      "text": "Fill in `.harness/app.yml` (solution folder, `infra_dir`, security test projects) and `.harness/stack-manifest.yml` (what the advisory watch follows); details in [Setup guide: Copy the callers and settings in](#setup-11-copy-the-callers-and-settings-in). Commit on the branch; do not open the pull request yet."
     }
    ],

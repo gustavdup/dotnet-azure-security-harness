@@ -93,7 +93,7 @@ def test_this_version_is_a_beta_with_its_changelog_heading():
     assert "### Breaking changes" in notes and "### Upgrading from 3.4.x" in notes
 
 
-def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path):
+def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path, capsys):
     root, x = _tree(tmp_path)
     api = _Api(x)
     # Step 1, preflight on main: version, on main, reviewed with "Final verdict", no tag, no image.
@@ -113,3 +113,8 @@ def test_the_release_flow_takes_this_beta_from_main_end_to_end(tmp_path):
     assert ref == api.ref
     got = {r.check: r.outcome for r in rows}
     assert got["version"] == got["pins"] == got["on main"] == got["reviewed"] == "PASS"
+    # The build job's config step and the publish step's notes, from the tag.
+    assert R.main(["config", "--git", str(root)]) == 0
+    assert R.main(["notes", "--git", str(root), "--version", VERSION, "--repo", REPO]) == 0
+    out = capsys.readouterr().out
+    assert "attestation=" in out and "### Upgrading from 3.4.x" in out

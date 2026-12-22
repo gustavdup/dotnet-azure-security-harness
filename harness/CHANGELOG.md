@@ -133,6 +133,13 @@ stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
   with `issue`) now quotes that issue's title and body as evidence, capped and sanitised like the
   dispatch text; an issue that cannot be read, or has no title or body, is refused with a reason and
   no task is opened (SI-10).
+- **Beta prep (REL).** The self-improvement workflow's `si-health` job is a preview only (log
+  only, never red): it runs without credentials and without the nightly's aggregation, and
+  HX-SELFIMPROVE is judged by the repo nightly. The harness repo has its own generated `AGENTS.md`
+  and agent block in `CLAUDE.md`. The SBOM names its tool `security-harness` (no code names the
+  harness repo, 3.4.1). USING has a new section "One harness per organisation" (each organisation
+  owns its own harness repo, made with "Use this template" or an import, and takes updates by
+  merging a release tag), with a README pointer.
 - **Agent pull requests always run the full gate**, draft or not (author type Bot, or a login in
   `HARNESS_FULL_DRAFT_AUTHORS` or `HARNESS_AGENT_LOGINS`).
 - **Release review fixes (FX-R1a).** The self-improvement caller passes the five `HARNESS_SI_*`
@@ -212,7 +219,10 @@ stable pin. It carries 3.4.1 and 3.4.2 (the repo rename and its fixes) too.
 ### Upgrading from 3.4.x
 
 From 3.4.0, do the 3.4.1 steps first (the harness repo rename: callers, allowlist, Azure
-credentials, images). Then do these steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
+credentials, images), and the 3.4.2 step (`day:` back on a weekly app entry, if you removed it).
+The caller part of the rename can be done by step 5 below: add
+`--replace-source OWNER/dotnet-security-harness` (the old name) to `install-callers`. Then do these
+steps in this order. "OWNER/REPO" is a product repo; "OWNER/HARNESS" is the harness repo.
 Self-improvement stays off throughout: switching it on is a separate step (TO-CONFIGURE).
 
 **The harness repo**
