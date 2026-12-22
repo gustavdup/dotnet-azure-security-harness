@@ -12,3 +12,16 @@ test_globs:
 security_test_projects:
   - "*.SecurityTests"
 anonymous_allowlist_file: ""
+
+# PR-10 and EST-10 (the app starts): the fixture's web host, started by the smoke test project made from
+# harness/templates/tests/StartupSmokeTests. Fixture.Web needs no database and no settings.
+startup_smoke:
+  run_on: dependency-and-agent
+  also_when_changed: true
+  hosts:
+    - project: src/Fixture.Web/Fixture.Web.csproj
+      mode: test-project
+      health_path: /health
+      timeout_seconds: 120
+      database: none
+      env: { ASPNETCORE_ENVIRONMENT: HarnessSmoke }

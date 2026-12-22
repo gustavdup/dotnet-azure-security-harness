@@ -389,11 +389,13 @@ def test_engine_registry_and_stubs():
     req = engines.EngineRequest(repo="acme/app", issue_number=1, category="missing-test",
                                 spec=model.RoleSpec("code", "fake", engine="runner"), instructions="x",
                                 branch=names.task_branch(1), base_ref="main")
-    for name in model.ENGINES:
+    for name in set(model.ENGINES) - {"runner"}:       # runner: built by A2 (test_400_a2_runner.py)
         e = engines.get(name)
         # Not built: NotImplementedError. Built (A3 cloud-agent): refuses a code role that is not provider copilot.
         with pytest.raises((NotImplementedError, engines.EngineError)):
             e.start(None, req)
+    with pytest.raises(engines.EngineError):           # no checkout, provider or settings: never a silent pass
+        engines.get("runner").start(None, req)
     with pytest.raises(engines.EngineError):
         engines.get("other")
 
@@ -466,8 +468,6 @@ def test_off_is_the_only_silent_success_and_stubs_exit_4(tmp_path):
     assert p.returncode != 0    # C1 built triage: a missing signals file is "could not run" (2), never a pass
     p = _run(["self-improve", "detect", "--out", str(tmp_path / "s.json")], {names.VAR_SWITCH: "on"}, cwd=repo)
     assert p.returncode == cli.EXIT_NOT_BUILT and json.loads((tmp_path / "s.json").read_text())["not_run"]
-    p = _run(["js-audit"], cwd=repo)
-    assert p.returncode == cli.EXIT_NOT_BUILT
     p = _run(["self-improve", "status"], cwd=repo)   # exempt from the switch (built by C1)
     assert p.returncode == 0 and "OFF (variable_not_on)" in p.stdout
 
@@ -545,7 +545,9 @@ def test_not_selected_is_never_a_pass(tmp_path):
 def test_app_keys_default_and_are_read_from_the_base_commit(tmp_path):
     a = appcfg.load(ROOT)
     assert a.startup_smoke.run_on == "dependency-and-agent" and a.startup_smoke.also_when_changed
-    assert a.startup_smoke.hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    assert appcfg.StartupSmoke().hosts == () and a.critical_paths == () and a.coverage.min_files == 3
+    # N2 wired the fixture's web host (PR-10 and EST-10) in the harness repo's own app.yml.
+    assert [h.project for h in a.startup_smoke.hosts] == ["fixture-app/src/Fixture.Web/Fixture.Web.csproj"]
     assert {"startup_smoke", "critical_paths", "coverage"} <= set(appcfg.SCOPE_KEYS)
     head = {"startup_smoke": {"run_on": "off"}}
     assert appcfg.with_base_scope(head, {"startup_smoke": {"run_on": "all"}})["startup_smoke"] == {"run_on": "all"}
@@ -650,8 +652,10 @@ def test_foundation_plants_block():
 def test_pending_guide_files_exist_and_are_the_new_settings():
     sys.path.insert(0, str(HARNESS / "setup-guide"))
     import inventory
-    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE}
+    # D2 added the flaky-test quarantine template (flaky.QUARANTINE_FILE), N3 the central licence policy
+    # (harness/config/licences.yml, PR-11); Q1 writes their guide entries.
+    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE, "flaky-tests.yml", "licences.yml"}
     for f in inventory.PENDING_GUIDE:
-        assert (HARNESS / "templates" / "settings" / f).is_file()
+        assert (HARNESS / "templates" / "settings" / f).is_file() or (HARNESS / "config" / f).is_file()
     assert not {it["id"] for it in inventory.checks() if it["kind"] == "check"} & NEW_IDS
 

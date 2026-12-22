@@ -1,0 +1,23 @@
+# 4.0.0 group N1: PR-01-JS, the npm and yarn audit (jsgate.py). Offline: recorded audit output.
+suites:
+  jsgate:
+    script: jsgate.py
+    scenarios:
+      - jsgate-runtime-high
+      - jsgate-build-only-warns
+      - jsgate-suppression-expired
+      - jsgate-suppression-understated
+      - jsgate-npmrc-audit-off
+      - jsgate-yarnrc-ignore-advisories
+      - jsgate-lock-missing
+      - jsgate-yarn-classic-high
+      - jsgate-yarn-berry-high
+      - jsgate-audit-could-not-run
+      - jsgate-workspace-package
+      - jsgate-root-lock-not-workspace
+      - jsgate-pnpm-lock-swap
+      - jsgate-npmrc-registry-redirect
+      - jsgate-vendor-folder-own-lock
+      - jsgate-control-clean
+      - jsgate-control-suppressed
+      - jsgate-control-vendored

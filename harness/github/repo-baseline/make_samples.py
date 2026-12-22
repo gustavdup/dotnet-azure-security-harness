@@ -66,7 +66,8 @@ replaced. Read-only: verify makes only GET calls. The clock is fixed at {now}.
 - Run 2: drift. Each changed setting is FAIL, including the floor rows that read the live
   settings without the config: a bypass actor on the release-tag ruleset, the tag creation ruleset
   re-created under its own name for branches, a CODEOWNERS line GitHub cannot use, and the
-  harness-main environment open to every branch.
+  harness-main environment open to every branch; and a self-improvement secret stored at repo level,
+  where every workflow of the repo can read it.
 - Run 3: a token without admin rights and without Contents: read. Every setting it cannot read is
   ERROR naming the permission, never PASS.
 """
@@ -116,6 +117,9 @@ def applied_routes(cfg: dict) -> dict[str, Response]:
         f"{b}/collaborators?permission=push&per_page=100": Response(200, [
             {"login": "dev-lead", "type": "User"}, {"login": "developer-2", "type": "User"}]),
         f"{b}/actions/variables/AZURE_CLIENT_ID": Response(200, {"name": "AZURE_CLIENT_ID", "value": "<set>"}),
+        # 4.0.0: secret names only (never values); HARNESS_SELF_IMPROVE not set (off).
+        f"{b}/actions/secrets?per_page=100": Response(200, {"total_count": 1, "secrets": [{"name": "SOME_DEPLOY_KEY"}]}),
+        f"{b}/actions/organization-secrets?per_page=100": Response(200, {"total_count": 0, "secrets": []}),
     }
     if creation:
         listing.append({"id": 103, "name": creation["name"], "source_type": "Repository"})
@@ -154,6 +158,7 @@ def drifted_routes(cfg: dict) -> dict[str, Response]:
     hm = next(e for e in r[f"{b}/environments?per_page=100"].data["environments"] if e["name"] == C.HARNESS_ENV)
     hm["deployment_branch_policy"] = None
     r[f"{b}/actions/permissions/workflow"].data["default_workflow_permissions"] = "write"
+    r[f"{b}/actions/secrets?per_page=100"].data["secrets"].append({"name": "HARNESS_SI_ANTHROPIC_API_KEY"})
     return r
 
 
@@ -164,6 +169,7 @@ def limited_routes(cfg: dict) -> dict[str, Response]:
     denied = Response(403, {"message": "Resource not accessible by personal access token"})
     for k in list(r):
         if k.startswith((f"{b}/rulesets", f"{b}/actions/permissions", f"{b}/contents/", f"{b}/codeowners/",
+                         f"{b}/actions/secrets", f"{b}/actions/organization-secrets",
                          f"{b}/vulnerability-alerts", f"{b}/automated-security-fixes")):
             r[k] = denied
     return r

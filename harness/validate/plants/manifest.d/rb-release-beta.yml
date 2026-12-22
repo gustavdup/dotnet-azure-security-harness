@@ -1,0 +1,20 @@
+# 4.0.0 group RB: beta releases (release family; rb_release_beta.py).
+suites:
+  release-beta:
+    script: rb_release_beta.py
+    scenarios:
+      - 'control: beta from a gate branch with Branch verdict, preflight'
+      - beta-from-branch-outside-gate-branches
+      - beta-gate-branch-full-gate-failed
+      - beta-gate-branch-light-check-only
+      - stable-release-from-gate-branch
+      - release-prerelease-label-not-beta
+      - beta-github-release-not-prerelease
+      - beta-image-moving-tag
+      - stable-repo-pins-a-beta (WF-02)
+      - stable-repo-pins-a-beta (HX-VERSIONS)
+      - 'control: stable repo not behind because a beta exists'
+      - beta-repo-stays-on-beta-after-final
+      - leave-beta-moves-back-to-older-stable
+      - 'control: opt in to beta pins the newest beta once'
+      - dependabot-ignore-holds-back-final

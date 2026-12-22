@@ -10,7 +10,8 @@ replaced. Read-only: verify makes only GET calls. The clock is fixed at 2026-12-
 - Run 2: drift. Each changed setting is FAIL, including the floor rows that read the live
   settings without the config: a bypass actor on the release-tag ruleset, the tag creation ruleset
   re-created under its own name for branches, a CODEOWNERS line GitHub cannot use, and the
-  harness-main environment open to every branch.
+  harness-main environment open to every branch; and a self-improvement secret stored at repo level,
+  where every workflow of the repo can read it.
 - Run 3: a token without admin rights and without Contents: read. Every setting it cannot read is
   ERROR naming the permission, never PASS.
 
@@ -30,6 +31,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
 | `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `variables.HARNESS_SELF_IMPROVE` | PASS | not set: self-improvement is off (the default) |
+| `secrets.self_improve` | PASS | no self-improvement secret at repo or organisation level (they belong in environment 'harness-self-improve') |
 | `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
@@ -45,6 +48,28 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-si` | PASS | exists |
+| `labels.si:dependency-fix` | PASS | exists |
+| `labels.si:missing-test` | PASS | exists |
+| `labels.si:repo-config` | PASS | exists |
+| `labels.si:new-gate` | PASS | exists |
+| `labels.si:harness-fix` | PASS | exists |
+| `labels.harness-waiting` | PASS | exists |
+| `labels.harness-go-ahead` | PASS | exists |
+| `labels.harness-working` | PASS | exists |
+| `labels.harness-needs-human` | PASS | exists |
+| `labels.harness-raise:attempts` | PASS | exists |
+| `labels.harness-raise:budget` | PASS | exists |
+| `labels.harness-improve` | PASS | exists |
+| `labels.si-reject:wrong-fix` | PASS | exists |
+| `labels.si-reject:not-needed` | PASS | exists |
+| `labels.si-reject:too-big` | PASS | exists |
+| `labels.si-reject:unsafe` | PASS | exists |
+| `labels.si-reject:style` | PASS | exists |
+| `labels.si-reject:other` | PASS | exists |
+| `labels.si-rollback` | PASS | exists |
+| `labels.si:snooze` | PASS | exists |
+| `labels.si:wontfix` | PASS | exists |
 | `security.dependabot_alerts` | PASS | enabled |
 | `security.dependabot_security_updates` | PASS | enabled=True paused=False |
 | `security.secret_scanning` | SKIPPED | tier=free: Secret Protection (secret scanning, push protection) is a paid add-on for private repos. Gitleaks in CI covers secrets until it is bought. |
@@ -64,7 +89,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `ruleset.branch.required_linear_history` | PASS | matches |
 | `ruleset.branch.floor` | PASS | branch ruleset active on the default branch, no bypass, Final verdict from GitHub Actions, pull request rule, force push and deletion blocked |
 | `ruleset.branch.floor.approvals` | PASS | 1 approval(s), code owner review, last push approval |
-| `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml and the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml, app.yml, guard.yml, owners.yml, updates.yml, estate.yml, stack-manifest.yml, baselines/checkov.baseline.json, baselines/semgrep.baseline.json) have code owners |
+| `codeowners.floor` | PASS | .github/CODEOWNERS: /.github/, .harness/baseline.toml, the settings files in .harness (rollout.yml, suppressions.yml, alert-routes.yml, accepted-access.yml, advisory-decisions.yml, self-improve.yml, self-improve-ignores.yml, flaky-tests.yml, app.yml, guard.yml, owners.yml, updates.yml, estate.yml, stack-manifest.yml, baselines/checkov.baseline.json, baselines/semgrep.baseline.json) and the agent-locked paths (AGENTS.md, CLAUDE.md, **/.claude/, .gitattributes, .gitmodules, action.yml, action.yaml, .gitleaksignore, .semgrepignore, .trivyignore) have code owners |
 | `ruleset.branch.code_scanning` | SKIPPED | not required: Code Security is not available (private repo without tier = "ghas"); a required CodeQL result would never arrive and would block every merge |
 | `ruleset.tag.exists` | PASS | id 102 |
 | `ruleset.tag.target` | PASS | target=tag |
@@ -89,9 +114,12 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.harness-self-improve.exists` | PASS | present |
+| `env.harness-self-improve.deployment_branches` | PASS | branch:main |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | PASS | branch:main |
 | `env.harness-main.floor` | PASS | deploys from [('main', 'branch')] |
+| `env.harness-self-improve.floor` | PASS | deploys from [('main', 'branch')] |
 | `actions.allowed_actions` | PASS | enabled=True allowed_actions=selected |
 | `actions.sha_pinning_required` | PASS | sha_pinning_required=True |
 | `actions.selected_actions` | PASS | 6 allowlisted patterns |
@@ -101,7 +129,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=PASS PASSED=66 TOTAL=66 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
+STATUS=PASS PASSED=93 TOTAL=93 FAIL=0 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=0
 
 ## Run 2: drift
 
@@ -119,6 +147,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
 | `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `variables.HARNESS_SELF_IMPROVE` | PASS | not set: self-improvement is off (the default) |
+| `secrets.self_improve` | FAIL | self-improvement secret(s) readable by every workflow of the repo: HARNESS_SI_ANTHROPIC_API_KEY (repo). Delete them there and add them to environment 'harness-self-improve' (default branch only) |
 | `local.githooks` | PASS | .githooks/pre-commit on main: the local secret hook is offered to every clone (developers need Gitleaks 8.19+) |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
@@ -134,6 +164,28 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-si` | PASS | exists |
+| `labels.si:dependency-fix` | PASS | exists |
+| `labels.si:missing-test` | PASS | exists |
+| `labels.si:repo-config` | PASS | exists |
+| `labels.si:new-gate` | PASS | exists |
+| `labels.si:harness-fix` | PASS | exists |
+| `labels.harness-waiting` | PASS | exists |
+| `labels.harness-go-ahead` | PASS | exists |
+| `labels.harness-working` | PASS | exists |
+| `labels.harness-needs-human` | PASS | exists |
+| `labels.harness-raise:attempts` | PASS | exists |
+| `labels.harness-raise:budget` | PASS | exists |
+| `labels.harness-improve` | PASS | exists |
+| `labels.si-reject:wrong-fix` | PASS | exists |
+| `labels.si-reject:not-needed` | PASS | exists |
+| `labels.si-reject:too-big` | PASS | exists |
+| `labels.si-reject:unsafe` | PASS | exists |
+| `labels.si-reject:style` | PASS | exists |
+| `labels.si-reject:other` | PASS | exists |
+| `labels.si-rollback` | PASS | exists |
+| `labels.si:snooze` | PASS | exists |
+| `labels.si:wontfix` | PASS | exists |
 | `security.dependabot_alerts` | PASS | enabled |
 | `security.dependabot_security_updates` | PASS | enabled=True paused=False |
 | `security.secret_scanning` | SKIPPED | tier=free: Secret Protection (secret scanning, push protection) is a paid add-on for private repos. Gitleaks in CI covers secrets until it is bought. |
@@ -178,9 +230,12 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.harness-self-improve.exists` | PASS | present |
+| `env.harness-self-improve.deployment_branches` | PASS | branch:main |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | FAIL | policy=None (want custom branch and tag policies) |
 | `env.harness-main.floor` | FAIL | policy=None (want the default branch only) |
+| `env.harness-self-improve.floor` | PASS | deploys from [('main', 'branch')] |
 | `actions.allowed_actions` | PASS | enabled=True allowed_actions=selected |
 | `actions.sha_pinning_required` | PASS | sha_pinning_required=True |
 | `actions.selected_actions` | PASS | 6 allowlisted patterns |
@@ -190,7 +245,7 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token h
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=FAIL PASSED=58 TOTAL=66 FAIL=8 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
+STATUS=FAIL PASSED=84 TOTAL=93 FAIL=9 ERROR=0 SKIPPED=6 NOT_CONFIGURED=4 exit=1
 
 ## Run 3: a token without admin rights
 
@@ -208,6 +263,8 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `variables.HARNESS_SECRET_PROTECTION` | PASS | HARNESS_SECRET_PROTECTION=false |
 | `variables.HARNESS_CODE_SECURITY` | PASS | HARNESS_CODE_SECURITY=false |
 | `variables.HARNESS_GATE_BRANCHES` | PASS | HARNESS_GATE_BRANCHES=main; full gate on these and the default branch, light gate elsewhere |
+| `variables.HARNESS_SELF_IMPROVE` | ERROR | HTTP 404 without admin rights: cannot tell 'off' from 'hidden' |
+| `secrets.self_improve` | ERROR | cannot list repo secret names: HTTP 403: the token cannot read this; give it the fine-grained permission 'Secrets: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `local.githooks` | NOT_CONFIGURED | .githooks/pre-commit could not be read (HTTP 403): run repo-baseline init (or harness/bin/install-hooks.sh --target . --msbuild) and commit .githooks/ |
 | `labels.dependencies` | PASS | exists |
 | `labels.nuget` | PASS | exists |
@@ -223,6 +280,28 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `labels.severity:critical` | PASS | exists |
 | `labels.severity:high` | PASS | exists |
 | `labels.kev` | PASS | exists |
+| `labels.harness-si` | PASS | exists |
+| `labels.si:dependency-fix` | PASS | exists |
+| `labels.si:missing-test` | PASS | exists |
+| `labels.si:repo-config` | PASS | exists |
+| `labels.si:new-gate` | PASS | exists |
+| `labels.si:harness-fix` | PASS | exists |
+| `labels.harness-waiting` | PASS | exists |
+| `labels.harness-go-ahead` | PASS | exists |
+| `labels.harness-working` | PASS | exists |
+| `labels.harness-needs-human` | PASS | exists |
+| `labels.harness-raise:attempts` | PASS | exists |
+| `labels.harness-raise:budget` | PASS | exists |
+| `labels.harness-improve` | PASS | exists |
+| `labels.si-reject:wrong-fix` | PASS | exists |
+| `labels.si-reject:not-needed` | PASS | exists |
+| `labels.si-reject:too-big` | PASS | exists |
+| `labels.si-reject:unsafe` | PASS | exists |
+| `labels.si-reject:style` | PASS | exists |
+| `labels.si-reject:other` | PASS | exists |
+| `labels.si-rollback` | PASS | exists |
+| `labels.si:snooze` | PASS | exists |
+| `labels.si:wontfix` | PASS | exists |
 | `security.dependabot_alerts` | ERROR | HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `security.dependabot_security_updates` | ERROR | HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `security.secret_scanning` | SKIPPED | tier=free: Secret Protection (secret scanning, push protection) is a paid add-on for private repos. Gitleaks in CI covers secrets until it is bought. |
@@ -240,9 +319,12 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `env.prod.prevent_self_review` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.wait_timer` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
 | `env.prod.admin_bypass` | NOT_CONFIGURED | plan=team: required reviewers, prevent self-review and wait timers on private repos need GitHub Enterprise. Deployment branch limits still apply. Compensating control: the deploy workflow deploys only a commit whose "Final verdict" passed on the default branch. |
+| `env.harness-self-improve.exists` | PASS | present |
+| `env.harness-self-improve.deployment_branches` | PASS | branch:main |
 | `env.harness-main.exists` | PASS | present |
 | `env.harness-main.deployment_branches` | PASS | branch:main |
 | `env.harness-main.floor` | PASS | deploys from [('main', 'branch')] |
+| `env.harness-self-improve.floor` | PASS | deploys from [('main', 'branch')] |
 | `actions.allowed_actions` | ERROR | HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `actions.sha_pinning_required` | ERROR | HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
 | `actions.selected_actions` | ERROR | HTTP 403: the token cannot read this; give it the fine-grained permission 'Administration: read' (BASELINE_TOKEN, harness/docs/SETUP-GUIDE.md 1.2). Resource not accessible by personal access token |
@@ -252,4 +334,4 @@ Repo: visibility=private, default branch=main, owner is an organisation. Token d
 | `access.two_factor_required` | PASS | organisation requires two-factor authentication |
 | `oidc.subject_template` | PASS | default template: subjects are repo:example-owner/example-repo:environment:<env> |
 
-STATUS=ERROR PASSED=29 TOTAL=39 FAIL=0 ERROR=10 SKIPPED=5 NOT_CONFIGURED=5 exit=2
+STATUS=ERROR PASSED=54 TOTAL=66 FAIL=0 ERROR=12 SKIPPED=5 NOT_CONFIGURED=5 exit=2

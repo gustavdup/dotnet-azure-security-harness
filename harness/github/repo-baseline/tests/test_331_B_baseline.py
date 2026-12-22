@@ -23,6 +23,7 @@ from repobaseline import config as C  # noqa: E402
 from repobaseline import init as I  # noqa: E402
 from repobaseline import payloads as P  # noqa: E402
 from repobaseline import planner as PL  # noqa: E402
+from repobaseline import selfimprove as SI  # noqa: E402
 from repobaseline import verify as V  # noqa: E402
 from repobaseline.gh import Response  # noqa: E402
 from test_repo_baseline import FakeRunner, base_cfg, compliant_routes, ctx  # noqa: E402
@@ -171,7 +172,7 @@ class CodeownersFloorScopeTests(unittest.TestCase):
     def test_folder_line_passes(self):
         cfg = vcfg()
         sdir = C.settings_dir_in_repo(cfg)
-        text = f"/.github/ @org/sec\n/{sdir}/ @org/sec\n"
+        text = f"/.github/ @org/sec\n/{sdir}/ @org/sec\n" + SI.codeowners_lines("@org/sec")
         self.assertEqual(row(rows_for(cfg, self._with_codeowners(text)), "codeowners.floor").status, V.PASS)
 
     def test_init_block_satisfies_the_floor(self):

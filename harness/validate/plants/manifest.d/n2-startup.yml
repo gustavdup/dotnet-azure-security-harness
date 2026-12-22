@@ -1,0 +1,22 @@
+# 4.0.0 group N2: the startup smoke gate PR-10 and nightly EST-10 (startup_smoke.py).
+suites:
+  startup:
+    script: startup_smoke.py
+    scenarios:
+      - startup-throws
+      - startup-missing-config-key
+      - startup-missing-registration
+      - startup-timeout
+      - startup-health-not-success
+      - startup-process-throws
+      - startup-process-hangs
+      - startup-dependabot-pr
+      - startup-agent-login-pr
+      - startup-human-program-cs
+      - startup-human-skipped
+      - startup-spoofed-label-branch
+      - startup-forged-result
+      - startup-template-weakened
+      - startup-token-not-passed
+      - startup-control-ok
+      - startup-control-process-ok

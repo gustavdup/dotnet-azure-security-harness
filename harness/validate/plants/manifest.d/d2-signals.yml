@@ -1,0 +1,20 @@
+# 4.0.0 group D2: a failing Dependabot pull request, flaky tests, deprecations (si_signals.py).
+suites:
+  si-signals:
+    script: si_signals.py
+    scenarios:
+      - dbot-grouped-from-dependabot-commit
+      - dbot-main-red-no-task
+      - dbot-security-issue-only
+      - dbot-first-failure-reruns
+      - dbot-quarantined-flaky-no-task
+      - dbot-person-commit-no-task
+      - dbot-forged-author-no-task
+      - dbot-no-pr-before-issue
+      - dbot-fixes-and-supersedes
+      - dbot-newer-version-same-issue
+      - dbot-automerge-refuses-fix
+      - flaky-security-never-quarantined
+      - flaky-quarantine-too-long
+      - flaky-issue-only
+      - deprecation-annotation-text-dropped
