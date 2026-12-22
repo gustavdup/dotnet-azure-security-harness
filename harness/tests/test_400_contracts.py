@@ -671,13 +671,12 @@ def test_foundation_plants_block():
 # ---------------------------------------------------------------- guide
 
 
-def test_pending_guide_files_exist_and_are_the_new_settings():
+def test_no_guide_entry_is_pending_and_the_new_checks_are_in_the_guide():
     sys.path.insert(0, str(HARNESS / "setup-guide"))
     import inventory
-    # D2 added the flaky-test quarantine template (flaky.QUARANTINE_FILE), N3 the central licence policy
-    # (harness/config/licences.yml, PR-11); Q1 writes their guide entries.
-    assert set(inventory.PENDING_GUIDE) == {names.SETTINGS_FILE, names.IGNORES_FILE, "flaky-tests.yml", "licences.yml"}
-    for f in inventory.PENDING_GUIDE:
-        assert (HARNESS / "templates" / "settings" / f).is_file() or (HARNESS / "config" / f).is_file()
+    # Q1 (wave 2) wrote the guide entries for the 4.0.0 settings files (self-improve.yml, the ignores
+    # file, flaky-tests.yml, licences.yml) and workflows (self-improve.yml, drills.yml): nothing pending.
+    assert inventory.PENDING_GUIDE == {}
+    assert inventory.PENDING_WORKFLOWS == {}
     assert {it["id"] for it in inventory.checks() if it["kind"] == "check"} >= NEW_IDS   # switched on: in the guide
 

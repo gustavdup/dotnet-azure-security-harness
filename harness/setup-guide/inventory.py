@@ -44,29 +44,18 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 
 # Left out on purpose. Key: (kind, id). Value: why no guide entry is needed.
-# 4.0.0 wave 0 (F0): settings files whose guide entries group Q1 writes in wave 2. Q1 removes each
-# line here in the same change as the guide entry; the release (REL) refuses a non-empty dict.
-PENDING_GUIDE: dict[str, str] = {
-    "self-improve.yml": "4.0.0 self-improvement settings; the guide section is written by group Q1 in wave 2",
-    "self-improve-ignores.yml": "4.0.0 dismissed suggestions (Addendum A1); the guide section is written by group Q1 in wave 2",
-    "licences.yml": "4.0.0 PR-11 licence policy (group N3); the guide section is written by group Q1 in wave 2",
-    "flaky-tests.yml": "4.0.0 flaky test quarantine (HX-FLAKY, group D2); the guide section is written by group Q1 in wave 2",
-}
+# Settings files whose guide entry is still to be written (name: why). Empty at a release: the
+# release (REL) refuses a non-empty dict. Add a line only in the change that adds the file.
+PENDING_GUIDE: dict[str, str] = {}
 # Files in harness/config that no team copies or edits: general facts the harness code reads from its
 # own tree only (never from a repo's settings folder). The guide does not list them; each has the reason.
 HARNESS_INTERNAL: dict[str, str] = {
     "tool-capabilities.yml": "4.0.0 HX-COVERAGE: general tool facts the coverage check reads from the harness tree only",
 }
 
-# 4.0.0 R1: a workflow whose guide section is still to be written (every item it brings: triggers,
-# inputs, schedules, variables, secrets). Q1 writes the guide entries in wave 2 and removes the line.
-PENDING_WORKFLOWS: dict[str, str] = {
-    "drills.yml": "4.0.0 scheduled drills (TODO rows 29, 55); the guide section is written by group Q1 in wave 2",
-    # 4.0.0 W1: the self-improvement workflow and its caller (triggers, inputs, schedule, variables,
-    # secrets, environment): pending like PENDING_GUIDE; Q1 writes the guide section in wave 2 and
-    # removes this entry (then every item of the workflow needs its guide entry again).
-    "self-improve.yml": "4.0.0 self-improvement workflow and caller; the guide section is written by group Q1 in wave 2",
-}
+# A workflow whose guide section is still to be written (every item it brings: triggers, inputs,
+# schedules, variables, secrets). Empty at a release, like PENDING_GUIDE.
+PENDING_WORKFLOWS: dict[str, str] = {}
 
 EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "setup-job.sh"): "job-internal: every workflow job sources it to export the scanner pins",
@@ -77,64 +66,10 @@ EXCLUDE: dict[tuple[str, str], str] = {
     ("script", "si-start-record.sh"): "job-internal: the self-improve workflow passes a start or fix between jobs with it",
     ("script", "si-parent.sh"): "job-internal: the self-improve workflow finds the commit a change is made on with it",
     ("script", "si-dependabot.sh"): "job-internal: the self-improve workflow re-runs and scans red Dependabot pull requests with it",
-    # 4.0.0 W1: the caller template, pending with PENDING_WORKFLOWS (Q1 removes this line too).
-    ("team-file", "self-improve.yml"): "4.0.0 self-improvement caller template; the guide entry is written by group Q1 in wave 2",
     ("script", "common.sh"): "sourced helper of the live tier runners, never run on its own",
     ("script", "azure_checks.py"): "helper of azure.sh (T4), never run on its own",
     ("script", "drill_judge.py"): "helper of drills.sh (T3), never run on its own",
     ("config-key", "version"): "schema version line of every settings file, never changed by hand",
-    # 4.0.0 RB (beta releases): pending, like PENDING_GUIDE; Q1 writes the "Install and updates" channel
-    # entry in wave 2 and removes this line.
-    # 4.0.0 W2 (pr-gate: agent pull requests always run the full gate; HX-BOTPR and PR-10 read the agent
-    # list): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2 and removes these two lines.
-    ("variable", "HARNESS_AGENT_LOGINS"): "4.0.0 agent logins (full gate, HX-BOTPR, PR-10); the guide entry is written by group Q1 in wave 2",
-    ("variable", "HARNESS_FULL_DRAFT_AUTHORS"): "4.0.0 draft authors that get the full gate; the guide entry is written by group Q1 in wave 2",
-    ("variable", "HARNESS_FINDING_ISSUES"): "4.0.0 the switch of finding issues and the weekly backlog report (rows 16 and 20); the guide entry is written by group Q1 in wave 2",
-    ("variable", "HARNESS_SI_WRITER_LOGINS"): "4.0.0 the harness App's bot login (whose records count; HX-BOTPR rollbacks); the guide entry is written by group Q1 in wave 2",
-    ("config-key", "harness_channel"): "4.0.0 updates.yml harness_channel (stable|beta); the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 A3 (engine cloud-agent): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
-    # and removes these two lines.
-    ("team-file", "copilot-setup-steps.yml"): "4.0.0 engine cloud-agent setup steps template; the guide entry is written by group Q1 in wave 2",
-    ("team-file", "harness-self-improve.agent.md"): "4.0.0 engine cloud-agent custom agent profile template; the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 Z1 (Azure rules SI-1 to SI-5 and their alert-routes.yml items): pending, like PENDING_GUIDE;
-    # Q1 writes the guide entries in wave 2 and removes these lines.
-    ("alert-rule", "si1-guard-violation"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("alert-rule", "si2-misuse"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("alert-rule", "si3-cap-reached"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("alert-rule", "si3-stops-this-week"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("alert-rule", "si4-weekly-run-missed"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("alert-rule", "si5-drill-not-blocked"): "4.0.0 self-improvement alert rule; the guide entry is written by group Q1 in wave 2",
-    ("route", "SI-1"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
-    ("route", "SI-2"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
-    ("route", "SI-3"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
-    ("route", "SI-4"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
-    ("route", "SI-5"): "4.0.0 self-improvement alert route; the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 I1 (agent instructions): pending, like PENDING_GUIDE; Q1 writes the guide entry (agents-md --write)
-    # in wave 2 and removes this line.
-    ("team-file", "self-improve-agent.md"): "4.0.0 generated agent instructions block template; the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 N2 (startup smoke PR-10, EST-10): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
-    # (the check doc is harness/github/pr-gate/PR-10-startup-smoke/README.md) and removes these four lines.
-    ("config-key", "startup_smoke"): "4.0.0 startup smoke settings (PR-10, EST-10); the guide entry is written by group Q1 in wave 2",
-    ("team-file", "App.StartupSmokeTests.csproj"): "4.0.0 startup smoke test project template; the guide entry is written by group Q1 in wave 2",
-    ("team-file", "HarnessStartupSmoke.cs"): "4.0.0 startup smoke test template (harness-owned); the guide entry is written by group Q1 in wave 2",
-    ("team-file", "SmokeSetup.cs"): "4.0.0 startup smoke test template (the app's settings); the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 Z2 (setup.sh self-improve): pending, like PENDING_GUIDE; Q1 writes the guide entries in wave 2
-    # (the setup command and its keys in setup-questions.json) and removes these.
-    ("setup-command", "self-improve"): "4.0.0 setup.sh self-improve; the guide entry is written by group Q1 in wave 2",
-    # 4.0.0 INT-B (setup.sh self-improve flags; --repo is already in the guide for add-repo): pending, like
-    # PENDING_GUIDE; Q1 writes the guide entries in wave 2 and removes these two lines.
-    ("setup-flag", "--all-repos"): "4.0.0 setup.sh self-improve --all-repos; the guide entry is written by group Q1 in wave 2",
-    ("setup-flag", "--live"): "4.0.0 setup.sh self-improve doctor --live; the guide entry is written by group Q1 in wave 2",
-    ("setup-command", "self-improve-foundry"): "4.0.0 optional command, plan (what-if) only; the guide entry is written by group Q1 in wave 2",
-    ("azure-resource", "Microsoft.CognitiveServices/accounts"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
-    ("azure-resource", "Microsoft.CognitiveServices/accounts/deployments"): "4.0.0 self-improve-foundry (plan only); the guide entry is written by group Q1 in wave 2",
-    **{("setup-key", k): "4.0.0 setup.sh self-improve key; the guide entry is written by group Q1 in wave 2" for k in (
-        "SI_REPOS", "SI_SWITCH", "SI_PROVIDER", "SI_CODE_ENGINE", "SI_START", "SI_COPILOT_CODE_REVIEW", "SI_MAX_ATTEMPTS",
-        "SI_BUDGET_USD", "SI_ACTIONS_MINUTES", "SI_WALL_HOURS", "SI_REVIEW_ROUNDS", "SI_AUTO_STARTS_PER_DAY",
-        "SI_AUTO_STARTS_PER_WEEK", "SI_OPEN_AGENT_PRS", "SI_SPEND_USD_PER_DAY", "SI_SPEND_USD_PER_MONTH",
-        "SI_ISSUES_PER_RUN", "SI_REOPEN_COOLDOWN_DAYS", "SI_GO_AHEAD_BY", "SI_DATA_APPROVALS", "SI_STARTUP_SMOKE",
-        "HARNESS_CHANNEL", "SI_FOUNDRY_ACCOUNT", "SI_FOUNDRY_MODEL", "SI_FOUNDRY_PRINCIPAL_ID") + tuple(f"SI_{r}_{f}" for r in ("CREATE_ISSUE", "REVIEW_ISSUE", "PLAN", "CODE", "REVIEW")
-                                   for f in ("PROVIDER", "MODEL", "EFFORT"))},
     ("config-key", "schema_version"): "schema version line of the stack manifest, never changed by hand",
     ("input", "harness-image"): "set by the caller template to the release's pinned image; never edited",
 }
